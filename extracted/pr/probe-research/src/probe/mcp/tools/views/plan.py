@@ -21,7 +21,7 @@ CARD_STAGES = 12
 _STAGE_FIELDS = ("key", "title", "criterion", "status", "status_source", "criterion_changed", "stale",
                  "live_run_count", "record_count", "status_counts", "last_activity_at")
 _PLAN_FIELDS = ("revision", "state", "approved_at", "approved_revision", "source", "updated_at")
-_RECORD_FIELDS = ("kind", "id", "name", "status", "updated_at", "via")
+_RECORD_FIELDS = ("kind", "id", "name", "status", "status_label", "updated_at", "via")
 
 
 def build_stage_row(stage: dict[str, Any]) -> dict[str, Any]:

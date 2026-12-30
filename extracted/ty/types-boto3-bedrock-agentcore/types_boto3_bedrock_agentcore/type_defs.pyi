@@ -2169,6 +2169,7 @@ class ListCodeInterpreterSessionsResponseTypeDef(TypedDict):
 class CompleteResourceTokenAuthRequestTypeDef(TypedDict):
     userIdentifier: UserIdentifierTypeDef
     sessionUri: str
+    completionCode: NotRequired[str]
 
 class VariantResultTypeDef(TypedDict):
     variantName: str

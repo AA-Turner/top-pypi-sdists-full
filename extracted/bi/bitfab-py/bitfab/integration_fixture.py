@@ -1,4 +1,4 @@
-"""Framework state recorded on a trace's root span for replay to restore."""
+"""Framework state recorded on a trace's root span for a scenario run to restore."""
 
 from __future__ import annotations
 

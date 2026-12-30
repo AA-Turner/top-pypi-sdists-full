@@ -11,29 +11,23 @@ from __future__ import annotations
 # Python internals
 import json
 import time
+from collections.abc import (
+    AsyncGenerator,
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Generator,
+    Iterable,
+    Iterator,
+    Mapping,
+    Sequence,
+)
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from http import HTTPStatus
 from io import BytesIO
-from typing import (
-    TYPE_CHECKING,
-    Any,
-    AsyncGenerator,
-    AsyncIterator,
-    Awaitable,
-    BinaryIO,
-    Callable,
-    Generator,
-    Generic,
-    Iterable,
-    Iterator,
-    Mapping,
-    Protocol,
-    Sequence,
-    TypeVar,
-    cast,
-)
+from typing import TYPE_CHECKING, Any, BinaryIO, Generic, Protocol, TypeVar, cast
 from urllib.parse import urlparse
 from uuid import UUID
 
@@ -112,6 +106,7 @@ from dlthub_sdk._gen.api.models import (
     DetailedJobRunResponse,
     ExternalJobRunResponse,
     ExternalRunDetails,
+    ExternalRunExitReason,
     FinishExternalJobRunRequest,
     FinishExternalJobRunRequestStatus,
     IssueDataplaneTokenWorkspaceResponse,
@@ -189,7 +184,7 @@ from dlthub_sdk._gen.telemetry.models import (
     TelemetryWatermarkResponse,
 )
 from dlthub_sdk._gen.telemetry.types import UNSET as TELEMETRY_UNSET
-from dlthub_sdk._glue.enums import EntityKind
+from dlthub_sdk._glue.enums import EntityKind, TriggerStatus
 from dlthub_sdk._glue.keep import KEEP, Keep
 from dlthub_sdk._glue.urls import DEFAULT_BASE_URL, segment
 from dlthub_sdk.credentials import AsyncCredentials, Credentials, _AsyncStatic, _Static
@@ -273,6 +268,7 @@ def _hold_dataplane(
     dataplane_url: str,
     verify_ssl: bool,
     headers: Mapping[str, str],
+    timeout: httpx.Timeout | None,
     *,
     asynchronous: bool,
 ) -> _Minted:
@@ -283,6 +279,7 @@ def _hold_dataplane(
         dataplane_url: Data plane that the client reaches.
         verify_ssl: The caller's TLS choice, which applies on both planes.
         headers: Headers sent with every request.
+        timeout: The caller's request timeout, which applies on both planes.
         asynchronous: Whether the client serves the async transport.
 
     Returns:
@@ -292,6 +289,7 @@ def _hold_dataplane(
         client=DataplaneApiClient(
             base_url=dataplane_url,
             token=minted.token,
+            timeout=timeout,
             verify_ssl=verify_ssl,
             headers=dict(headers),
             httpx_args={"event_hooks": _event_hooks(asynchronous)},
@@ -636,7 +634,7 @@ class Transport(Protocol):
         workspace_id: str,
         job_ref: str,
         external_id: str,
-        started_at: datetime,
+        scheduled_at: datetime | None,
         trigger: str,
         dlt_version: str,
         refresh: bool,
@@ -655,8 +653,11 @@ class Transport(Protocol):
         workspace_id: str,
         run_id: str,
         status: str,
+        started_at: datetime | None,
         finished_at: datetime,
         external_details: Mapping[str, Any] | None,
+        exit_code: int | None,
+        exit_reason: str | None,
     ) -> ExternalJobRunResponse: ...
 
     def change_variables(
@@ -884,6 +885,7 @@ class HttpTransport:
         credentials: Credentials | None = None,
         verify_ssl: bool = True,
         headers: Mapping[str, str] | None = None,
+        timeout: float | None = None,
     ) -> None:
         """Hold the clients that this transport calls through.
 
@@ -901,14 +903,19 @@ class HttpTransport:
                 per-workspace and per-upload data-plane clients included, so the
                 TLS choice of a caller applies on both planes.
             headers: Applied the same way.
+            timeout: Seconds that a request may take, applied the same way.
+                ``None`` waits without a limit. Uploads and log streams keep
+                their own limits.
 
         Raises:
             ValueError: Both ``token`` and ``credentials``, or neither.
         """
         self._credentials = _one_credential(token, credentials, _Static)
         self._headers = _with_user_agent(headers)
+        self._timeout = None if timeout is None else httpx.Timeout(timeout)
         self._api = Client(
             base_url=base_url,
+            timeout=self._timeout,
             verify_ssl=verify_ssl,
             headers=dict(self._headers),
             httpx_args={
@@ -964,6 +971,7 @@ class HttpTransport:
             dataplane_url,
             self._verify_ssl,
             self._headers,
+            self._timeout,
             asynchronous=False,
         )
         if held is not None:
@@ -1192,7 +1200,7 @@ class HttpTransport:
                     status=_ACTIVE_RUN_STATUSES,
                     include_system_job_runs=True,
                     limit=_LOOKUP_PAGE,
-                    offset=offset,
+                    offset=offset,  # noqa: B023 -- _call runs the fetch before the loop moves offset
                 ),
                 _RUN_LIST,
                 workspace_id,
@@ -1617,7 +1625,7 @@ class HttpTransport:
         workspace_id: str,
         job_ref: str,
         external_id: str,
-        started_at: datetime,
+        scheduled_at: datetime | None,
         trigger: str,
         dlt_version: str,
         refresh: bool,
@@ -1628,7 +1636,7 @@ class HttpTransport:
         body = CreateExternalJobRunRequest(
             job_ref=job_ref,
             external_id=external_id,
-            started_at=started_at,
+            scheduled_at=scheduled_at,
             trigger=trigger,
             dlt_version=dlt_version,
             refresh=refresh,
@@ -1663,13 +1671,21 @@ class HttpTransport:
         workspace_id: str,
         run_id: str,
         status: str,
+        started_at: datetime | None,
         finished_at: datetime,
         external_details: Mapping[str, Any] | None,
+        exit_code: int | None,
+        exit_reason: str | None,
     ) -> ExternalJobRunResponse:
         body = FinishExternalJobRunRequest(
             status=FinishExternalJobRunRequestStatus(status),
+            started_at=started_at,
             finished_at=finished_at,
             external_details=_external_details(external_details),
+            exit_code=exit_code,
+            exit_reason=None
+            if exit_reason is None
+            else ExternalRunExitReason(exit_reason),
         )
         return _call(
             lambda: finish_external_job_run.sync_detailed(
@@ -2054,7 +2070,7 @@ class AsyncTransport(Protocol):
         workspace_id: str,
         job_ref: str,
         external_id: str,
-        started_at: datetime,
+        scheduled_at: datetime | None,
         trigger: str,
         dlt_version: str,
         refresh: bool,
@@ -2073,8 +2089,11 @@ class AsyncTransport(Protocol):
         workspace_id: str,
         run_id: str,
         status: str,
+        started_at: datetime | None,
         finished_at: datetime,
         external_details: Mapping[str, Any] | None,
+        exit_code: int | None,
+        exit_reason: str | None,
     ) -> ExternalJobRunResponse: ...
 
     async def change_variables(
@@ -2308,6 +2327,7 @@ class AsyncHttpTransport:
         credentials: AsyncCredentials | None = None,
         verify_ssl: bool = True,
         headers: Mapping[str, str] | None = None,
+        timeout: float | None = None,
     ) -> None:
         """Hold the clients that this transport calls through.
 
@@ -2325,14 +2345,19 @@ class AsyncHttpTransport:
                 per-workspace and per-upload data-plane clients included, so the
                 TLS choice of a caller applies on both planes.
             headers: Applied the same way.
+            timeout: Seconds that a request may take, applied the same way.
+                ``None`` waits without a limit. Uploads and log streams keep
+                their own limits.
 
         Raises:
             ValueError: Both ``token`` and ``credentials``, or neither.
         """
         self._credentials = _one_credential(token, credentials, _AsyncStatic)
         self._headers = _with_user_agent(headers)
+        self._timeout = None if timeout is None else httpx.Timeout(timeout)
         self._api = Client(
             base_url=base_url,
+            timeout=self._timeout,
             verify_ssl=verify_ssl,
             headers=dict(self._headers),
             httpx_args={
@@ -2384,6 +2409,7 @@ class AsyncHttpTransport:
             dataplane_url,
             self._verify_ssl,
             self._headers,
+            self._timeout,
             asynchronous=True,
         )
         if held is not None:
@@ -2620,7 +2646,7 @@ class AsyncHttpTransport:
                     status=_ACTIVE_RUN_STATUSES,
                     include_system_job_runs=True,
                     limit=_LOOKUP_PAGE,
-                    offset=offset,
+                    offset=offset,  # noqa: B023 -- _acall awaits the fetch before the loop moves offset
                 ),
                 _RUN_LIST,
                 workspace_id,
@@ -3046,7 +3072,7 @@ class AsyncHttpTransport:
         workspace_id: str,
         job_ref: str,
         external_id: str,
-        started_at: datetime,
+        scheduled_at: datetime | None,
         trigger: str,
         dlt_version: str,
         refresh: bool,
@@ -3057,7 +3083,7 @@ class AsyncHttpTransport:
         body = CreateExternalJobRunRequest(
             job_ref=job_ref,
             external_id=external_id,
-            started_at=started_at,
+            scheduled_at=scheduled_at,
             trigger=trigger,
             dlt_version=dlt_version,
             refresh=refresh,
@@ -3092,13 +3118,21 @@ class AsyncHttpTransport:
         workspace_id: str,
         run_id: str,
         status: str,
+        started_at: datetime | None,
         finished_at: datetime,
         external_details: Mapping[str, Any] | None,
+        exit_code: int | None,
+        exit_reason: str | None,
     ) -> ExternalJobRunResponse:
         body = FinishExternalJobRunRequest(
             status=FinishExternalJobRunRequestStatus(status),
+            started_at=started_at,
             finished_at=finished_at,
             external_details=_external_details(external_details),
+            exit_code=exit_code,
+            exit_reason=None
+            if exit_reason is None
+            else ExternalRunExitReason(exit_reason),
         )
         return await _acall(
             lambda: finish_external_job_run.asyncio_detailed(
@@ -3930,6 +3964,29 @@ def _field_errors(resp: _Reply[Any]) -> tuple[FieldError, ...]:
     return tuple(reasons)
 
 
+def _trigger_status(resp: _Reply[Any]) -> TriggerStatus | None:
+    """Read what became of a request to run a job, from ``extra.status``.
+
+    A job run that the runtime did not start carries the status of the request
+    next to its reasons, so this reads the raw body as :func:`_field_errors` does.
+
+    Args:
+        resp: The generated response, parsed or not.
+
+    Returns:
+        The status, or ``None`` when the response is not a declined job run.
+    """
+    try:
+        body = json.loads(resp.content)
+    except (ValueError, UnicodeDecodeError):
+        return None
+    extra = body.get("extra") if isinstance(body, dict) else None
+    if not isinstance(extra, dict) or not isinstance(extra.get("reasons"), list):
+        return None
+    status = extra.get("status")
+    return TriggerStatus(status) if isinstance(status, str) else None
+
+
 def _unwrap(resp: _Reply[T | E], op: _Op[T], ref: str | None) -> T:
     """Return the success model from a generated response, or raise.
 
@@ -3991,6 +4048,7 @@ def _unwrap(resp: _Reply[T | E], op: _Op[T], ref: str | None) -> T:
             status=status,
             fields=fields,
             client_update=update,
+            trigger_status=_trigger_status(resp),
         )
     if status == 409:
         raise Conflict(
@@ -3999,6 +4057,7 @@ def _unwrap(resp: _Reply[T | E], op: _Op[T], ref: str | None) -> T:
             status=status,
             fields=fields,
             client_update=update,
+            trigger_status=_trigger_status(resp),
         )
     if status == 400:
         raise BadRequest(

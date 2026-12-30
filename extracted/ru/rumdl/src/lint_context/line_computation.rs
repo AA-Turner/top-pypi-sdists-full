@@ -193,6 +193,7 @@ pub(super) fn compute_basic_line_info(
             in_kramdown_extension_block: false,
             is_kramdown_block_ial: false,
             in_jsx_block: false,
+            jsx_element: None,
             is_mdx_flow: false,
             in_footnote_definition: false,
             in_myst_directive: false,
@@ -604,6 +605,19 @@ pub(super) fn list_item_info(line: &str, prefix_len: usize, ordered: bool) -> Op
     })
 }
 
+// Most prose bytes need no action. Filter them with one indexed load
+// before dispatching to the marker-specific branches in source_layout.
+const SOURCE_MARKERS: [bool; 256] = {
+    let markers = b"#*_-+>|[`<!$=:@w\n";
+    let mut found = [false; 256];
+    let mut i = 0;
+    while i < markers.len() {
+        found[markers[i] as usize] = true;
+        i += 1;
+    }
+    found
+};
+
 /// Source locations and ASCII marker counts from one reading of the bytes.
 /// Line slices follow `str::lines`, while offsets also include the empty line
 /// after a final newline, as position conversions require.
@@ -627,6 +641,9 @@ pub(super) fn source_layout(content: &str) -> SourceLayout<'_> {
     // All counted markers are ASCII, so UTF-8 continuation bytes cannot match.
     // A newline is also a character boundary for the borrowed line slices.
     for (index, &byte) in bytes.iter().enumerate() {
+        if !SOURCE_MARKERS[byte as usize] {
+            continue;
+        }
         match byte {
             b'#' => {
                 layout.frequency.hash_count += 1;

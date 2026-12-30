@@ -455,6 +455,22 @@ OPS: tuple[Op, ...] = (
         ),
     ),
     Op(
+        name="jagged_hstu",
+        apis=("tokamax.ops.experimental.jagged_hstu_attention",),
+        impls=(
+            Impl(
+                name="xla",
+                backend=XLA,
+                module="_src/ops/experimental/jagged_hstu/base.py",
+            ),
+            Impl(
+                name="mosaic_tpu",
+                backend=MOSAIC_TPU,
+                module="_src/ops/experimental/jagged_hstu/pallas_mosaic_tpu.py",
+            ),
+        ),
+    ),
+    Op(
         name="mla",
         apis=(),
         impls=(
@@ -897,6 +913,17 @@ OPS: tuple[Op, ...] = (
         ),
     ),
     Op(
+        name="gated_residual",
+        apis=(),
+        impls=(
+            Impl(
+                name="mosaic_tpu",
+                backend=MOSAIC_TPU,
+                module="_src/ops/experimental/gated_residual/gated_residual.py",
+            ),
+        ),
+    ),
+    Op(
         name="ple",
         apis=(),
         impls=(
@@ -984,11 +1011,10 @@ OPS: tuple[Op, ...] = (
         name="qsa",
         apis=(),
         impls=(
-            # TODO: Retarget to pallas_tc.py once the kernel lands.
             Impl(
                 name="group_union_mosaic_tpu",
                 backend=MOSAIC_TPU,
-                module="_src/ops/experimental/qsa/group_union/spec.py",
+                module="_src/ops/experimental/qsa/group_union/pallas_tc.py",
             ),
         ),
     ),

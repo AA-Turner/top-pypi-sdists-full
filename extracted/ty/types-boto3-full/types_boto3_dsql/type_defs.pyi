@@ -99,6 +99,7 @@ __all__ = (
     "UntagResourceInputTypeDef",
     "UpdateClusterInputTypeDef",
     "UpdateClusterOutputTypeDef",
+    "VersionEntryRequestTypeDef",
     "VersionEntryResponseTypeDef",
     "WaiterConfigTypeDef",
 )
@@ -243,6 +244,10 @@ class TagResourceInputTypeDef(TypedDict):
 class UntagResourceInputTypeDef(TypedDict):
     resourceArn: str
     tagKeys: Sequence[str]
+
+class VersionEntryRequestTypeDef(TypedDict):
+    version: str
+    action: VersionActionType
 
 class ClusterSourceDetailsTypeDef(TypedDict):
     pointInTime: NotRequired[PointInTimeSourceDetailsTypeDef]
@@ -431,6 +436,7 @@ class UpdateClusterInputTypeDef(TypedDict):
     multiRegionProperties: NotRequired[MultiRegionPropertiesUnionTypeDef]
     recoveryPeriodInDays: NotRequired[int]
     metricGroups: NotRequired[Sequence[MetricGroupRequestTypeDef]]
+    versions: NotRequired[Sequence[VersionEntryRequestTypeDef]]
 
 class PointInTimeSourceTypeDef(TypedDict):
     sourceClusterIdentifier: str

@@ -46,7 +46,7 @@ _IN_MY_NAME = typer.Option(
     False,
     "--in-my-name",
     help="Let this agent act in your name for 90 days, in what it reaches for who uses it "
-    "(ended in Settings, In your name).",
+    "(ended in Settings, In your name, or with `agent permissions in-my-name end`).",
 )
 
 #: What ends a conversation in `agent connect`.
@@ -133,7 +133,7 @@ def not_routed(refused: Any) -> bool:
 
 
 def _turn(
-    place: Any, line: str, session: str, title: str, timeout: float
+    place: Any, line: str, session: str, name: str, timeout: float
 ) -> Dict[str, Any]:
     """One turn of the conversation, or `HostedRefused` with the agent's sentence.
 
@@ -150,7 +150,7 @@ def _turn(
         try:
             return dict(
                 asyncio.run(
-                    place.say(line, session_uid=session, title=title, timeout=timeout)
+                    place.say(line, session_uid=session, name=name, timeout=timeout)
                 )
             )
         except SessionsRefused as refused:
@@ -176,7 +176,7 @@ def ask(
         "--session",
         help="The session it is the next turn of (its ULID, or its address); a new one unsaid.",
     ),
-    title: str = typer.Option("", "--title", help="The new session's title."),
+    name: str = typer.Option("", "--name", help="The new session's name."),
     in_my_name: bool = _IN_MY_NAME,
     timeout: float = typer.Option(
         600.0, "--timeout", help="How many seconds to wait for the answer."
@@ -208,7 +208,7 @@ def ask(
             missing = _needs_their_name(client, http, agent)
             if missing:
                 _say(_without(agent.name, missing))
-        said = _turn(place, question, held, title, timeout)
+        said = _turn(place, question, held, name, timeout)
     except SessionsRefused as refused:
         _refuse(refused.reason)
         return

@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from platformdirs import user_cache_dir
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -48,6 +48,7 @@ class NflreadpyConfig(BaseSettings):
         - NFLREADPY_CACHE_DURATION: Cache duration in seconds
         - NFLREADPY_VERBOSE: Enable verbose output (true/false)
         - NFLREADPY_TIMEOUT: HTTP request timeout in seconds
+        - NFLREADPY_RETRY_MAX_TRIES: Maximum number of tries for a download
         - NFLREADPY_USER_AGENT: Custom user agent string
 
     Example:
@@ -80,6 +81,14 @@ class NflreadpyConfig(BaseSettings):
         description="How long to keep cached data before re-downloading, in seconds. Default is 86400 (24 hours). Set to 0 to always refresh.",
     )
 
+    @field_validator("cache_dir")
+    @classmethod
+    def _expand_cache_dir(cls, value: Path) -> Path:
+        try:
+            return value.expanduser()
+        except RuntimeError as exc:
+            raise ValueError(f"Cannot expand cache_dir {value!s}") from exc
+
     # Progress and logging
     verbose: bool = Field(
         default=False,
@@ -90,6 +99,12 @@ class NflreadpyConfig(BaseSettings):
     timeout: int = Field(
         default=30,
         description="HTTP request timeout in seconds. How long to wait for server responses before giving up. Increase for slow connections.",
+    )
+
+    retry_max_tries: int = Field(
+        default=3,
+        ge=1,
+        description="Maximum number of tries for a download that fails with a network error or one of the HTTP status codes 404, 408, 429, 500, 502, 503 and 504. Set to 1 to turn retries off.",
     )
 
     user_agent: str = Field(
@@ -137,6 +152,7 @@ def update_config(**kwargs: Any) -> None:
             - cache_duration: Cache duration in seconds (int)
             - verbose: Enable verbose output (bool)
             - timeout: HTTP timeout in seconds (int)
+            - retry_max_tries: Maximum number of tries for a download (int)
             - user_agent: Custom user agent string (str)
 
     Raises:
@@ -153,7 +169,7 @@ def update_config(**kwargs: Any) -> None:
 
         # Disable caching and increase timeout
         update_config(
-            cache_mode="off"
+            cache_mode="off",
             timeout=60
         )
         ```

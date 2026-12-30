@@ -246,6 +246,7 @@ _TEMPLATE_INITIAL_BODY_SWITCH_TAGS = {
     "basefont",
     "bgsound",
     "noframes",
+    "noscript",
     "iframe",
     "noembed",
     "xmp",
@@ -1229,6 +1230,7 @@ class ParseEngine:
         "_errors",
         "_explicit_head",
         "_explicit_html",
+        "_failed_subtree_scan_end",
         "_fast_text_options",
         "_foreign_context_seen",
         "_form_element",
@@ -1292,6 +1294,7 @@ class ParseEngine:
         xml_coercion: bool = False,
     ) -> None:
         self._html_input = html
+        self._failed_subtree_scan_end = 0
         self._length = len(html)
         self._fragment = fragment
         self._max_errors = max_errors if collect_errors else 0
@@ -1564,11 +1567,6 @@ class ParseEngine:
                 return
             ch = html[pos]
             if ch == "!":
-                # The leading-LF exception for <pre>/<listing> applies only to
-                # the immediately following token. Markup declarations emit a
-                # comment, doctype, or CDATA token, so they consume the pending
-                # exception even when that token is not retained in the DOM.
-                self._ignore_lf = False
                 if html.startswith("<!--", lt):
                     close = self._find_comment_end(pos + 1, end)
                     if close == -1:
@@ -2087,6 +2085,8 @@ class ParseEngine:
         append_text = self._append_text
         fast_text_options = self._fast_text_options
         find = html.find
+        pending_spaces: list[str] = []
+        space_start = pos
         parse_start_tag = (
             self._parse_compiled_safe_start_tag
             if not self._raw_mode
@@ -2105,14 +2105,33 @@ class ParseEngine:
         )
         while pos < end:
             lt = find("<", pos, end)
-            # The tag-open state emits a literal '<' if no markup follows
-            # (§13.2.5.6). Keep it in the current character-data run.
-            while lt != -1 and (lt + 1 == end or html[lt + 1] not in _MARKUP_OPENERS):
+            # Literal '<' and '</' at EOF belong to the same character run
+            # as preceding text, including pending table whitespace.
+            while lt != -1 and (
+                lt + 1 == end or html[lt + 1] not in _MARKUP_OPENERS or (lt + 2 == end and html[lt + 1] == "/")
+            ):
                 lt = find("<", lt + 1, end)
             text_end = end if lt == -1 else lt
-            if text_end > pos:
+            if text_end > pos or pending_spaces:
                 raw = html[pos:text_end]
                 parent = self._stack[-1]
+                # </> emits no token. Defer table whitespace until we know
+                # whether the whole run needs foster parenting.
+                if (
+                    parent.name in _TABLE_FOSTER_TARGETS
+                    and text_end + 3 < end
+                    and html.startswith("</>", text_end)
+                    and _leading_text_space_end(raw) == len(raw)
+                ):
+                    if not pending_spaces:
+                        space_start = pos
+                    pending_spaces.append(self._clean_text(raw))
+                    pos = text_end + 3
+                    continue
+                if pending_spaces:
+                    raw = "".join(pending_spaces) + raw
+                    pending_spaces.clear()
+                    pos = space_start
                 if (
                     self._quirks_mode
                     and fast_text_options
@@ -2151,26 +2170,14 @@ class ParseEngine:
                 return end
             pos = lt + 1
             ch = html[pos]
+            # Only the very next token can supply the leading LF for
+            # pre/listing. Even discarded comments count, but </> emits nothing.
+            if self._ignore_lf and (ch != "/" or html[pos + 1] != ">"):
+                self._ignore_lf = False
             if ch == "/":
-                if self._ignore_lf:
-                    end_tag_name_pos = pos + 1
-                    if end_tag_name_pos < end:
-                        end_tag_ch = html[end_tag_name_pos]
-                        end_tag_starts_with_letter = end_tag_ch in _ASCII_LETTERS
-                        if (
-                            end_tag_starts_with_letter and self._find_tag_end(end_tag_name_pos + 1, end) != -1
-                        ) or not end_tag_starts_with_letter:
-                            # A complete end tag, or a bogus-comment token from
-                            # an invalid end-tag opener, intervenes before any
-                            # later character data.
-                            self._ignore_lf = False
                 pos = parse_end_tag(pos + 1, end)
                 continue
             if ch in _ASCII_LETTERS:
-                if self._ignore_lf and self._find_tag_end(pos + 1, end) != -1:
-                    # A complete start tag is the next token, so a pending
-                    # <pre>/<listing> leading-LF exception cannot leak past it.
-                    self._ignore_lf = False
                 pos = parse_start_tag(pos, end)
                 continue
             if ch == "!":
@@ -2250,7 +2257,6 @@ class ParseEngine:
                 pos = end if gt == -1 else gt + 1
                 continue
             # A question mark opens a processing instruction or bogus comment.
-            self._ignore_lf = False
             gt = html.find(">", pos + 1, end)
             if self._raw_mode and self._track_tag_spans:
                 append_text(html[lt:end] if gt == -1 else html[lt : gt + 1], lt)
@@ -2320,7 +2326,7 @@ class ParseEngine:
             text = _coerce_text_for_xml(text)
         return text
 
-    def _append_text(self, raw: str, source_pos: int | None = None) -> None:
+    def _append_text(self, raw: str, source_pos: int) -> None:
         stack = self._stack
         parent = stack[-1]
         raw_is_space: bool | None = None
@@ -2330,8 +2336,7 @@ class ParseEngine:
             initial_end = _leading_text_space_end(raw)
             if initial_end:
                 raw = raw[initial_end:]
-                if source_pos is not None:  # pragma: no branch - parser text always has a source offset
-                    source_pos += initial_end
+                source_pos += initial_end
             if not raw:
                 return
             self._mark_initial_content()
@@ -2345,47 +2350,36 @@ class ParseEngine:
                 return
         if self._fragment_context_name == "colgroup":
             return
-        if self._template_modes and self._template_modes[-1] == _TEMPLATE_MODE_COLGROUP:
+        template_columns = self._current_template_mode() == _TEMPLATE_MODE_COLGROUP
+        if template_columns or (self._in_colgroup and parent.name == "colgroup"):
+            # Column-group whitespace is inserted directly, without rebuilding
+            # formatting. A bare <col> in a template has no group to pop, so
+            # non-space tokens are ignored individually.
+            if parent.name != "colgroup":
+                whitespace = "".join(ch for ch in self._clean_text(raw) if ch in _SPACE)
+                if whitespace:
+                    self._append(self._current_parent(), self._new_text(whitespace, source_pos))
+                return
             leading = _leading_text_space_end(raw)
-            if leading < len(raw):
-                if len(self._stack) > 1 and self._stack[-1].name == "colgroup":  # pragma: no branch
-                    # In column group mode, whitespace stays in the colgroup
-                    # before the first non-whitespace character closes it.
-                    if leading:
-                        whitespace = self._clean_text(raw[:leading])
-                        node = (
-                            self._new_text(whitespace, source_pos) if self._track_node_locations else Text(whitespace)
-                        )
-                        self._append(self._stack[-1], node)
-                        raw = raw[leading:]
-                        if source_pos is not None:  # pragma: no branch - parser text always has a source offset
-                            source_pos += leading
-                    self._stack.pop()
-                    self._template_modes[-1] = _TEMPLATE_MODE_TABLE
-                else:
+            if leading:
+                self._append(parent, self._new_text(self._clean_text(raw[:leading]), source_pos))
+                raw = raw[leading:]
+                if not raw:
                     return
-        parent = self._stack[-1]
+                source_pos += leading
+            stack.pop()
+            if template_columns:
+                self._template_modes[-1] = _TEMPLATE_MODE_TABLE
+            else:
+                self._set_colgroup_mode(False)
+            parent = stack[-1]
         if parent.namespace == _PARSER_ONLY_NAMESPACE or (
             type(parent) is Template and parent.template_content is not None
         ):
             parent = self._current_parent()
         parent_name = getattr(parent, "name", None)
-        if self._in_colgroup and parent_name == "colgroup" and raw.strip(_SPACE):
-            leading = len(raw) - len(raw.lstrip(_SPACE))
-            if leading:
-                whitespace = raw[:leading]
-                node = self._new_text(whitespace, source_pos) if self._track_node_locations else Text(whitespace)
-                self._append(parent, node)
-                raw = raw[leading:]
-                if source_pos is not None:  # pragma: no branch - parser text has a source offset
-                    source_pos += leading
-            self._set_colgroup_mode(False)
-            if len(self._stack) > 1 and self._stack[-1] is parent:  # pragma: no branch
-                self._stack.pop()
-            parent = self._current_parent()
-            parent_name = getattr(parent, "name", None)
         if self._active_formatting_dirty:
-            reconstruct = parent_name != "caption"
+            reconstruct = parent_name != "caption" and not (self._has_null and not raw.strip("\0"))
             if reconstruct and parent_name in _TABLE_FOSTER_TARGETS:
                 if raw_is_space is None:  # pragma: no branch - opposite edge requires invalid parser state
                     raw_is_space = raw.strip(_SPACE) == ""
@@ -2413,8 +2407,7 @@ class ParseEngine:
                         self._new_text(leading_text, source_pos) if self._track_node_locations else Text(leading_text)
                     )
                     self._append(parent, node)
-                    if source_pos is not None:  # pragma: no branch - opposite edge requires invalid parser state
-                        source_pos += leading_len
+                    source_pos += leading_len
                     raw = raw[leading_len:]
                 if self._in_head_noscript:
                     self._leave_head_noscript_to_body()
@@ -2433,8 +2426,7 @@ class ParseEngine:
                 html_parent: Element = parent  # type: ignore[assignment]
                 self._insert_at(html_parent, html_parent.children.index(self._body), node)
                 raw = raw[leading_len:]
-                if source_pos is not None:  # pragma: no branch - parser text has a source offset
-                    source_pos += leading_len
+                source_pos += leading_len
             if not raw:
                 return
             self._stack = _CountingStack([self._doc, self._html, self._body])  # type: ignore[list-item]
@@ -2461,8 +2453,7 @@ class ParseEngine:
             if leading_len == len(raw):
                 return
             raw = raw[leading_len:]
-            if source_pos is not None:  # pragma: no branch - parser text has a source offset
-                source_pos += leading_len
+            source_pos += leading_len
             self._body_mode_seen = True
         if self._in_colgroup and getattr(parent, "name", None) == "table":
             if raw.strip(_SPACE):  # pragma: no branch - mixed colgroup text is the state-changing edge
@@ -2472,8 +2463,7 @@ class ParseEngine:
                     node = self._new_text(whitespace, source_pos) if self._track_node_locations else Text(whitespace)
                     self._append(parent, node)
                     raw = raw[leading:]
-                    if source_pos is not None:  # pragma: no branch - parser text has a source offset
-                        source_pos += leading
+                    source_pos += leading
                 self._set_colgroup_mode(False)
         text = raw
         if parent.namespace not in _OPEN_HTML_NAMESPACES and not self._frameset_blocked:
@@ -2606,9 +2596,6 @@ class ParseEngine:
                 return self._parse_end_tag(pos, end)
             self._foreign_context_seen = False
         html = self._html_input
-        if pos >= end:
-            self._append_text("</")
-            return end
         ch = html[pos]
         if ch not in _ASCII_LETTERS:
             gt = html.find(">", pos, end)
@@ -2733,8 +2720,7 @@ class ParseEngine:
         if (
             not self._fragment
             and name == "br"
-            and self._head is not None
-            and self._stack[-1] is self._head
+            and (self._stack[-1] is self._head or (self._after_head and self._stack[-1] is self._html))
             and self._html is not None
         ):
             self._stack = _CountingStack([self._doc, self._html, self._body])  # type: ignore[list-item]
@@ -2837,9 +2823,6 @@ class ParseEngine:
         html = self._html_input
         raw_mode = self._raw_mode
         tag_start = pos - 2
-        if pos >= end:
-            self._append_text("</", pos - 2)
-            return end
         ch = html[pos]
         if ch not in _ASCII_LETTERS:
             gt = html.find(">", pos, end)
@@ -3028,8 +3011,7 @@ class ParseEngine:
         if (
             not self._fragment
             and name == "br"
-            and self._head is not None
-            and self._stack[-1] is self._head
+            and (self._stack[-1] is self._head or (self._after_head and self._stack[-1] is self._html))
             and self._html is not None
         ):
             self._stack = _CountingStack([self._doc, self._html, self._body])  # type: ignore[list-item]
@@ -3339,7 +3321,7 @@ class ParseEngine:
                 ):  # pragma: no branch - compiled sanitizer never retains colgroup nodes
                     self._stack.pop()  # pragma: no cover - defensive parser-state cleanup
                 self._set_colgroup_mode(True)
-            elif self._in_colgroup and name not in {"col", "template"}:
+            elif self._in_colgroup and name not in {"col", "html", "template"}:
                 self._set_colgroup_mode(False)
         if self._in_head_noscript:
             if name in {"head", "noscript"}:  # pragma: no branch - opposite edge requires invalid parser state
@@ -3349,18 +3331,15 @@ class ParseEngine:
         if not self._fragment and not in_parser_only_template:
             current_top = self._stack[-1]
             if name == "html":
-                self._set_colgroup_mode(False)
-                if self._frameset_seen:
-                    self._set_after_document_mode(_AFTER_HTML)
                 self._explicit_html = True
                 for attr_name, attr_value in attrs.items():
                     self._html.attrs.setdefault(attr_name, attr_value)  # type: ignore[union-attr]
                 return pos
             if name == "head":
                 self._set_colgroup_mode(False)
-                self._explicit_head = True
-                if self._body_mode_seen or self._body_has_content():
+                if self._after_head or self._explicit_head or self._body_mode_seen or self._body_has_content():
                     return pos
+                self._explicit_head = True
                 self._stack = _CountingStack([self._doc, self._html, self._head])  # type: ignore[list-item]
                 self._after_head = False
                 return pos
@@ -3426,7 +3405,7 @@ class ParseEngine:
                 return self._parse_raw_literal_text("noframes", pos, end)
             return pos
 
-        if name == "frame":
+        if name in {"frame", "frameset"} and not in_parser_only_template:
             return pos
 
         if name == "select" and self._find_open_index("select") is not None:
@@ -3451,7 +3430,11 @@ class ParseEngine:
                 return self._parse_start_tag(
                     name_start, end
                 )  # pragma: no cover - unreachable after parser-state guards
-            next_pos = self._skip_subtree(name, pos, end, detect_foreign_breakout=True)
+            # A failed lookahead already examined this range. Parse normally
+            # until we pass it, even if an integration point re-enters HTML.
+            if pos < self._failed_subtree_scan_end:
+                return self._parse_start_tag(name_start, end)
+            next_pos = self._skip_subtree(name, pos, end)
             if next_pos == -1:
                 return self._parse_start_tag(name_start, end)
             return next_pos
@@ -3631,7 +3614,8 @@ class ParseEngine:
             self._mark_initial_content()
 
         in_foreign_context = self._stack[-1].namespace not in {None, "html", _PARSER_ONLY_NAMESPACE}
-        if name == "image" and not in_foreign_context:
+        html_text_parsing = self._raw_start_uses_html_text_parsing(name)
+        if name == "image" and html_text_parsing:
             name = "img"
             action = self._tag_actions.get(name)
         foreign_state_parse = not raw_mode and (name in {"math", "svg"} or in_foreign_context)
@@ -3679,7 +3663,7 @@ class ParseEngine:
                 if len(self._stack) > 1 and self._stack[-1].name == "colgroup":
                     self._stack.pop()
                 self._set_colgroup_mode(True)
-            elif self._in_colgroup and name not in {"col", "template"}:
+            elif self._in_colgroup and name not in {"col", "html", "template"}:
                 self._set_colgroup_mode(False)
                 if len(self._stack) > 1 and self._stack[-1].name == "colgroup":
                     self._stack.pop()
@@ -3693,12 +3677,9 @@ class ParseEngine:
                         self._stack.pop()
                 else:
                     self._leave_head_noscript_to_body()
-        if not self._fragment and not in_template_content and not in_foreign_context:
+        if not self._fragment and not in_template_content and html_text_parsing:
             current_top = self._stack[-1]
             if name == "html":
-                self._set_colgroup_mode(False)
-                if self._frameset_seen:
-                    self._set_after_document_mode(_AFTER_HTML)
                 self._explicit_html = True
                 if self._html is not None:  # pragma: no branch - opposite edge requires invalid parser state
                     for attr_name, attr_value in attrs.items():
@@ -3708,9 +3689,9 @@ class ParseEngine:
                 return pos
             if name == "head":
                 self._set_colgroup_mode(False)
-                self._explicit_head = True
-                if self._body_mode_seen or self._body_has_content():
+                if self._after_head or self._explicit_head or self._body_mode_seen or self._body_has_content():
                     return pos
+                self._explicit_head = True
                 if self._head is not None:  # pragma: no branch - opposite edge requires invalid parser state
                     for attr_name, attr_value in attrs.items():
                         self._head.attrs.setdefault(attr_name, attr_value)
@@ -3812,8 +3793,6 @@ class ParseEngine:
             else:
                 self._frameset_blocked = True
 
-        html_text_parsing = self._raw_start_uses_html_text_parsing(name)
-
         if html_text_parsing and self._fragment_context_name == "select" and name == "input":
             return pos
 
@@ -3849,8 +3828,6 @@ class ParseEngine:
             if name == "noframes":
                 return self._parse_rawtext_element(name, attrs, self_closing, pos, end, tag_start, tag_end)
             if html_text_parsing and name in {"frame", "frameset"}:
-                if name == "frameset" and self._after_document_mode == _AFTER_HTML:
-                    return pos
                 if self._find_open_index("frameset") is None:
                     return pos
                 if allowed:
@@ -3860,7 +3837,7 @@ class ParseEngine:
                 return pos
             return pos
 
-        if html_text_parsing and name in {"frame", "frameset"}:
+        if html_text_parsing and name in {"frame", "frameset"} and not in_template_content:
             return pos
 
         open_select_idx = self._find_open_html_index("select") if html_text_parsing else None
@@ -4764,13 +4741,9 @@ class ParseEngine:
         mode = self._current_template_mode()
         if mode is None:  # pragma: no branch - opposite edge requires invalid parser state
             return None  # pragma: no cover - unreachable after parser-state guards
-        if name == "body":
-            table_idx = self._find_open_index("table")
-            template_idx = self._open_template_index()
-            if table_idx is None or template_idx is None or table_idx < template_idx:
+        if name == "html" or (mode != _TEMPLATE_MODE_COLGROUP and name in {"head", "body", "frame", "frameset"}):
+            if mode == _TEMPLATE_MODE_INITIAL:
                 self._set_current_template_mode(_TEMPLATE_MODE_BODY)
-            return pos
-        if name in {"html", "head"}:
             return pos
         if name == "template":
             return None
@@ -5122,8 +5095,8 @@ class ParseEngine:
 
     def _close_open_item_for_start(self, names: tuple[str, ...]) -> None:
         stack = self._stack
-        idx = stack.last_index_of_any(names)
-        if idx is None or idx < stack.last_html_index_of_any(_LIST_ITEM_START_BOUNDARIES):
+        idx = stack.last_html_index_of_any(names)
+        if idx < 0 or idx < stack.last_scope_boundary_index(_LIST_ITEM_START_BOUNDARIES):
             return
         self._generate_implied_end_tags(stack[idx].name)
         self._mark_active_formatting_dirty()
@@ -5546,7 +5519,7 @@ class ParseEngine:
         self._insert_sanitized_element(
             name, attrs, self_closing, self._current_parent(), tag_start=tag_start, tag_end=tag_end
         )
-        if self._active_formatting_dirty:
+        if pos < end and self._active_formatting_dirty:
             self._reconstruct_active_formatting()
         text = self._html_input[pos:end]
         if self._has_carriage_return and "\r" in text:
@@ -5562,7 +5535,7 @@ class ParseEngine:
     def _parse_plaintext_as_text(self, pos: int, end: int) -> int:
         if self._find_open_index_before_boundary("p", _P_SCOPE_BOUNDARIES) is not None:
             self._close_until_before_boundary("p", _P_SCOPE_BOUNDARIES)
-        if self._active_formatting_dirty:
+        if pos < end and self._active_formatting_dirty:
             self._reconstruct_active_formatting()
         self._append_raw_literal_text(self._html_input[pos:end], pos)
         return end
@@ -6522,16 +6495,14 @@ class ParseEngine:
         self._append_text_boundary(self._current_parent())
         return next_pos
 
-    def _skip_subtree(self, name: str, pos: int, end: int, *, detect_foreign_breakout: bool = False) -> int:
+    def _skip_subtree(self, name: str, pos: int, end: int) -> int:
         html = self._html_input
         depth = 1
         while pos < end and depth:
             lt = html.find("<", pos, end)
             if lt == -1:
-                if detect_foreign_breakout:  # pragma: no branch - opposite edge requires invalid parser state
-                    return -1
-                self._eof_drop_mode = _DROPPED_TO_EOF  # pragma: no cover - unreachable after parser-state guards
-                return end  # pragma: no cover - unreachable after parser-state guards
+                pos = end
+                break
             p = lt + 1
             if p < end and html[p] == "!" and _scanner.ascii_startswith(html, "<![cdata[", lt, end):
                 close = html.find("]]>", p + 8, end)
@@ -6552,16 +6523,11 @@ class ParseEngine:
             tag = ascii_case_fold(raw_tag)
             gt = html.find(">", match_end, end)
             pos = end if gt == -1 else gt + 1
-            if (
-                detect_foreign_breakout
-                and is_end
-                and tag != name
-                and (tag in FOREIGN_BREAKOUT_ELEMENTS or tag in _TABLE_SCOPED_END_TAGS)
-            ):
-                return -1
+            if is_end and tag != name and (tag in FOREIGN_BREAKOUT_ELEMENTS or tag in _TABLE_SCOPED_END_TAGS):
+                break
             if not is_end and tag != name:
-                if detect_foreign_breakout and tag in _FOREIGN_FULL_PARSE_TAGS:
-                    return -1
+                if tag in _FOREIGN_FULL_PARSE_TAGS:
+                    break
                 if tag in _PLAINTEXT_TAGS:
                     self._eof_drop_mode = _DROPPED_TO_EOF
                     return end
@@ -6572,27 +6538,20 @@ class ParseEngine:
                         else self._find_rawtext_end_tag(tag, pos, end)
                     )
                     if rawtext_close is None:  # pragma: no branch - opposite edge requires invalid parser state
-                        if detect_foreign_breakout:  # pragma: no cover - unreachable after parser-state guards
-                            return -1  # pragma: no cover - unreachable after parser-state guards
-                        self._eof_drop_mode = (
-                            _DROPPED_TO_EOF  # pragma: no cover - unreachable after parser-state guards
-                        )
-                        return end  # pragma: no cover - unreachable after parser-state guards
+                        pos = end  # pragma: no cover - unreachable after parser-state guards
+                        break  # pragma: no cover
                     pos = rawtext_pos
                     continue
             if tag == name:
                 depth += -1 if is_end else 1
-        if depth:
-            if detect_foreign_breakout:  # pragma: no branch - opposite edge requires invalid parser state
-                return -1
-            self._eof_drop_mode = _DROPPED_TO_EOF  # pragma: no cover - unreachable after parser-state guards
-        elif detect_foreign_breakout:  # pragma: no branch - opposite edge requires invalid parser state
+        if not depth:
             next_markup = pos
             while next_markup < end and html[next_markup] in _SPACE:
                 next_markup += 1
-            if _scanner.ascii_startswith(html, "<frameset", next_markup, end):
-                return -1
-        return pos
+            if not _scanner.ascii_startswith(html, "<frameset", next_markup, end):
+                return pos
+        self._failed_subtree_scan_end = pos
+        return -1
 
     def _finish_document_shell(self) -> None:
         if self._fragment:

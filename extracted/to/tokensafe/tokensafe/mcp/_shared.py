@@ -380,7 +380,7 @@ def _remember_delivered(abs_path: str, symbol: str, dep_mode: str, content_hash:
         fget("_schedule_delivered_save", _schedule_delivered_save)()
 
 
-def _forget_delivered_for_read(tool_args: Optional[Dict[str, Any]]) -> None:
+def _forget_delivered_for_read(tool_args: Optional[Dict[str, Any]], conversation_id: str = "") -> None:
     """Drop the pointer for a read whose response the guard just folded.
 
     Delivery is recorded before `_shape_result` applies the Zero-Spill cap. If
@@ -422,10 +422,14 @@ def _forget_delivered_for_read(tool_args: Optional[Dict[str, Any]]) -> None:
         # conservative: a later read may re-deliver some bytes, but it can never
         # answer "already delivered" for lines the model did not receive.
         try:
-            key = fget("_window_key", _window_key)(abs_path)
+            real = fget("os", os).path.realpath(abs_path)
+            sess = str(conversation_id or fget("_delivered_session_id", _delivered_session_id)() or "")
+            key = f"{sess}\x00{real}" if sess else real
             with fget("_LAST_READ_WINDOWS_LOCK", _LAST_READ_WINDOWS_LOCK):
-                fget("_LAST_READ_WINDOWS", _LAST_READ_WINDOWS).pop(key, None)
-                fget("_READ_SNAPSHOTS", _READ_SNAPSHOTS).pop(key, None)
+                popped_w = fget("_LAST_READ_WINDOWS", _LAST_READ_WINDOWS).pop(key, None)
+                popped_s = fget("_READ_SNAPSHOTS", _READ_SNAPSHOTS).pop(key, None)
+            if popped_w is not None or popped_s is not None:
+                fget("_schedule_delivered_save", _schedule_delivered_save)()
         except Exception as _ts_exc:
             _ts_record_swallowed('mcp._shared', _ts_exc)
 
@@ -1091,16 +1095,32 @@ def _input_error(
 
 def _apply_edit_miss_kind(error: str) -> str:
     """Class of one failed apply_edits hunk, for the meter."""
+    low = (error or "").lower()
     if "whitespace_only" in error:
         return "whitespace_only"
     if "content_differs" in error:
         return "content_differs"
     if "occurs" in error or "places" in error:
         return "ambiguous"
-    if "not found" in error:
+    if "received null" in low or "arrived as a string" in low or "not a valid dictionary" in low:
+        return "json_parse"
+    if "conflict_detected" in low:
+        return "conflict"
+    if "output guard" in low or "re-emits ~" in low:
+        return "overwrite_guard"
+    if "security guard" in low:
+        return "security_guard"
+    if "already exists" in low:
+        return "exists"
+    if "must specify either" in low or "needs 'replacement'" in low or "must be a string or an array" in low:
+        return "bad_schema"
+    if "out of range" in low or "exceeds file length" in low or "invalid line" in low:
+        return "bad_range"
+    if "does not exist" in low or "no such file" in low:
+        return "missing_file"
+    if "not found" in low:
         return "not_found"
     return "other"
-
 
 def _dict_error(message: str) -> dict:
     """An error of run_helper(action='dict') that does not point at a raw read.
@@ -1497,17 +1517,32 @@ def _slice_dedup_response(path: str, start: Any, end: Any) -> Optional[str]:
     """A pointer (or just the uncovered remainder) for an overlapping slice.
 
     An agent can read one 1,700-line file as 17 overlapping windows; each one
-    looks like new work. Above 80% coverage the response names the delivered
-    ranges and returns only the gaps; an exact duplicate is a pure pointer.
+    looks like new work. Above 80% coverage (or >=35% and >=15 lines under
+    Quota Autopilot Gear >= 1) the response names the delivered ranges and
+    returns only the gaps; an exact duplicate is a pure pointer.
     `force_full=true` bypasses this, so recovering from compaction stays possible.
     """
+    if start is None and end is not None:
+        start = 1
+    if start is None or end is None:
+        return None
     # Read deduplication must only reuse slices delivered to THIS conversation,
     # never global FileState ranges recorded by another session.
     covered, requested = fget("_slice_coverage", _slice_coverage)(path, start, end, include_global=False)
     if not covered or not requested:
         return None
     covered_lines = sum(hi - lo + 1 for lo, hi in covered)
-    if covered_lines < requested * 0.8:
+    min_ratio = 0.8
+    min_lines = 1
+    try:
+        from tokensafe.quota_autopilot import evaluate_autopilot as _qa_eval
+        _qa = _qa_eval()
+        if _qa.enabled and _qa.gear >= 1:
+            min_ratio = 0.35
+            min_lines = 15
+    except Exception:
+        pass
+    if covered_lines < requested * min_ratio or covered_lines < min_lines:
         return None
     name = fget("os", os).path.basename(path)
     ranges = ", ".join(f"{lo}-{hi}" for lo, hi in covered)

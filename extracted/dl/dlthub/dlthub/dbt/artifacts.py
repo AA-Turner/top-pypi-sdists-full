@@ -292,17 +292,25 @@ def _flag_value(params: Sequence[str], flag: str) -> Optional[str]:
     return None
 
 
-def _project_target_path(project_dir: Path) -> Optional[str]:
+def _project_setting(project_dir: Path, key: str) -> Optional[str]:
     try:
         project = yaml.safe_load((project_dir / PROJECT_FILE).read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError) as exc:
-        logger.warning(f"Could not read `target-path` from `{PROJECT_FILE}`: {exc}")
+        logger.warning(f"Could not read `{key}` from `{PROJECT_FILE}`: {exc}")
         return None
-    target_path = (project or {}).get("target-path")
+    value = project.get(key) if isinstance(project, dict) else None
     # jinja is rendered by dbt only
-    if not isinstance(target_path, str) or "{{" in target_path:
+    if not isinstance(value, str) or "{{" in value:
         return None
-    return target_path
+    return value
+
+
+def read_project_name(project_dir: Path) -> Optional[str]:
+    return _project_setting(project_dir, "name")
+
+
+def _project_target_path(project_dir: Path) -> Optional[str]:
+    return _project_setting(project_dir, "target-path")
 
 
 def resolve_target_dir(project_dir: Path, run_params: Sequence[str] = ()) -> Path:

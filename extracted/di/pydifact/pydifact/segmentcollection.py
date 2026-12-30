@@ -22,14 +22,19 @@
 
 import codecs
 import datetime
+import warnings
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from typing import Type, TypeVar
 
-from pydifact.exceptions import EDISyntaxError, ValidationError
-from pydifact.control import Characters
-from pydifact.parser import Parser
-from pydifact.segments import Segment
 from pydifact.constants import Element, Elements
+from pydifact.control import Characters
+from pydifact.exceptions import (
+    EDISyntaxError,
+    NonConformantEDIWarning,
+    ValidationError,
+)
+from pydifact.parser import Parser
+from pydifact.segments import Segment, SegmentFactory
 from pydifact.serializer import Serializer
 
 T = TypeVar("T", bound="AbstractSegmentsContainer")
@@ -85,6 +90,8 @@ class AbstractSegmentsContainer:
         string: str,
         parser: Parser | None = None,
         characters: Characters | None = None,
+        validate: bool = True,
+        warn_non_conformant: bool = True,
     ) -> T:
         """Create an instance from a string.
 
@@ -92,25 +99,45 @@ class AbstractSegmentsContainer:
             string: The EDI content.
             parser: A parser to convert the tokens to segments; defaults to `Parser`.
             characters: The set of control characters.
+            validate: Whether to validate the content. If a `parser` is given,
+                its own `validate` setting applies to the parsed segments.
+            warn_non_conformant: Whether to emit a `NonConformantEDIWarning` for
+                accepted deviations from the EDIFACT specification. If a `parser`
+                is given, its own setting applies.
         """
         if parser is None:
-            parser = Parser(characters=characters)
+            parser = Parser(
+                characters=characters,
+                validate=validate,
+                warn_non_conformant=warn_non_conformant,
+            )
 
         segments = parser.parse(string)
 
-        return cls.from_segments(segments=segments, characters=parser.characters)
+        return cls.from_segments(
+            segments=segments,
+            characters=parser.characters,
+            validate=validate,
+            warn_non_conformant=parser.warn_non_conformant,
+        )
 
     @classmethod
     def from_segments(
         cls: Type[T],
         segments: Iterable[Segment],
         characters: Characters | None = None,
+        validate: bool = True,
+        warn_non_conformant: bool = True,
     ) -> T:
         """Create an instance from a list of segments.
 
         Args:
             segments: The segments of the EDI interchange (list/iterable of Segment).
             characters: The set of control characters.
+            validate: Whether to validate the segments. Unused here, but
+                subclasses may validate while creating the instance.
+            warn_non_conformant: Whether to warn about accepted deviations from
+                the EDIFACT specification. Unused here, but subclasses may use it.
         """
         # create a new instance of AbstractSegmentsContainer and return it
         # with the added segments
@@ -266,7 +293,7 @@ class AbstractSegmentsContainer:
             break_lines,
         )
 
-    def validate(self) -> bool:
+    def validate(self) -> None:
         """Validate the object.
 
         Raises an exception if the object is invalid.
@@ -397,14 +424,22 @@ class Interchange(AbstractSegmentsContainer):
         self.timestamp = timestamp or datetime.datetime.now()
 
     def get_header_segment(self) -> Segment:
-        return Segment(
+        # let the factory pick the typed UNB class of this syntax version
+        return SegmentFactory.create_segment(
             self.HEADER_TAG,
             [self.syntax_identifier[0], str(self.syntax_identifier[1])],
             self.sender,
             self.recipient,
-            [f"{self.timestamp:%y%m%d}", f"{self.timestamp:%H%M}"],
+            [
+                f"{self.timestamp:%Y%m%d}"
+                if self.syntax_identifier[1] >= 4
+                else f"{self.timestamp:%y%m%d}",
+                f"{self.timestamp:%H%M}",
+            ],
             self.control_reference,
             *self.extra_header_elements,
+            validate=False,
+            version=str(self.syntax_identifier[1]),
         )
 
     def get_footer_segment(self) -> Segment:
@@ -422,6 +457,24 @@ class Interchange(AbstractSegmentsContainer):
             self.control_reference,
         )
 
+    def serialize(self, break_lines: bool = False) -> str:
+        """Return the string representation of the interchange.
+
+        Args:
+             break_lines: see `AbstractSegmentsContainer.serialize`.
+
+        Raises:
+            EDISyntaxError: If the release character is a space (= not used),
+                which is only allowed up to syntax version 3.
+        """
+        if self.syntax_identifier[1] >= 4 and not self.characters.has_escape_character:
+            raise EDISyntaxError(
+                "A space as release character is not allowed in syntax version "
+                f"{self.syntax_identifier[1]} - set `characters.escape_character`, "
+                "e.g. to '?'."
+            )
+        return super().serialize(break_lines)
+
     def get_messages(self) -> Iterator[Message]:
         """Get list of messages in the interchange.
 
@@ -437,8 +490,19 @@ class Interchange(AbstractSegmentsContainer):
         for segment in self.segments:
             if segment.tag == "UNH":
                 if not message:
-                    assert isinstance(segment.elements[0], str)
-                    assert isinstance(segment.elements[1], list)
+                    if len(segment.elements) < 2:
+                        raise EDISyntaxError(
+                            f"UNH segment needs a message reference number and a "
+                            f'message identifier: "{segment}"'
+                        )
+                    if not isinstance(segment.elements[0], str) or not isinstance(
+                        segment.elements[1], list
+                    ):
+                        raise EDISyntaxError(
+                            f"UNH segment malformed: the message reference number "
+                            f"must be a simple element and the message identifier a "
+                            f'composite one: "{segment}"'
+                        )
                     message = Message(segment.elements[0], segment.elements[1])
                     last_segment = segment
                 else:
@@ -458,9 +522,13 @@ class Interchange(AbstractSegmentsContainer):
                 if message:
                     message.add_segment(segment)
                 last_segment = segment
-        if last_segment:
-            if not last_segment.tag == "UNT":
-                raise EDISyntaxError("UNH segment was not closed with a UNT segment.")
+        if message:
+            raise EDISyntaxError("UNH segment was not closed with a UNT segment.")
+        if last_segment is not None and last_segment.tag != "UNT":
+            raise EDISyntaxError(
+                f'No message found: segment "{last_segment}" is not enclosed in '
+                f"UNH ... UNT."
+            )
 
     def add_message(self, message: Message) -> "Interchange":
         """Append a message to the interchange."""
@@ -474,7 +542,12 @@ class Interchange(AbstractSegmentsContainer):
 
     @classmethod
     def from_file(
-        cls, file: str, encoding: str = "iso8859-1", parser: Parser | None = None
+        cls,
+        file: str,
+        encoding: str = "iso8859-1",
+        parser: Parser | None = None,
+        validate: bool = True,
+        warn_non_conformant: bool = True,
     ) -> "Interchange":
         """Create an Interchange instance from a file.
 
@@ -485,6 +558,13 @@ class Interchange(AbstractSegmentsContainer):
                 The encoding to use when reading the file.
             parser : Parser, optional
                 A parser to convert the tokens to segments.
+            validate : bool, default=True
+                Whether to validate the content. If a `parser` is given,
+                its own `validate` setting applies to the parsed segments.
+            warn_non_conformant : bool, default=True
+                Whether to emit a `NonConformantEDIWarning` for accepted
+                deviations from the EDIFACT specification. If a `parser` is
+                given, its own setting applies.
 
         Returns:
             Interchange
@@ -501,21 +581,51 @@ class Interchange(AbstractSegmentsContainer):
 
         with open(file, encoding=encoding) as f:
             collection = f.read()
-        return cls.from_str(collection, parser=parser)
+        return cls.from_str(
+            collection,
+            parser=parser,
+            validate=validate,
+            warn_non_conformant=warn_non_conformant,
+        )
 
     @classmethod
     def from_segments(
-        cls, segments: Iterable[Segment], characters: Characters | None = None
+        cls,
+        segments: Iterable[Segment],
+        characters: Characters | None = None,
+        validate: bool = True,
+        warn_non_conformant: bool = True,
     ) -> "Interchange":
+        """Create an Interchange instance from a list of segments.
+
+        Args:
+            segments: The segments of the EDI interchange, starting with UNA or UNB.
+            characters: The set of control characters.
+            validate: Whether to validate the UNB header.
+            warn_non_conformant: Unused, the UNB header has no accepted
+                deviations. Kept for signature compatibility with `from_str()`.
+        """
         segments = iter(segments)
 
-        first_segment = next(segments)
+        first_segment = next(segments, None)
+        if first_segment is None:
+            raise EDISyntaxError("An interchange must not be empty.")
         if first_segment.tag == "UNA":
-            unb = next(segments)
+            unb = next(segments, None)
+            if unb is None or unb.tag != "UNB":
+                raise EDISyntaxError("A UNA segment must be followed by a UNB segment.")
         elif first_segment.tag == "UNB":
             unb = first_segment
         else:
             raise EDISyntaxError("An interchange must start with UNB or UNA and UNB")
+
+        # UNB needs at least the syntax identifier, sender, recipient, date/time of
+        # preparation and the interchange control reference (elements 0..4).
+        if len(unb.elements) < 5:
+            raise EDISyntaxError(
+                f"UNB segment is incomplete, it needs at least 5 elements, "
+                f"got {len(unb.elements)}."
+            )
 
         # extract syntax identifier to know which version to validate against
         if (
@@ -529,62 +639,37 @@ class Interchange(AbstractSegmentsContainer):
         syntax_version = unb.elements[0][1]
 
         # Validate UNB segment according to the applicable syntax version
-        try:
-            unb.validate(syntax_version=syntax_version, directory="")
-        except (ValidationError, FileNotFoundError) as e:
-            raise EDISyntaxError(f"Invalid UNB header: {e}") from e
+        if validate:
+            try:
+                unb.validate(syntax_version=syntax_version, directory="")
+            except (ValidationError, FileNotFoundError) as e:
+                raise EDISyntaxError(f"Invalid UNB header: {e}") from e
 
-        # In syntax version 3 and earlier the year is formatted using two digits,
-        # while in version 4 four digits are used.
-        # Since some EDIFACT files in the wild don't adhere to this specification, we just use whatever format seems
-        # more appropriate according to the length of the date string.
-        # Element 3 of UNB is the date/time of preparation.
-        # In syntax v4 it's a composite S004 (0017 date, 0019 time)
-        # In syntax v3 it's also a composite S004 (0017 date, 0019 time)
-        # Note that Segment.elements might contain strings or lists of strings.
+        # Element 3 of UNB is the date/time of preparation, composite S004
+        # (0017 date, 0019 time). Syntax version 4 uses a 4-digit year
+        # (CCYYMMDD), earlier versions a 2-digit year (YYMMDD).
         preparation_datetime = unb.elements[3]
-        if (
-            isinstance(preparation_datetime, (list, tuple))
-            and len(preparation_datetime) > 0
-        ):
-            date_str = preparation_datetime[0]
-            if len(date_str) == 6:
-                datetime_fmt = "%y%m%d"
-            elif len(date_str) == 8:
-                datetime_fmt = "%Y%m%d"
-            else:
-                raise EDISyntaxError(
-                    f"Timestamp of file-creation malformed: {date_str}"
-                )
-
-            if len(preparation_datetime) > 1:
-                time_str = preparation_datetime[1]
-                datetime_fmt += "-%H%M"
-                datetime_str = f"{date_str}-{time_str}"
-            else:
-                datetime_str = date_str
-        elif isinstance(preparation_datetime, str) and preparation_datetime:
-            # Fallback if it's not a composite but a single string
-            if len(preparation_datetime) == 6:
-                datetime_fmt = "%y%m%d"
-                datetime_str = preparation_datetime
-            elif len(preparation_datetime) == 8:
-                datetime_fmt = "%Y%m%d"
-                datetime_str = preparation_datetime
-            elif len(preparation_datetime) == 10:
-                datetime_fmt = "%y%m%d%H%M"
-                datetime_str = preparation_datetime
-            elif len(preparation_datetime) == 12:
-                datetime_fmt = "%Y%m%d%H%M"
-                datetime_str = preparation_datetime
-            else:
-                raise EDISyntaxError(
-                    f"Timestamp of file-creation malformed: {preparation_datetime}"
-                )
-        else:
-            raise EDISyntaxError("Timestamp of file-creation malformed.")
-
-        timestamp = datetime.datetime.strptime(datetime_str, datetime_fmt)
+        if not isinstance(preparation_datetime, list) or len(preparation_datetime) != 2:
+            raise EDISyntaxError(
+                "UNB date/time of preparation must be a composite of date and time, "
+                f"got: {preparation_datetime}"
+            )
+        date_str, time_str = preparation_datetime
+        date_len = 8 if int(syntax_version) >= 4 else 6
+        if len(date_str) != date_len or len(time_str) != 4:
+            raise EDISyntaxError(
+                f"UNB date/time of preparation '{date_str}:{time_str}' does not match "
+                f"syntax version {syntax_version} (expected {date_len}-digit date "
+                f"and 4-digit time)."
+            )
+        try:
+            timestamp = datetime.datetime.strptime(
+                date_str + time_str, ("%Y" if date_len == 8 else "%y") + "%m%d%H%M"
+            )
+        except ValueError as e:
+            raise EDISyntaxError(
+                f"UNB date/time of preparation malformed: {date_str}:{time_str}"
+            ) from e
         interchange = Interchange(
             syntax_identifier=(syntax_identifier, int(syntax_version)),
             sender=unb.elements[1],
@@ -616,7 +701,11 @@ class Interchange(AbstractSegmentsContainer):
         """
         if segment.tag == "UNA":
             self.has_una_segment = True
-            assert isinstance(segment.elements[0], str)
+            if not segment.elements or not isinstance(segment.elements[0], str):
+                raise EDISyntaxError(
+                    "A UNA segment must contain the service string advice as a "
+                    "single string element."
+                )
             self.characters = Characters.from_str(segment.elements[0])
             return
         super().add_segment(segment)

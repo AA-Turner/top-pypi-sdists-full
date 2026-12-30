@@ -36,13 +36,13 @@ def _next_wait(error: Exception, waits: Iterator[float]) -> float:
     if wait is None:
         raise RuntimeError(
             "Browserbase had no free session for "
-            f"{GIVE_UP_SECONDS / 60:g} minutes ({error}). Replay fewer at once "
+            f"{GIVE_UP_SECONDS / 60:g} minutes ({error}). Run fewer at once "
             "with --max-concurrency, or end sessions you no longer use."
         ) from error
     warn_once(
         "browserbase-session-limit",
         "your Browserbase account is at its limit of open sessions, so this "
-        "replay is waiting for one to end. A lower --max-concurrency avoids "
+        "scenario run is waiting for one to end. A lower --max-concurrency avoids "
         "the wait.",
     )
     return wait

@@ -5,7 +5,7 @@ Python's context rules: direct awaits, ``asyncio`` tasks, and
 ``asyncio.to_thread`` inherit them, while ``ThreadPoolExecutor.submit`` (which
 ``loop.run_in_executor`` routes through) and ``threading.Thread.start`` start
 the callable in a context that never saw them. A ``@span`` call behind those
-two boundaries finds no parent, roots its own single-span trace, and replay
+two boundaries finds no parent, roots its own single-span trace, and
 mocking never fires there.
 
 ``install()`` interposes on exactly those two seams. ``submit`` captures the
@@ -18,10 +18,10 @@ loop can never pin the context of whichever trace happened to spawn it.
 Callables that already carry a context (``asyncio.to_thread`` submits
 ``Context.run``) pass through untouched. Only Bitfab's own variables are
 carried (the span stack, the keys of the trace functions around a nested
-trace root, the replay context, the seed context, the services a
-``without_sandbox`` block names, and the submit origin: the identity of the thread that called submit()/start(), recorded onto
-worker spans as ``runtime.submit_thread_id``), so no other library's
-contextvars change behavior.
+trace root, the scenario run context, the seed context, the services a
+``without_sandbox`` block names, and the submit origin: the
+identity of the thread that called submit()/start(), recorded onto worker spans as
+``runtime.submit_thread_id``), so no other library's contextvars change behavior.
 
 ``Thread.start``'s replacement for ``run`` is installed as a bound method
 (``types.MethodType``), not as a plain function on the instance. Other
@@ -34,10 +34,10 @@ gives them the ``__func__`` they look for, and the wrapper ignores the thread
 argument they pass because the callable it holds is already bound.
 
 Installed by ``Bitfab(trace_across_threads=True)`` or
-``BITFAB_TRACE_ACROSS_THREADS=1``, which carry every trace's context. A replay
-installs them too and carries the context only for work a replay item hands
-off, so a call a replayed function hands to a thread is answered and recorded
-as if it ran in the replayed function. Process-global,
+``BITFAB_TRACE_ACROSS_THREADS=1``, which carry every trace's context. A scenario run
+installs them too and carries the context only for work a scenario run hands
+off, so a call that function hands to a thread is answered and recorded
+as if it ran in the function itself. Process-global,
 idempotent, and fail-open: any capture or wrap failure degrades to the
 unwrapped stdlib call.
 """
@@ -200,7 +200,7 @@ def install() -> None:
 
 
 def carry_replay_context() -> None:
-    """Install both dispatch patches, carrying only a replay's context unless ``install`` ran."""
+    """Install both dispatch patches, carrying only a run's context unless ``install`` ran."""
     _install_patches()
 
 

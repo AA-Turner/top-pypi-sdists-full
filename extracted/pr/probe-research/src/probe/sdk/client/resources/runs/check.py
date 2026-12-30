@@ -15,6 +15,10 @@ from .....generated.held_outputs import ALLOW_FILE, MISSING_OUTPUTS, PENDING_OUT
 from ....artifact.kinds import KIND_LABEL_KEY
 from .allow_file import RunRecords, fetch_held_list, find_newest
 
+#: Data the server refused: in `missing` when some is lost, else an advisory. Twin: `app/runs/reads/reproduce.py`.
+REFUSED_DATA = "refused_data"
+_LOST = "lost"
+
 #: What the server adds to another warning's reason when the changes are lost too.
 _LOST_WORDS = apply_diff_state({"state": NOT_PUSHED, "reason": None, "checked": None}, DIFF_MISSING)["reason"]
 
@@ -152,6 +156,13 @@ class RunCheckMixin:
         ):
             advisories.append("notes")
 
+        # I15d: data the server accepted and has not stored yet, or refused once it stored it.
+        ingest = _read_run_ingest(self, run_id)
+        refusals = [] if ingest is None else list(ingest.get("refusals") or [])
+        if refusals:
+            is_lost = any(refusal.get("verdict") == _LOST for refusal in refusals)
+            (missing if is_lost else advisories).append(REFUSED_DATA)
+
         verified = None
         if verify and not missing:
             from ....capture import code as _snapshot
@@ -181,8 +192,6 @@ class RunCheckMixin:
                 # Pre-0.26.3: no manifest to resolve against; say so rather than invent a pass or a failure.
                 verified = False
 
-        # I15d: data the server accepted and has not stored yet, or refused once it stored it.
-        ingest = _read_run_ingest(self, run_id)
         if missing:
             state = "incomplete"
         elif verify and verified and not is_unread and not (held.is_notable or held.is_unread):
@@ -200,7 +209,8 @@ class RunCheckMixin:
             "advisories": advisories,
             # None: the server has no ingest queue for this team (nothing is ever pending there).
             "pending_points": None if ingest is None else int(ingest.get("pending_points") or 0),
-            "refusals": [] if ingest is None else list(ingest.get("refusals") or []),
+            # Each with the server's `verdict` and `note`; an older server sends neither.
+            "refusals": refusals,
             # Why that data is not stored yet ("accepted 40 s ago; waiting 3 min: ..."); None
             # when nothing is pending or the server says nothing about it (an older one).
             "storing": _describe_storing(ingest),

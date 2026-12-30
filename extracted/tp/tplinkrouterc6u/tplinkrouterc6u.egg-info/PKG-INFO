@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: tplinkrouterc6u
-Version: 5.49.0
+Version: 5.50.0
 Summary: TP-Link Router API (supports also Mercusys Router)
 Home-page: https://github.com/AlexandrErohin/TP-Link-Archer-C6U
 Author: Alex Erohin
@@ -52,6 +52,7 @@ Python package for API access and management for TP-Link and Mercusys Routers. S
 - EX series (and some password-only UIs such as EX920): use username `user` — `admin` is rejected even when the web UI does not ask for a username
 - Use Local Password which is for Log In with Local Password. Login with TP-LINK ID doesnt work
 - If you use `https` connection - You need to turn on "Local Management via HTTPS" (advanced->system->administration) in the router web UI
+- C80-family and RE330-family clients enable legacy TLS renegotiation on `https://` hosts. A self-signed router certificate still needs `verify_ssl=False`.
 
 ```python
 from tplinkrouterc6u import (
@@ -82,8 +83,7 @@ from tplinkrouterc6u import (
     TPLinkEAP115Client,
     TPLinkCPE210Client,
     TPLinkSG108EClient,
-    TplinkC80Router,
-    TplinkMR515Router,  # Archer MR515 (C80 protocol + LTE)
+    TplinkC80Router,  # C80 / C24 / TL-WR844N / Archer MR515
     TplinkWDRRouter,
     TPLinkC50Client,
     TPLinkWR841NClient,
@@ -250,11 +250,11 @@ Not every method is available on every client. Methods below `get_ipv6_status` t
 | Function | Args | Description | Return |
 |---|---|---|---|
 | get_firmware |   | Gets firmware info about the router | [Firmware](#firmware) |
-| get_status |   | Gets status about the router info including wifi statuses and connected devices info. On C6U/SG/AX72/V1_11 this does **not** fill EasyMesh `Device.ap_name` / mesh signal — use `get_mesh_clients()`. Deco / Halo `get_status()` likewise leaves `Device.ap_name` unset; merge it from `get_mesh_clients()`. On EX, some firmwares fill hosts only after the matching web UI page; the first conclusive miss disables that retry. After hosts or EasyMesh association tables have come back once, a later empty or dropped poll does not permanently hide clients | [Status](#status) |
+| get_status |   | Gets status about the router info including wifi statuses and connected devices info. On C6U/SG/AX72/V1_11 this does **not** fill EasyMesh `Device.ap_name` / mesh signal — use `get_mesh_clients()`. Deco / Halo `get_status()` likewise leaves `Device.ap_name` unset; merge it from `get_mesh_clients()`. On EX, some firmwares fill hosts only after the matching web UI page; the first conclusive miss disables that retry. After hosts or EasyMesh association tables have come back once, a later empty or dropped poll does not permanently hide clients. EX Wi-Fi `signal` and packet counters come from `DEV2_ADT_WIFI_CLIENT`; some HX510 firmware answers that object only after `main/wirelessStat.htm` | [Status](#status) |
 | get_ipv4_status |   | Gets WAN and LAN IPv4 status info, gateway, DNS, netmask | [IPv4Status](#IPv4Status) |
 | get_ipv6_status |   | Gets WAN IPv6 status info, gateway, DNS, site prefix (c6u/SG, MR/EX/VR, C80-style; others raise `NotImplementedError`). On C6U / SG / AX72 / V1_11 / C5400X / C1200, `wan_ipv6_conn_status` for `pppoev6` comes from `wan_ipv6_pppoe`; a `ClientError` on that read leaves the status `None` while the address and `ipv6_site_prefix` stay filled. `ipv6_site_prefix` is still read from `wan_ipv6_dynamic`. `SessionExpired` is raised | [IPv6Status](#IPv6Status) |
-| get_mesh_nodes |   | Gets mesh nodes reported by the main router (EasyMesh or OneMesh on C6U/SG/AX72/V1_11/C5400X/C1200; OneMesh cgi OIDs on MR/VR act clients; EasyMesh agents on C80-style; Deco mesh units including the master). On the C6U family the first failed EasyMesh/OneMesh probe returns `[]` and disables that form until a new client; after a successful probe, later scan errors (`ClientError`, timeout, `SessionExpired`) are raised. Other families that implement it return an empty list without mesh; clients that do not implement it (e.g. EX) raise `NotImplementedError` | [[MeshNode]](#MeshNode) |
-| get_mesh_clients |   | Gets mesh clients grouped by access point (EasyMesh or OneMesh on C6U/SG/AX72/V1_11/C5400X/C1200; OneMesh cgi OIDs on MR/VR act clients; inline per agent on C80-style; per-node `client_list` on Deco / Halo). Merge by MAC onto `get_status()` devices for `ap_name` / satellite signal. Same C6U-family probe/latch rules as `get_mesh_nodes`; a failed per-AP EasyMesh detail or Deco per-node `client_list` skips that AP, while `SessionExpired` is raised. Deco / Halo client rows have no RSSI, so `MeshClient.signal` stays `None`. Other families that implement it return an empty list without mesh; clients that do not implement it (e.g. EX) raise `NotImplementedError` | [[MeshApClients]](#MeshApClients) |
+| get_mesh_nodes |   | Gets mesh nodes reported by the main router (EasyMesh or OneMesh on C6U/SG/AX72/V1_11/C5400X/C1200; OneMesh cgi OIDs on MR/VR act clients; EasyMesh agents on C80-style; Deco mesh units including the master). On the C6U family the first failed EasyMesh/OneMesh probe returns `[]` and disables that form until a new client; after a successful probe, later scan errors (`ClientError`, timeout, `SessionExpired`) are raised. If `get_mesh_device_list_all` is missing, EasyMesh satellites are read from `mesh_sclient_list_all` and the controller is added from `mesh_topology`. Other families that implement it return an empty list without mesh; clients that do not implement it (e.g. EX) raise `NotImplementedError` | [[MeshNode]](#MeshNode) |
+| get_mesh_clients |   | Gets mesh clients grouped by access point (EasyMesh or OneMesh on C6U/SG/AX72/V1_11/C5400X/C1200; OneMesh cgi OIDs on MR/VR act clients; inline per agent on C80-style; per-node `client_list` on Deco / Halo). Merge by MAC onto `get_status()` devices for `ap_name` / satellite signal. Same C6U-family probe/latch rules as `get_mesh_nodes`; a failed per-AP EasyMesh detail or Deco per-node `client_list` skips that AP, while `SessionExpired` is raised. On the `mesh_sclient_list_all` fallback, a missing controller `mesh_sclient_detail` is filled from `mesh_topology`. Deco / Halo client rows have no RSSI, so `MeshClient.signal` stays `None`. Other families that implement it return an empty list without mesh; clients that do not implement it (e.g. EX) raise `NotImplementedError` | [[MeshApClients]](#MeshApClients) |
 | get_ipv4_reservations |   | Gets IPv4 reserved addresses (static) | [[IPv4Reservation]](#IPv4Reservation) |
 | get_ipv4_reservations_info |   | Gets IPv4 reserved addresses plus the table capacity (`max_rules`) reported by the router (Archer / LuCI clients) | [IPv4ReservationsInfo](#IPv4ReservationsInfo) |
 | add_ipv4_reservation | macaddr: str, ipaddr: str, comment: str = '', enable: bool = True, verify: bool = True | Adds an IPv4 DHCP address reservation (Archer / LuCI clients). With `verify` it refuses a duplicate MAC/IP or a full table and checks the row was stored, raising `ClientException` otherwise (some firmware answers success without saving). On `TplinkRouterSG`, `insert` / `remove` and other mutations use the same write body as `operation=write`, except that `insert` is sent as JSON when the firmware accepts it. The JSON probe accepts `[]`, `{}`, and `{"list": [...]}`. The JSON insert sends `hostname` and omits `comment`. Until JSON has been accepted once, each insert takes one extra read, also with `verify=False` |   |
@@ -289,8 +289,10 @@ Not every method is available on every client. Methods below `get_ipv6_status` t
 | get_wan_port_speed |   | Internet port Speed & Duplex value (`auto`, `1000F`, …) and the choices the router offers (Archer C5400X) | [WanPortSpeed](#wan_port_speed) |
 | get_qos |   | Whether QoS is on and the total up/download bandwidth it shares out, Mbit/s (C6U / SG / AX72 / V1_11 via `smart_network?form=qos`; C5400X / C1200 via their own forms). `mode` / `bandwidth_mode` stay `None` on the C6U / SG form. A missing or unknown unit leaves that bandwidth `None`. `ClientError` if the form is missing or the reply is unreadable; `SessionExpired` if the session ran out. Verified on Archer AX23 v2.0; C6U / AX72 / V1_11 were not confirmed on hardware. C5400X / C1200 keep their own implementation | [QoSSettings](#qos_settings) |
 | get_firmware_update |   | Installed firmware and, from TP-Link's cloud as the web UI shows it, the newest version and whether it is newer (Archer C5400X). Read only: it never starts the upgrade. Cloud fields stay empty/`None` without WAN or a TP-Link ID (local-only integrations should treat that as expected) | [FirmwareUpdate](#firmware_update) |
-| get_reboot_schedule |   | The scheduled reboot: on/off, time, every day / week / month and which day (Archer C5400X) | [RebootSchedule](#reboot_schedule) |
-| set_reboot_schedule | enable: bool, time: str = None, cycle: str = None, day: str = None | Turn the scheduled reboot on or off (Archer C5400X); what is not given keeps its current value. The router applies it only when its time comes from the internet |   |
+| get_reboot_schedule |   | The scheduled reboot: on/off, time, every day / week / month and which day (C6U / SG / AX72 / V1_11 / C5400X / C1200; the form was checked in the Archer AX72 v2 web UI, firmware 1.11.0, and on Archer C5400X; C6U / SG / V1_11 were not confirmed on hardware). A non-object reply leaves the fields `None` | [RebootSchedule](#reboot_schedule) |
+| set_reboot_schedule | enable: bool, time: str = None, cycle: str = None, day: str = None | Turn the scheduled reboot on or off or change it (same routers as `get_reboot_schedule`); what is not given keeps its current value. Weekdays are sent as the web UI spells them: Mon, Tues, Wed, Thur, Fri, Sat, Sun. The router applies it only when its time comes from the internet |   |
+| get_auto_upgrade |   | Firmware Auto Update: on/off and the hour it runs, 0-23 router time (C6U / SG / AX72 / V1_11; the form was checked in the Archer AX72 v2 web UI, firmware 1.11.0; C6U / SG / V1_11 were not confirmed on hardware). The web UI shows it only in router mode. A non-object reply leaves the fields `None`. C5400X / C1200 raise `NotImplementedError` | [AutoUpgrade](#auto_upgrade) |
+| set_auto_upgrade | enable: bool, time: int = None | Turn firmware Auto Update on or off, and set its hour (0-23) when given (same routers as `get_auto_upgrade`). The router applies it only when its time comes from the internet, and moves the update to the next day when someone is using the internet at that hour. C5400X / C1200 raise `NotImplementedError` |   |
 | get_router_time |   | The router clock, its time zone, NTP servers and daylight saving time (Archer C5400X) | [RouterTime](#router_time) |
 | get_system_log |   | How many entries the system log has, per level; never their content, which names clients (Archer C5400X). The list follows the filter chosen on the System Log page | [SystemLog](#system_log) |
 | traffic_monitor_status |   | Is the Traffic Monitor on (Archer C5400X) | bool, None |
@@ -331,9 +333,9 @@ Not every method is available on every client. Methods below `get_ipv6_status` t
 | get_sms | | Get SMS messages for LTE routers. EX reads every inbox page after selecting page 1; MR returns the first page | [[SMS]](#sms) |
 | set_sms_read | sms: [SMS](#sms) | Mark an SMS as read. EX looks the message up across inbox pages; MR sets the message by index |   |
 | delete_sms | sms: [SMS](#sms) | Delete an SMS. EX looks the message up across inbox pages; MR deletes by index |   |
-| get_lte_status | | Get lte info for LTE routers | [LTEStatus](#lte_status)  |
+| get_lte_status | | Get LTE info for LTE routers. On `TplinkC80Router` this reads Archer MR515 data blocks; C80 / C24 / TL-WR844N raise `NotImplementedError` | [LTEStatus](#lte_status)  |
 | get_lte_serving_cells | | Get serving cells info for EX series routers (PCI and cell ID when the firmware returns `PCI` / `cid`); for MR series routers the serving LTE cell (band, EARFCN, RSRP, RSRQ, RSSI; PCI and cell ID on firmwares with a cell lock, while it is off) | [[ServingCell]](#serving_cell) |
-| get_dsl_status | | Get DSL line status: sync rates, SNR margin, attenuation (MR/VR; also inherited by EX/VR1200v, EX DSL path untested on hardware; empty `DSLStatus` when there is no active DSL line) | [DSLStatus](#dsl_status) |
+| get_dsl_status | | Get DSL line status: sync rates, SNR margin and attenuation. MR/VR and `TplinkVR1200vRouter` use `WAN_DSL_INTF_CFG`; other EX clients use `DEV2_DSL_LINE` and `DEV2_DSL_CHANNEL`, selecting PTM by `linkEncapsulationSupported == 'G.993.2_Annex_K_PTM'`. An empty DEV2 object, a Disabled slot, or a record without DSL fields is not a usable line: the inherited `WAN_DSL_INTF_CFG` reader is tried until a DEV2 line has been seen. After that, a later empty DEV2 answer stays on the DEV2 reader. A valid line status such as `Down` is not treated as unavailable. If no PTM channel is present, current rates come from another channel or the line record when those fields exist. A failed channel read keeps the line metrics; timeout and connection errors are raised. CRC, FEC, errored seconds and DSL uptime are not exposed by the current EX DEV2 mapping; the WAN fallback still fills `uptime` from `X_TP_UpTime` | [DSLStatus](#dsl_status) |
 | get_repeater_status | | Get the wireless backhaul of a range extender in repeater mode: upstream RSSI, PHY rates, BSSID/SSID, internet and mesh state (RE813XE family; upstream RSSI per band, mesh state, backhaul medium and uplink identity on RE300 / RE315 via `TplinkRE330Router`; forms the firmware does not have are skipped) | [RepeaterStatus](#repeater_status) |
 | get_wifi | wifi: Connection | Get wifi info | [WifiStatus](#WifiStatus) |
 | backup_config | | Download router settings backup as bytes (VR1200v only; call `authorize()` first) | bytes |
@@ -387,7 +389,7 @@ Not every method is available on every client. Methods below `get_ipv6_status` t
 | mem_usage | Memory usage in percentage between 0 and 1 | float, None |
 | cpu_usage | CPU usage in percentage between 0 and 1 | float, None |
 | conn_type | Connection type | str, None |
-| internet_status | Internet / WAN link state (`connected`, `poor_connected`, `disconnected`, `connecting`, …); C6U/LuCI from Network Map `admin/status?form=internet`; C80/C24/MR515 from WAN `internetDnsDetect` (`connected`/`disconnected`); MR/VR from enabled `WAN_IP_CONN.connectionStatus` (lowercased); EX from `DEV2_ADT_WAN.connStatusV4` (lowercased) | str, None |
+| internet_status | Internet / WAN link state (`connected`, `poor_connected`, `disconnected`, `connecting`, …); C6U/LuCI from Network Map `admin/status?form=internet`; C80-style (`TplinkC80Router`, including Archer MR515) from WAN `internetDnsDetect` (`connected`/`disconnected`); MR/VR from enabled `WAN_IP_CONN.connectionStatus` (lowercased); EX from `DEV2_ADT_WAN.connStatusV4` (lowercased) | str, None |
 | clients_down_speed | What current `devices` receive, bytes/s (Archer C5400X, Traffic Monitor list; orphan/stale MAC rows are ignored). Includes traffic between local clients, so it is not exactly the internet speed | int, None |
 | clients_up_speed | What current `devices` send, bytes/s, counted the same way as clients_down_speed | int, None |
 | devices | List of all connected devices | list[[Device](#device)] |
@@ -401,15 +403,15 @@ Not every method is available on every client. Methods below `get_ipv6_status` t
 | ipaddr | client ip address | str |
 | ipaddress | client ip address | ipaddress |
 | hostname | client hostname | str |
-| packets_sent | total packets sent. EX: Wi-Fi clients only, from `DEV2_ADT_WIFI_CLIENT.packetsSent`. Wired counters on HX510 are shared across clients and stay unset | int, None |
-| packets_received | total packets received. EX: Wi-Fi clients only, from `DEV2_ADT_WIFI_CLIENT.packetsReceived`. Wired counters stay unset | int, None |
+| packets_sent | total packets sent. EX: Wi-Fi clients only, from `DEV2_ADT_WIFI_CLIENT.packetsSent`. Some HX510 firmware returns that object only after `main/wirelessStat.htm`. Wired counters on HX510 are shared across clients and stay unset | int, None |
+| packets_received | total packets received. EX: Wi-Fi clients only, from `DEV2_ADT_WIFI_CLIENT.packetsReceived`. Some HX510 firmware returns that object only after `main/wirelessStat.htm`. Wired counters stay unset | int, None |
 | down_speed | download / receive speed (Archer C5400X: bytes/s from Traffic Monitor; RE813XE family: currently the same PHY Mbps as `rx_rate`, for compatibility) | int, None |
 | up_speed | upload / transmit speed (Archer C5400X: bytes/s from Traffic Monitor; RE813XE family: currently the same PHY Mbps as `tx_rate`, for compatibility) | int, None |
 | tx_rate | transmit rate in Mbps, except EX (`TPLinkEXClient`): kbit/s from `DEV2_WIFI_APDEV_ASSOCDEV.lastDataDownlinkRate` (router transmit toward the client). Wi-Fi clients only. Several active rows for one MAC keep the higher rate | int, None |
 | rx_rate | receive rate in Mbps, except EX: kbit/s from `lastDataUplinkRate` (client toward the router). Wi-Fi clients only. Several active rows keep the higher rate | int, None |
 | online_time | client online time (seconds). EX: wired clients only, seconds since `DEV2_WIFI_APDEV_ETHASSOCDEV.associationTime`. Wi-Fi association time is not used | float, None |
 | traffic_usage | total traffic usage (bytes) | int, None |
-| signal | Signal strength. EX: dBm from `DEV2_ADT_WIFI_CLIENT.signalStrength` (same number as Wireless > Statistics). Wi-Fi clients only | int, None |
+| signal | Signal strength. EX: dBm from `DEV2_ADT_WIFI_CLIENT.signalStrength` (same number as Wireless > Statistics). Some HX510 firmware returns that object only after `main/wirelessStat.htm`. Wi-Fi clients only | int, None |
 | active | Is active device | bool |
 | ap_name | Access-point / mesh node name. On C6U/SG/AX72/V1_11 EasyMesh and on Deco / Halo this is **not** set by `get_status()` — merge from `get_mesh_clients()` by MAC. Some other families (e.g. R series) fill it from their own status API | str, None |
 | ssid | ssid | str |
@@ -427,6 +429,11 @@ be another satellite in a multi-hop mesh. The main router reports no uplink; the
 On C6U / SG / AX72 / V1_11 / C5400X / C1200 the first failed EasyMesh or OneMesh probe returns `[]`
 and latches that form off until a new client. After a successful probe, later scan errors propagate.
 `request()` raises `SessionExpired` on `errorcode=timeout`, including with `ignore_errors=True`; that error does not latch mesh support.
+Some firmware, including Archer AXE75 v1.0 (firmware 1.5.6), has no `get_mesh_device_list_all`.
+Those clients then read EasyMesh satellites from `admin/easymesh_network?form=mesh_sclient_list_all`.
+That list omits the controller, `role` and `parent_mac`; the controller row is filled from
+`admin/onemesh_network?form=mesh_topology`, and satellites use role `satellite_router`.
+OneMesh is tried only when both EasyMesh forms are absent.
 
 **EasyMesh (C80).** The firmware answers only its agent list, so the router itself is prepended as
 the `main_router` entry (its LAN MAC / IP read from the usual data blocks). Agents use role
@@ -697,7 +704,7 @@ Not all fields are filled by every client:
 | Field | Description | Type |
 | --- |---|---|
 | enable | is enabled | int |
-| connect_status | connect status (`1` = connected on Deco/MR515; MR/EX pass the firmware value) | int |
+| connect_status | connect status (`1` = connected on Deco and Archer MR515 via `TplinkC80Router`; MR/EX pass the firmware value) | int |
 | network_type | network type | int |
 | network_type_info | Example: 4G LTE  | str |
 | sim_status | sim status | int |
@@ -705,12 +712,12 @@ Not all fields are filled by every client:
 | total_statistics | total statistics in bytes | int |
 | cur_rx_speed | current download speed in bytes per second  | int |
 | cur_tx_speed | current upload speed in bytes per second  | int |
-| data_limit | data limit in bytes (MR515; `None` on other clients) | int, None |
-| enable_data_limit | whether the data limit is enabled (MR515) | bool, None |
-| warning_percent | warning threshold percent for the data limit (MR515) | int, None |
-| enable_payment_day | whether billing-day reset is enabled (MR515) | bool, None |
-| payment_day | day of month for traffic reset, 1–31 (MR515) | int, None |
-| adjust_statistics | manual traffic adjustment in bytes (MR515) | int, None |
+| data_limit | data limit in bytes (Archer MR515 via `TplinkC80Router`; `None` on other clients) | int, None |
+| enable_data_limit | whether the data limit is enabled (Archer MR515 via `TplinkC80Router`) | bool, None |
+| warning_percent | warning threshold percent for the data limit (Archer MR515 via `TplinkC80Router`) | int, None |
+| enable_payment_day | whether billing-day reset is enabled (Archer MR515 via `TplinkC80Router`) | bool, None |
+| payment_day | day of month for traffic reset, 1–31 (Archer MR515 via `TplinkC80Router`) | int, None |
+| adjust_statistics | manual traffic adjustment in bytes (Archer MR515 via `TplinkC80Router`) | int, None |
 | sms_unread_count | sms unread amount  | int |
 | sig_level | signal level  | int |
 | rsrp | RSRP  | int |
@@ -727,15 +734,15 @@ Not all fields are filled by every client:
 | is_up | is the line up | bool |
 | modulation | Example: VDSL2 | str, None |
 | annex | Example: Annex auto | str, None |
-| upstream_curr_rate | current upstream sync rate in kbps | int, None |
-| downstream_curr_rate | current downstream sync rate in kbps | int, None |
+| upstream_curr_rate | current upstream sync rate in kbps. EX DEV2 mapping prefers the PTM channel, then another channel or the line record | int, None |
+| downstream_curr_rate | current downstream sync rate in kbps. EX DEV2 mapping prefers the PTM channel, then another channel or the line record | int, None |
 | upstream_max_rate | maximum attainable upstream rate in kbps | int, None |
 | downstream_max_rate | maximum attainable downstream rate in kbps | int, None |
 | upstream_noise_margin | upstream SNR margin in dB | float, None |
 | downstream_noise_margin | downstream SNR margin in dB | float, None |
 | upstream_attenuation | upstream line attenuation in dB | float, None |
 | downstream_attenuation | downstream line attenuation in dB | float, None |
-| uptime | line uptime as reported by the device (`X_TP_UpTime`) | int, None |
+| uptime | line uptime as reported by the device (`X_TP_UpTime`). EX DEV2 mapping leaves this `None`; MR/VR, `TplinkVR1200vRouter`, and the EX WAN fallback fill it | int, None |
 
 ### <a id="serving_cell">ServingCell</a>
 | Field | Description | Type |
@@ -1007,7 +1014,13 @@ Guest networks only fill `enable`, `ssid`, `hidden` and `encryption`. There is n
 | enable | The scheduled reboot is on | bool, None |
 | time | Router time of the reboot, like 03:00 | str, None |
 | cycle | day, week or month | str, None |
-| day | Mon ... Sun when weekly, 1 ... 28 when monthly | str, None |
+| day | Mon, Tues, Wed, Thur, Fri, Sat or Sun when weekly, 1 ... 28 when monthly | str, None |
+
+### <a id="auto_upgrade">AutoUpgrade</a>
+| Field | Description | Type |
+| --- |---|---|
+| enable | Firmware Auto Update is on | bool, None |
+| time | Hour of the update, 0-23 router time. Booleans and fractions stay `None` | int, None |
 
 ### <a id="router_time">RouterTime</a>
 | Field | Description | Type |
@@ -1093,7 +1106,7 @@ Guest networks only fill `enable`, `ssid`, `hidden` and `encryption`. There is n
 - Archer AXE75 V1
 - Archer BE220 v1.0
 - Archer BE230 (v1.0, v2.0)
-- Archer BE3600 (v1.0, v1.2, v1.6)
+- Archer BE3600 (v1.0, v1.2, v1.6, v2.0)
 - Archer BE400 v1.0
 - Archer BE450 v1.0
 - Archer BE550 (v1.0, V2)
@@ -1113,6 +1126,7 @@ Guest networks only fill `enable`, `ssid`, `hidden` and `encryption`. There is n
 - Archer C6U v1.0
 - Archer C7 (v4.0, v5.0)
 - Archer C80 (1.0, 2.20)
+- Archer GE650 v1.0 (firmware 1.3.0 Build 20260331 Rel. 26942(5553))
 - Archer GE800 v1.0
 - Archer GX90 v1.0
 - Archer MR200 (v2, v5, v5.3, v6.0)
@@ -1157,7 +1171,7 @@ Guest networks only fill `enable`, `ssid`, `hidden` and `encryption`. There is n
 - EX511 v2.0
 - EX920 v1.0
 - HB810 v2.6
-- HX510 (v1.0, v2.0; v2.0 firmware 0.14.0 fills Wi-Fi signal, packet counters and kbit/s link rates, plus wired online time, via `TPLinkEXClient.get_status()`)
+- HX510 (v1.0, v2.0; v2.0 firmware 0.14.0 fills Wi-Fi signal, packet counters and kbit/s link rates, plus wired online time, via `TPLinkEXClient.get_status()`. Firmware 0.19.0 fills the same Wi-Fi signal and packet counters after `main/wirelessStat.htm`)
 - M8550 v1
 - NE200-Outdoor v1.0
 - NE211-Outdoor v1.0

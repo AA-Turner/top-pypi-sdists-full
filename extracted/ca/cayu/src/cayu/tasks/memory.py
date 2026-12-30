@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Literal, NamedTuple, cast
 from uuid import uuid4
 
 from cayu._resource_store_surface import model_store_surface
-from cayu.tasks._concurrency_keys import DISPATCH_KEY_PREFIX
+from cayu.tasks._concurrency_keys import DISPATCH_KEY_PREFIX, is_dispatch_key
 from cayu.tasks._series_store import (
     advance_series,
     advances_after,
@@ -51,6 +51,7 @@ if TYPE_CHECKING:
         TaskGroupEvent,
         TaskGroupInvocationObligation,
         TaskGroupQuiescenceResolution,
+        TaskGroupQuiescenceStatus,
         TaskGroupSnapshot,
     )
     from cayu.tasks.handler_cancellation import TaskStopRequest
@@ -99,7 +100,6 @@ from cayu.sessions.invocation import SessionInvocationBinding
 from cayu.tasks._active_keys import TaskKeyActive, key_holder, unscoped_active_key
 from cayu.tasks._cancellation import (
     _accepts_cancellation_request,
-    _deferrable_root,
     _expired_dispatched_task_cancellation,
     _reclaim_dispatched_task,
     _reconciled_task_cancellation,
@@ -139,6 +139,7 @@ from cayu.tasks._lifecycle import (
     _can_attach_claimed_task,
     _copy_optional_status_payload,
     _copy_optional_status_reason,
+    _copy_release_reason,
     _ensure_active_task_lease,
     _ensure_can_hold_task,
     _ensure_can_resume_task,
@@ -167,7 +168,12 @@ from cayu.tasks._scheduling import (
     schedule_revision_after,
     schedule_transition_events,
 )
-from cayu.tasks.access import runtime_collection_read, runtime_task_creation, runtime_task_mutation
+from cayu.tasks.access import (
+    runtime_collection_read,
+    runtime_task_creation,
+    runtime_task_mutation,
+    visible_blocking_task,
+)
 from cayu.tasks.admission import (
     WORK_ATTEMPT_RENEWABLE_STATES,
     AdmittedCompletionProposalRequest,
@@ -546,6 +552,29 @@ class InMemoryTaskStore(TaskStore):
 
         return await list_events(self, group_id, after_sequence=after_sequence, limit=limit)
 
+    async def list_task_groups(
+        self,
+        *,
+        quiescence_statuses: Sequence[TaskGroupQuiescenceStatus] | None = None,
+        after_group_id: str | None = None,
+        limit: int = 100,
+    ) -> list[TaskGroupSnapshot]:
+        from cayu.tasks._memory_groups import list_groups
+
+        return await list_groups(
+            self,
+            quiescence_statuses=quiescence_statuses,
+            after_group_id=after_group_id,
+            limit=limit,
+        )
+
+    @runtime_collection_read
+    async def find_task_group_id(self, task_id: str) -> str | None:
+        from cayu.tasks._memory_groups import find_group_id
+
+        return await find_group_id(self, task_id)
+
+    supports_release_reasons: ClassVar[bool] = True
     supports_task_scheduling: ClassVar[bool] = True
     supports_lease_clock: ClassVar[bool] = True
     supports_task_topology: ClassVar[bool] = True
@@ -2521,6 +2550,30 @@ class InMemoryTaskStore(TaskStore):
             task = self._active_task(key)
             return None if task is None else task.model_copy(deep=True)
 
+    async def load_blocking_task(self, task: Task, *, _access_bounds=None) -> Task | None:
+        key = task.concurrency_key
+        if key is None or task.status is not TaskStatus.PENDING:
+            return None
+        async with self._lock:
+            now = self._ownership_clock()
+            others = [
+                other
+                for other in self._tasks.values()
+                if other.concurrency_key == key and other.id != task.id
+            ]
+            holder = next(
+                (other for other in others if self._holds_live_key_lease(other, now)), None
+            )
+            if holder is None and is_dispatch_key(key):
+                earliest = self._earliest_dispatches().get(key)
+                if earliest is not None and (earliest.created_at, earliest.id) < (
+                    task.created_at,
+                    task.id,
+                ):
+                    holder = earliest
+            blocking = None if holder is None else holder.model_copy(deep=True)
+        return visible_blocking_task(blocking, _access_bounds)
+
     def _active_task(self, key: str) -> Task | None:
         event_key = self._active_key_events.get(key)
         if event_key is None:
@@ -2577,7 +2630,7 @@ class InMemoryTaskStore(TaskStore):
                 raise TaskScheduleConflict("Schedule operation identity has different content.")
             return retained.model_copy(deep=True)
         current = self._require_task(request.task_id)
-        state = require_schedule_mutation(current, request.expected_revision)
+        state = require_schedule_mutation(current, request.expected_revision, cancel=True)
         now = self._ownership_clock()
         updated, retry_settlement = self._prepare_finished_task(
             current.id,
@@ -2853,7 +2906,10 @@ class InMemoryTaskStore(TaskStore):
 
             if claim.purpose == "deletion":
                 require_graph_deletion_ready(self, claim.task_ids)
-            from cayu.tasks._session_retention_fence import require_current_retention_claim
+            from cayu.tasks._session_retention_fence import (
+                admit_retained_claim,
+                require_current_retention_claim,
+            )
 
             require_current_retention_claim(
                 claim, self._session_retention_epochs.get(claim.session_id)
@@ -2861,9 +2917,14 @@ class InMemoryTaskStore(TaskStore):
             existing = self._session_closure_claims.get(claim.session_id)
             if existing is not None:
                 existing = copy_task_session_closure_claim(existing)
-                if existing != claim:
-                    raise ValueError("Task closure claim conflicts with its retained authority.")
-                return existing
+                admitted = admit_retained_claim(
+                    existing, claim, plan_release=self.supports_session_retention_plan_release
+                )
+                if admitted != existing:
+                    self._session_closure_claims[claim.session_id] = admitted
+                return claim
+            if claim.additional_plan_ids:
+                raise ValueError("Cannot create a closure with multiple plans.")
             indexed = self._task_keys_by_session.get(claim.session_id, ())
             if len(indexed) != len(claim.task_ids) or {item[1] for item in indexed} != set(
                 claim.task_ids
@@ -2908,8 +2969,8 @@ class InMemoryTaskStore(TaskStore):
         release_plan_id: str | None = None,
     ) -> None:
         from cayu.tasks._session_retention_fence import (
+            remaining_retention_claim,
             require_retention_predecessor,
-            retention_claim_superseded,
             retention_epoch,
         )
 
@@ -2927,10 +2988,14 @@ class InMemoryTaskStore(TaskStore):
             floor_epoch = max(run_epoch, 0 if floor is None else floor[1])
             self._session_retention_epochs[session_id] = (session_instance_id, floor_epoch)
             claim = self._session_closure_claims.get(session_id)
-            if claim is not None and retention_claim_superseded(
-                claim, session_instance_id, run_epoch, release_plan_id=release_plan_id
-            ):
-                del self._session_closure_claims[session_id]
+            if claim is not None:
+                remaining = remaining_retention_claim(
+                    claim, session_instance_id, run_epoch, release_plan_id=release_plan_id
+                )
+                if remaining is None:
+                    del self._session_closure_claims[session_id]
+                else:
+                    self._session_closure_claims[session_id] = remaining
 
     async def load_session_closure_claim(self, session_id: str) -> TaskSessionClosureClaim | None:
         session_id = require_clean_nonblank(session_id, "session_id")
@@ -4278,6 +4343,30 @@ class InMemoryTaskStore(TaskStore):
         lease_expires_at: datetime | None = None,
         claim_generation: int | None = None,
     ) -> bool:
+        _, elapsed = await self._retry_deadline_snapshot(
+            task_id, worker_id, lease_expires_at=lease_expires_at, claim_generation=claim_generation
+        )
+        return elapsed
+
+    async def inspect_task_retry_dispatch(
+        self,
+        task_id: str,
+        worker_id: str,
+        *,
+        claim_generation: int,
+    ) -> tuple[Task, bool]:
+        return await self._retry_deadline_snapshot(
+            task_id, worker_id, claim_generation=claim_generation
+        )
+
+    async def _retry_deadline_snapshot(
+        self,
+        task_id: str,
+        worker_id: str,
+        *,
+        lease_expires_at: datetime | None = None,
+        claim_generation: int | None = None,
+    ) -> tuple[Task, bool]:
         task_id = require_clean_nonblank(task_id, "task_id")
         worker_id = require_clean_nonblank(worker_id, "worker_id")
         expected_lease = (
@@ -4295,7 +4384,9 @@ class InMemoryTaskStore(TaskStore):
                 claim_generation=claim_generation,
                 now=self._ownership_clock(),
             )
-            return _claimed_task_retry_attempt_elapsed(task, series_now=self._clock())
+            return task.model_copy(deep=True), _claimed_task_retry_attempt_elapsed(
+                task, series_now=self._clock()
+            )
 
     async def load_task_retry_settlement(
         self,
@@ -4779,6 +4870,7 @@ class InMemoryTaskStore(TaskStore):
             updated = task.model_copy(
                 update={
                     "status": TaskStatus.CLAIMED,
+                    "status_reason": None,
                     "schedule": admitted_schedule(task, now=availability_now),
                     "worker_id": worker_id,
                     "lease_expires_at": now + timedelta(seconds=lease_seconds),
@@ -4877,8 +4969,7 @@ class InMemoryTaskStore(TaskStore):
             updated = _abandoned_restarted_task(
                 task,
                 request,
-                blocked=_deferrable_root(task)
-                and self._task_has_unsettled_local_execution_attempt(task.id),
+                blocked=self._task_has_unsettled_local_execution_attempt(task.id),
                 now=self._ownership_clock(),
             )
             if updated is not task:
@@ -4893,9 +4984,11 @@ class InMemoryTaskStore(TaskStore):
         lease_expires_at: datetime | None = None,
         claim_generation: int | None = None,
         defer_seconds: float | None = None,
+        status_reason: str | None = None,
     ) -> Task:
         task_id = require_clean_nonblank(task_id, "task_id")
         worker_id = require_clean_nonblank(worker_id, "worker_id")
+        status_reason = _copy_release_reason(status_reason)
         claim_generation = validate_claim_generation(claim_generation)
         async with self._lock:
             now = self._ownership_clock()
@@ -4948,6 +5041,7 @@ class InMemoryTaskStore(TaskStore):
             updated = task.model_copy(
                 update={
                     "status": TaskStatus.PENDING,
+                    "status_reason": status_reason or task.status_reason,
                     "worker_id": None,
                     "lease_expires_at": None,
                     "claim_generation": task.claim_generation + 1,
@@ -5621,7 +5715,9 @@ class InMemoryTaskStore(TaskStore):
                 "worker_id": None,
                 "lease_expires_at": None,
                 "interrupted_handoff_id": None,
-                "started_at": task.started_at or now,
+                "started_at": (
+                    task.started_at if status is TaskStatus.CANCELLED else (task.started_at or now)
+                ),
                 "completed_at": now,
                 "updated_at": now,
                 "retry_series": None,
@@ -5837,55 +5933,77 @@ class InMemoryTaskStore(TaskStore):
         return state.model_copy(deep=True)
 
     def _requeue_task_series(
-        self, existing: TaskSeriesState, state: TaskSeriesState, queued: Task, now: datetime
+        self,
+        existing: TaskSeriesState,
+        state: TaskSeriesState,
+        queued: Task,
+        now: datetime,
+        *,
+        withdrawn: list[str] | None = None,
     ) -> TaskSeriesState:
         """Move a saved series' queued occurrence, one nothing started, to its definition."""
-        planned, following = advance_series(state, after=now, now=now, load=self._tasks.get)
-        if keeps_queued(state, planned, following, queued, now=now):
-            if state.series == existing.series:
-                return existing
-        else:
-            created = None
-            if not state.paused:
-                state, created = advance_series(
-                    state,
-                    after=now,
-                    now=now,
-                    load=lambda task_id: (
-                        as_withdrawn(queued) if task_id == queued.id else self._tasks.get(task_id)
-                    ),
-                )
-            if created is not None:
-                self._publish_prepared_task_write(self._prepare_task_write(created), event_now=now)
-            # Stored first, so the cancellation finds the series already past ``queued``.
-            self._task_series[state.series.series_id] = state
-            request, error = withdrawal(queued)
-            self._cancel_scheduled_task(request, error=error)
+        if queued.available_at is not None and queued.available_at > now:
+            planned, following = advance_series(state, after=now, now=now, load=self._tasks.get)
+            if keeps_queued(state, planned, following, queued, now=now):
+                if state.series == existing.series:
+                    return existing
+                self._task_series[state.series.series_id] = state
+                return state
+        created = None
+        if not state.paused:
+            state, created = advance_series(
+                state,
+                after=now,
+                now=now,
+                load=lambda task_id: (
+                    as_withdrawn(queued) if task_id == queued.id else self._tasks.get(task_id)
+                ),
+            )
+        if created is not None:
+            self._publish_prepared_task_write(self._prepare_task_write(created), event_now=now)
+        # Stored first, so the cancellation finds the series already past ``queued``.
         self._task_series[state.series.series_id] = state
+        request, error = withdrawal(queued)
+        self._cancel_scheduled_task(request, error=error)
+        if withdrawn is not None:
+            withdrawn.append(queued.id)
         return state
 
-    def _save_task_series_requeued(self, series: TaskSeries, now: datetime) -> TaskSeriesState:
+    def _save_task_series_requeued(
+        self,
+        series: TaskSeries,
+        now: datetime,
+        *,
+        withdraw_due: bool = False,
+        withdrawn: list[str] | None = None,
+    ) -> TaskSeriesState:
         existing = self._task_series.get(series.series_id)
         state = saved_series_state(existing, series, now=now)
         if existing is None:
             planned, created = advance_series(state, after=None, now=now, load=self._tasks.get)
             found = self._tasks.get(planned.next_task_id or "")
             if found is not None and leftover_occurrence(state, created, found, now=now):
-                return self._requeue_task_series(state, state, found, now)
+                return self._requeue_task_series(state, state, found, now, withdrawn=withdrawn)
             return self._settle_task_series(state, after=None)
         queued = self._tasks.get(existing.next_task_id or "")
-        if queued is not None and withdrawable(queued, now=now):
-            return self._requeue_task_series(existing, state, queued, now)
+        if queued is not None and withdrawable(
+            queued, now=now, withdraw_due=withdraw_due, series=state.series
+        ):
+            return self._requeue_task_series(existing, state, queued, now, withdrawn=withdrawn)
         if state.series == existing.series and not needs_occurrence(existing, queued):
             return existing
         return self._settle_task_series(state, after=now)
 
     async def save_task_series(
-        self, series: TaskSeries, *, requeue: bool = False
+        self, series: TaskSeries, *, requeue: bool = False, withdraw_due: bool = False
     ) -> TaskSeriesState:
+        if withdraw_due and not requeue:
+            raise ValueError("withdraw_due requires requeue=True.")
         async with self._lock:
             if requeue:
-                state = self._save_task_series_requeued(series, self._clock())
+                state = self._save_task_series_requeued(
+                    series, self._clock(), withdraw_due=withdraw_due
+                )
                 return state.model_copy(deep=True)
             existing = self._task_series.get(series.series_id)
             state = saved_series_state(existing, series, now=self._clock())
@@ -5906,14 +6024,26 @@ class InMemoryTaskStore(TaskStore):
             state = paused_series_state(existing, paused=paused, now=self._clock())
             return self._settle_task_series(state, after=self._clock())
 
-    def _delete_task_series(self, series_id: str, *, withdraw_queued: bool) -> bool:
+    def _delete_task_series(
+        self,
+        series_id: str,
+        *,
+        withdraw_queued: bool,
+        withdraw_due: bool = False,
+        now: datetime | None = None,
+        withdrawn: list[str] | None = None,
+    ) -> bool:
         state = self._task_series.pop(series_id, None)
         if state is None:
             return False
         queued = self._tasks.get(state.next_task_id or "") if withdraw_queued else None
-        if queued is not None and withdrawable(queued, now=self._clock()):
+        if queued is not None and withdrawable(
+            queued, now=self._clock() if now is None else now, withdraw_due=withdraw_due
+        ):
             request, error = withdrawal(queued)
             self._cancel_scheduled_task(request, error=error)
+            if withdrawn is not None:
+                withdrawn.append(queued.id)
         return True
 
     async def delete_task_series(self, series_id: str, *, withdraw_queued: bool = False) -> bool:
@@ -5921,12 +6051,15 @@ class InMemoryTaskStore(TaskStore):
             return self._delete_task_series(series_id, withdraw_queued=withdraw_queued)
 
     async def reconcile_task_series(
-        self, wanted: tuple[TaskSeries, ...], *, prefix: str
+        self, wanted: tuple[TaskSeries, ...], *, prefix: str, withdraw_due: bool = False
     ) -> TaskSeriesReconciliation:
         async with self._lock:
             now = self._clock()
+            withdrawn: list[str] = []
             states = tuple(
-                self._save_task_series_requeued(series, now).model_copy(deep=True)
+                self._save_task_series_requeued(
+                    series, now, withdraw_due=withdraw_due, withdrawn=withdrawn
+                ).model_copy(deep=True)
                 for series in wanted
             )
             kept = {series.series_id for series in wanted}
@@ -5936,8 +6069,16 @@ class InMemoryTaskStore(TaskStore):
                 )
             )
             for series_id in retired:
-                self._delete_task_series(series_id, withdraw_queued=True)
-            return TaskSeriesReconciliation(series=states, retired=retired)
+                self._delete_task_series(
+                    series_id,
+                    withdraw_queued=True,
+                    withdraw_due=withdraw_due,
+                    now=now,
+                    withdrawn=withdrawn,
+                )
+            return TaskSeriesReconciliation(
+                series=states, retired=retired, withdrawn=tuple(sorted(withdrawn))
+            )
 
     async def list_task_series(self, *, limit: int = 100, offset: int = 0) -> list[TaskSeriesState]:
         limit, offset = series_page(limit, offset)

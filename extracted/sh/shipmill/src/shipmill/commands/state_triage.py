@@ -26,7 +26,7 @@ For each open issue:
                    veto window rank above it. Where the --bot-login names the App, a person
                    who pastes the agent line is a person (D-62)
   LEGACY           a text of shipmill's own written before spec 160's markers (its agent
-                   marker with no visible line above it, before model.LEGACY_CUTOFF, D-199)
+                   marker with no visible line above it, before domain.items.item.LEGACY_CUTOFF, D-199)
                    and no verdict pair of shipmill's own after it (S-160-33): it holds no
                    marker, so triage reads the issue afresh and records its verdict, asking
                    again where a legacy question stood; ranks as UNREAD does
@@ -112,8 +112,9 @@ For each open issue:
                    Once the window has passed it reads as it would without it.
                    The merged pull requests labelled decided and updated in the last 14
                    days are read in one more query, only when an open issue is a build
-                   issue; one whose until= isn't a UTC time within 168 hours after its
-                   comment is refused
+                   issue; one whose until= isn't within 168 hours after its comment holds
+                   its spec's build issues alone, the note "veto window of #<PR> can't be
+                   read: <why>"
   HOLD_UNLINKED    once triaged (or a person's item), a comment with the agent marker, or
                    by the --bot-login (its newest such comment, neither a status comment nor
                    a question; in a component, of the repo itself), names a hold on an issue
@@ -892,7 +893,7 @@ class Run:
         # S-158-31: the login it extracted with
         why = cache.record(folder, whole, self.now, refused, login=self.asked.setup.bot_login, mounts=mounts())
         if why is not None:
-            self.say(f"item cache: read-only: {why}")
+            self.say(f"item cache: not written: {why}")
 
     def open_states(self, read: OpenRead, opportunities: Mapping[int, Ref | None]) -> States:
         """The state of each item the open issues' holds name, and of each grouped request's

@@ -22,6 +22,7 @@ from cayu.sessions.queries import (
     session_sort_column,
 )
 from cayu.sessions.records import SessionStatus
+from cayu.tools.base import _HELD_DENIAL_SOURCE
 from cayu.workflows.base import WORKFLOW_ATTEMPT_EVENT_TYPE
 
 if TYPE_CHECKING:
@@ -46,7 +47,12 @@ class SessionStoreSqlDialect:
     def event_payload_text(
         self,
         key: Literal[
-            "attempt_id", "step_id", "budget_limit_id", "model_step_id", "parent_model_step_id"
+            "attempt_id",
+            "step_id",
+            "budget_limit_id",
+            "model_step_id",
+            "parent_model_step_id",
+            "denied_by",
         ],
     ) -> str:
         if self.contains_style == "sqlite_nocase_like":
@@ -347,6 +353,13 @@ def build_session_query_sql(
         clauses,
         params,
         dialect=dialect,
+        column="runtime_name",
+        value=query.runtime_name,
+    )
+    _append_session_field_filter(
+        clauses,
+        params,
+        dialect=dialect,
         column="environment_name",
         value=query.environment_name,
     )
@@ -514,6 +527,7 @@ def _append_debug_state_clause(
             FROM cayu_events
             WHERE cayu_events.session_id = cayu_sessions.id
               AND cayu_events.event_type IN ({dialect.placeholder}, {dialect.placeholder})
+              AND COALESCE({dialect.event_payload_text("denied_by")}, '') <> '{_HELD_DENIAL_SOURCE}'
         )
         """
     if debug_state == SessionDebugState.TOOL_ISSUE:

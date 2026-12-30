@@ -81,6 +81,14 @@ def _json(value: Any, name: str) -> str:
     return check_utf8(result, name)
 
 
+def _turn_text(value: Optional[str], name: str) -> Optional[str]:
+    if value is None or value == "":
+        return None
+    if not isinstance(value, str):
+        raise TraceOutputError(f"{name} must be a string")
+    return check_utf8(value, name)
+
+
 def _payload(value: Any, name: str) -> str:
     """A tool payload as text: strings as given, anything else as canonical JSON."""
     if isinstance(value, str):
@@ -110,8 +118,8 @@ class TraceBuilder:
     root ERROR when any step errored, ``exception`` events, no model or ``gen_ai.usage.*``
     token attributes off LLM spans, no pass-through attributes in namespaces AO's readers
     interpret (see ``rules``; the helpers write the few such keys AO needs), and
-    every span carries ``gen_ai.conversation.id``, ``montecarlo.source_agent_id`` and
-    ``montecarlo.collected_ts``, plus ``user.id``, ``montecarlo.agent_version``,
+    every span carries ``montecarlo.source_agent_id`` and ``montecarlo.collected_ts``, plus
+    ``gen_ai.conversation.id``, ``user.id``, ``montecarlo.agent_version``,
     ``montecarlo.agent_version_alias``, ``montecarlo.user_role`` and ``montecarlo.workflow``
     when given.
 
@@ -137,7 +145,7 @@ class TraceBuilder:
         self,
         trace_id: str,
         *,
-        conversation_id: str,
+        conversation_id: Optional[str],
         source_agent_id: str,
         user_id: Optional[str] = None,
         agent_version: Optional[str] = None,
@@ -146,6 +154,10 @@ class TraceBuilder:
         workflow: Optional[str] = None,
         progress_ts: Optional[Timestamp] = None,
     ):
+        """``conversation_id`` is the source's own conversation id, stable and unique within its
+        agent. Pass ``None`` for a turn the source keeps outside any conversation, never a
+        placeholder: AO lists that trace but builds no conversation turn from it.
+        """
         self._trace_id = validate_trace_id(trace_id)
         self._common: Dict[str, Any] = common_attributes(
             conversation_id=conversation_id,
@@ -180,6 +192,8 @@ class TraceBuilder:
         duration_basis: Optional[str] = None,
         request_type: Optional[str] = None,
         cost: Optional[CostInputs] = None,
+        user_input: Optional[str] = None,
+        reply: Optional[str] = None,
     ) -> str:
         """The turn's ``invoke_agent`` span. It never carries a model attribute.
 
@@ -192,6 +206,11 @@ class TraceBuilder:
         included. A side with no such message is accepted and reads as empty in AO, and a
         turn with no text at all is skipped when AO builds conversations (it is never filled
         in later).
+        ``user_input`` and ``reply`` are the turn's text as the source recorded it, written as
+        ``montecarlo.turn.user_input`` and ``montecarlo.turn.reply``. AO's turn rollup takes the
+        turn's text from them ahead of the LLM spans. Pass them when the last LLM step's prompt
+        or completion is not the turn's text, for example when a final step renders the answer.
+        An empty string means "not recorded".
         ``error`` marks the turn itself as failed in the source.
         """
         if self._root_id is not None:
@@ -200,6 +219,8 @@ class TraceBuilder:
         attrs[c.OPERATION_NAME] = c.OPERATION_INVOKE_AGENT
         attrs[c.INPUT_MESSAGES] = _messages(input_messages, "input_messages")
         attrs[c.OUTPUT_MESSAGES] = _messages(output_messages, "output_messages")
+        attrs[c.TURN_USER_INPUT] = _turn_text(user_input, "user_input")
+        attrs[c.TURN_REPLY] = _turn_text(reply, "reply")
         span_id = self._add(
             span_id,
             None,

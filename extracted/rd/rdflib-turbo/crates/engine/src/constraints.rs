@@ -7,6 +7,7 @@ use oxigraph::model::*;
 use oxigraph::sparql::{PreparedSparqlQuery, SparqlEvaluator};
 use regex_syntax::hir::{Class, ClassUnicode, HirKind};
 
+use crate::declaration::{DeclarationKind, DeclaredIn};
 use crate::graph::*;
 use crate::model::{NamedOrList, NodeKindParameter};
 use crate::path::{Path, rdf_list};
@@ -383,7 +384,7 @@ fn pattern_text(term: Term) -> Result<String> {
     // Core patterns also accept ordinary language-tagged text. Other string
     // parameter roles retain their existing independent contracts.
     match term {
-        Term::Literal(value) if value.language().is_some() => Ok(value.value().to_owned()),
+        Term::Literal(value) if value.language_tag().is_some() => Ok(value.value().to_owned()),
         value => string(value, "pattern"),
     }
 }
@@ -428,10 +429,9 @@ pub(crate) fn shape_references(
             for target in values(store, &node, name)? {
                 if ["and", "or", "xone"].contains(&name)
                     || (name == "condition"
-                        && (target == Term::from(iri(RDF, "nil"))
-                            || !objects(store, &target, &iri(RDF, "first"))?.is_empty()))
+                        && !objects(store, &target, &iri(RDF, "first"))?.is_empty())
                 {
-                    result.extend(rdf_list(store, &target)?);
+                    result.extend(rdf_list(store, &target).declared_in(DeclarationKind::Shape)?);
                 } else {
                     result.insert(target);
                 }
@@ -549,13 +549,15 @@ pub(crate) fn read(
     }
     if let Some(head) = one(store, node, "languageIn")? {
         result.push(C::LanguageIn(
-            rdf_list(store, &head)?
+            rdf_list(store, &head)
+                .declared_in(DeclarationKind::General)?
                 .into_iter()
                 .map(|v| {
                     LanguageTag::try_new(string(v, "languageIn")?)
                         .map_err(|error| Error::Invalid(format!("sh:languageIn: {error}")))
                 })
-                .collect::<Result<_>>()?,
+                .collect::<Result<_>>()
+                .declared_in(DeclarationKind::General)?,
         ));
     }
     if boolean(store, node, "uniqueLang")? {
@@ -578,7 +580,7 @@ pub(crate) fn read(
             let path = if ["equals", "disjoint"].contains(&name) {
                 Path::read(store, &value)?
             } else {
-                ShaclPath::Predicate(named_role(value, name)?)
+                ShaclPath::Predicate(named_role(value, name).declared_in(DeclarationKind::General)?)
             };
             result.push(match name {
                 "equals" => C::Equals(path),
@@ -594,9 +596,9 @@ pub(crate) fn read(
         for value in values(store, node, name)? {
             result.push(match name {
                 "not" => C::Not(value),
-                "and" => C::And(rdf_list(store, &value)?),
-                "or" => C::Or(rdf_list(store, &value)?),
-                "xone" => C::Xone(rdf_list(store, &value)?),
+                "and" => C::And(rdf_list(store, &value).declared_in(DeclarationKind::Shape)?),
+                "or" => C::Or(rdf_list(store, &value).declared_in(DeclarationKind::Shape)?),
+                "xone" => C::Xone(rdf_list(store, &value).declared_in(DeclarationKind::Shape)?),
                 _ => unreachable!(),
             });
         }
@@ -794,12 +796,9 @@ pub(crate) fn lower_one(
                 None => crate::pattern::Pattern::compile(&pattern, &flags)?,
             })
         }
-        C::LanguageIn(values) => Constraint::LanguageIn(
-            values
-                .into_iter()
-                .map(|v| v.as_str().to_ascii_lowercase())
-                .collect(),
-        ),
+        C::LanguageIn(values) => {
+            Constraint::LanguageIn(values.into_iter().map(|v| v.as_str().to_owned()).collect())
+        }
         C::UniqueValuesFor(properties) => {
             let mut properties = match properties {
                 NamedOrList::One(property) => vec![property],

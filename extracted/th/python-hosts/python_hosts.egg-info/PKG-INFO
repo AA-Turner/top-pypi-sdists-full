@@ -1,9 +1,9 @@
 Metadata-Version: 2.4
 Name: python-hosts
-Version: 2.0.1
+Version: 2.0.2
 Summary: A Python library for managing hosts files on Unix and Windows
 Home-page: https://github.com/jonhadfield/python-hosts
-Download-URL: https://github.com/jonhadfield/python-hosts/tarball/2.0.1
+Download-URL: https://github.com/jonhadfield/python-hosts/tarball/2.0.2
 Author: Jon Hadfield
 Author-email: jon@lessknown.co.uk
 License: MIT

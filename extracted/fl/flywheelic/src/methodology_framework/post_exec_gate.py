@@ -139,6 +139,7 @@ TEMPLATE_DEFAULTS: Mapping[str, object] = {
     "files_touched_outside_spec": [],
     "surprises": [],
     "recommended_runbook_updates": [],
+    "regression_evidence": {"base_run": "", "passing_run": ""},
     "agent_session_url": "",
     "agent_acus": "pending",
     "implementation_pr": "",
@@ -247,8 +248,16 @@ def marks_not_applicable(fields: Mapping[str, object]) -> bool:
     return False
 
 
+def _is_blank(value: object) -> bool:
+    return value is None or (isinstance(value, str) and not value.strip())
+
+
 def _is_default_value(key: str, value: object) -> bool:
     default = TEMPLATE_DEFAULTS[key]
+    if isinstance(default, dict):
+        return isinstance(value, dict) and all(
+            field in default and _is_blank(entry) for field, entry in value.items()
+        )
     if isinstance(default, bool) or isinstance(value, bool):
         return bool(value) == bool(default)
     if isinstance(default, (int, float)) and isinstance(value, (int, float)):
@@ -256,7 +265,7 @@ def _is_default_value(key: str, value: object) -> bool:
     if isinstance(default, list):
         return not value if value is None else value == default
     if default == "":
-        return value is None or (isinstance(value, str) and not value.strip())
+        return _is_blank(value)
     if isinstance(default, str) and isinstance(value, str):
         return value.strip().lower() == default.strip().lower()
     return value == default

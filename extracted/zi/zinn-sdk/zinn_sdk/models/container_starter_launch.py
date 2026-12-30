@@ -24,6 +24,8 @@ class ContainerStarterLaunch:
         plan (ContainerStarterLaunchPlan):
         kind (ContainerStarterLaunchKind):
         name (str):
+        device_id (str | Unset): The random id our dashboard keeps in this browser. Only a free app uses it, to keep the
+            free plan at one app per person; stored as a keyed hash. Leave it out elsewhere.
         location (str | Unset): A `code` of `listContainers`' `locations`; Nuremberg (`nbg1`) without it.
         lang (str | Unset):
         tagline (str | Unset):
@@ -37,6 +39,7 @@ class ContainerStarterLaunch:
     plan: ContainerStarterLaunchPlan
     kind: ContainerStarterLaunchKind
     name: str
+    device_id: str | Unset = UNSET
     location: str | Unset = UNSET
     lang: str | Unset = UNSET
     tagline: str | Unset = UNSET
@@ -53,6 +56,8 @@ class ContainerStarterLaunch:
         kind = self.kind.value
 
         name = self.name
+
+        device_id = self.device_id
 
         location = self.location
 
@@ -86,6 +91,8 @@ class ContainerStarterLaunch:
                 "name": name,
             }
         )
+        if device_id is not UNSET:
+            field_dict["device_id"] = device_id
         if location is not UNSET:
             field_dict["location"] = location
         if lang is not UNSET:
@@ -116,6 +123,8 @@ class ContainerStarterLaunch:
 
         name = d.pop("name")
 
+        device_id = d.pop("device_id", UNSET)
+
         location = d.pop("location", UNSET)
 
         lang = d.pop("lang", UNSET)
@@ -143,6 +152,7 @@ class ContainerStarterLaunch:
             plan=plan,
             kind=kind,
             name=name,
+            device_id=device_id,
             location=location,
             lang=lang,
             tagline=tagline,

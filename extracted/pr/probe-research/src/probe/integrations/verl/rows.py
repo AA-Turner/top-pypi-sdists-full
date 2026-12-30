@@ -14,6 +14,7 @@ from probe.generated.samples import FinishReason, SampleErrorReason, TurnsSource
 from probe.sdk.catalog.environments import EnvironmentRef, RunEnvironments
 from probe.sdk.run.samples.dataset_row import PROMPT_KEY_PREFIX
 from probe.sdk.run.samples.rollout import Decode, RolloutCapture, build_decoded_turns
+from probe.sdk.run.samples.tokens import count_tokens
 
 from ..task_label import (
     DATASET_NAME_FIELD,
@@ -253,7 +254,7 @@ class RowMapper:
             "generated_by": make_policy_pieces(row.min_version, row.max_version, fallback=fallback_version),
             **self._where,
         }
-        dataset_name = get_row_dataset_name(row, extra)
+        dataset_name = get_row_dataset_name(row.dataset_name, extra, row.data_source)
         if dataset_name is not None:
             part["dataset_name"] = dataset_name
         if self._sampling is not None:
@@ -261,7 +262,10 @@ class RowMapper:
         if row.ground_truth is not None:
             part["label"] = row.ground_truth
         if row.response_ids:
-            part["response_tokens"] = len(row.response_ids)
+            part.update(count_tokens(len(row.response_ids), row.get_loss_mask(),
+                                     prompt_length=len(row.prompt_ids) if row.prompt_ids else None))
+        elif row.prompt_ids:
+            part["prompt_tokens"] = len(row.prompt_ids)
         finish, error, unknown = get_finish(row.stop_reason)
         if finish in (None, _STOP) and row.response_ids:
             finish = self._get_finish_reason(len(row.response_ids)) or finish
@@ -269,8 +273,6 @@ class RowMapper:
             part["finish_reason"] = finish
         if error is not None:
             part["error_reason"] = error
-        if row.prompt_ids:
-            part["prompt_tokens"] = len(row.prompt_ids)
         if row.score is not None:
             part["reward"] = row.score
         if row.reward_parts:
@@ -345,10 +347,10 @@ def make_sample_key(split: str, step: int, row: VerlRow) -> str:
     return f"{split}:{step}:{row.uid}:{row.index}"
 
 
-def get_row_dataset_name(row: VerlRow, extra: Mapping[str, Any]) -> str | None:
+def get_row_dataset_name(own_name: Any, extra: Mapping[str, Any], data_source: Any) -> str | None:
     """The row's own `dataset_name` column, else `extra_info`'s, else its `data_source` (verl's name for the set)."""
-    data_source = None if row.data_source == NO_DATA_SOURCE else row.data_source
-    return get_dataset_name({DATASET_NAME_FIELD: row.dataset_name}, get_dataset_name(extra, data_source))
+    trainer_name = None if data_source == NO_DATA_SOURCE else data_source
+    return get_dataset_name({DATASET_NAME_FIELD: own_name}, get_dataset_name(extra, trainer_name))
 
 
 def get_finish(stop_reason: str | None) -> tuple[str | None, str | None, str | None]:

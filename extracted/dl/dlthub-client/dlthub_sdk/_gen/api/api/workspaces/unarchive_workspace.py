@@ -1,8 +1,10 @@
+# Python internals
 from http import HTTPStatus
 from typing import Any
 from urllib.parse import quote
 from uuid import UUID
 
+# Other libraries
 import httpx
 
 from ... import errors
@@ -15,6 +17,7 @@ from ...types import Response
 def _get_kwargs(
     workspace_id: UUID,
 ) -> dict[str, Any]:
+
     _kwargs: dict[str, Any] = {
         "method": "post",
         "url": "/api/v1/workspaces/{workspace_id}/-unarchive".format(
@@ -90,8 +93,6 @@ def sync_detailed(
     Unarchives a workspace, restoring write access and recomputing schedules.
     Answers 409 if the workspace is not archived.
 
-    Requires the workspace owner role.
-
     Args:
         workspace_id (UUID):
 
@@ -123,8 +124,6 @@ def sync(
     Unarchives a workspace, restoring write access and recomputing schedules.
     Answers 409 if the workspace is not archived.
 
-    Requires the workspace owner role.
-
     Args:
         workspace_id (UUID):
 
@@ -150,8 +149,6 @@ async def asyncio_detailed(
 
     Unarchives a workspace, restoring write access and recomputing schedules.
     Answers 409 if the workspace is not archived.
-
-    Requires the workspace owner role.
 
     Args:
         workspace_id (UUID):
@@ -181,8 +178,6 @@ async def asyncio(
 
     Unarchives a workspace, restoring write access and recomputing schedules.
     Answers 409 if the workspace is not archived.
-
-    Requires the workspace owner role.
 
     Args:
         workspace_id (UUID):

@@ -401,10 +401,11 @@ class ToolsClient:
         asset_id: typing.Optional[str] = None,
         based_on_sha256: typing.Optional[str] = None,
         exported_from_asset_id: typing.Optional[str] = None,
+        in_place_of: typing.Optional[str] = None,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> SaveAssetRequestOut:
         """
-        Save a file as an asset in the target workspace. Send the file as the multipart form field `file`. `parent_folder_id` and `workspace_id` are optional and may be sent either as query parameters or as multipart form fields next to `file`; sent both ways, the two values must match (a 400 otherwise). The asset is saved into `workspace_id` (default: the caller's current workspace) and filed into `parent_folder_id` (default: the caller's default folder), which must be a folder in that workspace the caller can edit. A file made from another asset (a video from a film) can name it in `exported_from_asset_id`, sent either way too: the new asset is linked to the one it came from. A graphic's file (.vectorcraft) makes no graphic yet: sent by a caller who may create graphics it is refused (422) and not stored, and sent by anyone else it is saved as the file it is. To save over an existing graphic that has a saved file instead of creating an asset, send `asset_id` (and `based_on_sha256`, the save the file was changed from), as query parameters or form fields.
+        Save a file as an asset in the target workspace. Send the file as the multipart form field `file`. `parent_folder_id` and `workspace_id` are optional and may be sent either as query parameters or as multipart form fields next to `file`; sent both ways, the two values must match (a 400 otherwise). The asset is saved into `workspace_id` (default: the caller's current workspace) and filed into `parent_folder_id` (default: the caller's default folder), which must be a folder in that workspace the caller can edit. A file made from another asset (a video from a film) can name it in `exported_from_asset_id`, sent either way too: the new asset is linked to the one it came from. An agent's run that made the same file again sends `in_place_of` with it, the file it exported before, which then gets a new version instead of a new asset beside it. A graphic's file (.vectorcraft) makes no graphic yet: sent by a caller who may create graphics it is refused (422) and not stored, and sent by anyone else it is saved as the file it is. To save over an existing graphic that has a saved file instead of creating an asset, send `asset_id` (and `based_on_sha256`, the save the file was changed from), as query parameters or form fields.
 
         Parameters
         ----------
@@ -425,6 +426,9 @@ class ToolsClient:
 
         exported_from_asset_id : typing.Optional[str]
             Identifier of the asset the file was made from (the film a video was exported from, the audio mix a sound was). The saved file is linked to it, so each shows in the other's lineage. The caller must be able to open it; the link gives nobody access to it.
+
+        in_place_of : typing.Optional[str]
+            Identifier of a file that was exported from `exported_from_asset_id` before. The file sent becomes its next version instead of a new asset: its address, name, folder and sharing stay, and what it was stays in its version history. Only an agent's run acting for a person may send it; every other caller is refused (403). The person needs edit access to both.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -451,6 +455,7 @@ class ToolsClient:
             asset_id=asset_id,
             based_on_sha256=based_on_sha256,
             exported_from_asset_id=exported_from_asset_id,
+            in_place_of=in_place_of,
             request_options=request_options,
         )
         return _response.data
@@ -936,10 +941,11 @@ class AsyncToolsClient:
         asset_id: typing.Optional[str] = None,
         based_on_sha256: typing.Optional[str] = None,
         exported_from_asset_id: typing.Optional[str] = None,
+        in_place_of: typing.Optional[str] = None,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> SaveAssetRequestOut:
         """
-        Save a file as an asset in the target workspace. Send the file as the multipart form field `file`. `parent_folder_id` and `workspace_id` are optional and may be sent either as query parameters or as multipart form fields next to `file`; sent both ways, the two values must match (a 400 otherwise). The asset is saved into `workspace_id` (default: the caller's current workspace) and filed into `parent_folder_id` (default: the caller's default folder), which must be a folder in that workspace the caller can edit. A file made from another asset (a video from a film) can name it in `exported_from_asset_id`, sent either way too: the new asset is linked to the one it came from. A graphic's file (.vectorcraft) makes no graphic yet: sent by a caller who may create graphics it is refused (422) and not stored, and sent by anyone else it is saved as the file it is. To save over an existing graphic that has a saved file instead of creating an asset, send `asset_id` (and `based_on_sha256`, the save the file was changed from), as query parameters or form fields.
+        Save a file as an asset in the target workspace. Send the file as the multipart form field `file`. `parent_folder_id` and `workspace_id` are optional and may be sent either as query parameters or as multipart form fields next to `file`; sent both ways, the two values must match (a 400 otherwise). The asset is saved into `workspace_id` (default: the caller's current workspace) and filed into `parent_folder_id` (default: the caller's default folder), which must be a folder in that workspace the caller can edit. A file made from another asset (a video from a film) can name it in `exported_from_asset_id`, sent either way too: the new asset is linked to the one it came from. An agent's run that made the same file again sends `in_place_of` with it, the file it exported before, which then gets a new version instead of a new asset beside it. A graphic's file (.vectorcraft) makes no graphic yet: sent by a caller who may create graphics it is refused (422) and not stored, and sent by anyone else it is saved as the file it is. To save over an existing graphic that has a saved file instead of creating an asset, send `asset_id` (and `based_on_sha256`, the save the file was changed from), as query parameters or form fields.
 
         Parameters
         ----------
@@ -960,6 +966,9 @@ class AsyncToolsClient:
 
         exported_from_asset_id : typing.Optional[str]
             Identifier of the asset the file was made from (the film a video was exported from, the audio mix a sound was). The saved file is linked to it, so each shows in the other's lineage. The caller must be able to open it; the link gives nobody access to it.
+
+        in_place_of : typing.Optional[str]
+            Identifier of a file that was exported from `exported_from_asset_id` before. The file sent becomes its next version instead of a new asset: its address, name, folder and sharing stay, and what it was stays in its version history. Only an agent's run acting for a person may send it; every other caller is refused (403). The person needs edit access to both.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -994,6 +1003,7 @@ class AsyncToolsClient:
             asset_id=asset_id,
             based_on_sha256=based_on_sha256,
             exported_from_asset_id=exported_from_asset_id,
+            in_place_of=in_place_of,
             request_options=request_options,
         )
         return _response.data

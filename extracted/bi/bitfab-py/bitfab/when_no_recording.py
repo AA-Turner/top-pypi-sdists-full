@@ -69,12 +69,12 @@ def no_recording_message(
     return (
         f"The original trace has no {sandbox} recording, so the {sandbox} "
         f"sandbox cannot answer {what}. The trace was probably recorded "
-        f"before {sandbox} recording was turned on. To replay it, do one of these: build the "
+        f"before {sandbox} recording was turned on. To run it again, do one of these: build the "
         "starting state from what your own functions returned, with "
         f'{service}_sandbox(start=...) and ctx.recorded_spans("your_function"); '
         f"{other_ways}mock the function that makes the call, so it returns its "
         f"recorded output; or start from an empty {sandbox}, with "
         f'sandboxes={{"{service}": {{"mode": "{mode}", "when_no_recording": '
         f'"{EMPTY}"}}}}. Traces recorded with '
-        f'Bitfab(sandboxes={{"{service}": "{mode}"}}) replay without this.'
+        f'Bitfab(sandboxes={{"{service}": "{mode}"}}) run without this.'
     )

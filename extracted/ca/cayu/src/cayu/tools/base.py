@@ -58,7 +58,7 @@ if TYPE_CHECKING:
     from cayu.runners.base import ExecCommand, ExecResult
     from cayu.runtime.tool_effects import ToolEffectReconciliationRegistration
     from cayu.tools.agent_runs import AgentRuns
-    from cayu.tools.tool_runs import ToolRuns
+    from cayu.tools.tool_runs import PlannedToolRun, ToolRuns
     from cayu.workspaces.references import WorkspaceReferenceBinding
 
 
@@ -654,6 +654,8 @@ _TOOL_POLICY_DENIAL_SOURCE = "tool_policy"
 _COMMAND_POLICY_DENIAL_SOURCE = "command_policy"
 # A call refused because a controller's fork used its host-set tool-call limit.
 _FORK_TOOL_CALL_LIMIT_DENIAL_SOURCE = "fork_tool_call_limit"
+# A call its policy held: it waits for a person in a session of its own.
+_HELD_DENIAL_SOURCE = "held"
 _POLICY_DENIAL_TEXT_MAX_BYTES = 4 * 1024
 _POLICY_DENIAL_TRUNCATION_MARKER = "\n[policy denial reason truncated]"
 
@@ -1612,6 +1614,12 @@ class Tool(ABC):
     #: only through its arguments, ``ctx.workspace``, ``ctx.runner`` and the call's own
     #: stores, and keeps nothing about the session's own workspace between calls.
     runs_in_place: bool = False
+    #: Whether a call may wait in a session of its own while its conversation goes on
+    #: (``ToolPolicyDecision.HOLD``). True promises that the call means the same there: it works
+    #: only through its arguments, its connections and what the application gives every session
+    #: of the agent, and doesn't use the conversation's workspace, runner, artifacts, id or
+    #: metadata. A held call of any other tool asks for an approval in the conversation.
+    runs_in_any_session: bool = False
     #: How Cayu settles an ``EXTERNAL`` call of this tool whose outcome was left unknown
     #: (``cayu.runtime.ToolEffectReconciliationRegistration``). Registering the tool with an agent
     #: registers it, unless ``tool_effect_reconcilers`` names one for the tool; a connector
@@ -1718,6 +1726,19 @@ class Tool(ABC):
     @abstractmethod
     async def run(self, ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
         """Execute a tool call asynchronously and return a ``ToolResult``."""
+
+    async def planned_runs(self, args: dict[str, Any]) -> Sequence[PlannedToolRun]:
+        """Name the runs of ``runs_tools`` a call with ``args`` will make, before it starts.
+
+        Name them when one may need a person's approval. The whole call then waits as one
+        approval that shows them, and after it those runs go through. Cayu asks before
+        anyone else is asked, with a copy of the validated arguments, and again before an
+        approved call starts: compute from ``args`` alone, so that the answer is the same.
+        If it raises, takes longer than a call may take, or names a run this tool can't make,
+        the call is refused. A run that is not named here can't ask for approval.
+        """
+
+        return ()
 
     def stand_in(self, arguments: Mapping[str, Any]) -> ToolResult | None:
         """Answer a call in a fork that simulates this tool, or ``None`` for the fixed answer.

@@ -125,10 +125,10 @@ _VIEW_DOC = f"""Which read to take -- pick by the question. `card` (the default)
 """
 
 _VIEW_OPTIONS_DOC = """View-specific keys.
-  grep           transcript: literal, case-insensitive; not with start_line.
+  grep           transcript: literal, case-insensitive; `a|b` = either.
   context_lines  transcript: lines around each grep hit (max 20).
   start_line     transcript: read plainly from line N; continue with `cursor`.
-  last_lines     transcript: only the last N lines; not with grep or start_line.
+  last_lines     transcript: only the last N lines; not with start_line.
   requirement    versions on an artifact: ">=2"-style; versions are ints, not semver.
   compare_to     compare on a run (required): `run:<ref>`, or a list of up to 9; code on a run: the one to diff against.
   depth          lineage on a run: walk upstream N hops (1-5); on a dataset, source or checkpoint: 1-8 (default 4).

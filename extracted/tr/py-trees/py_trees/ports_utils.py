@@ -13,13 +13,14 @@
 # Imports
 ##############################################################################
 
+import functools
 import importlib
 import inspect
 import re
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from enum import Enum
-from types import UnionType
+from types import MappingProxyType, UnionType
 from typing import Any, Protocol, Union, get_args, get_origin
 
 import py_trees
@@ -214,6 +215,11 @@ def convert_str_to_type(
     if origin is tuple:
         inner_types = get_args(target_type)
         parts = [p.strip() for p in re.split(r"[,;]", value)]
+        if len(inner_types) == 2 and inner_types[1] is Ellipsis:
+            parts = parts if value.strip() else []  # an empty value is an empty tuple
+            inner_types = (inner_types[0],) * len(parts)  # tuple[T, ...]
+        elif inner_types and len(parts) != len(inner_types):
+            return False, tuple(parts)
         converted = []
         for i, p in enumerate(parts):
             t = inner_types[i] if i < len(inner_types) else str
@@ -233,7 +239,7 @@ def is_instance_of_type(value: Any, expected_type: Any) -> bool:
 
     Extends Python's isinstance() to check for generic types, such as lists.
 
-    Currently this only supports basic types (int, float, etc.) and the generic types Union and list.
+    Currently this only supports basic types (int, float, etc.) and the generic types Union, list and tuple.
     Add additional type support as needed.
 
     Args:
@@ -246,6 +252,8 @@ def is_instance_of_type(value: Any, expected_type: Any) -> bool:
     Raises:
         NotImplementedError: If type checking for the specific generic type is not implemented.
     """
+    if expected_type is Any:
+        return True
     origin = get_origin(expected_type)
     args = get_args(expected_type)
     # Handle union types first
@@ -257,6 +265,10 @@ def is_instance_of_type(value: Any, expected_type: Any) -> bool:
             return False
         if origin is list and args:
             return all(is_instance_of_type(v, args[0]) for v in value)
+        if origin is tuple and args:
+            if len(args) == 2 and args[1] is Ellipsis:
+                return all(is_instance_of_type(v, args[0]) for v in value)
+            return len(value) == len(args) and all(map(is_instance_of_type, value, args))
         raise NotImplementedError(f"Type checking for generic type '{origin}' is not implemented.")
     else:
         return isinstance(value, expected_type)
@@ -273,8 +285,12 @@ def collect_type_hints(constructor: Callable) -> dict[str, Any]:
     The most-derived annotation for a given parameter name wins: walking the MRO
     from subclass to base and only recording the first hint seen per parameter.
 
+    A ``functools.partial`` is unwrapped first, so a partial of a class (as used to
+    alias nodes in a node registry) gets the same hints as the class itself.
+
     Args:
-        constructor: A class (whose ``__init__`` chain is inspected) or a callable.
+        constructor: A class (whose ``__init__`` chain is inspected), a callable,
+            or a ``functools.partial`` of either.
 
     Returns:
         dict[str, Any]: Mapping of parameter name to its type annotation. Parameters
@@ -283,6 +299,7 @@ def collect_type_hints(constructor: Callable) -> dict[str, Any]:
             (typically under the key ``"kwargs"``) so callers can fall back to it
             for keys that don't have their own individual type hint.
     """
+    constructor = _unwrap_partial(constructor)
     classes = constructor.__mro__ if inspect.isclass(constructor) else (constructor,)
 
     hints: dict[str, Any] = {}
@@ -308,6 +325,23 @@ def collect_type_hints(constructor: Callable) -> dict[str, Any]:
             hints[pname] = param.annotation
 
     return hints
+
+
+def _unwrap_partial(constructor: Callable) -> Callable:
+    """Return the callable wrapped by (possibly nested) ``functools.partial`` objects."""
+    while isinstance(constructor, functools.partial):
+        constructor = constructor.func
+    return constructor
+
+
+@functools.cache
+def _cached_type_hints(constructor: Callable) -> Mapping[str, Any]:
+    """Return :func:`collect_type_hints` for an already unwrapped *constructor*, computed once per process.
+
+    Constructor signatures are assumed not to change at runtime. The result is read-only,
+    since it is shared by every caller.
+    """
+    return MappingProxyType(collect_type_hints(constructor))
 
 
 def apply_type_hints(
@@ -342,7 +376,13 @@ def apply_type_hints(
     if logger is None:
         logger = NOOP_LOGGER
 
-    hints = collect_type_hints(constructor)
+    # Read each class or function signature only once (unhashable callables cannot be cached).
+    unwrapped = _unwrap_partial(constructor)
+    hints: Mapping[str, Any]
+    try:
+        hints = _cached_type_hints(unwrapped)
+    except TypeError:
+        hints = collect_type_hints(unwrapped)
 
     converted: dict[str, Any] = {}
     success = True
@@ -411,14 +451,32 @@ def reset_blackboard_key(
         raise RuntimeError(f"{node_name}: Unable to reset port '{key_name}'.") from e
 
 
+# Length of a UUID4 string (32 hex digits + 4 hyphens), taken from a generated one.
+_UUID4_LENGTH = len(str(uuid.uuid4()))
+
+
 def uuid4_regex(at_end: bool = False) -> str:
-    """Return a regex fragment matching a UUID4 string."""
-    return r"((_)?[a-f0-9\-]{36})" + "$" if at_end else ""
+    """
+    Return a regex fragment matching a UUID4 string (32 hex digits + 4 hyphens), optionally after an underscore.
+
+    Args:
+        at_end: If True, the regex only matches at the end of the string.
+    """
+    return rf"((_)?[a-f0-9\-]{{{_UUID4_LENGTH}}})" + ("$" if at_end else "")
+
+
+_TRAILING_UUID4 = re.compile(uuid4_regex(at_end=True), flags=re.IGNORECASE)
 
 
 def strip_trailing_uuid4(name: str) -> str:
-    """Remove a trailing UUID4 suffix from *name*."""
-    return re.sub(f"{uuid4_regex(at_end=True)}", "", name, flags=re.IGNORECASE)
+    """
+    Remove a trailing UUID4 suffix (and its ``_`` separator, if any) from *name*.
+
+    Only the end of the name is searched, so this stays fast for long, deeply nested names.
+    """
+    # The UUID can come after a "_" separator, hence the - 1.
+    match = _TRAILING_UUID4.search(name, max(0, len(name) - _UUID4_LENGTH - 1))
+    return name[: match.start()] if match else name
 
 
 def get_base_name(name: str, strip_uuid: bool = False) -> str:
@@ -430,7 +488,7 @@ def get_base_name(name: str, strip_uuid: bool = False) -> str:
         strip_uuid: Strip UUID suffix generated by generate_node_name().
     """
     if strip_uuid:
-        name = re.sub(f"{uuid4_regex(at_end=True)}", "", name, flags=re.IGNORECASE)
+        name = strip_trailing_uuid4(name)
     if "." in name:
         return name.rsplit(".", 1)[1]
     return name

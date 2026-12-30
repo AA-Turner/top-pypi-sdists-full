@@ -15,7 +15,7 @@ if TYPE_CHECKING:
     from importlib.metadata import EntryPoint
 
 # Replaced with the current commit when building the wheels.
-_SKYPILOT_COMMIT_SHA = 'e1b6b5891ac9eb6e22bd888bf41b137aab341b95'
+_SKYPILOT_COMMIT_SHA = 'b11896b0a6f91df7891467ce9502a383695b5dcb'
 
 
 def _get_git_commit():
@@ -45,7 +45,7 @@ def _get_git_commit():
 
 
 __commit__ = _get_git_commit()
-__version__ = '1.0.0.dev20261226'
+__version__ = '1.0.0.dev20261230'
 __root_dir__ = directory_utils.get_sky_dir()
 
 

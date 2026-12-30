@@ -502,7 +502,7 @@ def test_marketing_docs_describe_actual_ci_and_output_exceptions():
 	for path in ("docs/marketing/zh-launch-story.md", "docs/marketing/en-launch-story.md"):
 		content = read(path)
 		assert "CodeQL" in content, path
-		assert "2026-12-28" in content, path
+		assert "2026-12-29" in content, path
 	assert "CodeQL / GitGuardian 外部状态" in read("docs/marketing/awesome-submissions.md")
 
 	pack = read("docs/marketing/promotion-pack.md")
@@ -935,6 +935,12 @@ def test_pages_artifact_name_is_unique_per_run_attempt():
 	assert upload["with"]["name"] == expected
 	assert deploy["with"]["artifact_name"] == expected
 	assert workflow["jobs"]["deploy"]["environment"]["name"] == "github-pages"
+
+
+def test_pages_deploy_is_limited_to_master():
+	"""手动重跑也只能把主线 demo 发布到公开 Pages。"""
+	workflow = load_yaml(".github/workflows/pages.yml")
+	assert workflow["jobs"]["deploy"]["if"] == "github.ref == 'refs/heads/master'"
 
 
 def test_release_workflow_does_not_restore_caches():

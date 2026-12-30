@@ -30,6 +30,7 @@ from cayu._exception_groups import (
 from cayu._exception_state import pop_exception_state, set_exception_state
 from cayu._task_wait import (
     consume_pending_task_cancellation,
+    restore_task_cancellation_requests,
     unexpected_child_cancellation_error,
 )
 from cayu._validation import (
@@ -75,6 +76,7 @@ from cayu.context.structured_output import (
     copy_structured_output_spec,
 )
 from cayu.context.thinking import ThinkingConfig
+from cayu.deadlines import ExecutionDeadlineExceeded
 from cayu.events import (
     Event,
     EventType,
@@ -102,6 +104,7 @@ from cayu.runtime import _approval_publication as approval_publication
 from cayu.runtime import _approval_support as approval_support
 from cayu.runtime import _invocation_secrets as invocation_secrets
 from cayu.runtime import _runtime_records as runtime_records
+from cayu.runtime import _tool_call_replay as tool_call_replay
 from cayu.runtime import _tool_execution as tool_execution
 from cayu.runtime import _tool_round_recovery as tool_round_recovery
 from cayu.runtime import _transcript as transcript_helpers
@@ -129,6 +132,7 @@ from cayu.runtime._fork_tool_call_limit import (
     not_started_denial,
     without_limit_marks,
 )
+from cayu.runtime._held_tool_calls import can_be_held, is_held
 from cayu.runtime._interruption_coordinator import (
     _INTERRUPTION_TYPE_OPERATOR_REQUESTED,
     _PENDING_SESSION_INTERRUPT_CHECKPOINT_KEY,
@@ -137,7 +141,7 @@ from cayu.runtime._invocation_lifecycle import InvocationContext
 from cayu.runtime._loop_policy_closure import PolicyClosure
 from cayu.runtime._phase_timing import timed_phase, timed_tool_round
 from cayu.runtime._proposal_only_tools import proposal_call_refusal
-from cayu.runtime._run_exit import classify_run_exit
+from cayu.runtime._run_exit import RunExitKind, classify_run_exit
 from cayu.runtime._run_limits import (
     LimitEvaluation,
     RunLimitGate,
@@ -201,6 +205,7 @@ from cayu.sessions._checkpoint_secret_validation import (
 from cayu.sessions._execution_profile_checkpoint import (
     active_invocation_execution_profile_from_checkpoint,
 )
+from cayu.sessions.authority import SessionRunFenced
 from cayu.sessions.fork_overlays import session_metadata_in_fork_lineage
 from cayu.sessions.mcp_manifest_history import (
     _MCP_MANIFEST_BASELINE_MAX_TOOLS,
@@ -512,7 +517,9 @@ class ToolRoundExecutor:
                 and simulated is None
                 and tool_call.name not in registered_agent.runtime_tools
                 and _registered_tool_argument_error(
-                    registered_agent.executable_tool(tool_call.name), tool_call.arguments
+                    registered_agent.executable_tool(tool_call.name),
+                    tool_call.arguments,
+                    arguments_state=tool_call.arguments_state,
                 )
                 is None
             )
@@ -541,19 +548,47 @@ class ToolRoundExecutor:
                     continue
             if simulated is not None:
                 simulated_ids.add(tool_call.id)
-            policy_result = (
-                simulated_policy_result(simulated)
-                if simulated is not None
-                else await self.invocation.admission.authorize(
-                    session=session,
-                    registered_agent=registered_agent,
-                    registered_environment=registered_environment,
-                    tool_call=tool_call,
-                    request_metadata=request_metadata,
-                    taint_labels=taint_labels,
-                    tool_round_id=tool_round_id,
-                )
+                policy_result = simulated_policy_result(simulated)
+            else:
+                try:
+                    policy_result = await self.invocation.admission.authorize(
+                        session=session,
+                        registered_agent=registered_agent,
+                        registered_environment=registered_environment,
+                        tool_call=tool_call,
+                        request_metadata=request_metadata,
+                        taint_labels=taint_labels,
+                        tool_round_id=tool_round_id,
+                        may_hold=can_be_held(session, registered_agent, tool_call),
+                    )
+                except Exception as exc:
+                    if _is_fenced_failure(exc):
+                        raise
+                    interrupted = _session_interrupted_leaf(exc)
+                    if interrupted is not None:
+                        if exc is interrupted:
+                            raise
+                        raise interrupted from exc
+                    if any(
+                        isinstance(candidate, ExecutionDeadlineExceeded)
+                        for candidate in iter_exception_tree(exc)
+                    ):
+                        raise
+                    return runtime_records.ToolRoundPolicyPlan(
+                        outcomes=[],
+                        pending_approval=None,
+                        active_taint_labels={},
+                        failure=exc,
+                    )
+            policy_result = await self.invocation.admission.refuse_after_stop(
+                session, policy_result
             )
+            if policy_result.decision is ToolPolicyDecision.HOLD:
+                # From here on a denial that names the session it waits in, so it takes no
+                # room, brings no taint and never starts.
+                policy_result = await self.invocation.held_calls.plan(
+                    session, registered_agent, tool_call, policy_result
+                )
             if in_fork_lineage and simulated is None:
                 # The limit's marks are the runtime's alone: a policy in any
                 # fork lineage, limited or not, can't write them.
@@ -1044,6 +1079,26 @@ class ToolRoundExecutor:
             expected_ids is not None and pending_approval.tool_call_id not in expected_ids
         ):
             return
+        if (
+            pending_approval_reader.approval_resolution_intent_from_checkpoint(
+                copied_checkpoint,
+                redactor=self._secret_redactor,
+            )
+            is not None
+        ):
+            # A decided approval already entered execution/replay; keep the
+            # approval and round intact so the call stays unsettled and spend
+            # any elected replay record so a later caller cannot replay it.
+            session = await self._session_store.load(session_id)
+            if session is not None:
+                record = await tool_call_replay.load_record(
+                    self._session_store, session, pending_approval.tool_round_id
+                )
+                if record is not None and record[0] == "elected":
+                    await tool_call_replay.begin_dispatch(
+                        self._session_store, session, pending_approval.tool_round_id, record[1]
+                    )
+            return
         await self._session_store.transform_checkpoint(
             session_id,
             lambda current_session, current_checkpoint: (
@@ -1068,6 +1123,14 @@ class ToolRoundExecutor:
             raise RuntimeError(
                 "Pending approval can be cleared for interruption only while interrupting."
             )
+        if (
+            pending_approval_reader.approval_resolution_intent_from_checkpoint(
+                checkpoint,
+                redactor=self._secret_redactor,
+            )
+            is not None
+        ):
+            return {} if checkpoint is None else copy_durable_record(checkpoint, "checkpoint")
         copied = approval_support.checkpoint_without_exact_pending_approval(
             checkpoint,
             approval=approval,
@@ -1687,6 +1750,19 @@ class ToolRoundRun:
                     yield event
             raise
 
+        if policy_plan.failure is not None:
+            stream = self._close_after_tool_policy_failure(
+                policy_plan.failure,
+                messages=messages,
+                tool_calls=tool_calls,
+                tool_outcomes=tool_outcomes,
+                tool_round_identity=tool_round_identity,
+            )
+            async with aclosing(stream) as owned_stream:
+                async for event in owned_stream:
+                    yield event
+            raise policy_plan.failure
+
         planned_round: pending_rounds.PendingToolRound | None = None
         if policy_plan.pending_approval is None:
             try:
@@ -1762,6 +1838,8 @@ class ToolRoundRun:
                 except (RuntimeError, ValueError):
                     await executor._session_control.raise_if_interrupted(session.id)
                     raise
+                # Before anyone sees the pause: whoever reads these events may leave at one.
+                await self._ask_for_held_calls(policy_plan)
                 for approval_event in approval_events:
                     yield approval_event
             except (SessionInterruptedByRequest, asyncio.CancelledError) as exc:
@@ -1821,6 +1899,7 @@ class ToolRoundRun:
                 # the original publication failure authoritative.
                 await executor._session_control.raise_if_interrupted(session.id)
                 raise
+            await self._ask_for_held_calls(policy_plan)
             for pause_event in pause_events:
                 yield pause_event
             if pending_input.wake is not None:
@@ -2320,6 +2399,107 @@ class ToolRoundRun:
         finally:
             await _close_async_iterator(stream)
         self.closed_for_finish = True
+
+    async def _ask_for_held_calls(self, plan: runtime_records.ToolRoundPolicyPlan) -> None:
+        """Show a person the calls held beside a pause, instead of only after it.
+
+        The continuation settles each of them again and writes its result, so one that can't
+        be created now is created then.
+        """
+
+        for outcome in plan.outcomes:
+            if outcome.result is None or not is_held(outcome.result):
+                continue
+            try:
+                await self._executor.invocation.held_calls.ask(
+                    self._session,
+                    self._registered_agent,
+                    outcome.call,
+                    outcome.result,
+                    taint_labels=plan.active_taint_labels[outcome.call.id],
+                    budget_limits=self._budget_limits,
+                )
+            except Exception:
+                _logger.warning(
+                    "Session %s is paused, but the approval of a call held beside that wasn't "
+                    "asked for; continuing the session asks for it.",
+                    self._session.id,
+                    exc_info=True,
+                )
+
+    async def _close_after_tool_policy_failure(
+        self,
+        policy_error: Exception,
+        *,
+        messages: list[Message],
+        tool_calls: list[runtime_records.ToolCallRequest],
+        tool_outcomes: list[runtime_records.ToolCallOutcome],
+        tool_round_identity: ToolRoundIdentity,
+    ) -> AsyncGenerator[Event, None]:
+        """Durably close an unstarted round after a tool policy raised, then stream its blocks."""
+
+        closure_events: list[Event] = []
+        try:
+            try:
+                stream = self._executor._close_round_at_finish_cutoff(
+                    ToolRoundFinishCutoffRequest(
+                        decision=PolicyClosure.tool_policy_failed(),
+                        session=self._session,
+                        registered_agent=self._registered_agent,
+                        registered_environment=self._registered_environment,
+                        messages=messages,
+                        tool_calls=tool_calls,
+                        completed_tool_outcomes=tool_outcomes,
+                        tool_round_identity=copy_tool_round_identity(tool_round_identity),
+                        execution_profile=self._execution_profile,
+                        projection_cursor=self.projection_cursor,
+                    )
+                )
+                try:
+                    async for event in stream:
+                        closure_events.append(event)
+                finally:
+                    await _close_async_iterator(stream)
+            except (RuntimeError, ValueError) as exc:
+                if _is_fenced_failure(exc):
+                    raise
+                await self._executor._session_control.raise_if_interrupted(self._session.id)
+                raise
+            except ExceptionGroup as exc:
+                if _is_fenced_failure(exc):
+                    raise
+                interrupted = _session_interrupted_leaf(exc)
+                if interrupted is not None:
+                    raise interrupted from exc
+                raise
+        except (SessionInterruptedByRequest, asyncio.CancelledError) as exc:
+            interrupt_events = list(closure_events)
+            interrupt_stream = self.close_after_interrupt(
+                exc,
+                messages=messages,
+                tool_calls=tool_calls,
+                tool_outcomes=tool_outcomes,
+                tool_round_identity=tool_round_identity,
+            )
+            async with aclosing(interrupt_stream) as owned_stream:
+                async for event in owned_stream:
+                    interrupt_events.append(event)
+            for event in interrupt_events:
+                yield event
+            raise
+        except Exception as closure_error:
+            if _is_fenced_failure(closure_error):
+                raise
+            for event in closure_events:
+                yield event
+            if any(
+                isinstance(candidate, ExecutionDeadlineExceeded)
+                for candidate in iter_exception_tree(closure_error)
+            ):
+                raise
+            _raise_policy_error_with_closure_failure(policy_error, closure_error)
+        for event in closure_events:
+            yield event
 
     async def close_after_interrupt(
         self,
@@ -2910,6 +3090,7 @@ class ToolRoundRun:
             invocation_context=self._invocation_context,
             redactor=None if publication_snapshot is None else publication_snapshot.redactor,
             allow_modification=False,
+            hooks_already_completed=tool_call.arguments_state == "unavailable",
         )
         async with aclosing(stream) as owned_stream:
             async for item in owned_stream:
@@ -3192,6 +3373,40 @@ def _raise_after_interrupted_round_closure_failure(
     raise interrupt from combined_cause
 
 
+def _is_fenced_failure(error: BaseException) -> bool:
+    return classify_run_exit(error).kind is RunExitKind.FENCED or any(
+        isinstance(candidate, SessionRunFenced) for candidate in iter_exception_tree(error)
+    )
+
+
+def _session_interrupted_leaf(error: BaseException) -> SessionInterruptedByRequest | None:
+    for candidate in iter_exception_tree(error):
+        if isinstance(candidate, SessionInterruptedByRequest):
+            return candidate
+    return None
+
+
+def _raise_policy_error_with_closure_failure(
+    policy_error: Exception,
+    closure_error: Exception,
+) -> Never:
+    """Keep the policy's own error primary when round closure also fails."""
+
+    prior_cause = exception_cause(policy_error)
+    combined_cause: BaseException = closure_error
+    if prior_cause is not None:
+        combined_cause = BaseExceptionGroup(
+            "Tool policy failed and tool-round closure failed.",
+            [prior_cause, closure_error],
+        )
+    if not set_exception_cause(policy_error, combined_cause):
+        raise BaseExceptionGroup(
+            "Tool policy failed and tool-round closure failed.",
+            [policy_error, closure_error],
+        )
+    raise policy_error
+
+
 def _restore_current_task_cancellation_requests(
     *,
     consumed_requests: int = 0,
@@ -3206,10 +3421,8 @@ def _restore_current_task_cancellation_requests(
     current_task = asyncio.current_task()
     if current_task is None:
         return
-    for _request in range(consumed_requests):
-        current_task.cancel()
-    for _request in range(max(minimum_requests - current_task.cancelling(), 0)):
-        current_task.cancel()
+    restore_task_cancellation_requests(consumed_requests)
+    restore_task_cancellation_requests(max(minimum_requests - current_task.cancelling(), 0))
 
 
 def _consume_current_task_cancellation_requests(

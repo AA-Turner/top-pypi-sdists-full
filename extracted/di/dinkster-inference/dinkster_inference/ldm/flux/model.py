@@ -6,7 +6,10 @@ import torch
 from torch import Tensor, nn
 from einops import rearrange, repeat
 import dinkster_inference.ldm.common_dit
+import dinkster_inference.model_management
+import dinkster_inference.model_prefetch
 import dinkster_inference.patcher_extension
+from dinkster_inference.ldm.modules.torus import torus_layout
 
 from .layers import (
     DoubleStreamBlock,
@@ -238,7 +241,13 @@ class Flux(nn.Module):
         blocks_replace = patches_replace.get("dit", {})
         transformer_options["total_blocks"] = len(self.double_blocks)
         transformer_options["block_type"] = "double"
-        for i, block in enumerate(self.double_blocks):
+        group_size = dinkster_inference.model_prefetch.diffusion_graph_group_size(
+            list(self.double_blocks) + list(self.single_blocks), img.device, transformer_options,
+            enabled=control is None,
+        )
+
+        def run_double(i, block, graph):
+            nonlocal img, txt
             transformer_options["block_index"] = i
             if ("double_block", i) in blocks_replace:
                 def block_wrap(args):
@@ -262,13 +271,18 @@ class Flux(nn.Module):
                 txt = out["txt"]
                 img = out["img"]
             else:
-                img, txt = block(img=img,
-                                 txt=txt,
-                                 vec=vec,
-                                 pe=pe,
-                                 attn_mask=attn_mask,
-                                 transformer_options=transformer_options,
-                                 **extra_kwargs)
+                img_out, txt_out = block(img=img,
+                                         txt=txt,
+                                         vec=vec,
+                                         pe=pe,
+                                         attn_mask=attn_mask,
+                                         transformer_options=transformer_options,
+                                         **extra_kwargs)
+                if graph:
+                    img.copy_(img_out)
+                    txt.copy_(txt_out)
+                else:
+                    img, txt = img_out, txt_out
 
             if control is not None: # Controlnet
                 control_i = control.get("input")
@@ -276,6 +290,12 @@ class Flux(nn.Module):
                     add = control_i[i]
                     if add is not None:
                         img[:, :add.shape[1]] += add
+
+        dinkster_inference.model_prefetch.run_prefetch_blocks(
+            self.double_blocks, img.device, img.dtype, transformer_options, run_double, group_size,
+            graph_inputs=(img, txt, vec, pe, attn_mask, tuple(extra_kwargs.items())),
+            ordinary_prefetch=False,
+        )
 
         if img.dtype == torch.float16:
             img = torch.nan_to_num(img, nan=0.0, posinf=65504, neginf=-65504)
@@ -294,7 +314,9 @@ class Flux(nn.Module):
         transformer_options["total_blocks"] = len(self.single_blocks)
         transformer_options["block_type"] = "single"
         transformer_options["img_slice"] = [txt.shape[1], img.shape[1]]
-        for i, block in enumerate(self.single_blocks):
+
+        def run_single(i, block, graph):
+            nonlocal img
             transformer_options["block_index"] = i
             if ("single_block", i) in blocks_replace:
                 def block_wrap(args):
@@ -315,7 +337,11 @@ class Flux(nn.Module):
                                                           {"original_block": block_wrap})
                 img = out["img"]
             else:
-                img = block(img, vec=vec, pe=pe, attn_mask=attn_mask, transformer_options=transformer_options, **extra_kwargs)
+                output = block(img, vec=vec, pe=pe, attn_mask=attn_mask, transformer_options=transformer_options, **extra_kwargs)
+                if graph:
+                    img.copy_(output)
+                else:
+                    img = output
 
             if control is not None: # Controlnet
                 control_o = control.get("output")
@@ -323,6 +349,12 @@ class Flux(nn.Module):
                     add = control_o[i]
                     if add is not None:
                         img[:, txt.shape[1] : txt.shape[1] + add.shape[1], ...] += add
+
+        dinkster_inference.model_prefetch.run_prefetch_blocks(
+            self.single_blocks, img.device, img.dtype, transformer_options, run_single, group_size,
+            graph_inputs=(img, vec, pe, attn_mask, tuple(extra_kwargs.items())),
+            ordinary_prefetch=False,
+        )
 
         img = img[:, txt.shape[1] :, ...]
 
@@ -377,11 +409,24 @@ class Flux(nn.Module):
         return {"target": keep.flatten().nonzero().flatten(), "refs": refs, "background": self.process_img(background)[0]}
 
     def forward(self, x, timestep, context, y=None, guidance=None, ref_latents=None, control=None, transformer_options={}, **kwargs):
-        return dinkster_inference.patcher_extension.WrapperExecutor.new_class_executor(
+        compile_allocations = bool(dinkster_inference.model_prefetch.diffusion_graph_group_size(
+            list(self.double_blocks) + list(self.single_blocks), x.device, transformer_options,
+            enabled=control is None and kwargs.get("view_grid") is None,
+        ))
+        if compile_allocations:
+            out = torch.empty((x.shape[0], self.params.out_channels, *x.shape[2:]), device=x.device, dtype=x.dtype)
+            dinkster_inference.model_prefetch.malloc_graph_begin(x.device)
+        graph_out = dinkster_inference.patcher_extension.WrapperExecutor.new_class_executor(
             self._forward,
             self,
             dinkster_inference.patcher_extension.get_all_wrappers(dinkster_inference.patcher_extension.WrappersMP.DIFFUSION_MODEL, transformer_options)
         ).execute(x, timestep, context, y, guidance, ref_latents, control, transformer_options, **kwargs)
+        if not compile_allocations:
+            return graph_out
+        out.copy_(graph_out)
+        del graph_out
+        dinkster_inference.model_prefetch.malloc_graph_end()
+        return out
 
     def _forward(self, x, timestep, context, y=None, guidance=None, ref_latents=None, control=None, transformer_options={}, **kwargs):
         patch_size = self.patch_size
@@ -414,6 +459,7 @@ class Flux(nn.Module):
             # several views and their references in one sequence: keep the blocks' widest activations to a chunk
             transformer_options["chunk_tokens"] = True
         img_tokens = img.shape[1]
+        grids = [0]  # target and same-size references, which wrap together
         timestep_zero_index = None
         if ref_latents is not None:
             ref_num_tokens = []
@@ -453,6 +499,8 @@ class Flux(nn.Module):
                 if view is not None:                          # placed over its view's tile (UltraTex)
                     view_index = index
                     h_offset, w_offset = view_grid[view][0] * h_tile, view_grid[view][1] * w_tile
+                if ref.shape[-2:] == x.shape[-2:] and h_offset == 0 and w_offset == 0:
+                    grids.append(img.shape[1])
                 kontext, kontext_ids = self.process_img(ref, index=index, h_offset=h_offset, w_offset=w_offset, transformer_options=transformer_options)
                 if ref_keep is not None:
                     kontext, kontext_ids = kontext[:, ref_keep], kontext_ids[:, ref_keep]
@@ -471,6 +519,12 @@ class Flux(nn.Module):
         if len(self.params.txt_ids_dims) > 0:
             for i in self.params.txt_ids_dims:
                 txt_ids[:, :, i] = torch.linspace(0, context.shape[1] - 1, steps=context.shape[1], device=x.device, dtype=torch.float32)
+
+        tiling = transformer_options.get("seamless_tiling")
+        if tiling and token_keep is None:
+            # no full grid to wrap once background tokens are dropped
+            txt_len = context.shape[1]
+            transformer_options = {**transformer_options, "torus": [torus_layout(txt_len + img.shape[1], [(txt_len + g, 1) for g in grids], [(0, txt_len)], (1, h_len, w_len), tiling, self.pe_embedder(img_ids[:1, :img_tokens])[0, 0])]}
 
         out = self.forward_orig(img, img_ids, context, txt_ids, timestep, y, guidance, control, timestep_zero_index=timestep_zero_index, transformer_options=transformer_options, attn_mask=kwargs.get("attention_mask", None))
         out = out[:, :img_tokens]

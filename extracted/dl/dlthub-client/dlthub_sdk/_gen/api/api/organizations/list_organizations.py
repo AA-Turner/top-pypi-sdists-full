@@ -1,6 +1,8 @@
+# Python internals
 from http import HTTPStatus
 from typing import Any
 
+# Other libraries
 import httpx
 
 from ... import errors
@@ -22,6 +24,7 @@ def _get_kwargs(
     order: list[ListOrganizationsOrderType0Item] | None | Unset = UNSET,
     cursor: None | str | Unset = UNSET,
 ) -> dict[str, Any]:
+
     params: dict[str, Any] = {}
 
     params["limit"] = limit

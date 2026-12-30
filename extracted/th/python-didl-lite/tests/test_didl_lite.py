@@ -1,4 +1,7 @@
 """Unit tests for didl_lite."""
+# pylint: disable=too-many-lines
+
+from typing import Any
 
 import pytest
 from defusedxml import ElementTree as ET
@@ -11,6 +14,41 @@ NAMESPACES = {
     "upnp": "urn:schemas-upnp-org:metadata-1-0/upnp/",
     "xsi": "http://www.w3.org/2001/XMLSchema-instance",
 }
+
+ITEM_CLASS = "<upnp:class>object.item</upnp:class>"
+TRACK_CLASS = "<upnp:class>object.item.audioItem.musicTrack</upnp:class>"
+CONTAINER_CLASS = "<upnp:class>object.container</upnp:class>"
+MALFORMED_DESCRIPTORS = ['<desc id="a">x</desc>', '<desc nameSpace="n">x</desc>']
+
+
+def _didl(content: str) -> str:
+    """Wrap content in a DIDL-Lite root element."""
+    return (
+        '<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/"'
+        ' xmlns:dc="http://purl.org/dc/elements/1.1/"'
+        ' xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/"'
+        ' xmlns:v="urn:vendor">'
+        f"{content}</DIDL-Lite>"
+    )
+
+
+def _item(content: str, upnp_class: str = ITEM_CLASS) -> str:
+    """Create an item element."""
+    return f'<item id="1" parentID="0" restricted="1"><dc:title>T</dc:title>{upnp_class}{content}</item>'
+
+
+def _container(content: str) -> str:
+    """Create a container element."""
+    return (
+        f'<container id="1" parentID="0" restricted="1"><dc:title>C</dc:title>{CONTAINER_CLASS}{content}</container>'
+    )
+
+
+def _parse_one(xml: str, strict: bool = True) -> Any:
+    """Parse a document which should result in exactly one object."""
+    objects = didl_lite.from_xml_string(xml, strict)
+    assert len(objects) == 1
+    return objects[0]
 
 
 class TestDidlLite:
@@ -54,6 +92,31 @@ class TestDidlLite:
         assert resource.uri == "url"
         assert not hasattr(item, "non_existing")
         assert item.res == item.resources
+
+    def test_interleaved_resources_and_properties(self) -> None:
+        """Only direct DIDL resources belong to the item, in document order."""
+        didl_string = """
+<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/"
+           xmlns:dc="http://purl.org/dc/elements/1.1/"
+           xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/">
+    <item id="1" parentID="0" restricted="1">
+        <dc:title>Track</dc:title>
+        <res protocolInfo="http-get:*:audio/flac:*">original</res>
+        <upnp:artist role="Performer">Band</upnp:artist>
+        <desc id="1" nameSpace="ns"><res>nested</res></desc>
+        <res xmlns="urn:vendor">extension</res>
+        <res protocolInfo="http-get:*:audio/mpeg:*">alternative</res>
+        <upnp:class>object.item.audioItem.musicTrack</upnp:class>
+    </item>
+</DIDL-Lite>"""
+        items = didl_lite.from_xml_string(didl_string)
+        assert len(items) == 1
+        track = items[0]
+        assert isinstance(track, didl_lite.MusicTrack)
+        assert track.title == "Track"
+        assert track.artist_role == "Performer"
+        assert [resource.uri for resource in track.res] == ["original", "alternative"]
+        assert track.descriptors[0].id == "1"
 
     def test_item_bad_class(self) -> None:
         """Test item from XML that has a badly-cased upnp:class."""
@@ -188,6 +251,94 @@ class TestDidlLite:
         item_repr = repr(item)
         item_remade = eval(item_repr)  # pylint: disable=eval-used
         assert ET.tostring(item.to_xml()) == ET.tostring(item_remade.to_xml())
+
+    @pytest.mark.parametrize(
+        "suffix",
+        ["videoAlbum", "videoAlbum.videoBroadcastShow", "videoAlbum.videoBroadcastSeason"],
+    )
+    def test_video_album_from_xml(self, suffix: str) -> None:
+        """Keep video albums, shows and seasons when browsing a media server."""
+        upnp_class = f"object.container.album.{suffix}"
+        didl_string = f"""
+<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/"
+           xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/"
+           xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <container id="12" parentID="4" restricted="1" childCount="3">
+        <dc:title>Example</dc:title>
+        <upnp:genre>Drama</upnp:genre>
+        <upnp:longDescription>Plot</upnp:longDescription>
+        <upnp:seriesTitle>Example series</upnp:seriesTitle>
+        <upnp:albumArtURI>http://example.com/poster.jpg</upnp:albumArtURI>
+        <upnp:class>{upnp_class}</upnp:class>
+    </container>
+</DIDL-Lite>
+"""
+        items = didl_lite.from_xml_string(didl_string, strict=False)
+        assert len(items) == 1
+        album = items[0]
+        assert isinstance(album, didl_lite.Album)
+        assert album.upnp_class == upnp_class
+        assert album.id == "12"
+        assert album.title == "Example"
+        assert album.child_count == "3"
+        assert album.genre == "Drama"
+        assert album.long_description == "Plot"
+        assert album.series_title == "Example series"
+        assert album.album_art_uri == "http://example.com/poster.jpg"
+        assert album.actor is None
+
+        album_el = album.to_xml()
+        assert album_el.findtext("upnp:genre") == "Drama"
+        assert album_el.findtext("upnp:longDescription") == "Plot"
+        assert album_el.findtext("upnp:seriesTitle") == "Example series"
+        assert album_el.findtext("upnp:albumArtURI") == "http://example.com/poster.jpg"
+        assert album_el.find("upnp:actor") is None
+        assert album_el.find("dc:longDescription") is None
+
+    def test_album_long_description_namespace(self) -> None:
+        """Test album keeps longDescription in the upnp namespace."""
+        didl_string = """
+<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/"
+           xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/"
+           xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <container id="1" parentID="0" restricted="1">
+        <dc:title>Album Title</dc:title>
+        <upnp:class>object.container.album</upnp:class>
+        <upnp:longDescription>Plot</upnp:longDescription>
+    </container>
+</DIDL-Lite>"""
+        album = didl_lite.from_xml_string(didl_string)[0]
+        assert isinstance(album, didl_lite.Album)
+        assert album.long_description == "Plot"
+
+        didl_el = ET.fromstring(didl_lite.to_xml_string(album))
+        album_el = didl_el.find("./didl_lite:container", NAMESPACES)
+        assert album_el is not None
+        assert album_el.findtext("./upnp:longDescription", namespaces=NAMESPACES) == "Plot"
+        assert album_el.find("./dc:longDescription", NAMESPACES) is None
+
+    def test_redefined_property_written_once(self) -> None:
+        """Test a property redefined by a subclass is written once, as the subclass defines it."""
+
+        class CustomAlbum(didl_lite.Album):
+            """Album redefining properties of its parent."""
+
+            upnp_class = "object.container.album.customAlbum"
+            didl_properties_defs = didl_lite.Album.didl_properties_defs + [
+                ("upnp", "longDescription", "O"),
+                ("upnp", "rights", "O"),
+            ]
+
+        album = CustomAlbum(
+            id="1", parent_id="0", title="Album Title", restricted="1", long_description="Plot", rights="Rights"
+        )
+
+        didl_el = ET.fromstring(didl_lite.to_xml_string(album))
+        album_el = didl_el.find("./didl_lite:container", NAMESPACES)
+        assert album_el is not None
+        assert [el.text for el in album_el.findall("./upnp:longDescription", NAMESPACES)] == ["Plot"]
+        assert [el.text for el in album_el.findall("./upnp:rights", NAMESPACES)] == ["Rights"]
+        assert album_el.find("./dc:rights", NAMESPACES) is None
 
     def test_container_from_xml(self) -> None:
         """Test container from XML."""
@@ -803,3 +954,97 @@ class TestDidlLite:
         hits_before = utils.to_camel_case.cache_info().hits
         didl_lite.MusicTrack(id="0", parent_id="0", title="Title", restricted="1")
         assert utils.to_camel_case.cache_info().hits > hits_before
+
+    @pytest.mark.parametrize("strict", [True, False])
+    @pytest.mark.parametrize("name", ["self", "strict", "descriptors", "xml_el", "xmlEl", "to_xml"])
+    def test_reserved_name_in_item(self, name: str, strict: bool) -> None:
+        """An element named like an internal name does not break the item."""
+        item = _parse_one(_didl(_item(f"<v:{name}>1</v:{name}>")), strict)
+        assert isinstance(item, didl_lite.Item)
+        assert item.title == "T"
+        assert item.descriptors == []
+        assert b"<dc:title>T</dc:title>" in didl_lite.to_xml_string(item)
+
+    @pytest.mark.parametrize("name", ["children", "extend"])
+    def test_reserved_name_in_container(self, name: str) -> None:
+        """An element named like a container internal does not break the container."""
+        container = _parse_one(_didl(_container(f"<v:{name}>ab</v:{name}>" + _item(""))))
+        assert isinstance(container, didl_lite.Container)
+        assert [type(child) for child in container] == [didl_lite.Item]
+
+    def test_reserved_name_as_attribute(self) -> None:
+        """An attribute named like an internal name does not break the item."""
+        xml = _didl(_item("")).replace("<item ", '<item strict="1" ')
+        item = _parse_one(xml)
+        assert item.id == "1"
+
+    def test_container_descriptor_is_not_a_child(self) -> None:
+        """A descriptor of a container is not also a child of the container."""
+        container = _parse_one(_didl(_container('<desc id="a" nameSpace="n">x</desc>')))
+        assert isinstance(container, didl_lite.Container)
+        assert len(container) == 0
+        assert [descriptor.id for descriptor in container.descriptors] == ["a"]
+        assert didl_lite.to_xml_string(container).count(b"<desc ") == 1
+
+    def test_nested_item_does_not_inherit_container_class(self) -> None:
+        """An item without upnp:class does not get the class of its container."""
+        container = _parse_one(_didl(_container(_item("", upnp_class=""))), strict=False)
+        assert isinstance(container, didl_lite.Container)
+        assert len(container) == 0
+
+    @pytest.mark.parametrize("desc", MALFORMED_DESCRIPTORS)
+    def test_malformed_descriptor_strict(self, desc: str) -> None:
+        """A malformed descriptor raises a DidlLiteException when strict."""
+        with pytest.raises(didl_lite.DidlLiteException):
+            didl_lite.from_xml_string(_didl(_item(desc)))
+        with pytest.raises(didl_lite.DidlLiteException):
+            didl_lite.from_xml_string(_didl(desc))
+
+    @pytest.mark.parametrize("desc", MALFORMED_DESCRIPTORS)
+    def test_malformed_descriptor_not_strict(self, desc: str) -> None:
+        """Only the malformed descriptor is skipped when not strict."""
+        valid = '<desc id="b" nameSpace="n">y</desc>'
+        objects = didl_lite.from_xml_string(_didl(_item(desc + valid) + desc + valid), strict=False)
+        assert [type(obj) for obj in objects] == [didl_lite.Item, didl_lite.Descriptor]
+        assert [descriptor.id for descriptor in objects[0].descriptors] == ["b"]
+
+    def test_vendor_element_does_not_replace_object_attribute(self) -> None:
+        """A vendor element does not replace an attribute of the object."""
+        item = _parse_one(_didl(_item("<v:id>other</v:id>")))
+        assert item.id == "1"
+
+    @pytest.mark.parametrize("vendor_first", [True, False])
+    def test_vendor_element_does_not_replace_standard_element(self, vendor_first: bool) -> None:
+        """A standard element wins from a vendor element, regardless of order."""
+        elements = ["<upnp:artist>A</upnp:artist>", '<v:artist role="R">other</v:artist>']
+        if vendor_first:
+            elements.reverse()
+        item = _parse_one(_didl(_item("".join(elements), TRACK_CLASS)))
+        assert item.artist == "A"
+        assert not hasattr(item, "artist_role")
+
+    def test_vendor_element_without_standard_counterpart_is_kept(self) -> None:
+        """A vendor element is still available if there is nothing it conflicts with."""
+        item = _parse_one(_didl(_item('<v:subTitle lang="en">S</v:subTitle>')))
+        assert item.sub_title == "S"
+        assert item.sub_title_lang == "en"
+
+    def test_repeated_element_does_not_keep_earlier_attributes(self) -> None:
+        """The last repeated element wins, without attributes of earlier ones."""
+        content = '<upnp:artist role="Performer">A</upnp:artist><upnp:artist>B</upnp:artist>'
+        item = _parse_one(_didl(_item(content, TRACK_CLASS)))
+        assert item.artist == "B"
+        assert not hasattr(item, "artist_role")
+
+    @pytest.mark.parametrize("strict", [True, False])
+    def test_upnp_class_with_whitespace(self, strict: bool) -> None:
+        """Whitespace around upnp:class is ignored."""
+        xml = _didl(_item("", "<upnp:class>\n object.item \n</upnp:class>"))
+        item = _parse_one(xml, strict)
+        assert isinstance(item, didl_lite.Item)
+
+    def test_root_upnp_class_with_whitespace(self) -> None:
+        """Whitespace around the upnp:class of the root is ignored."""
+        xml = _didl("<upnp:class>\n object.item \n</upnp:class>" + _item("", "<upnp:class> </upnp:class>"))
+        item = _parse_one(xml, strict=False)
+        assert isinstance(item, didl_lite.Item)

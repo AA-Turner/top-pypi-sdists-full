@@ -10,12 +10,21 @@ from typing import Any
 
 from shipmill.domain.errors import ShipmillError
 from shipmill.domain.release.deployment import Deployment, DeploymentState, DeploymentStatus, StartedRun
+from shipmill.domain.release.rollback_mark import RollbackMark, read_mark
 from shipmill.forge.record_gh import RecordGh
 from shipmill.forge.release_writes import Calls, ProposalGh
 from shipmill.forge.repo_gh import RepoGh, read_json
 
 PAGE = 100
 """The newest deployments, statuses, runs or labelled issues read: one page"""
+
+MARKS = """query($owner: String!, $name: String!, $environment: String!) {
+  repository(owner: $owner, name: $name) {
+    deployments(environments: [$environment], first: 100, orderBy: {field: CREATED_AT, direction: DESC}) {
+      nodes { databaseId statuses(first: 100) { nodes { description createdAt } } }
+    }
+  }
+}"""
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,6 +111,21 @@ class OperateGh(ProposalGh):
     def deployment_statuses(self, deployment: int) -> list[DeploymentStatus]:
         return self._record.deployment_statuses(deployment)
 
+    def rollback_marks(self, environment: str) -> list[RollbackMark]:
+        named = ["-F", "owner={owner}", "-F", "name={repo}", "-f", f"environment={environment}"]
+        found = self._json("api", "graphql", *named, "-f", f"query={MARKS}")
+        try:
+            marks = [
+                read_mark(int(d["databaseId"]), s["description"] or "", _time(s["createdAt"]))
+                for d in found["data"]["repository"]["deployments"]["nodes"]
+                for s in d["statuses"]["nodes"]
+            ]
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ShipmillError(
+                f"gh api graphql gave no readable deployments of {environment}: {str(found)[:200]}"
+            ) from exc
+        return sorted((m for m in marks if m is not None), key=lambda m: (m.deployment, m.at), reverse=True)
+
     def create_deployment_status(self, deployment: int, state: DeploymentState, description: str) -> None:
         # auto_inactive=false: a status on an older deployment never retires the one that runs
         route = f"repos/{{owner}}/{{repo}}/deployments/{deployment}/statuses"
@@ -110,7 +134,16 @@ class OperateGh(ProposalGh):
 
     def workflow_runs(self, workflow: str, ref: str) -> list[StartedRun]:
         found = self._page(f"actions/workflows/{workflow}/runs", f"branch={ref}")
-        runs = [StartedRun(int(r["id"]), str(r["status"]), _time(r["created_at"])) for r in found["workflow_runs"]]
+        runs = [
+            StartedRun(
+                int(r["id"]),
+                str(r["status"]),
+                _time(r["created_at"]),
+                conclusion=str(r.get("conclusion") or ""),  # null until the run ends
+                url=str(r.get("html_url") or ""),
+            )
+            for r in found["workflow_runs"]
+        ]
         return sorted(runs, key=lambda r: r.id, reverse=True)
 
     def dispatch(self, workflow: str, ref: str, tag: str | None, inputs: Mapping[str, str] | None = None) -> str | None:

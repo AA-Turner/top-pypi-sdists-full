@@ -8,6 +8,7 @@ from sqids import Sqids
 from sqids.constants import DEFAULT_ALPHABET, DEFAULT_MIN_LENGTH
 
 from .exceptions import ConfigError, RealFieldDoesNotExistError
+from .lookups import SqidsExact, SqidsIn
 
 
 def shuffle_alphabet(seed, alphabet=None):
@@ -111,6 +112,8 @@ class SqidsField(CharField):
         return decoded_values[0]
 
     def from_db_value(self, value, expression, connection, *args):
+        if value is None:
+            return None
         # Prepend the prefix when encoding for display
         encoded_value = self.sqids_instance.encode([value])
         return f"{self.prefix}{encoded_value}" if encoded_value is not None else None
@@ -171,3 +174,7 @@ class SqidsField(CharField):
     def get_lookups(cls):
         all_lookups = super().get_lookups()
         return {k: all_lookups[k] for k in cls.allowed_lookups}
+
+
+SqidsField.register_lookup(SqidsExact)
+SqidsField.register_lookup(SqidsIn)

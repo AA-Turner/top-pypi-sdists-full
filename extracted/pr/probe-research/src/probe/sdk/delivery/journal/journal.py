@@ -185,6 +185,8 @@ class Journal(_JournalParts):
         #: Called with (this journal, each op as it is built, the run it writes), never raising: a run-token writer's
         #: op carries its uploader slot (D19b).
         self.uploader_slot: Callable[[Any, dict, str | None], None] | None = None
+        #: Called with each new op's path; raises when nothing new may be queued for this client's key (`Delivery.refuse_read_only_seat`).
+        self.refuse_new_op: Callable[[str | None], None] | None = None
         self._producer_role: str | None = None
         #: Backpressure state for `_append_headroom`: the pending count last seen in status.json, re-read
         #: before any refusal (a count read once refused every write: plan 0.1, DESIGN.md).
@@ -231,7 +233,13 @@ class Journal(_JournalParts):
         queue = self.for_receipts(self.dir, context=self.context, attribution=self.attribution, surface=self.surface)
         queue.key_keeper = self.key_keeper
         queue.uploader_slot = self.uploader_slot  # its writes hold the same uploader slot (D19b)
+        queue.refuse_new_op = self.refuse_new_op
         return queue
+
+    def _check_new_op(self, path: str | None, *, is_imported: bool) -> None:
+        """Raises when nothing new may be queued (`refuse_new_op`); the old spool's writes came before, and stay."""
+        if self.refuse_new_op is not None and not is_imported:
+            self.refuse_new_op(path)
 
     @classmethod
     def for_credential(

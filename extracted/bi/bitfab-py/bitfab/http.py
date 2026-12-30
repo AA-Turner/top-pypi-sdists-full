@@ -118,7 +118,7 @@ def _encode_payload(
             f"a span payload exceeded the {max_carrier_bytes}-byte carrier budget; its "
             f"largest field(s) ({', '.join(dict.fromkeys(trimmed))}) were "
             "replaced with placeholders so the span still ships. The span is "
-            "incomplete and may not be replayable.",
+            "incomplete and may not be runnable.",
         )
     # `dropped` names values that could not be encoded, which drives the
     # "non-serializable value(s)" warning. A budget trim is a size decision, not
@@ -205,8 +205,8 @@ def _warn_for_dropped_values(dropped: list[str]) -> None:
         "a request body held non-serializable value(s) (e.g. "
         f"{', '.join(sorted(set(dropped)))}); they were stubbed so the "
         "span still sends, but the trace may be incomplete or not "
-        "replayable. Capture a JSON-safe projection of this input to "
-        "make it replayable.",
+        "runnable. Capture a JSON-safe projection of this input to "
+        "make it runnable.",
     )
 
 
@@ -788,7 +788,7 @@ class HttpClient:
     def peek_server_trace_id(self, trace_id: str) -> str | None:
         """The server's assigned traces.id for a tracked trace if it has already
         been read back off an ingest response, without stopping tracking. Lets a
-        replay surface the id mid-run for items whose spans already landed.
+        run surface the id while it is going for items whose spans already landed.
         """
         with self._delivery_lock:
             delivery = self._trace_deliveries.get(trace_id)
@@ -1138,7 +1138,6 @@ class HttpClient:
         include_db_branch_lease: bool = False,
         include_original_metadata: bool = False,
         dataset_ids: list[str] | None = None,
-        grader_ids: list[str] | None = None,
         db_branch_settings: dict[str, Any] | None = None,
         only_with_assertions: bool = False,
         only_drafts: bool = False,
@@ -1150,17 +1149,17 @@ class HttpClient:
         invocation: ReplayInvocation | None = None,
         agent_session_id: str | None = None,
     ) -> dict[str, Any]:
-        """Start a replay session by fetching historical traces.
+        """Start a run by fetching historical traces.
 
         Blocking call. Creates an experiment and returns lightweight item references.
 
         Args:
-            trace_function_key: The trace function key to replay
-            limit: Maximum number of traces to replay. Pass ``None`` with
+            trace_function_key: The trace function key to run
+            limit: Maximum number of traces to run. Pass ``None`` with
                 ``trace_ids`` (the ID list determines the count and the field
                 is omitted from the request).
-            trace_ids: Optional list of trace IDs to filter which traces are replayed
-            scenario_ids: Optional list of scenario IDs to replay (max 100),
+            trace_ids: Optional list of trace IDs to filter which traces are run
+            scenario_ids: Optional list of scenario IDs to run (max 100),
                 including scenarios with no trace behind them. The server
                 refuses it alongside ``trace_ids`` or ``dataset_ids``.
             name: What this run changes, in a few words, such as
@@ -1173,12 +1172,12 @@ class HttpClient:
             metadata: Caller-owned tags on the experiment, such as which
                 schedule launched it. Read back and filtered on through
                 ``client.experiments``.
-            code_change_type: The code change choice this replay named, such
+            code_change_type: The code change choice this run named, such
                 as ``"default-branch"`` or ``"skip"``. Stored on the
                 experiment so the dashboard can say what the run was compared
                 against (sent only when set).
             code_change_description: Optional rationale for the code change being
-                tested in this replay. Stored on the resulting experiment.
+                tested in this run. Stored on the resulting experiment.
             code_change_files: Optional list of files edited as part of this code
                 change, each as ``{"path": str, "before": str, "after": str}``.
                 Use empty strings for newly created (``before``) or deleted
@@ -1190,7 +1189,7 @@ class HttpClient:
                 set, so the server refuses a run that is not a dry run and has
                 no group.
             experiment_group_name: Optional name for the experiment group, sent
-                only when set. Applied when this replay creates the group or the
+                only when set. Applied when this run creates the group or the
                 group has no name yet. A group that already has a name keeps it.
                 The server refuses it without ``experiment_group_id``.
             baseline_experiment_id: Optional UUID of an earlier experiment to
@@ -1202,27 +1201,21 @@ class HttpClient:
             include_db_branch_lease: When True, the server resolves each root
                 span's ``db_snapshot_ref`` into a per-item ``dbBranchLease``
                 (Neon snapshot + restore) before returning. Set when the caller
-                passes ``db_branch`` to ``replay``.
+                passes ``db_branch`` to ``run_scenarios``.
             include_original_metadata: When True, each item carries the
                 original trace's stored metadata as ``originalMetadata``. Set
                 when the caller passes ``adapt_inputs``, which is the only
                 reader; the server pays one raw-trace read per item for it.
-            dataset_ids: Optional dataset UUIDs this replay runs against. The
-                run replays the union of their traces, graded by the union of
-                their graders, and is attributed to every one of them. A single
+            dataset_ids: Optional dataset UUIDs this run is for. It
+                runs the union of their traces and is attributed to
+                every one of them. A single
                 id travels as ``datasetId`` so a new SDK keeps working against a
                 server that predates ``datasetIds``. Validated server-side
                 against the org.
-            grader_ids: Optional list of grader UUIDs attached directly to this
-                experiment (max 100). At completion they are graded as the union
-                with the dataset's runnable graders. Use it to grade a single run
-                with a check you don't want to add permanently. Each must be an
-                active/live grader in the same org and trace function, or the
-                server rejects the replay.
             only_with_assertions: When True, the server narrows whatever the
                 other selectors chose to the traces carrying at least one
                 confirmed assertion (sent only when True). A draft assertion
-                is not checked on a replay and does not qualify a trace.
+                is not checked when a scenario runs and does not qualify a trace.
             only_drafts: When True, the server narrows whatever the other
                 selectors chose to the traces carrying at least one draft
                 assertion that is not archived (sent only when True).
@@ -1230,9 +1223,10 @@ class HttpClient:
                 the traces carrying a confirmed assertion in one of these
                 categories (sent only when set). Which assertions are judged
                 stays the same.
-            attempts: How many times each source trace replays in this run (sent only when above 1).
+            attempts: How many times each source trace runs in this run (sent only when
+                above 1).
             experimental_selective_replay: Optional wire-format mustRun
-                manifest for the server-owned selective replay plan.
+                manifest for the server-owned plan of what to run.
             dry_run: When True, the server selects the items and creates no
                 experiment, answering with a null experimentId and
                 experimentUrl (sent only when True).
@@ -1285,8 +1279,6 @@ class HttpClient:
                 payload["datasetId"] = dataset_ids[0]
             else:
                 payload["datasetIds"] = dataset_ids
-        if grader_ids is not None:
-            payload["graderIds"] = grader_ids
         if db_branch_settings is not None:
             payload["dbBranchSettings"] = db_branch_settings
         if not skip_assertion_judging:
@@ -1381,7 +1373,7 @@ class HttpClient:
 
         Returns:
             The span data including rawData. ``replay_view=True`` limits
-            rawData to the input/output serialization fields replay uses and
+            rawData to the input/output serialization fields a scenario run uses and
             names the span's trace ``traceId`` (``externalTraceId`` on servers
             that predate the rename).
         """
@@ -1403,7 +1395,7 @@ class HttpClient:
     ) -> dict[str, Any]:
         """Fetch the span tree rooted at a span.
 
-        Blocking GET request. Used by replay when a mock strategy is active
+        Blocking GET request. Used by a scenario run when a mock strategy is active
         so child spans can be matched against their historical outputs.
 
         Args:
@@ -1411,10 +1403,10 @@ class HttpClient:
             include_outputs: When False, request a payload-free tree
                 (``?includeOutputs=false``): structure plus each node's
                 ``spanId`` but no recorded ``output``/``outputMeta``, so
-                replay pulls only the outputs it actually mocks, lazily, rather
+                a scenario run pulls only the outputs it actually mocks, lazily, rather
                 than dragging down every span's recorded output. Defaults to
                 True (outputs inline).
-            include_root_output: When False, omit the root's output. Replay
+            include_root_output: When False, omit the root's output. The SDK
                 already fetches the root input/output separately and never
                 mocks the root span.
 
@@ -1436,7 +1428,7 @@ class HttpClient:
         )
 
     def complete_replay(self, experiment_id: str) -> dict[str, Any]:
-        """Mark a replay experiment as completed.
+        """Mark an experiment as completed.
 
         Blocking call. A 5xx, connection error, or timeout is retried for up to five
         minutes, waiting as long as the server's ``Retry-After`` asks or
@@ -1456,7 +1448,7 @@ class HttpClient:
                 timeout=_REPLAY_COMPLETE_REQUEST_TIMEOUT_SECONDS,
                 log_errors=False,
             ),
-            f"completing replay experiment {experiment_id}",
+            f"completing experiment {experiment_id}",
         )
 
     def interrupt_replay(self, experiment_id: str) -> bool:
@@ -1469,7 +1461,7 @@ class HttpClient:
             )
         except Exception:
             logger.debug(
-                "Bitfab: could not mark replay experiment %s interrupted",
+                "Bitfab: could not mark experiment %s interrupted",
                 experiment_id,
                 exc_info=True,
             )
@@ -1486,7 +1478,7 @@ class HttpClient:
             )
         except Exception:
             logger.debug(
-                "Bitfab: could not send a heartbeat for replay experiment %s",
+                "Bitfab: could not send a heartbeat for experiment %s",
                 experiment_id,
                 exc_info=True,
             )
@@ -1552,7 +1544,7 @@ class HttpClient:
         experiment_id: str,
         expected_span_counts: dict[str, int],
     ) -> dict[str, Any]:
-        """Read replay traces that the server has fully persisted."""
+        """Read traces the run produced that the server has fully persisted."""
         return self.request(
             "/api/sdk/replay/status",
             {
@@ -1585,7 +1577,7 @@ class HttpClient:
         db_branch_settings: dict[str, Any] | None = None,
         attempt: int = 0,
     ) -> dict[str, Any]:
-        """Resolve one replay source into a temporary database branch."""
+        """Resolve one original trace into a temporary database branch."""
         payload: dict[str, Any] = {
             "experimentId": experiment_id,
             "testRunId": experiment_id,

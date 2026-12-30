@@ -23,7 +23,7 @@ def replay_heartbeat(send: Callable[[], None]) -> Iterator[StopHeartbeat]:
             try:
                 send()
             except Exception:
-                logger.debug("Bitfab: replay heartbeat failed", exc_info=True)
+                logger.debug("Bitfab: run heartbeat failed", exc_info=True)
 
     thread = threading.Thread(target=beat, name="bitfab-replay-heartbeat", daemon=True)
     thread.start()

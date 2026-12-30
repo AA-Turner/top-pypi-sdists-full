@@ -10,18 +10,20 @@ to replay and visualize that data over time.
 - https://github.com/rerun-io/rerun
 """
 
-from typing import Tuple
+from __future__ import annotations
+
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import rerun as rr
 import rerun.blueprint as rrb
-
 from matplotlib.colors import to_rgba
 
-from evo.core.trajectory import PoseTrajectory3D
-from evo.core import metrics, sync
-from evo.tools import file_interface
-from evo.tools import rerun_bridge as revo
+from evo import APE, PoseRelation, Unit, file_interface
+from evo import rerun_bridge as revo
+
+if TYPE_CHECKING:
+    from evo import PoseTrajectory3D
 
 # The script assumes that it sits in the examples/rerun_example directory of the evo repo.
 TEST_DATA_DIR = Path(__file__).parent.parent.parent / "test/data"
@@ -35,17 +37,16 @@ CORRESPONDENCE_STRIP_RADIUS = POINT_RADIUS / 2
 AXIS_LENGTH = 0.1
 
 
-def example_data() -> Tuple[PoseTrajectory3D, PoseTrajectory3D, metrics.APE]:
+def example_data() -> tuple[PoseTrajectory3D, PoseTrajectory3D, APE]:
     """
     Load some example trajectories and compute a metric.
     """
-    groundtruth, estimate = sync.associate_trajectories(
-        file_interface.read_euroc_csv_trajectory(GROUNDTRUTH_FILE),
-        file_interface.read_tum_trajectory_file(ESTIMATE_FILE),
-    )
+    groundtruth = file_interface.read_euroc_csv_trajectory(GROUNDTRUTH_FILE)
+    estimate = file_interface.read_tum_trajectory_file(ESTIMATE_FILE)
+    groundtruth, estimate = groundtruth.sync_with(estimate)
     estimate.align(groundtruth)
 
-    ape = metrics.APE(metrics.PoseRelation.translation_part)
+    ape = APE(PoseRelation.translation_part)
     ape.process_data((groundtruth, estimate))
 
     return groundtruth, estimate, ape
@@ -78,7 +79,7 @@ def configure_blueprint() -> rrb.BlueprintLike:
             column_shares=[2, 1],
         ),
         # TODO: hide the selection panel by default?
-        rrb.SelectionPanel(expanded=True),
+        rrb.SelectionPanel(state="expanded"),
     )
 
 
@@ -90,7 +91,7 @@ def run_demo() -> None:
     rr.send_blueprint(configure_blueprint())
 
     print("Sending scalars for the error plot.")
-    ape.change_unit(metrics.Unit.centimeters)
+    ape.change_unit(Unit.centimeters)
     revo.send_scalars(
         "/error/scalars",
         ape.error,
@@ -157,5 +158,5 @@ if __name__ == "__main__":
     # The following is only relevant for CI tests of this script.
     if "_RERUN_TEST_FORCE_SAVE" in os.environ:
         rec = rr.get_data_recording()
-        assert rec is not None  # noqa
+        assert rec is not None
         rec.flush()

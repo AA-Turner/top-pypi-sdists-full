@@ -7,8 +7,10 @@ import datetime as dt
 import re
 from pathlib import Path
 
-from shipmill.policy import Policy
-from shipmill.policy.agents import AgentsConfig
+from shipmill.host.checkout import gate_agents
+
+from . import own_log
+from .settings_files import settings_at
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG = ROOT / ".github" / "shipmill.toml"
@@ -23,13 +25,13 @@ def section(text: str, heading: str) -> str:
 
 
 def test_s165_11_the_repo_sets_the_key_and_its_prompt_names_no_held_project() -> None:
-    agents = AgentsConfig.load(ROOT)
+    agents = gate_agents(ROOT, "acme/app")
     assert agents.refused == ()  # app_id is set, so the key isn't refused (S-165-1)
     assert agents.self_found_held_since == dt.date(2026, 12, 12)
     assert agents.prompt == "/shipmill:github-issue-triage {repo} triage the new issues; merge when green"
     assert "#2683" not in agents.prompt
     assert "sub-issue" not in agents.prompt
-    Policy.load(CONFIG)  # the whole config still loads (D-63)
+    settings_at(CONFIG)  # the whole config still loads (D-63)
 
 
 def test_s165_11_no_line_of_the_config_sends_work_under_2683() -> None:
@@ -51,7 +53,7 @@ def test_s165_12_review_the_pool_names_held_stale() -> None:
 
 
 def test_s165_12_the_decisions_log_holds_a_d_n_naming_spec_165() -> None:
-    log = (ROOT / "docs" / "decisions.md").read_text(encoding="utf-8")
+    log = own_log.text()
     entries = re.split(r"^(?=## D-\d+: )", log, flags=re.MULTILINE)
     naming = [e for e in entries if e.startswith("## D-") and "spec 165" in e and "self_found_held_since" in e]
     assert len(naming) == 1, [e.splitlines()[0] for e in naming]

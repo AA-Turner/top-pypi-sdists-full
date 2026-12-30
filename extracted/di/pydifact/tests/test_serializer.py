@@ -15,9 +15,12 @@
 #    along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import copy
 import datetime
+
 import pytest
 
-from pydifact.segmentcollection import RawSegmentCollection, Interchange
+from pydifact.control import Characters
+from pydifact.exceptions import EDISyntaxError
+from pydifact.segmentcollection import Interchange, RawSegmentCollection
 from pydifact.segments import Segment
 from pydifact.serializer import Serializer
 
@@ -120,6 +123,22 @@ def test_escape_character(serializer):
     )
 
 
+def test_blank_escape_character():
+    """A space as escape character means it is not used, so spaces are normal text."""
+    edi = "UNA:+.  'UNB+UNOA:3+1+2+200102:2212+42'IMD+F++:::STEEL BOLT M8'UNZ+1+42'"
+    interchange = Interchange.from_str(edi)
+    assert interchange.segments[0] == Segment(
+        "IMD", "F", "", ["", "", "", "STEEL BOLT M8"]
+    )
+    assert interchange.serialize() == edi
+
+
+def test_blank_escape_character_cannot_escape():
+    serializer = Serializer(Characters.from_str("UNA:+.  '"))
+    with pytest.raises(EDISyntaxError):
+        serializer.serialize([Segment("FTX", "BOLT + NUT")])
+
+
 def test_escape_component_separator(serializer):
     assert_segments(
         serializer, "ERC+10:Name?: Craig", [Segment("ERC", ["10", "Name: Craig"])]
@@ -173,3 +192,9 @@ def test_interchange_serialization_with_una(interchange_str):
 def test_interchange_serialization_without_una(interchange_str):
     i = Interchange.from_str(interchange_str)
     assert i.serialize() == interchange_str
+
+
+def test_empty_segments_una_breakline(serializer):
+    assert serializer.serialize([], break_lines=True) == (
+        serializer.characters.service_string_advice + "\n"
+    )

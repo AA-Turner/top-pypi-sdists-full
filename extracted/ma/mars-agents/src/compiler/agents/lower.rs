@@ -31,6 +31,7 @@ use mars_schema::HarnessId;
 use mars_schema::agent::{AgentProfile, LoweredField};
 use mars_schema::frontmatter::SkillsSpec;
 use mars_schema::ordered::OrderedValue;
+use mars_schema::tool_cover::covered;
 pub use mars_schema::tool_policy::EffectiveToolPolicy;
 use mars_schema::tool_policy::ToolAction;
 use mars_schema::tool_project::{RuleKind, project};
@@ -469,7 +470,25 @@ impl<'a> AgentLoweringCtx<'a> {
     }
 
     fn insert_tools(&mut self) {
-        let projection = project(self.eff.tools, self.harness);
+        // A rule the file cannot hold is left out, and so is a tool that such a deny covers: listed
+        // without the deny, it would be open here and closed by the policy.
+        let covered_by_lost: Vec<usize> = covered(self.eff.tools)
+            .into_iter()
+            .filter(|(_, by)| {
+                by.action == ToolAction::Deny && tool_loss::claude_file_gap(by).is_some()
+            })
+            .map(|(index, _)| index)
+            .collect();
+        let rules = self.eff.tools.rules.iter().enumerate();
+        let tools = EffectiveToolPolicy {
+            rules: rules
+                .filter(|(index, rule)| {
+                    !covered_by_lost.contains(index) && tool_loss::claude_file_gap(rule).is_none()
+                })
+                .map(|(_, rule)| rule.clone())
+                .collect(),
+        };
+        let projection = project(&tools, self.harness);
         let allowed = projection.available();
         let disallowed: Vec<_> = projection
             .natives(ToolAction::Deny, RuleKind::All)
@@ -692,26 +711,21 @@ struct LoweredAgentSkills {
     body: String,
 }
 
+/// `skills` as [`mars_schema::skill_graph::expand`] gives them: no name twice, in one list or both.
 fn lower_agent_skills(
     skills: &SkillsSpec,
     policy: AgentSkillsPolicy,
     body: &str,
     installed: Option<InstalledSkills<'_>>,
 ) -> LoweredAgentSkills {
-    let load = dedupe_skill_names(&skills.load);
     let native_preload = if policy.native_preload() {
-        load.clone()
+        skills.load.clone()
     } else {
         Vec::new()
     };
 
-    // A skill named in both channels is loaded, matching launch-bundle semantics.
-    let available = dedupe_skill_names(&skills.available)
-        .into_iter()
-        .filter(|skill| !load.contains(skill))
-        .collect::<Vec<_>>();
     let mut texts = Vec::new();
-    let mut to_load = load;
+    let mut to_load = skills.load.clone();
     if let (AgentSkillsPolicy::BodyText, Some(installed)) = (policy, installed) {
         to_load.retain(|skill| match installed.body(skill) {
             Some(text) => {
@@ -739,20 +753,14 @@ fn lower_agent_skills(
     // reads as part of it.
     let mut body = body.to_string();
     if !to_load.is_empty() {
-        body = append_guidance(
-            &body,
-            &format!(
-                "Load these skills before starting, unless they are already in your context: {}.",
-                format_skill_references(to_load.iter().map(String::as_str))
-            ),
-        );
+        body = append_guidance(&body, &load_directive(to_load.iter().map(String::as_str)));
     }
-    if !available.is_empty() {
+    if !skills.available.is_empty() {
         body = append_guidance(
             &body,
             &format!(
                 "Additional skills are available if relevant to the task (check their descriptions before loading): {}.",
-                format_skill_references(available.iter().map(String::as_str))
+                format_skill_references(skills.available.iter().map(String::as_str))
             ),
         );
     }
@@ -769,14 +777,12 @@ fn lower_agent_skills(
     }
 }
 
-fn dedupe_skill_names(skills: &[String]) -> Vec<String> {
-    let mut deduped = Vec::with_capacity(skills.len());
-    for skill in skills {
-        if !deduped.contains(skill) {
-            deduped.push(skill.clone());
-        }
-    }
-    deduped
+/// What a native file says to have `skills` loaded, in an agent's file and in a skill's.
+pub(crate) fn load_directive<'a>(skills: impl Iterator<Item = &'a str>) -> String {
+    format!(
+        "Load these skills before starting, unless they are already in your context: {}.",
+        format_skill_references(skills)
+    )
 }
 
 fn append_optional_instructions(body: &str, instructions: Option<&str>) -> String {
@@ -818,7 +824,7 @@ fn append_guidance(body: &str, guidance: &str) -> String {
     lowered
 }
 
-fn body_line_ending(body: &str) -> &'static str {
+pub(crate) fn body_line_ending(body: &str) -> &'static str {
     body.find('\n')
         .map(|newline| {
             if body[..newline].ends_with('\r') {
@@ -1204,7 +1210,7 @@ mod tests {
             "non-conflicting override should be written: {text}"
         );
         assert!(
-            text.contains("mcp__plugin:base__*"),
+            text.contains("mcp__plugin_base__*"),
             "base mcp should project into tools: {text}"
         );
         assert!(

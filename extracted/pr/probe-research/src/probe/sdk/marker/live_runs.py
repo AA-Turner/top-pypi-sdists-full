@@ -167,7 +167,7 @@ OFF_TIMES_SUFFIX = ".offtimes"
 OFF_TIMES_START_NAME = "off-times-since"
 #: The files that go with a chat's `.state`: pruned with it, never before it. A kept `full` whose `.inline` and
 #: `.profile` went reads as a closed chat on resume (D15, report 2d636b4c).
-SWITCH_SUFFIXES = (".inline", ".inline-log", ".state-source", ".profile", ".moved-by", ".tracking")
+SWITCH_SUFFIXES = (".inline", ".inline-log", ".state-log", ".state-source", ".profile", ".moved-by", ".tracking")
 #: What a kept session keeps: its gap file and its whole switch (what says it was off).
 KEPT_SUFFIXES = (GAPS_SUFFIX, ".state") + SWITCH_SUFFIXES
 #: A gap file that names no transcript (or does not read) goes after this long.

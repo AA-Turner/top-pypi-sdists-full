@@ -81,7 +81,7 @@ impl Interpreter {
     }
 
     /// Unescaped `@(`, `?(`, `*(`, `+(` or `!(` anywhere in `s`.
-    fn has_extglob_op(s: &str) -> bool {
+    pub(crate) fn has_extglob_op(s: &str) -> bool {
         let mut escaped = false;
         let mut chars = s.chars().peekable();
         while let Some(ch) = chars.next() {
@@ -177,7 +177,7 @@ impl Interpreter {
 
     /// Parse an extglob pattern-list from pattern string starting after '('.
     /// Returns (alternatives, rest_of_pattern) or None if malformed.
-    fn parse_extglob_pattern_list(pattern: &str) -> Option<(Vec<String>, String)> {
+    pub(super) fn parse_extglob_pattern_list(pattern: &str) -> Option<(Vec<String>, String)> {
         let mut depth = 1;
         let mut end = 0;
         let chars: Vec<char> = pattern.chars().collect();
@@ -243,6 +243,8 @@ impl Interpreter {
         Self::parse_extglob_pattern_list(&tail).is_some()
     }
 
+    const MAX_EXTGLOB_RECURSION: usize = 16;
+
     /// Glob match with explicit options and a fresh step budget.
     pub(crate) fn glob_match_impl(
         &self,
@@ -252,7 +254,16 @@ impl Interpreter {
         depth: usize,
     ) -> bool {
         let steps = std::cell::Cell::new(Self::MAX_GLOB_STEPS);
-        self.glob_match_steps(value, pattern, opts, depth, &steps)
+        let matched = self.glob_match_steps(value, pattern, opts, depth, &steps);
+        if steps.get() == 0 {
+            // Neither "matches" nor "does not" is known.
+            self.refuse_pattern();
+        }
+        matched
+    }
+
+    pub(super) fn refuse_pattern(&self) {
+        self.refuse_expansion("pattern matching step", Self::MAX_GLOB_STEPS);
     }
 
     /// Glob match drawing on a caller-owned step budget, so a loop of
@@ -265,8 +276,11 @@ impl Interpreter {
         depth: usize,
         steps: &std::cell::Cell<usize>,
     ) -> bool {
-        // THREAT[TM-DOS-031]: Bail on excessive recursion depth
+        // THREAT[TM-DOS-031]: Bail on excessive recursion depth. The rest of
+        // the budget goes with it: the answer is unknown, and the caller that
+        // owns the budget reports that.
         if depth >= Self::MAX_GLOB_DEPTH {
+            steps.set(0);
             return false;
         }
         // THREAT[TM-DOS-031]: extglob alternation/repetition backtracks
@@ -278,6 +292,19 @@ impl Interpreter {
         steps.set(steps.get() - 1);
 
         let PatternOpts { nocase, extglob } = opts;
+
+        // `+(...)` over more than a few characters: matching by recursion
+        // spends a level per repetition, so it runs as a regex. Compiling
+        // costs far more than a step and is charged as such.
+        if extglob && value.len() > Self::MAX_EXTGLOB_RECURSION && Self::has_extglob_op(pattern) {
+            steps.set(steps.get().saturating_sub(100));
+            if let Some(re) = super::pattern_regex::whole(pattern, opts) {
+                return re.is_match(value);
+            }
+            if steps.get() == 0 {
+                return false;
+            }
+        }
         // THREAT[TM-DOS-039]: Once the remaining pattern has no closing bracket,
         // every `[` is literal. Cache that state so an unmatched suffix is scanned
         // at most once instead of from every subsequent `[` start.
@@ -304,6 +331,8 @@ impl Interpreter {
         // `*` simply overwrites the restore point (an earlier `*` is provably
         // never needed again), keeping the worst case O(value.len * pattern.len).
         let mut star_pat: Option<std::iter::Peekable<std::str::Chars>> = None;
+        // The last `*` was reached with no value left.
+        let mut star_at_end = false;
         let mut star_val: Option<std::iter::Peekable<std::str::Chars>> = None;
         let mut star_no_more_bracket_closes = false;
 
@@ -373,6 +402,7 @@ impl Interpreter {
                     // value char and retries. Overwrites any earlier `*`.
                     star_pat = Some(pattern_chars.clone());
                     star_val = Some(value_chars.clone());
+                    star_at_end = value_chars.peek().is_none();
                     star_no_more_bracket_closes = no_more_bracket_closes;
                 }
                 (Some('?'), _) => {
@@ -443,6 +473,30 @@ impl Interpreter {
                     }
                 }
                 (Some('['), None) => backtrack!(),
+                (Some(op @ ('@' | '+' | '!')), None)
+                    if extglob && {
+                        let mut group = pattern_chars.clone();
+                        group.next();
+                        Self::extglob_group_closes(&group)
+                    } =>
+                {
+                    // `a!(b)` and `a@(|b)` match `a`: a group can match the
+                    // empty text at the end of the value. Right after a `*`
+                    // bash tries only the tails that are not empty, so
+                    // `*!(a)` does not match `a`; `!(` alone also takes a
+                    // value that had ended before the `*`.
+                    let after_star = star_pat
+                        .as_ref()
+                        .is_some_and(|star| star.clone().eq(pattern_chars.clone()));
+                    if after_star && !(op == '!' && star_at_end) {
+                        backtrack!();
+                    }
+                    let rest: String = pattern_chars.collect();
+                    if self.glob_match_steps("", &rest, opts, depth + 1, steps) {
+                        return true;
+                    }
+                    backtrack!();
+                }
                 (Some(p), Some(v)) => {
                     // Check for extglob operators: @(, +(, !(
                     if extglob && matches!(p, '@' | '+' | '!') {
@@ -495,8 +549,11 @@ impl Interpreter {
         depth: usize,
         steps: &std::cell::Cell<usize>,
     ) -> bool {
-        // THREAT[TM-DOS-031]: Bail on excessive recursion depth
+        // THREAT[TM-DOS-031]: Bail on excessive recursion depth. The rest of
+        // the budget goes with it: the answer is unknown, and the caller that
+        // owns the budget reports that.
         if depth >= Self::MAX_GLOB_DEPTH {
+            steps.set(0);
             return false;
         }
 
@@ -532,7 +589,10 @@ impl Interpreter {
                     .char_indices()
                     .map(|(i, _)| i)
                     .skip(1)
-                    .chain(std::iter::once(value.len()));
+                    .chain(std::iter::once(value.len()))
+                    // A round that takes nothing adds nothing, and on an
+                    // empty value it would repeat until the step limit.
+                    .filter(|split| *split > 0);
                 for alt in alts {
                     let full = format!("{}{}", alt, rest);
                     if self.glob_match_steps(value, &full, opts, depth + 1, steps) {
@@ -565,7 +625,10 @@ impl Interpreter {
                     .char_indices()
                     .map(|(i, _)| i)
                     .skip(1)
-                    .chain(std::iter::once(value.len()));
+                    .chain(std::iter::once(value.len()))
+                    // A round that takes nothing adds nothing, and on an
+                    // empty value it would repeat until the step limit.
+                    .filter(|split| *split > 0);
                 // Try one or more (same as +(...))
                 for alt in alts {
                     let full = format!("{}{}", alt, rest);
@@ -595,10 +658,11 @@ impl Interpreter {
                     .chain(std::iter::once(value.len()))
                     .any(|split| {
                         let (prefix, suffix) = value.split_at(split);
-                        !alts
-                            .iter()
-                            .any(|a| self.glob_match_steps(prefix, a, opts, depth + 1, steps))
-                            && self.glob_match_steps(suffix, rest, opts, depth + 1, steps)
+                        // `rest` first: it rules out most splits cheaply.
+                        self.glob_match_steps(suffix, rest, opts, depth + 1, steps)
+                            && !alts
+                                .iter()
+                                .any(|a| self.glob_match_steps(prefix, a, opts, depth + 1, steps))
                     })
             }
             _ => false,
@@ -700,6 +764,25 @@ impl Interpreter {
         false
     }
 
+    /// Whether a word can stand for files, as bash's `glob_pattern_p` decides
+    /// it: a `[` counts only with a `]` after it in the same path component.
+    /// `[ a`, `a[b` and `[a/b]` are plain text, also under `nullglob`.
+    fn is_path_pattern(s: &str) -> bool {
+        let mut open = false;
+        let mut chars = s.chars();
+        while let Some(ch) = chars.next() {
+            match ch {
+                '*' | '?' => return true,
+                '[' => open = true,
+                ']' if open => return true,
+                '/' => open = false,
+                '\\' => _ = chars.next(),
+                _ => {}
+            }
+        }
+        false
+    }
+
     /// Check if dotglob shopt is enabled
     pub(crate) fn is_dotglob(&self) -> bool {
         self.scoped
@@ -774,7 +857,7 @@ impl Interpreter {
                 s.to_string()
             }
         };
-        if !(self.contains_glob_chars(item) || self.contains_extglob(item)) || self.is_noglob() {
+        if !(Self::is_path_pattern(item) || self.contains_extglob(item)) || self.is_noglob() {
             return Ok(vec![literal(item)]);
         }
         let mut glob_matches = self.expand_glob(item).await.unwrap_or_default();
@@ -1034,10 +1117,11 @@ impl Interpreter {
                     )
                     .await;
                     if next.len() > max_candidates {
-                        break;
+                        self.refuse_expansion("glob candidate", max_candidates);
+                        return Ok(Vec::new());
                     }
                 }
-            } else if self.contains_glob_chars(component) || self.contains_extglob(component) {
+            } else if Self::is_path_pattern(component) || self.contains_extglob(component) {
                 // Dotfiles are hidden per component unless dotglob is set or this
                 // component explicitly starts with '.'.
                 let component_starts_with_dot = component.starts_with('.');
@@ -1082,20 +1166,13 @@ impl Interpreter {
                         matched.push(entry.name);
                     }
 
-                    // Looks redundant next to the final sort, but is not: `read_dir`
-                    // order is unspecified (`InMemoryFs` iterates a `HashMap`), and
-                    // sorting each level keeps the candidate set ordered so the
-                    // TM-DOS-095 truncation below drops a deterministic tail.
-                    matched.sort();
                     for name in matched {
                         if next.len() >= max_candidates {
-                            break;
+                            self.refuse_expansion("glob candidate", max_candidates);
+                            return Ok(Vec::new());
                         }
                         let output = Self::glob_join_output(out, &name, is_absolute);
                         next.push((vfs_join(dir, &name), output));
-                    }
-                    if next.len() >= max_candidates {
-                        break;
                     }
                 }
             } else {
@@ -1103,9 +1180,6 @@ impl Interpreter {
                 // that must not reach the filesystem or the expanded word.
                 let literal = Self::glob_path_unescape(component);
                 for (dir, out) in &candidates {
-                    if next.len() >= max_candidates {
-                        break;
-                    }
                     let path = crate::fs::normalize_path(&vfs_join(dir, &literal));
                     // Intermediate literals are validated implicitly by the next
                     // `read_dir`; only the final component needs an existence check.
@@ -1127,15 +1201,12 @@ impl Interpreter {
                 }
             }
 
-            if next.len() > max_candidates {
-                next.truncate(max_candidates);
-            }
             if next.is_empty() {
                 return Ok(Vec::new());
             }
             candidates = next;
             literal_prefix &=
-                !(self.contains_glob_chars(component) || self.contains_extglob(component));
+                !(Self::is_path_pattern(component) || self.contains_extglob(component));
         }
 
         // Sort matches alphabetically (bash behavior)

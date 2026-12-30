@@ -26,6 +26,7 @@ from .capture import (
     RewindPoint,
     Seal,
     SealBundle,
+    TokenCount,
     validate_producer,
 )
 from .identity import (
@@ -356,6 +357,7 @@ __all__ = [
     "TaskTotals",
     "Timing",
     "TokenArrays",
+    "TokenCount",
     "TokenStats",
     "TolerantSplit",
     "ToolDefinition",

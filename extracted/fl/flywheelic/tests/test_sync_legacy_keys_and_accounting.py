@@ -711,6 +711,90 @@ class TestUnparseableStoryInTargetSet:
         assert "could not be parsed" not in output
 
 
+class TestOutlineStoryAccounting:
+    @staticmethod
+    def _run_all(
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        client: MagicMock,
+        writeback: MagicMock,
+    ) -> int:
+        from methodology_framework import sync_stories_to_jira as sync
+
+        monkeypatch.setenv("JIRA_CLOUD_ID", "cloud-123")
+        monkeypatch.setenv("JIRA_OAUTH_CLIENT_ID", "client-id")
+        monkeypatch.setenv("JIRA_OAUTH_CLIENT_SECRET", "client-secret")
+        monkeypatch.chdir(tmp_path)
+        client.session = MagicMock()
+        client.base_url = "https://example.atlassian.net"
+        with (
+            patch(
+                "methodology_framework.jira_auth._exchange_jira_oauth_client_credentials",
+                return_value="fake-token",
+            ),
+            patch.object(sync, "JiraClient", return_value=client),
+            patch.object(sync, "discover_jira_shape", return_value=_TEST_SHAPE),
+            patch.object(sync, "execute_writeback", writeback),
+        ):
+            return sync.main(["--project-key", _BOUND_PROJECT, "--all", "--repo-url", _REPO_URL])
+
+    def test_mixed_run_writes_back_finished_story_before_reporting_all_outlines(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        stories_root = tmp_path / "docs" / "stories"
+        finished = write_story(stories_root, "finished", jira_key=None)
+        outlines = []
+        for stage in ("outline", "null", "invalid"):
+            path = write_story(stories_root, f"draft-{stage}", jira_key=None)
+            original = path.read_text(encoding="utf-8")
+            path.write_text(
+                original.replace("---\n", f"---\nauthoring_stage: {stage}\n", 1),
+                encoding="utf-8",
+            )
+            outlines.append(path)
+
+        def check_writeback(**_: object) -> None:
+            assert parse_story_file(finished).jira_key == f"{_BOUND_PROJECT}-99"
+            assert "authoring_stage" not in caplog.text
+
+        client = make_client()
+        writeback = MagicMock(side_effect=check_writeback)
+        assert self._run_all(tmp_path, monkeypatch, client, writeback) == 1
+
+        client.create_issue.assert_called_once()
+        assert client.create_issue.call_args.args[0]["summary"] == "Finished"
+        writeback.assert_called_once()
+        for path in outlines:
+            assert parse_story_file(path).jira_key is None
+            assert path.relative_to(tmp_path).as_posix() in caplog.text
+        assert "3 outline story file(s)" in caplog.text
+
+    def test_first_run_after_field_removal_files_story(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        path = write_story(tmp_path / "docs" / "stories", "now-finished", jira_key=None)
+        finished = path.read_text(encoding="utf-8")
+        path.write_text(
+            finished.replace("---\n", "---\nauthoring_stage: outline\n", 1), encoding="utf-8"
+        )
+        client = make_client()
+        writeback = MagicMock()
+
+        assert self._run_all(tmp_path, monkeypatch, client, writeback) == 1
+        client.create_issue.assert_not_called()
+        assert parse_story_file(path).jira_key is None
+
+        path.write_text(finished, encoding="utf-8")
+        caplog.clear()
+        assert self._run_all(tmp_path, monkeypatch, client, writeback) == 0
+        client.create_issue.assert_called_once()
+        assert parse_story_file(path).jira_key == f"{_BOUND_PROJECT}-99"
+        assert "outline story file(s)" not in caplog.text
+
+
 # ---------------------------------------------------------------------------
 # METH-129 — a rejected UPDATE skips one story, fails the run
 # ---------------------------------------------------------------------------

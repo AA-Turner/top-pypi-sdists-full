@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: evo
-Version: 1.38.3
+Version: 1.39.0
 Summary: Python package for the evaluation of odometry and SLAM
 Project-URL: Homepage, https://github.com/MichaelGrupp/evo
 Project-URL: Wiki, https://github.com/MichaelGrupp/evo/wiki
@@ -39,7 +39,7 @@ Requires-Dist: contextily; extra == 'geo'
 Provides-Extra: gui
 Requires-Dist: pyqt6; extra == 'gui'
 Provides-Extra: rerun
-Requires-Dist: rerun-sdk>=0.34.0; extra == 'rerun'
+Requires-Dist: rerun-sdk>=0.45.0; extra == 'rerun'
 Description-Content-Type: text/markdown
 
 # evo 

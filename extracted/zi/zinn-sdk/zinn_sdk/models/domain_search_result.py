@@ -37,7 +37,7 @@ class DomainSearchResult:
         renew_price (MoneyAmount | None | Unset): CHKWALK r31: what ONE year costs when the name renews, priced like the
             renewal invoice (the same overlays and reseller rate). `price` is the first year only; a screen labels the two
             ("first year" / "renews at") where they differ and never presents `price` as the yearly rate of a longer term
-            (that is `term_prices`). Null for a premium name or where no renewal price is held.
+            (that is `term_prices`). For a premium name it is that name's own renewal price. Null where none is held.
         reason (None | str | Unset): Why it is unavailable/unsellable (e.g. `taken`, `not_offered`, `not_registrable`,
             `price_unavailable`, `manual_only` — the registry needs documents, a token or a licence that cannot be taken
             online, or is closed to new registrations; `getTldRequirements` says which); null when the name can be bought.

@@ -1092,6 +1092,39 @@ class TestOpenApi3HttpDomain:
         """).lstrip()
         )
 
+    def test_parameter_schema_without_type(self):
+        renderer = renderers.HttpdomainOldRenderer(None, {})
+        text = "\n".join(
+            renderer.render_restructuredtext_markup(
+                {
+                    "openapi": "3.0.0",
+                    "paths": {
+                        "/resources/{kind}": {
+                            "get": {
+                                "summary": "List Resources",
+                                "parameters": [
+                                    {
+                                        "name": "kind",
+                                        "in": "path",
+                                        "required": True,
+                                        "schema": {"enum": ["a", "b"]},
+                                    },
+                                    {
+                                        "name": "status",
+                                        "in": "query",
+                                        "schema": {"enum": ["PENDING", "TRUSTED"]},
+                                    },
+                                ],
+                                "responses": {"200": {"description": "ok"}},
+                            },
+                        },
+                    },
+                }
+            )
+        )
+        assert ":param kind:" in text
+        assert ":query status:" in text
+
     def test_required_parameters(self):
         renderer = renderers.HttpdomainOldRenderer(None, {})
         text = "\n".join(
@@ -2005,7 +2038,28 @@ class TestOpenApi31HttpDomain:
         )
 
 
-@pytest.mark.parametrize("entrypoint", ["directive", "cli"])
+def test_rebuild_after_spec_change(tmp_path, run_sphinx):
+    """Rebuilding in the same process should pick up changes to the spec."""
+    spec = tmp_path / "src" / "spec.yaml"
+    original = (
+        "openapi: 3.0.0\npaths:\n  /items:\n    get:\n      summary: List items\n"
+        "      responses:\n        '200': {description: OK}\n"
+    )
+    spec.write_text(original, encoding="utf-8")
+    app = run_sphinx("spec.yaml", return_app=True, warningiserror=True)
+    assert "List items" in app.env.get_doctree("index").astext()
+
+    spec.write_text(original.replace("List items", "Show items"), encoding="utf-8")
+    # Make the dependency newer than the last build even on coarse filesystems.
+    modified = spec.stat().st_mtime + 2
+    os.utime(spec, (modified, modified))
+    app = run_sphinx("spec.yaml", return_app=True, warningiserror=True)
+    result = app.env.get_doctree("index").astext()
+    assert "Show items" in result
+    assert "List items" not in result
+
+
+@pytest.mark.parametrize("entrypoint", ["directive", "cli-stdout", "cli-file"])
 def test_relative_ref_in_spec_directory(
     tmp_path, run_sphinx, monkeypatch, capsys, entrypoint
 ):
@@ -2025,11 +2079,27 @@ def test_relative_ref_in_spec_directory(
         result = app.env.get_doctree("index").astext()
     else:
         monkeypatch.chdir(tmp_path / "src")
+        output = tmp_path / "output.rst"
+        to_file = entrypoint == "cli-file"
+        if to_file:
+            output.write_text("old output\n", encoding="utf-8")
         monkeypatch.setattr(
-            "sys.argv", ["oas2rst", "-i", "api #1/spec.yaml", "-o", "-"]
+            "sys.argv",
+            [
+                "oas2rst",
+                "-i",
+                "api #1/spec.yaml",
+                "-o",
+                str(output) if to_file else "-",
+            ],
         )
         __main__.main()
-        result = capsys.readouterr().out
+        if to_file:
+            result = output.read_text(encoding="utf-8")
+            assert "old output" not in result
+        else:
+            result = capsys.readouterr().out
+        assert ".. http:get:: /items\n" in result
 
     assert "List items" in result
 

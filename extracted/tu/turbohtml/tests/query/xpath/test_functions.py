@@ -451,11 +451,13 @@ def test_non_nodeset_raises_type_error(doc: turbohtml.Node, expr: str, message: 
 
 
 def test_namespace_axis(doc: turbohtml.Node) -> None:
-    # every element exposes the implicit xml namespace node; it marshals to its URI
+    # every element exposes the implicit xml namespace node and a default one for its own namespace; each marshals to
+    # its URI
     uri = "http://www.w3.org/XML/1998/namespace"
-    assert doc.xpath("//p/namespace::*") == [uri, uri, uri]  # three <p> elements
+    xhtml = "http://www.w3.org/1999/xhtml"
+    assert doc.xpath("//p/namespace::*") == [uri, xhtml] * 3  # three <p> elements
     assert doc.xpath("//p/namespace::xml") == [uri, uri, uri]
-    assert doc.xpath("//p/namespace::node()") == [uri, uri, uri]
+    assert doc.xpath("//p/namespace::node()") == [uri, xhtml] * 3
     assert doc.xpath("//p/namespace::other") == []  # wrong length
     assert doc.xpath("//p/namespace::aml") == []  # wrong first character
     assert doc.xpath("//p/namespace::xyz") == []  # wrong second character
@@ -463,8 +465,8 @@ def test_namespace_axis(doc: turbohtml.Node) -> None:
     assert doc.xpath("//p/namespace::text()") == []
     assert doc.xpath("name(//p/namespace::*)") == "xml"
     assert doc.xpath("//p/namespace::*/a") == []  # a namespace node has no axes
-    # an attribute and the namespace node of the same element sort node-then-namespace
-    assert doc.xpath("count(//p/@class | //p/namespace::*)") == pytest.approx(4.0)
+    # an attribute and the namespace nodes of the same element sort node-then-namespace
+    assert doc.xpath("count(//p/@class | //p/namespace::*)") == pytest.approx(7.0)
 
 
 @pytest.mark.parametrize(
@@ -1103,7 +1105,7 @@ def foreign() -> turbohtml.Node:
 @pytest.mark.parametrize(
     ("expr", "expected"),
     [
-        pytest.param("namespace-uri(//p)", "", id="html-element"),
+        pytest.param("namespace-uri(//p)", "http://www.w3.org/1999/xhtml", id="html-element"),
         pytest.param("namespace-uri(//*[local-name()='svg'])", "http://www.w3.org/2000/svg", id="svg-element"),
         pytest.param("namespace-uri(//*[local-name()='math'])", "http://www.w3.org/1998/Math/MathML", id="mathml"),
         pytest.param("namespace-uri(//p/@id)", "", id="attribute"),
@@ -1119,6 +1121,34 @@ def test_namespace_uri(foreign: turbohtml.Node, expr: str, expected: str) -> Non
 def test_namespace_uri_context_node_counts_svg_subtree(foreign: turbohtml.Node) -> None:
     # The <svg> and its <circle> child are both in the SVG namespace.
     assert foreign.xpath("count(//*[namespace-uri()='http://www.w3.org/2000/svg'])") == pytest.approx(2.0)
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        pytest.param("xlink:href", "href|http://www.w3.org/1999/xlink", id="xlink"),
+        pytest.param("xml:lang", "lang|http://www.w3.org/XML/1998/namespace", id="xml-lang"),
+        pytest.param("xml:space", "space|http://www.w3.org/XML/1998/namespace", id="xml-space"),
+        pytest.param("xlink:foo", "xlink:foo|", id="xlink-prefix-not-adjusted"),
+        pytest.param("xlink:hreg", "xlink:hreg|", id="xlink-name-length-not-adjusted"),
+        pytest.param("xml:base", "xml:base|", id="xml-prefix-not-adjusted"),
+        pytest.param("xml:other", "xml:other|", id="xml-prefix-long-not-adjusted"),
+        pytest.param("xlinkhref", "xlinkhref|", id="no-prefix"),
+        pytest.param("k", "k|", id="short-name"),
+    ],
+)
+def test_adjusted_foreign_attribute_names(name: str, expected: str) -> None:
+    # HTML "adjust foreign attributes" puts these in a namespace on an SVG or MathML element only
+    document = turbohtml.parse(f'<svg><a {name}="1"></a></svg><p {name}="1"></p>')
+    parts = "concat(local-name({0}), '|', namespace-uri({0}))"
+    assert document.xpath(parts.format(f"//svg//@*[name() = '{name}']")) == expected
+    assert document.xpath(parts.format(f"//p/@*[name() = '{name}']")) == f"{name}|"
+
+
+def test_adjusted_foreign_attribute_names_of_context_node() -> None:
+    document = turbohtml.parse('<math><mi xlink:href="#m" xml:lang="en">x</mi></math><p xlink:href="#p"></p>')
+    found = document.xpath("//@*[local-name() = 'href' and namespace-uri() = 'http://www.w3.org/1999/xlink']")
+    assert found == ["#m"]
 
 
 @pytest.mark.parametrize(
@@ -1397,7 +1427,7 @@ def test_lang_below_an_element_with_many_attributes(lang: str, expr: str, expect
 
 
 class _Predicate(Protocol):
-    def __call__(self, context: SimpleNamespace, /) -> str | float | Element | Iterable[Element]: ...
+    def __call__(self, context: SimpleNamespace, /) -> str | float | turbohtml.Node | Iterable[turbohtml.Node]: ...
 
 
 def _noop(_context: SimpleNamespace) -> bool:
@@ -2106,7 +2136,7 @@ def _doubled(_context: SimpleNamespace, nodes: list[Element]) -> list[Element]:
 class _Extension(Protocol):
     def __call__(
         self, context: SimpleNamespace, nodes: list[Element], /
-    ) -> str | float | Element | Iterable[Element]: ...
+    ) -> str | float | turbohtml.Node | Iterable[turbohtml.Node]: ...
 
 
 _OUT_OF_ORDER: Final[dict[tuple[str | None, str], _Extension]] = {
@@ -2132,7 +2162,6 @@ _OUT_OF_ORDER: Final[dict[tuple[str | None, str], _Extension]] = {
         pytest.param("str:concat(reversed(//a))", False, id="out-of-order"),
         pytest.param("str:concat(rotated(//a))", False, id="out-of-order-later"),
         pytest.param("str:concat(reversed(//a | //b))", False, id="out-of-order-from-the-last-node"),
-        pytest.param("string-join(repeated(//a), '')", False, id="same-member-again"),
     ],
 )
 def test_gathering_nested_members_is_bounded_per_call(expression: str, *, numbered: bool) -> None:
@@ -2169,6 +2198,7 @@ def test_sum_of_valueless_attributes_is_nan() -> None:
         pytest.param("count(id(//a))", False, 0.0, id="id"),
         pytest.param("count(set:distinct(//a))", True, 3.0, id="set-distinct"),
         pytest.param("string-length(str:concat(reversed(//a)))", False, 3_000_000.0, id="out-of-order"),
+        pytest.param("string-length(string-join(repeated(//a), ''))", False, 1_000_000.0, id="same-member-again"),
     ],
 )
 def test_gathering_nested_members_within_the_allowance(expression: str, *, numbered: bool, expected: float) -> None:
@@ -2248,29 +2278,15 @@ def test_gathering_members_that_repeat_nothing_is_not_limited(markup: str, expre
         pytest.param("string-length(string-join(//a, ''))", 6_000_000.0, id="string-join"),
         pytest.param("count(id(//a))", 0.0, id="id"),
         pytest.param("string-length(str:concat(//a | //@k))", 6_000_006.0, id="attributes-between"),
-        pytest.param("string-length(str:concat(doubled(//a)))", 7_000_000.0, id="same-member-again"),
+        pytest.param("string-length(str:concat(doubled(//a)))", 6_000_000.0, id="same-member-again"),
+        pytest.param("string-length(str:concat(swapped(//a)))", 6_000_000.0, id="out-of-order-first"),
+        pytest.param("string-length(str:concat(turned(//a)))", 6_000_000.0, id="out-of-order-after-ranking"),
     ],
 )
 def test_gathering_members_ranked_in_order_is_not_limited(expression: str, expected: float) -> None:
-    assert _apart(6).xpath(expression, extensions=_OUT_OF_ORDER) == expected
-
-
-def _apart(count: int, *, depth: int = 1000, text: str = "x" * 1_000_000) -> Document:
     # every <a> ends its own chain, so placing one after another climbs further than a sort of the set may walk
-    chain: Final[str] = f"{'<c>' * depth}<a k='v'>{text}</a>{'</c>' * depth}"
-    return parse_xml(f"<r>{chain * count}</r>")
-
-
-@pytest.mark.parametrize(
-    "expression",
-    [
-        pytest.param("str:concat(swapped(//a))", id="out-of-order-first"),
-        pytest.param("str:concat(turned(//a))", id="out-of-order-after-ranking"),
-    ],
-)
-def test_gathering_members_ranked_out_of_order_is_bounded(expression: str) -> None:
-    with pytest.raises(ValueError, match="repeat more than 2621440 characters"):
-        _apart(6).xpath(expression, extensions=_OUT_OF_ORDER)
+    chain: Final[str] = f"{'<c>' * 1000}<a k='v'>{'x' * 1_000_000}</a>{'</c>' * 1000}"
+    assert parse_xml(f"<r>{chain * 6}</r>").xpath(expression, extensions=_OUT_OF_ORDER) == expected
 
 
 @pytest.mark.parametrize(
@@ -3364,7 +3380,6 @@ def test_regex_cache_bounds_what_its_programs_hold_together(
 @pytest.mark.parametrize(
     ("markup", "argument", "count"),
     [
-        pytest.param("<p>" * 4000, "//*", 1100, id="nodes"),
         pytest.param(f"<p>{'x' * 100000}", "string(/)", 200, id="string"),
         pytest.param(f"<p>{'x' * 8_500_000}", "string(/)", 3, id="three-strings"),
         pytest.param(f"<p>{'x' * 20_000}", "/", 10_000, id="node-string"),
@@ -3375,6 +3390,13 @@ def test_xpath_function_arguments_share_memory_allowance(markup: str, argument: 
     expression = f"concat({','.join([argument] * count)})"
     with pytest.raises(ValueError, match="64 MiB"):
         turbohtml.parse(markup).xpath(expression)
+
+
+def test_xpath_function_node_set_arguments_share_memory_allowance(pointer_scale: int) -> None:
+    # a held node-set argument is charged its items' bytes, which a 32-bit build halves
+    expression = f"concat({','.join(['//*'] * 1100)})"
+    with pytest.raises(ValueError, match="64 MiB"):
+        turbohtml.parse("<p>" * 4000 * pointer_scale).xpath(expression)
 
 
 def test_xpath_concat_many_short_arguments() -> None:

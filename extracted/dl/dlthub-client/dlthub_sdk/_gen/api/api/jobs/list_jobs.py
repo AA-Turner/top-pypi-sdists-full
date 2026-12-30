@@ -1,9 +1,11 @@
+# Python internals
 import datetime
 from http import HTTPStatus
 from typing import Any
 from urllib.parse import quote
 from uuid import UUID
 
+# Other libraries
 import httpx
 
 from ... import errors
@@ -47,6 +49,7 @@ def _get_kwargs(
     downstream_job_runs_limit: int | None | Unset = UNSET,
     downstream_job_runs_category: JobCategory | None | Unset = UNSET,
 ) -> dict[str, Any]:
+
     params: dict[str, Any] = {}
 
     params["limit"] = limit
@@ -362,8 +365,6 @@ def sync_detailed(
 
     Archived and live jobs are both listed unless `is_archived` says which to keep.
 
-    Requires the viewer role (or higher) in the workspace.
-
     Args:
         workspace_id (UUID):
         limit (int | Unset): Maximum number of items to return. At most 1000. Default: 100.
@@ -495,8 +496,6 @@ def sync(
 
     Archived and live jobs are both listed unless `is_archived` says which to keep.
 
-    Requires the viewer role (or higher) in the workspace.
-
     Args:
         workspace_id (UUID):
         limit (int | Unset): Maximum number of items to return. At most 1000. Default: 100.
@@ -622,8 +621,6 @@ async def asyncio_detailed(
     `tag:` prefix) or a `created_at` window; sort with paired `sort` and `order` lists.
 
     Archived and live jobs are both listed unless `is_archived` says which to keep.
-
-    Requires the viewer role (or higher) in the workspace.
 
     Args:
         workspace_id (UUID):
@@ -753,8 +750,6 @@ async def asyncio(
     `tag:` prefix) or a `created_at` window; sort with paired `sort` and `order` lists.
 
     Archived and live jobs are both listed unless `is_archived` says which to keep.
-
-    Requires the viewer role (or higher) in the workspace.
 
     Args:
         workspace_id (UUID):

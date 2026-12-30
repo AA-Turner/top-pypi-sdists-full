@@ -18,14 +18,24 @@ You should have received a copy of the GNU General Public License
 along with evo.  If not, see <http://www.gnu.org/licenses/>.
 """
 
+from __future__ import annotations
+
 import logging
-import typing
+from itertools import pairwise
+from typing import TYPE_CHECKING
 
 import numpy as np
 
 from evo import EvoException
 from evo.core import geometry
 from evo.core import lie_algebra as lie
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from evo.type_aliases import SE3
+
+    IdPairs = list[tuple[int, int]]
 
 logger = logging.getLogger(__name__)
 
@@ -34,11 +44,8 @@ class FilterException(EvoException):
     pass
 
 
-IdPairs = list[tuple[int, int]]
-
-
 def filter_pairs_by_index(
-    poses: typing.Sequence[np.ndarray], delta: int, all_pairs: bool = False
+    poses: Sequence[SE3], delta: int, all_pairs: bool = False
 ) -> IdPairs:
     """
     filters pairs in a list of SE(3) poses by their index distance
@@ -54,12 +61,12 @@ def filter_pairs_by_index(
         ]
     else:
         ids = np.arange(0, len(poses), delta, dtype=int)
-        id_pairs = [(int(i), int(j)) for i, j in zip(ids, ids[1:])]
+        id_pairs = [(int(i), int(j)) for i, j in pairwise(ids)]
     return id_pairs
 
 
 def filter_pairs_by_path(
-    poses: typing.Sequence[np.ndarray],
+    poses: Sequence[SE3],
     delta: float,
     tol: float = 0.0,
     all_pairs: bool = False,
@@ -102,12 +109,12 @@ def filter_pairs_by_path(
             if current_path >= delta:
                 ids.append(i)
                 current_path = 0.0
-        id_pairs = [(i, j) for i, j in zip(ids, ids[1:])]
+        id_pairs = [(i, j) for i, j in pairwise(ids)]
     return id_pairs
 
 
 def filter_pairs_by_angle(
-    poses: typing.Sequence[np.ndarray],
+    poses: Sequence[SE3],
     delta: float,
     tol: float = 0.0,
     degrees: bool = False,
@@ -170,7 +177,7 @@ def filter_pairs_by_angle(
     else:
         delta_angles = [
             lie.so3_log_angle(lie.relative_so3(p1[:3, :3], p2[:3, :3]))
-            for p1, p2 in zip(poses, poses[1:])
+            for p1, p2 in pairwise(poses)
         ]
         accumulated_delta = 0.0
         current_start_index = 0
@@ -186,7 +193,7 @@ def filter_pairs_by_angle(
 
 
 def filter_by_motion(
-    poses: typing.Sequence[np.ndarray],
+    poses: Sequence[SE3],
     distance_threshold: float,
     angle_threshold: float,
     degrees: bool = False,

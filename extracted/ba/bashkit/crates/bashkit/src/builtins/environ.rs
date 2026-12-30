@@ -1,5 +1,6 @@
 //! Environment builtins - env, printenv, history
 
+use crate::shared_sort::SharedSort as _;
 use async_trait::async_trait;
 
 use super::{Builtin, Context, ExecutionPlan, SubCommand};
@@ -33,6 +34,14 @@ pub(crate) fn env_wrapped_command(args: &[String]) -> std::result::Result<Option
     Ok((!parsed.command.is_empty()).then_some(parsed.command))
 }
 
+/// The names that `env ARGS` sets for the command it runs, for static analysis.
+pub(crate) fn env_assigned_names(args: &[String]) -> Vec<String> {
+    match parse_env_args(args) {
+        Ok(env) if !env.command.is_empty() => env.set.into_iter().map(|(name, _)| name).collect(),
+        _ => Vec::new(),
+    }
+}
+
 fn parse_env_args(args: &[String]) -> std::result::Result<EnvArgs, String> {
     let mut parsed = EnvArgs::default();
     let mut i = 0;
@@ -61,7 +70,10 @@ fn parse_env_args(args: &[String]) -> std::result::Result<EnvArgs, String> {
                 a if a.starts_with("-u") => parsed.unset.push(a[2..].to_string()),
                 a if a.starts_with("-C") => parsed.chdir = Some(a[2..].to_string()),
                 a if a.starts_with("--") => return Err(format!("env: unrecognized option '{a}'")),
-                a => return Err(format!("env: invalid option -- '{}'", &a[1..2])),
+                a => {
+                    let option: String = a.chars().skip(1).take(1).collect();
+                    return Err(format!("env: invalid option -- '{option}'"));
+                }
             }
             i += 1;
             continue;
@@ -182,7 +194,7 @@ impl Builtin for Printenv {
             // Print all environment variables
             let mut output = String::new();
             let mut pairs: Vec<_> = ctx.env.iter().collect();
-            pairs.sort_by_key(|(k, _)| *k);
+            pairs.shared_sort_by_key(|(k, _)| *k);
             for (key, value) in pairs {
                 output.push_str(&format!("{}={}\n", key, value));
             }
@@ -349,7 +361,7 @@ impl Builtin for History {
 
         let history = shell.history_entries();
         let limits = shell.limits();
-        let now = crate::time_compat::now_utc().timestamp();
+        let now = shell.clock.wall().now().timestamp();
         let matches_entry = |entry: &crate::interpreter::HistoryEntry| {
             if let Some(ref pat) = grep_pattern
                 && !entry.command.contains(pat.as_str())

@@ -244,6 +244,42 @@ class HelperReferenceBlockScaledTest(absltest.TestCase):
     self.assertEqual(quantized.w1_shared_scale.shape, (1, rows_512, 1024))
     self.assertEqual(quantized.w2_shared_scale.shape, (1, 2 * rows_256, 512))
 
+  def test_block_scaled_fp4_quantize_and_reference(self):
+    k1, k2 = jax.random.split(jax.random.key(3), 2)
+    x_sorted = helper_reference.reference_input_pack(
+        jax.random.normal(k1, (12, 512), dtype=jnp.bfloat16)
+    )
+    group_sizes = jnp.array([5, 7], dtype=jnp.int32)
+    w_f32 = jax.random.normal(k2, (2, 512, 256), dtype=jnp.float32) / 10
+    with self.assertRaisesRegex(
+        ValueError, "lhs_dtype is required when quantizing FP4 weights"
+    ):
+      helper_inputs.block_scaled_quantize(w_f32, jnp.float4_e2m1fn)
+    w_q, s_compact = helper_inputs.block_scaled_quantize(
+        w_f32, jnp.float4_e2m1fn, k_shards=2, lhs_dtype=jnp.float8_e4m3fn
+    )
+    self.assertEqual(w_q.dtype, jnp.dtype(jnp.float4_e2m1fn))
+    self.assertEqual(
+        s_compact.shape, (2, 2 * block_scaled.scale_rows(256), 256)
+    )
+    w_q1, s1 = helper_inputs.block_scaled_quantize(
+        w_f32, jnp.float4_e2m1fn, lhs_dtype=jnp.float8_e4m3fn
+    )
+    s1_pad = block_scaled.prepare_scales(s1, 512, dtype=jnp.float8_e4m3fn)
+    out_compact = helper_reference.reference_routing_gmm(
+        x_sorted,
+        arg.SingleWeightWrapper.create(w_q1, s1, fused_gate_up=True),
+        group_sizes,
+        fuse_act="silu",
+    ).data
+    out_padded = helper_reference.reference_routing_gmm(
+        x_sorted,
+        arg.SingleWeightWrapper.create(w_q1, s1_pad, fused_gate_up=True),
+        group_sizes,
+        fuse_act="silu",
+    ).data
+    helper_assert.assert_bit_exact(out_compact, out_padded)
+
 
 class MoEInputsQuantizeTest(parameterized.TestCase):
 
@@ -489,6 +525,17 @@ class AbstractInputsParityTest(parameterized.TestCase):
       ("int4_derived_w2", jnp.int4, 512, 768, 2, 2, False, False, True),
       ("int4_derived_shared_w2", jnp.int4, 512, 640, 1, 2, False, False, True),
       ("block_scaled", jnp.float8_e4m3fn, None, 512, 2, 2, True, True, True),
+      (
+          "block_scaled_fp4",
+          jnp.float4_e2m1fn,
+          None,
+          512,
+          2,
+          2,
+          True,
+          True,
+          True,
+      ),
   )
   def test_moe_inputs_abstract_matches_concrete(
       self,
@@ -528,12 +575,16 @@ class AbstractInputsParityTest(parameterized.TestCase):
           w2_k_shards=w2_k_shards,
           shared_w2_k_shards=shared_w2_k_shards,
       )
+      lhs_dtype = None
+      if is_block_scaled:
+        lhs_dtype = helper_inputs.default_block_scaled_lhs_dtype(w_dtype)
       concrete_q = concrete.quantize(
           w_dtype,
           block_size,
           block_scaled=is_block_scaled,
           w2_k_shards=w2_k_shards,
           shared_w2_k_shards=shared_w2_k_shards,
+          block_scaled_lhs_dtype=lhs_dtype,
       )
       self._assert_trees_match(abstract_q, concrete_q)
 
@@ -754,7 +805,9 @@ class ReferenceInputPackTest(parameterized.TestCase):
     )
     packed = helper_reference.reference_input_pack(x, fmt)
     expected_quant = spec.SubchannelQuantSpec(
-        block_size=block_size, is_replicated_scale=block_size == cols
+        block_size=block_size,
+        is_replicated_scale=block_size == cols,
+        scale_dtype=jnp.dtype(jnp.float32),
     )
     self.assertEqual(packed.spec.quant, expected_quant)
     data, scales = _unpack_scales(packed)
@@ -965,7 +1018,7 @@ class ReferenceRoutingGmmTest(parameterized.TestCase):
         gather=shard_routing.gather if use_gather else None,
         scatter=shard_routing.scatter if use_scatter else None,
         fuse_act="silu",
-        **shard_routing.kernel_kwargs,
+        **shard_routing.kernel_kwargs,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     )
     shard_large = shard_out.data.reshape(shard_out.spec.large_shape)
     written = (
@@ -1153,6 +1206,69 @@ class ReferenceRoutingGmmTest(parameterized.TestCase):
               routing.gather_indices, remote_axis="ep"
           ),
       )
+
+  @parameterized.product(
+      with_w2=[False, True],
+      carrier_dtype=[jnp.float4_e2m1fn, jnp.int8],
+  )
+  def test_carrier_weight_bitcast_matches_native(
+      self, with_w2: bool, carrier_dtype: jax.typing.DTypeLike
+  ):
+    def _pack_carrier(w: jax.Array) -> jax.Array:
+      packing = jax.dtypes.itemsize_bits(carrier_dtype) // (
+          jax.dtypes.itemsize_bits(w.dtype)
+      )
+      if packing > 1:
+        w = w.reshape(w.shape[0], w.shape[1] // packing, packing, w.shape[2])
+        w = w.swapaxes(-1, -2)
+      return jax.lax.bitcast_convert_type(w, carrier_dtype)
+
+    shape = helper_shapes.MoEShape(
+        "ref_gmm_int4",
+        num_experts=4,
+        top_k=2,
+        hidden_size=512,
+        intermediate_size=512,
+        w_dtype=jnp.dtype(jnp.int4),
+        w_quant_block_size=128,
+    )
+    inputs = helper_inputs.MoEInputs.generate(shape, 8).quantize(
+        jnp.dtype(jnp.int4), 128
+    )
+    _, topk_indices = helper_inputs.top_k(inputs.gating_output, 2)
+    routing = helper_inputs.Routing.make_routing(topk_indices, 4)
+    x_packed = helper_reference.reference_input_pack(inputs.hidden_states)
+
+    w1_native = arg.SingleWeightWrapper.create(
+        inputs.w1, inputs.w1_scale, fused_gate_up=with_w2
+    )
+    w1_carrier = arg.SingleWeightWrapper.create(
+        _pack_carrier(inputs.w1),
+        inputs.w1_scale,
+        fused_gate_up=with_w2,
+        logical_weight_dtype=jnp.int4,
+    )
+    w2_native = None
+    w2_carrier = None
+    if with_w2:
+      w2_native = arg.SingleWeightWrapper.create(inputs.w2, inputs.w2_scale)
+      w2_carrier = arg.SingleWeightWrapper.create(
+          _pack_carrier(inputs.w2),
+          inputs.w2_scale,
+          logical_weight_dtype=jnp.int4,
+      )
+    kwargs = dict(
+        gather=routing.gather,
+        scatter=routing.scatter,
+        fuse_act="silu" if with_w2 else None,
+    )
+    expected = helper_reference.reference_routing_gmm(
+        x_packed, w1_native, routing.group_sizes, w2=w2_native, **kwargs
+    )
+    actual = helper_reference.reference_routing_gmm(
+        x_packed, w1_carrier, routing.group_sizes, w2=w2_carrier, **kwargs
+    )
+    np.testing.assert_array_equal(actual.data, expected.data)
 
 
 if __name__ == "__main__":

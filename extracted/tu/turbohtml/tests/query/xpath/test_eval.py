@@ -31,11 +31,19 @@ if TYPE_CHECKING:
     from traced_bytes import PeakBytes
     from work_steps import WorkSteps
 
+    # how user code annotates what it binds: each member must pass where the stubs take extensions or variables
+    NodeExtensions: TypeAlias = (
+        dict[tuple[str | None, str], Callable[[SimpleNamespace], Element]]
+        | dict[tuple[str | None, str], Callable[[SimpleNamespace], list[Element]]]
+        | dict[tuple[str | None, str], Callable[[SimpleNamespace], turbohtml.Node]]
+        | dict[tuple[str | None, str], Callable[[SimpleNamespace], Iterable[turbohtml.Node]]]
+    )
+    NodeVariable: TypeAlias = Element | list[Element] | turbohtml.Node | Iterable[turbohtml.Node]
+
 
 XPathResult: TypeAlias = "Sequence[turbohtml.Node | str | float] | float | bool | str"
-XPathExtensions: TypeAlias = (
-    "dict[tuple[str | None, str], Callable[[SimpleNamespace], str | float | bool | Element | Iterable[Element]]]"
-)
+XPathValue: TypeAlias = "str | float | bool | turbohtml.Node | Iterable[turbohtml.Node]"
+XPathExtensions: TypeAlias = "dict[tuple[str | None, str], Callable[[SimpleNamespace], XPathValue]]"
 
 
 def node_list(result: XPathResult) -> Sequence[turbohtml.Node | str | float]:
@@ -61,6 +69,8 @@ def doc() -> turbohtml.Node:
 
 _SVG: Final[str] = "http://www.w3.org/2000/svg"
 _MATHML: Final[str] = "http://www.w3.org/1998/Math/MathML"
+_XHTML: Final[str] = "http://www.w3.org/1999/xhtml"
+_XLINK: Final[str] = "http://www.w3.org/1999/xlink"
 
 
 @pytest.fixture
@@ -343,9 +353,9 @@ def test_xpath_index_memory_limit_from_distinct_steps(step: str) -> None:
         document.xpath(expression)
 
 
-def test_xpath_index_memory_limit_from_positional_steps() -> None:
+def test_xpath_index_memory_limit_from_positional_steps(pointer_scale: int) -> None:
     document = parse("<p>" * 5000)
-    expression = f"//p[{' or '.join(f'ancestor::q[@id={index}][2]' for index in range(1000))}]"
+    expression = f"//p[{' or '.join(f'ancestor::q[@id={index}][2]' for index in range(1000 * pointer_scale))}]"
     with pytest.raises(ValueError, match="index memory limit"):
         document.xpath(expression)
 
@@ -1767,8 +1777,8 @@ def test_predicate_survives_union_root(union_doc: turbohtml.Node) -> None:
 
 # Namespace-prefixed name tests bound through the ``namespaces=`` keyword (issue #263).
 # A prefixed test like ``//svg:rect`` resolves its prefix against the supplied mapping, then
-# matches an element whose foreign-content namespace equals the bound URI and whose local name
-# equals the suffix. HTML elements stay in the null namespace, so unprefixed tests are unaffected.
+# matches an element whose namespace equals the bound URI and whose local name equals the suffix. HTML and DOM put
+# HTML elements in the XHTML namespace, and HTML's XPath rules let an unprefixed test match them as well.
 # The binding happens at evaluation time, so the cached compiled program runs under any mapping.
 
 
@@ -1784,6 +1794,10 @@ def test_predicate_survives_union_root(union_doc: turbohtml.Node) -> None:
         pytest.param("/html/body/svg:svg", {"svg": _SVG}, ["svg"], id="prefixed-step-in-path"),
         # a prefix bound to the empty URI selects the null (HTML) namespace
         pytest.param("//h:p", {"h": ""}, ["p"], id="null-namespace-prefix-matches-html"),
+        pytest.param("//h:p", {"h": _XHTML}, ["p"], id="xhtml-prefix-matches-html"),
+        pytest.param("//h:*", {"h": _XHTML}, ["html", "head", "body", "p"], id="xhtml-wildcard-skips-foreign"),
+        pytest.param("//*[self::h:p]", {"h": _XHTML}, ["p"], id="xhtml-prefix-in-predicate"),
+        pytest.param("/h:html/h:body/s:svg", {"h": _XHTML, "s": _SVG}, ["svg"], id="xhtml-steps-to-svg"),
         # a same-length-but-different bound prefix is skipped; a later exact entry still resolves
         pytest.param("//svg:circle", {"abc": _MATHML, "svg": _SVG}, ["circle"], id="same-length-prefix-distinguished"),
     ],
@@ -1798,6 +1812,10 @@ def test_prefixed_match(ns_doc: turbohtml.Node, expr: str, mapping: dict[str, st
         pytest.param("//svg:circle", {"svg": _MATHML}, id="wrong-uri-for-prefix"),
         pytest.param("//svg:p", {"svg": _SVG}, id="html-local-name-not-in-svg-ns"),
         pytest.param("//html:circle", {"html": ""}, id="svg-element-not-in-null-ns"),
+        pytest.param("//h:circle", {"h": _XHTML}, id="svg-element-not-in-xhtml"),
+        pytest.param("//h:mi", {"h": _XHTML}, id="mathml-element-not-in-xhtml"),
+        # a URI the same length as the XHTML one but differing in content is not it
+        pytest.param("//h:p", {"h": "http://www.w3.org/1999/XHTML"}, id="same-length-near-miss-xhtml"),
         pytest.param("//svg:nope", {"svg": _SVG}, id="no-such-local-name"),
         pytest.param("//c:circle", {"c": "urn:custom"}, id="custom-uri-matches-no-element"),
         # a URI the same length as the SVG one but differing in content is not the SVG namespace
@@ -1898,6 +1916,62 @@ def test_xml_namespace_attribute_test_on_html_tree_matches_foreign_elements_only
     assert document.xpath("//@xml:lang") == ["it"]
 
 
+@pytest.mark.parametrize(
+    ("expr", "expected"),
+    [
+        pytest.param("//@x:href", ["s", "m"], id="xlink-name"),
+        pytest.param("//@x:*", ["s", "T", "m"], id="xlink-wildcard"),
+        pytest.param("//*[@x:href]/@x:title", ["T"], id="xlink-predicate"),
+        pytest.param(f"//@x:{'z' * 130}", [], id="xlink-overlong-local-name"),
+        pytest.param("//@xml:foo", [], id="xml-name-the-table-leaves-out"),
+        pytest.param("//@xml:*", ["it"], id="xml-wildcard-leaves-out-unlisted-names"),
+    ],
+)
+def test_adjusted_foreign_attribute_name_tests(expr: str, expected: list[str]) -> None:
+    # HTML's "adjust foreign attributes" puts the attributes it lists on SVG and MathML elements in XLink or the XML
+    # namespace; the same spelling elsewhere, or a name it does not list, stays in no namespace
+    document = parse(
+        '<p xlink:href="h" xml:lang="de">t</p><svg xml:lang="it" xml:foo="f">'
+        '<a xlink:href="s" xlink:title="T" xlink:foo="F" foo:href="B"/></svg><math><mi xlink:href="m"/></math>'
+    )
+    assert document.xpath(expr, namespaces={"x": _XLINK}) == expected
+
+
+@pytest.mark.parametrize("expr", [pytest.param("//@x:href", id="name"), pytest.param("//@x:*", id="wildcard")])
+def test_xlink_attribute_test_on_xml_tree_without_declarations(expr: str) -> None:
+    # only an edit gives an XML tree a prefixed name no declaration binds, and that binds the prefix to nothing
+    document = parse_xml("<r/>")
+    one(document, "/r").attrs["xlink:href"] = "a"
+    assert document.xpath(expr, namespaces={"x": _XLINK}) == []
+
+
+@pytest.mark.parametrize(
+    "root",
+    [
+        pytest.param("<r/>", id="no-declarations"),
+        pytest.param('<r xmlns="urn:d"/>', id="default-namespace"),
+        pytest.param('<r xmlns:q="urn:q"/>', id="other-declaration"),
+    ],
+)
+def test_foreign_element_moved_into_xml_tree_keeps_its_namespace(root: str) -> None:
+    # the XML serializer declares the namespace an HTML parse gave an SVG or MathML element and its adjusted
+    # attributes wherever the element moves, so XPath reads the same one rather than the declarations around it
+    document = parse_xml(root)
+    page = parse('<svg><a xlink:href="H"/></svg><math><mi/></math>')
+    one(document, "/*").append(one(page, "//svg"))
+    one(document, "/*").append(one(page, "//math"))
+    namespaces = {"s": _SVG, "m": _MATHML, "x": _XLINK}
+    found = [
+        document.xpath("namespace-uri(/*/*[1])"),
+        document.xpath("namespace-uri(/*/*[2])"),
+        document.xpath("namespace-uri(//@*)"),
+        document.xpath("count(//s:a | //m:mi)", namespaces=namespaces),
+        document.xpath("count(//@x:href)", namespaces=namespaces),
+        document.xpath("count(//@x:*)", namespaces=namespaces),
+    ]
+    assert found == [_SVG, _MATHML, _XLINK, 2.0, 1.0, 1.0]
+
+
 _NS_WILDCARD_MARKUP: Final[str] = (
     '<r xmlns:n="urn:n" xmlns:m="urn:m"><n:a n:x="1" m:y="2" z="3" xml:lang="en"/><m:b/>'
     '<n:c><d xmlns="urn:n"/></n:c><e/></r>'
@@ -1928,6 +2002,7 @@ def test_xml_namespace_wildcard_selects_elements(expr: str, expected: list[str])
         pytest.param(parse_xml, _NS_WILDCARD_MARKUP, "//@xml:*", ["en"], id="xml-namespace"),
         pytest.param(parse_xml, _NS_WILDCARD_MARKUP, "//*/namespace::n:*", [], id="namespace-nodes-have-no-namespace"),
         pytest.param(parse_xml, "<r xml:lang='en' a='1'/>", "//@xml:*", ["en"], id="xml-tree-without-declarations"),
+        pytest.param(parse_xml, "<r width='1' xml:lang='en'/>", "//@xml:*", ["en"], id="xml-tree-longer-other-name"),
         pytest.param(parse_xml, "<r xml:lang='en' a='1'/>", "//@n:*", [], id="no-declarations-other-namespace"),
         pytest.param(
             parse, '<p xml:lang="de" a="1">x</p><svg xml:lang="it" width="2"></svg>', "//@xml:*", ["it"], id="html"
@@ -2364,8 +2439,22 @@ def test_xml_namespace_node_dropped_mid_evaluation() -> None:
     assert result == [_XML_NS, ""]
 
 
-def test_html_namespace_axis_holds_only_xml() -> None:
-    assert parse('<p xmlns:a="urn:a">x</p>').xpath("//p/namespace::*") == [_XML_NS]
+def test_html_namespace_axis_holds_xml_and_the_element_namespace() -> None:
+    assert parse('<p xmlns:a="urn:a">x</p>').xpath("//p/namespace::*") == [_XML_NS, _XHTML]
+
+
+@pytest.mark.parametrize(
+    ("markup", "expected"),
+    [
+        pytest.param("<p>x</p>", _XHTML, id="html"),
+        pytest.param("<svg><g/></svg>", "http://www.w3.org/2000/svg", id="svg"),
+        pytest.param("<math><mi/></math>", "http://www.w3.org/1998/Math/MathML", id="mathml"),
+    ],
+)
+def test_html_namespace_axis_default_node_names_the_element_namespace(markup: str, expected: str) -> None:
+    body = one(parse(markup), "//body")
+    assert body.xpath("string(*/namespace::*[name() = ''])") == expected
+    assert body.xpath("count(//namespace::*)") == 2 * body.xpath("count(//*)")
 
 
 def test_namespace_nodes_a_step_holds_are_bounded() -> None:
@@ -2611,13 +2700,14 @@ def test_xml_name_test_resolves_many_prefixes() -> None:
 
 
 def test_xml_name_test_matches_a_foreign_element_moved_into_a_namespaced_xml_tree() -> None:
-    # a foreign element carries no declaration of its own, so it is in no namespace here, as a plain XML tree has it
+    # a foreign element keeps the namespace the HTML parse gave it, which the XML serializer declares, so only a name
+    # test in that namespace matches it (XPath 1.0 section 2.3)
     document = parse_xml('<r xmlns:q="urn:q"/>')
     svg = parse("<svg><rect/></svg>").select_one("svg")
     assert svg is not None
     one(document, "/r").append(svg)
-    assert tags(document.xpath("//rect")) == ["rect"]
-    assert tags(document.xpath("//svg")) == ["svg"]
+    found = [tags(document.xpath(expr, namespaces={"s": _SVG})) for expr in ("//rect", "//s:rect", "//s:svg")]
+    assert found == [[], ["rect"], ["svg"]]
 
 
 def test_xml_name_test_resolves_a_prefix_declared_after_many_attributes() -> None:
@@ -2640,6 +2730,30 @@ def test_xml_name_test_follows_mutations_between_evaluations() -> None:
     root.append(moved)
     assert tags(document.xpath("//e1")) == ["e1"]
     assert document.xpath("//a:e1", namespaces={"a": "urn:a"}) == []
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        pytest.param("<r><p/></r>", id="no-declarations"),
+        pytest.param('<r xmlns:q="urn:q"><p/></r>', id="with-declarations"),
+    ],
+)
+def test_xhtml_prefix_matches_no_element_of_an_xml_tree_in_no_namespace(source: str) -> None:
+    document = parse_xml(source)
+    assert document.xpath("//h:p", namespaces={"h": _XHTML}) == []
+    assert document.xpath("concat('[', namespace-uri(//p), ']')") == "[]"
+
+
+def test_html_element_moved_into_an_xml_tree_reports_no_namespace() -> None:
+    document = parse_xml("<r/>")
+    root = document.select_one("r")
+    assert root is not None
+    moved = parse("<p>x</p>").select_one("p")
+    assert moved is not None
+    root.append(moved)
+    assert document.xpath("concat('[', namespace-uri(//p), ']')") == "[]"
+    assert document.xpath("//h:p", namespaces={"h": _XHTML}) == []
 
 
 def test_prefix_bound_to_an_empty_uri_matches_nothing() -> None:
@@ -3835,6 +3949,54 @@ def _in_document_order(document: turbohtml.Node, nodes: Iterable[turbohtml.Node]
 
 
 @pytest.mark.parametrize(
+    "picks",
+    [
+        pytest.param([1500, 4, 1500], id="repeated-out-of-order"),
+        pytest.param([2397, 900, 2397, 900], id="pairs-repeated"),
+        pytest.param([4, 4], id="one-node-twice"),
+    ],
+)
+def test_extension_node_set_in_document_order(picks: list[int]) -> None:
+    document: Final[Document] = _siblings(2400)
+    elements: Final[list[Element]] = element_list(document.xpath("//*"))
+    nodes: Final[list[Element]] = [elements[index] for index in picks]
+    extensions: Final[XPathExtensions] = {(None, "picked"): lambda _context: nodes}
+    assert XPath("picked()", extensions=extensions)(document) == _in_document_order(document, nodes)
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        pytest.param(lambda node: {(None, "f"): lambda _context: node}, id="node"),
+        pytest.param(lambda node: {(None, "f"): lambda _context: [node]}, id="node-list"),
+    ],
+)
+def test_extensions_annotated_with_any_node_return(build: Callable[[Element], NodeExtensions]) -> None:
+    document: Final[Document] = parse_xml("<r><a/><b/></r>")
+    extensions: Final[NodeExtensions] = build(element_list(document.xpath("//a"))[0])
+    assert document.xpath("name(f())", extensions=extensions) == "a"
+    assert list(document.xpath_iter("name(f())", extensions=extensions)) == ["a"]
+    assert document.xpath_one("name(f())", extensions=extensions) == "a"
+    assert XPath("name(f())", extensions=extensions)(document) == "a"
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        pytest.param(lambda node: node, id="node"),
+        pytest.param(lambda node: [node], id="node-list"),
+    ],
+)
+def test_variables_annotated_with_any_node(build: Callable[[Element], NodeVariable]) -> None:
+    document: Final[Document] = parse_xml("<r><a/><b/></r>")
+    value: Final[NodeVariable] = build(element_list(document.xpath("//a"))[0])
+    assert document.xpath("name($v)", v=value) == "a"
+    assert list(document.xpath_iter("name($v)", v=value)) == ["a"]
+    assert document.xpath_one("name($v)", v=value) == "a"
+    assert XPath("name($v)")(document, v=value) == "a"
+
+
+@pytest.mark.parametrize(
     ("build", "expression", "selects"),
     [
         pytest.param(partial(_siblings, 2400), "$v | $w", lambda node: [node], id="siblings"),
@@ -4619,12 +4781,12 @@ def test_unbound_variable_same_length_different_name(variable_doc: turbohtml.Nod
 
 
 def test_unsupported_variable_type(variable_doc: turbohtml.Node) -> None:
-    with pytest.raises(TypeError, match="an iterable of elements"):
+    with pytest.raises(TypeError, match="an iterable of nodes"):
         variable_doc.xpath("//p[@id=$x]", x=[1, 2])  # ty: ignore[invalid-argument-type]  # ints are not elements
 
 
 def test_unsupported_type_after_a_valid_binding_frees_the_partial(variable_doc: turbohtml.Node) -> None:
-    with pytest.raises(TypeError, match="an iterable of elements"):
+    with pytest.raises(TypeError, match="an iterable of nodes"):
         variable_doc.xpath("$good", good="x", bad=[1])  # ty: ignore[invalid-argument-type]  # the second binding is unsupported
 
 
@@ -4691,7 +4853,7 @@ def test_python_elements_at_each_xpath_entry(
 def test_python_values_of_another_type_at_each_xpath_entry_raise(
     value: bytes | dict[str, int] | None, entry: Callable[[Document, _PythonValue], XPathResult]
 ) -> None:
-    with pytest.raises(TypeError, match="must be str, int, float, bool, an element, or an iterable of elements"):
+    with pytest.raises(TypeError, match="must be str, int, float, bool, a node, or an iterable of nodes"):
         entry(parse_xml("<r/>"), value)
 
 
@@ -4837,6 +4999,35 @@ def test_node_set_variable_rejects_bad_node_sets(
 
 
 @pytest.mark.parametrize(
+    ("evaluate", "match"),
+    [
+        pytest.param(lambda document, doctype: document.xpath("$v", v=doctype), "variable", id="variable"),
+        pytest.param(
+            lambda document, _doctype: document.xpath("$v", v=document.children), "variable", id="variable-set"
+        ),
+        pytest.param(
+            lambda document, doctype: document.xpath("dt()", extensions={(None, "dt"): lambda _context: doctype}),
+            "extension",
+            id="extension",
+        ),
+        pytest.param(
+            lambda document, _doctype: document.xpath(
+                "dt()", extensions={(None, "dt"): lambda _context: document.children}
+            ),
+            "extension",
+            id="extension-set",
+        ),
+    ],
+)
+def test_doctype_from_python_is_no_xpath_node(evaluate: Callable[[Document, Doctype], object], match: str) -> None:
+    document: Final[Document] = parse("<!DOCTYPE html><p>")
+    doctype: Final[turbohtml.Node] = document.children[0]
+    assert isinstance(doctype, Doctype)
+    with pytest.raises(ValueError, match=rf"^xpath {match} .* a doctype, which is not an XPath node$"):
+        evaluate(document, doctype)
+
+
+@pytest.mark.parametrize(
     "evaluate",
     [
         pytest.param(lambda node, items: node.xpath("$items/text()", items=items), id="node-xpath"),
@@ -4870,7 +5061,7 @@ def test_node_set_variable_iterable_moving_the_context_node_to_another_tree(
 def test_node_set_variable_rejects_unsupported_values(
     variable_doc: turbohtml.Node, make_items: Callable[[turbohtml.Node], object]
 ) -> None:
-    with pytest.raises(TypeError, match="an iterable of elements"):
+    with pytest.raises(TypeError, match="an iterable of nodes"):
         variable_doc.xpath("$items", items=make_items(variable_doc))  # ty: ignore[invalid-argument-type]  # deliberately wrong value type
 
 
@@ -4955,7 +5146,6 @@ _LXML_EXPRS: Final[tuple[str, ...]] = (
     "//p[count(//article)=2]",
     "boolean(//p)",
     "boolean(//zzz)",
-    "count(//namespace::*)",
     "name(//body/namespace::*)",
     "string(//body/namespace::*)",
     "//article[position()=1]/h2/text()",
@@ -5427,6 +5617,7 @@ def test_xpath_callback_mixed_attribute_namespace() -> None:
 
     assert source.xpath("@id | namespace::* | empty()", extensions={(None, "empty"): empty}) == [
         "http://www.w3.org/XML/1998/namespace",
+        _XHTML,
         "value",
     ]
 
@@ -5495,9 +5686,7 @@ def test_xpath_extension_keeps_removed_callable(evaluate: _Evaluate) -> None:
         return function() is not None
 
     extensions[None, "remove"] = partial(remove)
-    function: Final[ref[Callable[[SimpleNamespace], str | float | bool | Element | Iterable[Element]]]] = ref(
-        extensions[None, "remove"]
-    )
+    function: Final[ref[Callable[[SimpleNamespace], XPathValue]]] = ref(extensions[None, "remove"])
     result: Final[Sequence[turbohtml.Node | str | float] | float] = evaluate(source, "remove()", extensions)
     gc.collect()
     assert (result, function()) == (True, None)

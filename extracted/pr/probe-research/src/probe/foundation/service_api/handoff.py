@@ -160,13 +160,13 @@ def runtime_env() -> dict:
     """This process's settings as a service child needs them (`env.runtime_env_name`): where config
     and the outbox are, PROBE_* settings, proxies and CAs. Values a request cannot carry are left out.
     An empty PROBE_BASE_URL is unset, as `config.resolve` reads it."""
-    from probe.foundation.service_api.env import MAX_HOOK_ENV, MAX_HOOK_ENV_VALUE, runtime_env_name
+    from probe.foundation.service_api.env import MAX_HOOK_ENV, MAX_HOOK_ENV_VALUE, get_max_value, runtime_env_name
 
     env = {}
     for name, value in os.environ.items():
         if not runtime_env_name(name) or (name == "PROBE_BASE_URL" and not value):
             continue
-        if len(value) <= MAX_HOOK_ENV_VALUE and "\0" not in value:
+        if len(value) <= get_max_value(name, MAX_HOOK_ENV_VALUE) and "\0" not in value:
             env[name] = value
     return dict(sorted(env.items())[:MAX_HOOK_ENV])
 

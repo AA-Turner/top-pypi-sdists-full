@@ -31,6 +31,9 @@ class ContainerAppCrashType0:
             reason (str):
             since (datetime.datetime | Unset): `waiting_room` only.
             limit_mb (int | Unset): `out_of_memory` only: the app's memory in MB.
+            cause (str | Unset): `exited` only: the cause found in the app's output (the codes of
+                `ContainerReleaseOutcome.cause`), empty when none is named.
+            subject (str | Unset): The file, variable or port `cause` names.
     """
 
     kind: ContainerAppCrashType0Kind
@@ -38,6 +41,8 @@ class ContainerAppCrashType0:
     reason: str
     since: datetime.datetime | Unset = UNSET
     limit_mb: int | Unset = UNSET
+    cause: str | Unset = UNSET
+    subject: str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -54,6 +59,10 @@ class ContainerAppCrashType0:
 
         limit_mb = self.limit_mb
 
+        cause = self.cause
+
+        subject = self.subject
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -67,6 +76,10 @@ class ContainerAppCrashType0:
             field_dict["since"] = since
         if limit_mb is not UNSET:
             field_dict["limit_mb"] = limit_mb
+        if cause is not UNSET:
+            field_dict["cause"] = cause
+        if subject is not UNSET:
+            field_dict["subject"] = subject
 
         return field_dict
 
@@ -93,12 +106,18 @@ class ContainerAppCrashType0:
 
         limit_mb = d.pop("limit_mb", UNSET)
 
+        cause = d.pop("cause", UNSET)
+
+        subject = d.pop("subject", UNSET)
+
         container_app_crash_type_0 = cls(
             kind=kind,
             exit_code=exit_code,
             reason=reason,
             since=since,
             limit_mb=limit_mb,
+            cause=cause,
+            subject=subject,
         )
 
         container_app_crash_type_0.additional_properties = d

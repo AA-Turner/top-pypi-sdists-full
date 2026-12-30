@@ -291,7 +291,7 @@ def start_state(ctx: SandboxStartCtx) -> dict[str, Any]:
     started_at = parse_timestamp(ctx.trace_started_at)
     if started_at is None:
         unknown = SlackCutoffError(
-            "The Slack sandbox cannot read the real workspace for this replay: "
+            "The Slack sandbox cannot read the real workspace for this run: "
             "the original trace's start time is not known, so messages posted "
             "after it cannot be left out."
         )
@@ -498,7 +498,7 @@ def recorded_start_state(ctx: SandboxStartCtx) -> dict[str, Any]:
     Takes every Slack read the original trace recorded. Messages from its
     ``conversations.history`` and ``conversations.replies`` replies make up
     each channel, leaving out messages the original run posted itself, so a
-    replay that reads a channel or thread in a new way is still answered.
+    run that reads a channel or thread in a new way is still answered.
     Every other read is answered with the recorded reply to the same call.
     """
     return _trace_start_state(ctx, RECORDED, _recorded_calls(ctx))
@@ -643,7 +643,7 @@ def load_slack_state(mode: str) -> Callable[[SandboxStartCtx, Any], dict[str, An
         ):
             raise SlackModeError(
                 f'The sandbox store holds a Slack workspace from mode="{stored}", '
-                f'and this replay runs the Slack sandbox in mode="{mode}". Replay '
+                f'and this run uses the Slack sandbox in mode="{mode}". Run '
                 f'in mode="{stored}", or seed the store\'s Slack entry again.'
             )
         started_at = parse_timestamp(ctx.trace_started_at)
@@ -816,7 +816,7 @@ class SlackCall:
             SlackCallRefusedError(
                 f"The Slack sandbox does not know {self.method}, so it refused the "
                 "call instead of sending it to Slack. Answer it with your own "
-                "sandbox in replay's sandboxes, or mock the function that makes "
+                "sandbox in run_scenarios()'s sandboxes, or mock the function that makes "
                 "the call."
             )
         )
@@ -902,7 +902,7 @@ class SlackCall:
             SlackNotRecordedError(
                 f"The Slack sandbox runs in {RECORDED} mode and the original trace "
                 f"recorded no {method} read it can answer this call with "
-                f"({_read_key(params)}). Replay with "
+                f"({_read_key(params)}). Run with "
                 f'sandboxes={{"slack": "{READ_REAL_WRITE_FAKE}"}} to read the '
                 "real workspace, or seed the Slack entry of a sandbox store."
             )

@@ -13,13 +13,12 @@ LOGGER = logging.getLogger(__name__)
 class Gateway(zigpy.serial.SerialProtocol):
     """Class implementing the UART protocol."""
 
-    START = b"\x7E"
-    ESCAPE = b"\x7D"
+    START = b"\x7e"
+    ESCAPE = b"\x7d"
     XON = b"\x11"
     XOFF = b"\x13"
 
     RESERVED = START + ESCAPE + XON + XOFF
-    THIS_ONE = True
 
     # Standard baudrates, previously sourced from the underlying serial library.
     # zigpy now uses `serialx`, which does not expose a `BAUDRATES` attribute, so
@@ -189,7 +188,7 @@ async def connect(device_config: dict[str, Any], api) -> Gateway:
         protocol_factory=lambda: Gateway(api),
         url=device_config[zigpy.config.CONF_DEVICE_PATH],
         baudrate=device_config[zigpy.config.CONF_DEVICE_BAUDRATE],
-        xonxoff=device_config[zigpy.config.CONF_DEVICE_BAUDRATE],
+        flow_control=device_config[zigpy.config.CONF_DEVICE_FLOW_CONTROL],
     )
 
     await protocol.wait_until_connected()

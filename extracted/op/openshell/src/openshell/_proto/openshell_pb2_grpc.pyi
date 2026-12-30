@@ -8,6 +8,7 @@ SPDX-License-Identifier: Apache-2.0
 from collections import abc as _abc
 from grpc import aio as _aio
 import abc as _abc_1
+import builtins as _builtins
 import grpc as _grpc
 from . import openshell_pb2 as _openshell_pb2
 from . import sandbox_pb2 as _sandbox_pb2
@@ -18,6 +19,11 @@ if sys.version_info >= (3, 11):
     from typing import Self as _Self
 else:
     from typing_extensions import Self as _Self
+
+if sys.version_info >= (3, 13):
+    from warnings import deprecated as _deprecated
+else:
+    from typing_extensions import deprecated as _deprecated
 
 _T = _typing.TypeVar("_T")
 
@@ -227,8 +233,13 @@ class OpenShellStub:
     """
     GetSandboxLogs: _grpc.UnaryUnaryMultiCallable[_openshell_pb2.GetSandboxLogsRequest, _openshell_pb2.GetSandboxLogsResponse]
     """Fetch recent sandbox logs (one-shot)."""
-    PushSandboxLogs: _grpc.StreamUnaryMultiCallable[_openshell_pb2.PushSandboxLogsRequest, _openshell_pb2.PushSandboxLogsResponse]
-    """Push sandbox supervisor logs to the server (client-streaming)."""
+    @_builtins.property
+    @_deprecated("""This method has been marked as deprecated using proto method options.""")
+    def PushSandboxLogs(self) -> _grpc.StreamUnaryMultiCallable[_openshell_pb2.PushSandboxLogsRequest, _openshell_pb2.PushSandboxLogsResponse]:
+        """Deprecated compatibility ingestion for supervisors that do not own log history.
+        Removal is scheduled for OpenShell 0.2.0; see issue #6503.
+        Upgrade gateways before supervisors; new supervisors do not use this RPC.
+        """
     ConnectSupervisor: _grpc.StreamStreamMultiCallable[_openshell_pb2.SupervisorMessage, _openshell_pb2.GatewayMessage]
     """Persistent supervisor-to-gateway session (bidirectional streaming).
 
@@ -273,6 +284,10 @@ class OpenShellStub:
     PeerNotifyConfigUpdate: _grpc.UnaryUnaryMultiCallable[_openshell_pb2.PeerNotifyConfigUpdateRequest, _openshell_pb2.PeerNotifyConfigUpdateResponse]
     """Best-effort notification to the replica that owns a supervisor session.
     The receiver rebuilds snapshots from authoritative state.
+    """
+    PeerForwardSandboxRecord: _grpc.UnaryUnaryMultiCallable[_openshell_pb2.PeerForwardSandboxRecordRequest, _openshell_pb2.PeerForwardSandboxRecordResponse]
+    """Internal best-effort forwarding to the gateway owning a supervisor session.
+    Success means queued on its control stream, not supervisor receipt or storage.
     """
     WatchSandbox: _grpc.UnaryStreamMultiCallable[_openshell_pb2.WatchSandboxRequest, _openshell_pb2.SandboxStreamEvent]
     """Watch a sandbox and stream updates.
@@ -536,8 +551,13 @@ class OpenShellAsyncStub(OpenShellStub):
     """
     GetSandboxLogs: _aio.UnaryUnaryMultiCallable[_openshell_pb2.GetSandboxLogsRequest, _openshell_pb2.GetSandboxLogsResponse]  # type: ignore[assignment]
     """Fetch recent sandbox logs (one-shot)."""
-    PushSandboxLogs: _aio.StreamUnaryMultiCallable[_openshell_pb2.PushSandboxLogsRequest, _openshell_pb2.PushSandboxLogsResponse]  # type: ignore[assignment]
-    """Push sandbox supervisor logs to the server (client-streaming)."""
+    @_builtins.property
+    @_deprecated("""This method has been marked as deprecated using proto method options.""")
+    def PushSandboxLogs(self) -> _aio.StreamUnaryMultiCallable[_openshell_pb2.PushSandboxLogsRequest, _openshell_pb2.PushSandboxLogsResponse]:  # type: ignore[override]
+        """Deprecated compatibility ingestion for supervisors that do not own log history.
+        Removal is scheduled for OpenShell 0.2.0; see issue #6503.
+        Upgrade gateways before supervisors; new supervisors do not use this RPC.
+        """
     ConnectSupervisor: _aio.StreamStreamMultiCallable[_openshell_pb2.SupervisorMessage, _openshell_pb2.GatewayMessage]  # type: ignore[assignment]
     """Persistent supervisor-to-gateway session (bidirectional streaming).
 
@@ -582,6 +602,10 @@ class OpenShellAsyncStub(OpenShellStub):
     PeerNotifyConfigUpdate: _aio.UnaryUnaryMultiCallable[_openshell_pb2.PeerNotifyConfigUpdateRequest, _openshell_pb2.PeerNotifyConfigUpdateResponse]  # type: ignore[assignment]
     """Best-effort notification to the replica that owns a supervisor session.
     The receiver rebuilds snapshots from authoritative state.
+    """
+    PeerForwardSandboxRecord: _aio.UnaryUnaryMultiCallable[_openshell_pb2.PeerForwardSandboxRecordRequest, _openshell_pb2.PeerForwardSandboxRecordResponse]  # type: ignore[assignment]
+    """Internal best-effort forwarding to the gateway owning a supervisor session.
+    Success means queued on its control stream, not supervisor receipt or storage.
     """
     WatchSandbox: _aio.UnaryStreamMultiCallable[_openshell_pb2.WatchSandboxRequest, _openshell_pb2.SandboxStreamEvent]  # type: ignore[assignment]
     """Watch a sandbox and stream updates.
@@ -1173,12 +1197,16 @@ class OpenShellServicer:
     ) -> _typing.Union[_openshell_pb2.GetSandboxLogsResponse, _abc.Awaitable[_openshell_pb2.GetSandboxLogsResponse]]:
         """Fetch recent sandbox logs (one-shot)."""
 
+    @_deprecated("""Deprecated compatibility ingestion for supervisors that do not own log history.\nRemoval is scheduled for OpenShell 0.2.0; see issue #6503.\nUpgrade gateways before supervisors; new supervisors do not use this RPC.""")
     def PushSandboxLogs(
         self,
         request_iterator: _MaybeAsyncIterator[_openshell_pb2.PushSandboxLogsRequest],
         context: _ServicerContext,
     ) -> _typing.Union[_openshell_pb2.PushSandboxLogsResponse, _abc.Awaitable[_openshell_pb2.PushSandboxLogsResponse]]:
-        """Push sandbox supervisor logs to the server (client-streaming)."""
+        """Deprecated compatibility ingestion for supervisors that do not own log history.
+        Removal is scheduled for OpenShell 0.2.0; see issue #6503.
+        Upgrade gateways before supervisors; new supervisors do not use this RPC.
+        """
 
     def ConnectSupervisor(
         self,
@@ -1268,6 +1296,15 @@ class OpenShellServicer:
     ) -> _typing.Union[_openshell_pb2.PeerNotifyConfigUpdateResponse, _abc.Awaitable[_openshell_pb2.PeerNotifyConfigUpdateResponse]]:
         """Best-effort notification to the replica that owns a supervisor session.
         The receiver rebuilds snapshots from authoritative state.
+        """
+
+    def PeerForwardSandboxRecord(
+        self,
+        request: _openshell_pb2.PeerForwardSandboxRecordRequest,
+        context: _ServicerContext,
+    ) -> _typing.Union[_openshell_pb2.PeerForwardSandboxRecordResponse, _abc.Awaitable[_openshell_pb2.PeerForwardSandboxRecordResponse]]:
+        """Internal best-effort forwarding to the gateway owning a supervisor session.
+        Success means queued on its control stream, not supervisor receipt or storage.
         """
 
     def WatchSandbox(

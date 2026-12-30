@@ -41,6 +41,7 @@ from cayu.runtime.execution_identity import (
 )
 from cayu.tools.policy import (
     TOOL_POLICY_DRY_RUN_METADATA_KEY,
+    TOOL_POLICY_REAUTHORIZATION_METADATA_KEY,
     ToolPolicy,
     ToolPolicyDecision,
     ToolPolicyRequest,
@@ -259,14 +260,14 @@ class ToolAuthorizationGrantPolicy(ToolPolicy):
         mandatory = is_mandatory_control(
             self._mandatory_controls, tool_name=request.tool_name, approval_gate=gate
         ) or (
-            base.decision is ToolPolicyDecision.REQUIRE_APPROVAL
+            base.decision is not ToolPolicyDecision.ALLOW
             and base.metadata.get(TOOL_MANDATORY_APPROVAL_METADATA_KEY) is True
         )
         if mandatory:
             # A mandatory control always asks a person, whatever the downstream decided.
             required = (
                 base
-                if base.decision is ToolPolicyDecision.REQUIRE_APPROVAL
+                if base.decision is not ToolPolicyDecision.ALLOW
                 else base.model_copy(
                     update={
                         "decision": ToolPolicyDecision.REQUIRE_APPROVAL,
@@ -277,7 +278,7 @@ class ToolAuthorizationGrantPolicy(ToolPolicy):
             return self._with_offer(
                 required, grantable=False, reason=MANDATORY_CONTROL_OFFER_REASON
             )
-        if base.decision is not ToolPolicyDecision.REQUIRE_APPROVAL:
+        if base.decision is ToolPolicyDecision.ALLOW:
             return base
         if request.metadata.get(APPROVED_ARGUMENTS_REAUTHORIZATION_METADATA_KEY) is True:
             # A person already approved this call; re-checking their changed
@@ -311,7 +312,33 @@ class ToolAuthorizationGrantPolicy(ToolPolicy):
             )
         grant = grants[0]
         if request.metadata.get(TOOL_POLICY_DRY_RUN_METADATA_KEY) is True:
-            # A preview records no grant use and draws no sample: the call never runs.
+            if request.metadata.get(TOOL_POLICY_REAUTHORIZATION_METADATA_KEY) is True:
+                bucket = tool_authorization_grant_sample_bucket(
+                    grant_id=grant.grant_id,
+                    session_id=request.session.id,
+                    tool_call_id=request.tool_call_id,
+                    tool_round_id=request.tool_round_id,
+                )
+                if bucket < grant.sampled_review_rate_bps:
+                    evidence = {
+                        **grant.evidence_payload(),
+                        "decision": ToolAuthorizationGrantUseDecision.SAMPLED_REVIEW.value,
+                        "sample_bucket": bucket,
+                        "sampled_review_rate_bps": grant.sampled_review_rate_bps,
+                    }
+                    sampled_result = base.model_copy(
+                        update={
+                            "reason": "Authorization grant selected this call for sampled review.",
+                            "metadata": {
+                                **base.metadata,
+                                TOOL_AUTHORIZATION_GRANT_METADATA_KEY: evidence,
+                            },
+                        }
+                    )
+                    return self._with_offer(
+                        sampled_result, grantable=False, reason="sampled_review"
+                    )
+            # A preview records no grant use: the call does not run here.
             return ToolPolicyResult(
                 decision=ToolPolicyDecision.ALLOW,
                 reason=(

@@ -6,10 +6,12 @@ from ipaddress import IPv4Address
 from requests.exceptions import ConnectionError as RequestsConnectionError, Timeout
 from tplinkrouterc6u import (
     TPLinkEXClient,
+    TPLinkEXClientGCM,
     TPLinkEXClientGCMOAEP,
     Connection,
     Firmware,
     Status,
+    DSLStatus,
     LTEStatus,
     Device,
     IPv4Reservation,
@@ -447,6 +449,146 @@ class TestTPLinkEXClient(TestCase):
         requested.clear()
         client.get_status()
         self.assertFalse(any(r and ('DEV2_ADT_WIFI_CLIENT' in r or 'DEV2_WIFI_APDEV' in r) for r in requested))
+
+    def _hx510_page_gated_client(self, state: dict):
+        """HX510 0.19.0: DEV2_ADT_WIFI_CLIENT answers only after main/wirelessStat.htm was opened."""
+        host_entry, wifi, assoc, eth = (self.HX510_HOST_ENTRY, self.HX510_WIFI_CLIENT,
+                                        self.HX510_ASSOC, self.HX510_ETH)
+
+        class TPLinkEXClientTest(TPLinkEXClient):
+            _token = True
+
+            def _request(self, url, method='POST', data_str=None, encrypt=False):
+                if method == 'GET':
+                    state.setdefault('pages', []).append(url)
+                    if url.endswith('wirelessStat.htm'):
+                        if state.get('page_timeout'):
+                            raise Timeout('page timeout')
+                        if state.get('page_status'):
+                            return state['page_status'], ''
+                        state['open'] = True
+                    return 200, ''
+                if not data_str:
+                    raise ClientException()
+                if '"DEV2_ADT_WIFI_CLIENT"' in data_str:
+                    if state.get('direct') or (state.get('open') and not state.get('degraded')):
+                        return 200, wifi
+                    return 200, '{"success":true, "errorcode":0}'
+                if '"DEV2_WIFI_APDEV_ASSOCDEV"' in data_str:
+                    return 200, assoc
+                if '"DEV2_WIFI_APDEV_ETHASSOCDEV"' in data_str:
+                    return 200, eth
+                if 'DEV2_ADT_LAN' in data_str:
+                    return 200, ('{"data":[{"MACAddress":"a0:28:84:de:dd:5c","IPAddress":"192.168.4.1",'
+                                 '"stack":"1,0,0,0,0,0"}],"operation":"gl","oid":"DEV2_ADT_LAN","success":true}')
+                if 'DEV2_HOST_ENTRY' in data_str:
+                    return 200, host_entry
+                return 200, '{"success":true, "errorcode":0}'
+
+        return TPLinkEXClientTest('', '')
+
+    def test_get_status_wifi_stats_need_wireless_stat_page(self) -> None:
+        state = {}
+        client = self._hx510_page_gated_client(state)
+
+        status = client.get_status()
+
+        wifi = [d for d in status.devices if d.hostname == 'phone'][0]
+        self.assertEqual(wifi.signal, -53)
+        self.assertEqual(wifi.packets_sent, 100)
+        self.assertEqual(wifi.packets_received, 200)
+        # rates still come from the association table
+        self.assertEqual(wifi.tx_rate, 866000)
+        self.assertTrue(client._client_wifi_stats_support)
+        self.assertTrue(any(u.endswith('main/wirelessStat.htm') for u in state['pages']))
+        self.assertTrue(state['pages'][-1].endswith('main/networkMap.htm'))
+
+    def test_get_status_wifi_stats_skip_page_when_data_present(self) -> None:
+        state = {'direct': True}
+        client = self._hx510_page_gated_client(state)
+
+        status = client.get_status()
+
+        wifi = [d for d in status.devices if d.hostname == 'phone'][0]
+        self.assertEqual(wifi.signal, -53)
+        self.assertFalse(any(u.endswith('wirelessStat.htm') for u in state.get('pages', [])))
+
+    def test_get_status_wifi_stats_page_retry_not_latched_after_it_worked(self) -> None:
+        state = {}
+        client = self._hx510_page_gated_client(state)
+        client.get_status()
+
+        state['open'] = False
+        state['degraded'] = True
+        status = client.get_status()
+        phone = [d for d in status.devices if d.hostname == 'phone'][0]
+        self.assertIsNone(phone.signal)
+        self.assertTrue(client._client_wifi_stats_support)
+
+        state['degraded'] = False
+        status = client.get_status()
+        phone = [d for d in status.devices if d.hostname == 'phone'][0]
+        self.assertEqual(phone.signal, -53)
+
+    def test_get_status_wifi_stats_page_never_helps_latches_off(self) -> None:
+        state = {'degraded': True}
+        client = self._hx510_page_gated_client(state)
+
+        client.get_status()
+        self.assertFalse(client._client_wifi_stats_support)
+        state['pages'].clear()
+        client.get_status()
+        self.assertFalse(any(u.endswith('wirelessStat.htm') for u in state['pages']))
+
+    def test_get_status_wifi_stats_page_http_5xx_does_not_latch_off(self) -> None:
+        state = {'page_status': 503}
+        client = self._hx510_page_gated_client(state)
+
+        status = client.get_status()
+        phone = [d for d in status.devices if d.hostname == 'phone'][0]
+        self.assertIsNone(phone.signal)
+        self.assertTrue(client._client_wifi_stats_support)
+        self.assertEqual(phone.tx_rate, 866000)
+
+        state['page_status'] = None
+        status = client.get_status()
+        phone = [d for d in status.devices if d.hostname == 'phone'][0]
+        self.assertEqual(phone.signal, -53)
+
+        state['open'] = False
+        state['page_status'] = 503
+        status = client.get_status()
+        phone = [d for d in status.devices if d.hostname == 'phone'][0]
+        self.assertIsNone(phone.signal)
+        self.assertTrue(client._client_wifi_stats_support)
+
+        state['page_status'] = None
+        status = client.get_status()
+        phone = [d for d in status.devices if d.hostname == 'phone'][0]
+        self.assertEqual(phone.signal, -53)
+
+    def test_get_status_wifi_stats_page_timeout_does_not_latch_off(self) -> None:
+        state = {'page_timeout': True}
+        client = self._hx510_page_gated_client(state)
+
+        status = client.get_status()
+        phone = [d for d in status.devices if d.hostname == 'phone'][0]
+        self.assertIsNone(phone.signal)
+        self.assertTrue(client._client_wifi_stats_support)
+
+        state['page_timeout'] = False
+        status = client.get_status()
+        phone = [d for d in status.devices if d.hostname == 'phone'][0]
+        self.assertEqual(phone.signal, -53)
+
+        state['open'] = False
+        state['page_timeout'] = True
+        status = client.get_status()
+        self.assertTrue(client._client_wifi_stats_support)
+        state['page_timeout'] = False
+        status = client.get_status()
+        phone = [d for d in status.devices if d.hostname == 'phone'][0]
+        self.assertEqual(phone.signal, -53)
 
     def test_seconds_since_accepts_zulu_and_rejects_garbage(self) -> None:
         self.assertGreater(TPLinkEXClient._seconds_since('2020-01-01T00:00:00Z'), 100_000_000)
@@ -2757,6 +2899,322 @@ class TestTPLinkEXClient(TestCase):
 
         client = TPLinkEXClientTest('', '')
         self.assertEqual(client.get_lte_serving_cells(), [])
+
+    @staticmethod
+    def _dsl_client(line, channels, failure=None):
+        class TPLinkEXDSLClient(TPLinkEXClient):
+            def __init__(self):
+                super().__init__('', '')
+                self._token = True
+                self.requests = []
+
+            def req_act(self, acts):
+                oid = acts[0].oid
+                self.requests.append((acts[0].type, oid, acts[0].attrs))
+                if failure is not None:
+                    raise failure
+                if oid == 'DEV2_DSL_LINE':
+                    return '', [line]
+                if oid == 'DEV2_DSL_CHANNEL':
+                    return '', [channels]
+                if oid == 'WAN_DSL_INTF_CFG':
+                    return '', [[]]
+                raise ClientError('unexpected OID')
+
+        return TPLinkEXDSLClient()
+
+    def test_get_dsl_status_ex_vx1800v_fixture(self) -> None:
+        # Sanitised values captured from the verified VX1800v DEV2 model.
+        line = [{
+            'linkStatus': 'Up', 'X_TP_ModulationTypeUsed': 'VDSL2',
+            'X_TP_AnnexType': 'Annex A', 'upstreamMaxBitRate': '18048',
+            'downstreamMaxBitRate': '91323', 'upstreamNoiseMargin': '59',
+            'downstreamNoiseMargin': '25', 'upstreamAttenuation': '1',
+            'downstreamAttenuation': '90',
+        }]
+        channels = [{
+            'linkEncapsulationSupported': 'G.993.2_Annex_K_PTM',
+            'upstreamCurrRate': '18070', 'downstreamCurrRate': '71714',
+        }]
+        client = self._dsl_client(line, channels)
+
+        result = client.get_dsl_status()
+
+        self.assertIsInstance(result, DSLStatus)
+        self.assertEqual(result.status, 'Up')
+        self.assertEqual(result.modulation, 'VDSL2')
+        self.assertEqual(result.annex, 'Annex A')
+        self.assertEqual(result.upstream_curr_rate, 18070)
+        self.assertEqual(result.downstream_curr_rate, 71714)
+        self.assertEqual(result.upstream_max_rate, 18048)
+        self.assertEqual(result.downstream_max_rate, 91323)
+        self.assertEqual(result.upstream_noise_margin, 5.9)
+        self.assertEqual(result.downstream_noise_margin, 2.5)
+        self.assertEqual(result.upstream_attenuation, 0.1)
+        self.assertEqual(result.downstream_attenuation, 9.0)
+        self.assertEqual(client.requests, [
+            (client.ActItem.GL, 'DEV2_DSL_LINE', []),
+            (client.ActItem.GL, 'DEV2_DSL_CHANNEL', []),
+        ])
+
+    def test_get_dsl_status_ex_empty_line(self) -> None:
+        client = self._dsl_client([], [])
+        result = client.get_dsl_status()
+
+        self.assertIsNone(result.status)
+        self.assertIsNone(result.upstream_max_rate)
+        self.assertFalse(result.is_up)
+        self.assertEqual(client.requests, [
+            (client.ActItem.GL, 'DEV2_DSL_LINE', []),
+            (client.ActItem.GL, 'WAN_DSL_INTF_CFG', [
+                'status', 'modulationType', 'X_TP_AnnexType',
+                'upstreamCurrRate', 'downstreamCurrRate',
+                'upstreamMaxRate', 'downstreamMaxRate',
+                'upstreamNoiseMargin', 'downstreamNoiseMargin',
+                'upstreamAttenuation', 'downstreamAttenuation', 'X_TP_UpTime',
+            ]),
+        ])
+
+    def test_get_dsl_status_ex_unsupported_line_object_returns_empty(self) -> None:
+        # A successful EX act with no data is the repository's unsupported-object shape.
+        client = self._dsl_client(None, [])
+
+        result = client.get_dsl_status()
+
+        self.assertIsNone(result.status)
+        self.assertEqual(client.requests, [
+            (client.ActItem.GL, 'DEV2_DSL_LINE', []),
+            (client.ActItem.GL, 'WAN_DSL_INTF_CFG', [
+                'status', 'modulationType', 'X_TP_AnnexType',
+                'upstreamCurrRate', 'downstreamCurrRate',
+                'upstreamMaxRate', 'downstreamMaxRate',
+                'upstreamNoiseMargin', 'downstreamNoiseMargin',
+                'upstreamAttenuation', 'downstreamAttenuation', 'X_TP_UpTime',
+            ]),
+        ])
+
+    def test_get_dsl_status_ex_empty_line_falls_back_to_legacy_object(self) -> None:
+        class TPLinkEXLegacyDSLClient(TPLinkEXClient):
+            def __init__(self):
+                super().__init__('', '')
+                self._token = True
+                self.requests = []
+
+            def req_act(self, acts):
+                oid = acts[0].oid
+                self.requests.append(oid)
+                if oid == 'DEV2_DSL_LINE':
+                    return '', [[]]
+                if oid == 'WAN_DSL_INTF_CFG':
+                    return '', [[{
+                        'status': 'Up', 'modulationType': 'VDSL2',
+                        'upstreamCurrRate': '1000', 'downstreamCurrRate': '2000',
+                    }]]
+                raise ClientError('unexpected OID')
+
+        client = TPLinkEXLegacyDSLClient()
+
+        result = client.get_dsl_status()
+
+        self.assertEqual(result.status, 'Up')
+        self.assertEqual(result.upstream_curr_rate, 1000)
+        self.assertEqual(client.requests, ['DEV2_DSL_LINE', 'WAN_DSL_INTF_CFG'])
+
+    def test_get_dsl_status_ex_legacy_fallback_error_propagates(self) -> None:
+        class TPLinkEXLegacyErrorClient(TPLinkEXClient):
+            def __init__(self):
+                super().__init__('', '')
+                self._token = True
+
+            def req_act(self, acts):
+                if acts[0].oid == 'DEV2_DSL_LINE':
+                    return '', [[]]
+                raise ClientError('legacy object failure')
+
+        with self.assertRaises(ClientError):
+            TPLinkEXLegacyErrorClient().get_dsl_status()
+
+    def test_get_dsl_status_ex_selects_ptm_channel_in_any_position(self) -> None:
+        channels = [
+            {'linkEncapsulationSupported': 'Other', 'upstreamCurrRate': '1', 'downstreamCurrRate': '2'},
+            {'linkEncapsulationSupported': 'G.993.2_Annex_K_PTM',
+             'upstreamCurrRate': '18070', 'downstreamCurrRate': '71714'},
+        ]
+        result = self._dsl_client([{'linkStatus': 'Up'}], channels).get_dsl_status()
+
+        self.assertEqual(result.upstream_curr_rate, 18070)
+        self.assertEqual(result.downstream_curr_rate, 71714)
+
+    def test_get_dsl_status_ex_missing_ptm_preserves_line_statistics(self) -> None:
+        line = [{'linkStatus': 'Up', 'upstreamMaxBitRate': '18048', 'downstreamNoiseMargin': '25'}]
+        result = self._dsl_client(line, [{'linkEncapsulationSupported': 'Other'}]).get_dsl_status()
+
+        self.assertIsNone(result.upstream_curr_rate)
+        self.assertEqual(result.upstream_max_rate, 18048)
+        self.assertEqual(result.downstream_noise_margin, 2.5)
+
+    def test_get_dsl_status_ex_disconnected_line(self) -> None:
+        line = [{'linkStatus': 'Down', 'X_TP_ModulationType': 'VDSL2',
+                 'upstreamMaxBitRate': '0', 'downstreamMaxBitRate': '43643'}]
+        client = self._dsl_client(line, [])
+        result = client.get_dsl_status()
+
+        self.assertEqual(result.status, 'Down')
+        self.assertEqual(result.modulation, 'VDSL2')
+        self.assertEqual(result.upstream_max_rate, 0)
+        self.assertEqual(result.downstream_max_rate, 43643)
+        self.assertFalse(result.is_up)
+        self.assertEqual([request[1] for request in client.requests], [
+            'DEV2_DSL_LINE', 'DEV2_DSL_CHANNEL',
+        ])
+
+    def test_get_dsl_status_ex_missing_zero_and_malformed_values(self) -> None:
+        line = [{'linkStatus': 'Up', 'upstreamNoiseMargin': '0', 'downstreamAttenuation': '0',
+                 'upstreamMaxBitRate': 'bad', 'downstreamMaxBitRate': ''}]
+        result = self._dsl_client(line, [{'linkEncapsulationSupported': 'G.993.2_Annex_K_PTM',
+                                          'upstreamCurrRate': 'bad', 'downstreamCurrRate': '0'}]).get_dsl_status()
+
+        self.assertEqual(result.upstream_noise_margin, 0.0)
+        self.assertEqual(result.downstream_attenuation, 0.0)
+        self.assertIsNone(result.upstream_max_rate)
+        self.assertIsNone(result.downstream_max_rate)
+        self.assertIsNone(result.upstream_curr_rate)
+        self.assertEqual(result.downstream_curr_rate, 0)
+
+    def test_get_dsl_status_ex_modulation_fallback(self) -> None:
+        line = [{'X_TP_ModulationTypeUsed': '', 'X_TP_ModulationType': 'VDSL2'}]
+        result = self._dsl_client(line, []).get_dsl_status()
+
+        self.assertEqual(result.modulation, 'VDSL2')
+
+    def test_get_dsl_status_ex_transport_failure_propagates(self) -> None:
+        failure = RequestsConnectionError('offline test')
+        client = self._dsl_client([], [], failure=failure)
+
+        with self.assertRaises(RequestsConnectionError):
+            client.get_dsl_status()
+
+    def test_get_dsl_status_ex_api_error_propagates(self) -> None:
+        client = self._dsl_client([], [], failure=ClientError('unsupported object'))
+
+        with self.assertRaises(ClientError):
+            client.get_dsl_status()
+
+    def test_get_dsl_status_ex_empty_dict_falls_back_to_legacy_object(self) -> None:
+        class TPLinkEXEmptyDictDSLClient(TPLinkEXClient):
+            def __init__(self):
+                super().__init__('', '')
+                self._token = True
+                self.requests = []
+
+            def req_act(self, acts):
+                oid = acts[0].oid
+                self.requests.append(oid)
+                if oid == 'DEV2_DSL_LINE':
+                    return '', [[{}]]
+                if oid == 'WAN_DSL_INTF_CFG':
+                    return '', [[{
+                        'status': 'Up', 'modulationType': 'VDSL2',
+                        'upstreamCurrRate': '1000', 'downstreamCurrRate': '2000',
+                    }]]
+                raise ClientError('unexpected OID')
+
+        client = TPLinkEXEmptyDictDSLClient()
+        result = client.get_dsl_status()
+
+        self.assertEqual(result.status, 'Up')
+        self.assertEqual(result.upstream_curr_rate, 1000)
+        self.assertEqual(client.requests, ['DEV2_DSL_LINE', 'WAN_DSL_INTF_CFG'])
+
+    def test_get_dsl_status_ex_skips_disabled_line_record(self) -> None:
+        line = [
+            {'linkStatus': 'Disabled', 'upstreamMaxBitRate': '1'},
+            {'linkStatus': 'Up', 'upstreamMaxBitRate': '18048'},
+        ]
+        result = self._dsl_client(line, []).get_dsl_status()
+
+        self.assertEqual(result.status, 'Up')
+        self.assertEqual(result.upstream_max_rate, 18048)
+
+    def test_get_dsl_status_ex_channel_error_keeps_line_statistics(self) -> None:
+        class TPLinkEXChannelErrorClient(TPLinkEXClient):
+            def __init__(self):
+                super().__init__('', '')
+                self._token = True
+
+            def req_act(self, acts):
+                if acts[0].oid == 'DEV2_DSL_LINE':
+                    return '', [[{'linkStatus': 'Up', 'upstreamMaxBitRate': '18048'}]]
+                raise ClientError('channel object failure')
+
+        result = TPLinkEXChannelErrorClient().get_dsl_status()
+
+        self.assertEqual(result.status, 'Up')
+        self.assertEqual(result.upstream_max_rate, 18048)
+        self.assertIsNone(result.upstream_curr_rate)
+
+    def test_get_dsl_status_ex_channel_timeout_propagates(self) -> None:
+        class TPLinkEXChannelTimeoutClient(TPLinkEXClient):
+            def __init__(self):
+                super().__init__('', '')
+                self._token = True
+
+            def req_act(self, acts):
+                if acts[0].oid == 'DEV2_DSL_LINE':
+                    return '', [[{'linkStatus': 'Up'}]]
+                raise Timeout('channel timeout')
+
+        with self.assertRaises(Timeout):
+            TPLinkEXChannelTimeoutClient().get_dsl_status()
+
+    def test_get_dsl_status_ex_non_ptm_channel_rates(self) -> None:
+        line = [{'linkStatus': 'Up', 'X_TP_ModulationTypeUsed': 'ADSL2+'}]
+        channels = [{
+            'linkEncapsulationSupported': 'G.992.3_Annex_K_ATM',
+            'upstreamCurrRate': '800', 'downstreamCurrRate': '8000',
+        }]
+        result = self._dsl_client(line, channels).get_dsl_status()
+
+        self.assertEqual(result.modulation, 'ADSL2+')
+        self.assertEqual(result.upstream_curr_rate, 800)
+        self.assertEqual(result.downstream_curr_rate, 8000)
+
+    def test_get_dsl_status_ex_line_current_rates_fallback(self) -> None:
+        line = [{'linkStatus': 'Up', 'upstreamCurrRate': '111', 'downstreamCurrRate': '222'}]
+        result = self._dsl_client(line, []).get_dsl_status()
+
+        self.assertEqual(result.upstream_curr_rate, 111)
+        self.assertEqual(result.downstream_curr_rate, 222)
+
+    def test_get_dsl_status_ex_latches_missing_dev2_line(self) -> None:
+        client = self._dsl_client([], [])
+        client.get_dsl_status()
+        client.requests.clear()
+        client.get_dsl_status()
+
+        self.assertEqual([request[1] for request in client.requests], ['WAN_DSL_INTF_CFG'])
+
+    def test_get_dsl_status_ex_keeps_dev2_after_success(self) -> None:
+        client = self._dsl_client([{'linkStatus': 'Up'}], [])
+        client.get_dsl_status()
+        client.requests.clear()
+
+        def req_act(acts):
+            oid = acts[0].oid
+            client.requests.append((acts[0].type, oid, acts[0].attrs))
+            if oid == 'DEV2_DSL_LINE':
+                return '', [[]]
+            raise ClientError('unexpected OID')
+
+        client.req_act = req_act
+        result = client.get_dsl_status()
+
+        self.assertIsNone(result.status)
+        self.assertEqual([request[1] for request in client.requests], ['DEV2_DSL_LINE'])
+
+    def test_get_dsl_status_ex_gcm_heirs_keep_dev2_reader(self) -> None:
+        self.assertIs(TPLinkEXClientGCM.get_dsl_status, TPLinkEXClient.get_dsl_status)
+        self.assertIs(TPLinkEXClientGCMOAEP.get_dsl_status, TPLinkEXClient.get_dsl_status)
 
     def test_gcm_oaep_client_uses_oaep_wrapper(self) -> None:
         client = TPLinkEXClientGCMOAEP('http://192.168.0.1', 'password')

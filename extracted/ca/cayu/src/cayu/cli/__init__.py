@@ -76,6 +76,12 @@ _COMMANDS: dict[str, _Command] = {
     "auth": _Command(
         "cayu.cli.auth", "add_auth_parser", "run_auth", "Manage local provider sign-ins."
     ),
+    "budget": _Command(
+        "cayu.cli.budget",
+        "add_budget_parser",
+        "run_budget",
+        "Manage self-hosted budget amounts and settle late provider charges.",
+    ),
     "check": _Command(
         "cayu.cli.check",
         "add_check_parser",
@@ -166,6 +172,12 @@ _COMMANDS: dict[str, _Command] = {
         "add_inspect_parser",
         "run_inspect",
         "Describe a booted Cayu project without running it.",
+    ),
+    "kept-runs": _Command(
+        "cayu.cli.kept_runs",
+        "add_kept_runs_parser",
+        "run_kept_runs",
+        "List and drop kept coding CLI run directories.",
     ),
     "keys": _Command(
         "cayu.cli.keys",
@@ -387,7 +399,7 @@ def _run_command(arguments: list[str]) -> int:
     selected = _selected_command(arguments)
     parser = _build_parser(() if selected is None else (selected,))
     args = parser.parse_args(attach_cursor_values(parser, arguments))
-    from cayu.cli._output import note_output_kind, parsed_output_kind
+    from cayu.cli._output import keeping_cloud_login, note_output_kind, parsed_output_kind
 
     note_output_kind(parsed_output_kind(args))
     runner = getattr(args, "_runner", None)
@@ -396,7 +408,7 @@ def _run_command(arguments: list[str]) -> int:
 
         if names_organization_alone(args):
             parser.error("--organization applies only with --application")
-        with acting_as_named(args):
+        with acting_as_named(args), keeping_cloud_login(args):
             return runner(args)
 
     parser.print_help()

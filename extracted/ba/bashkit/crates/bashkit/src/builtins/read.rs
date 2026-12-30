@@ -225,7 +225,13 @@ impl Builtin for Read {
         } else {
             delimiter.unwrap_or('\n')
         };
-        let (line, terminated) = read_record(&input, delim, nchars, raw_mode, ifs);
+        let Record {
+            text: line,
+            escaped,
+            terminated,
+        } = read_record(&input, delim, nchars, raw_mode, ifs);
+        // Whether the character `ch` at byte `at` of `line` splits fields.
+        let splits = |at: usize, ch: char| ifs.contains(ch) && escaped.binary_search(&at).is_err();
         let status = if terminated { 0 } else { 1 };
 
         struct ReadField<'a> {
@@ -262,7 +268,7 @@ impl Builtin for Read {
                 let mut fields = Vec::new();
                 let mut field_start = None::<usize>;
                 for (i, ch) in line.char_indices() {
-                    if ifs.contains(ch) {
+                    if splits(i, ch) {
                         if let Some(start) = field_start.take() {
                             fields.push(ReadField {
                                 text: &line[start..i],
@@ -291,7 +297,7 @@ impl Builtin for Read {
                     let mut iter = line[i..].char_indices();
                     let (_, ch) = iter.next().expect("valid char boundary");
                     let ch_len = ch.len_utf8();
-                    if !ifs.contains(ch) {
+                    if !splits(i, ch) {
                         i += ch_len;
                         continue;
                     }
@@ -305,7 +311,7 @@ impl Builtin for Read {
                         while i < line.len() {
                             let mut ws_iter = line[i..].char_indices();
                             let (_, ws_ch) = ws_iter.next().expect("valid char boundary");
-                            if ifs_ws.contains(&ws_ch) {
+                            if ifs_ws.contains(&ws_ch) && splits(i, ws_ch) {
                                 i += ws_ch.len_utf8();
                             } else {
                                 break;
@@ -324,7 +330,7 @@ impl Builtin for Read {
                         while i < line.len() {
                             let mut ws_iter = line[i..].char_indices();
                             let (_, ws_ch) = ws_iter.next().expect("valid char boundary");
-                            if ifs_ws.contains(&ws_ch) {
+                            if ifs_ws.contains(&ws_ch) && splits(i, ws_ch) {
                                 i += ws_ch.len_utf8();
                             } else {
                                 break;
@@ -336,12 +342,12 @@ impl Builtin for Read {
                         if pushed_field && i < line.len() {
                             let mut next_iter = line[i..].char_indices();
                             let (_, next_ch) = next_iter.next().expect("valid char boundary");
-                            if ifs_non_ws.contains(&next_ch) {
+                            if ifs_non_ws.contains(&next_ch) && splits(i, next_ch) {
                                 i += next_ch.len_utf8();
                                 while i < line.len() {
                                     let mut ws_iter = line[i..].char_indices();
                                     let (_, ws_ch) = ws_iter.next().expect("valid char boundary");
-                                    if ifs_ws.contains(&ws_ch) {
+                                    if ifs_ws.contains(&ws_ch) && splits(i, ws_ch) {
                                         i += ws_ch.len_utf8();
                                     } else {
                                         break;
@@ -377,7 +383,7 @@ impl Builtin for Read {
             result.exit_code = status;
             result.side_effects.push(BuiltinSideEffect::SetArray {
                 name: arr_name.to_string(),
-                elements: words.iter().map(|w| unprotect(w.text)).collect(),
+                elements: words.iter().map(|w| w.text.to_string()).collect(),
             });
             return Ok(result);
         }
@@ -387,7 +393,7 @@ impl Builtin for Read {
             result.exit_code = status;
             result.side_effects.push(BuiltinSideEffect::SetVariable {
                 name: "REPLY".to_string(),
-                value: unprotect(&line),
+                value: line.clone(),
             });
             return Ok(result);
         }
@@ -410,7 +416,7 @@ impl Builtin for Read {
             let value = if i == var_names.len() - 1 && words.len() == i + 1 {
                 // Only one field left: it is the value, without the
                 // delimiter that ended it (`IFS=, read x y <<< a,b,` gives `b`).
-                unprotect(words[i].text)
+                words[i].text.to_string()
             } else if i == var_names.len() - 1 {
                 // Bash gives the final variable the unsplit remaining input,
                 // then strips trailing IFS whitespace. Preserve original
@@ -418,14 +424,19 @@ impl Builtin for Read {
                 words
                     .get(i)
                     .map(|field| {
-                        unprotect(
-                            line[field.start..]
-                                .trim_end_matches(|ch| ifs.contains(ch) && " \t\n".contains(ch)),
-                        )
+                        let mut end = line.len();
+                        while let Some(ch) = line[field.start..end].chars().next_back() {
+                            let at = end - ch.len_utf8();
+                            if !splits(at, ch) || !" \t\n".contains(ch) {
+                                break;
+                            }
+                            end = at;
+                        }
+                        line[field.start..end].to_string()
                     })
                     .unwrap_or_default()
             } else if i < words.len() {
-                unprotect(words[i].text)
+                words[i].text.to_string()
             } else {
                 // Not enough words - set to empty
                 String::new()
@@ -459,10 +470,32 @@ fn invalid_name(name: &str) -> String {
 /// stdin (pipe feeding a loop): the record plus its delimiter, following
 /// `-r`, `-d`, `-n` and `\<newline>` continuation like [`read_record`].
 pub(crate) fn consumed_len(input: &[u8], args: &[String]) -> usize {
+    let (spec, timeout) = record_spec(args);
+    // `-t 0` polls without consuming anything.
+    if timeout == Some(0.0) {
+        return 0;
+    }
+    RecordScan::new(spec).end(input).unwrap_or(input.len())
+}
+
+/// Where one record ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RecordSpec {
+    /// `-r`: a backslash is an ordinary character.
+    raw: bool,
+    /// The first byte of the delimiter; `None` for `-N`.
+    delim: Option<u8>,
+    /// `-n`, `-N`: most characters.
+    limit: Option<usize>,
+}
+
+/// The record that `read args` takes, and its `-t` value.
+pub(crate) fn record_spec(args: &[String]) -> (RecordSpec, Option<f64>) {
     let mut raw = false;
     let mut delim = '\n';
     let mut exact = false;
     let mut limit = None::<usize>;
+    let mut timeout = None::<f64>;
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
         let Some(flags) = arg.strip_prefix('-').filter(|f| !f.is_empty()) else {
@@ -490,10 +523,7 @@ pub(crate) fn consumed_len(input: &[u8], args: &[String]) -> usize {
                     break;
                 }
                 't' => {
-                    // `-t 0` polls without consuming anything.
-                    if value().parse::<f64>().is_ok_and(|t| t == 0.0) {
-                        return 0;
-                    }
+                    timeout = value().parse().ok().filter(|t: &f64| t.is_finite());
                     break;
                 }
                 'p' | 'u' => {
@@ -509,85 +539,99 @@ pub(crate) fn consumed_len(input: &[u8], args: &[String]) -> usize {
     let mut delim_buf = [0u8; 4];
     // `-N` ignores the delimiter wherever `-d` appears.
     let delim = (!exact).then(|| delim.encode_utf8(&mut delim_buf).as_bytes()[0]);
-    let mut count = 0usize;
-    let mut i = 0usize;
-    while i < input.len() {
-        let b = input[i];
-        // UTF-8 continuation bytes belong to the previous character.
-        let starts_char = b & 0xC0 != 0x80;
-        if starts_char && limit.is_some_and(|n| count >= n) {
-            return i;
+    (RecordSpec { raw, delim, limit }, timeout)
+}
+
+/// Looks for the end of a record in a buffer that grows, each byte once.
+pub(crate) struct RecordScan {
+    spec: RecordSpec,
+    at: usize,
+    chars: usize,
+}
+
+impl RecordScan {
+    pub(crate) fn new(spec: RecordSpec) -> Self {
+        Self {
+            spec,
+            at: 0,
+            chars: 0,
         }
-        if Some(b) == delim {
-            return i + 1;
-        }
-        if b == b'\\' && !raw {
-            match input.get(i + 1) {
-                Some(b'\n') => {
-                    i += 2;
-                    continue;
+    }
+
+    /// Length of the record, `None` while `input` holds only a part of it.
+    /// `input` is that of the last call with bytes appended.
+    pub(crate) fn end(&mut self, input: &[u8]) -> Option<usize> {
+        loop {
+            if self.spec.limit.is_some_and(|n| self.chars >= n) {
+                return Some(self.at);
+            }
+            let b = *input.get(self.at)?;
+            if Some(b) == self.spec.delim {
+                return Some(self.at + 1);
+            }
+            let mut end = self.at;
+            let mut counts = b & 0xC0 != 0x80;
+            if b == b'\\' && !self.spec.raw {
+                if *input.get(self.at + 1)? == b'\n' {
+                    counts = false;
                 }
-                Some(_) => i += 1,
-                None => return input.len(),
+                end += 1;
             }
+            end = char_end(input, end)?;
+            self.chars += usize::from(counts);
+            self.at = end;
         }
-        if starts_char {
-            count += 1;
-        }
-        i += 1;
-    }
-    input.len()
-}
-
-/// Escaped IFS characters are carried through field splitting as
-/// private-use placeholders, so `read a b <<< 'x\ y z'` keeps `x y` whole.
-const PROTECT_BASE: u32 = 0xF0000;
-
-fn protect(ch: char) -> char {
-    let c = ch as u32;
-    if c < 0x10000 {
-        char::from_u32(PROTECT_BASE + c).unwrap_or(ch)
-    } else {
-        ch
     }
 }
 
-fn unprotect(s: &str) -> String {
-    s.chars()
-        .map(|ch| {
-            let c = ch as u32;
-            if (PROTECT_BASE..PROTECT_BASE + 0x10000).contains(&c) {
-                char::from_u32(c - PROTECT_BASE).unwrap_or(ch)
-            } else {
-                ch
-            }
-        })
-        .collect()
+/// End of the character at `at`, `None` when `input` ends inside it.
+fn char_end(input: &[u8], at: usize) -> Option<usize> {
+    let len = match input[at] {
+        0xC2..=0xDF => 2,
+        0xE0..=0xEF => 3,
+        0xF0..=0xF4 => 4,
+        _ => 1,
+    };
+    let mut end = at + 1;
+    while end < at + len {
+        // A sequence cut short by another character is not one.
+        if input.get(end)? & 0xC0 != 0x80 {
+            break;
+        }
+        end += 1;
+    }
+    Some(end)
+}
+
+/// One record of input for `read`.
+struct Record {
+    text: String,
+    /// Byte offsets in `text` (ascending) of IFS characters that were
+    /// backslash-escaped: `read a b <<< 'x\ y z'` keeps `x y` whole. Kept
+    /// beside the text, not as stand-in characters in it, because any
+    /// character can be the script's own data (#3231).
+    escaped: Vec<usize>,
+    /// Ended at the delimiter or limit, not at end of input.
+    terminated: bool,
 }
 
 /// Read one record from `input`: up to `delim` (not included) or `limit`
 /// characters. Without `raw`, `\<newline>` joins lines and `\c` is a
-/// literal `c` (protected from IFS splitting). Returns the record and
-/// whether it ended at the delimiter or limit rather than at end of input.
-fn read_record(
-    input: &str,
-    delim: char,
-    limit: Option<usize>,
-    raw: bool,
-    ifs: &str,
-) -> (String, bool) {
-    let mut out = String::new();
+/// literal `c` (kept from IFS splitting).
+fn read_record(input: &str, delim: char, limit: Option<usize>, raw: bool, ifs: &str) -> Record {
+    let mut text = String::new();
+    let mut escaped = Vec::new();
     let mut count = 0usize;
     let mut chars = input.chars();
-    loop {
+    let terminated = loop {
         if limit.is_some_and(|n| count >= n) {
-            return (out, true);
+            break true;
         }
         let Some(c) = chars.next() else {
-            return (out, false);
+            break false;
         };
         if c == delim {
-            return (out, true);
+            break true;
         }
         if c == '\0' {
             // bash drops NUL bytes from what `read` stores.
@@ -598,18 +642,22 @@ fn read_record(
             match chars.next() {
                 Some('\n') => continue,
                 Some(next) => {
-                    out.push(if ifs.contains(next) {
-                        protect(next)
-                    } else {
-                        next
-                    });
+                    if ifs.contains(next) {
+                        escaped.push(text.len());
+                    }
+                    text.push(next);
                 }
-                None => return (out, false),
+                None => break false,
             }
         } else {
-            out.push(c);
+            text.push(c);
         }
         count += 1;
+    };
+    Record {
+        text,
+        escaped,
+        terminated,
     }
 }
 

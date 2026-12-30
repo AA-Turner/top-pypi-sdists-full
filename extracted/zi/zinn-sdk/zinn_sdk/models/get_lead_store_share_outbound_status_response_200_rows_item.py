@@ -35,6 +35,11 @@ class GetLeadStoreShareOutboundStatusResponse200RowsItem:
         reply_text (str | Unset): Present once a reply is heard: its plain text (at most 20,000 characters), for the
             caller's staff thread.
         reply_message_id (str | Unset): Present once a reply is heard: the reply's own Message-ID.
+        reply_sender (str | Unset): Present once a reply is heard (not on replies read before 2026-12-29): the bare
+            address of its From line, lower case.
+        reply_sender_proven (bool | None | Unset): Beside `reply_sender`: true when V2 proved that address as it read
+            the mail (a DKIM signature or an SPF pass aligned with the From domain), false when it could check and neither
+            proves it, null when it could not tell (for example a DNS fault).
         reply_empty (bool | Unset): Present once a reply is heard. True: the mail was read and no words of the person's
             own were found (an empty mail, or only quoted text), so `reply_text` is empty and no text will follow.
         unmatched (bool | Unset): True on a feed-only row (`request_id` `v2-reply-…`): a person's reply on one of the
@@ -61,6 +66,8 @@ class GetLeadStoreShareOutboundStatusResponse200RowsItem:
     reply_subject: str | Unset = UNSET
     reply_text: str | Unset = UNSET
     reply_message_id: str | Unset = UNSET
+    reply_sender: str | Unset = UNSET
+    reply_sender_proven: bool | None | Unset = UNSET
     reply_empty: bool | Unset = UNSET
     unmatched: bool | Unset = UNSET
     reply_from: str | Unset = UNSET
@@ -110,6 +117,14 @@ class GetLeadStoreShareOutboundStatusResponse200RowsItem:
 
         reply_message_id = self.reply_message_id
 
+        reply_sender = self.reply_sender
+
+        reply_sender_proven: bool | None | Unset
+        if isinstance(self.reply_sender_proven, Unset):
+            reply_sender_proven = UNSET
+        else:
+            reply_sender_proven = self.reply_sender_proven
+
         reply_empty = self.reply_empty
 
         unmatched = self.unmatched
@@ -152,6 +167,10 @@ class GetLeadStoreShareOutboundStatusResponse200RowsItem:
             field_dict["reply_text"] = reply_text
         if reply_message_id is not UNSET:
             field_dict["reply_message_id"] = reply_message_id
+        if reply_sender is not UNSET:
+            field_dict["reply_sender"] = reply_sender
+        if reply_sender_proven is not UNSET:
+            field_dict["reply_sender_proven"] = reply_sender_proven
         if reply_empty is not UNSET:
             field_dict["reply_empty"] = reply_empty
         if unmatched is not UNSET:
@@ -231,6 +250,17 @@ class GetLeadStoreShareOutboundStatusResponse200RowsItem:
 
         reply_message_id = d.pop("reply_message_id", UNSET)
 
+        reply_sender = d.pop("reply_sender", UNSET)
+
+        def _parse_reply_sender_proven(data: object) -> bool | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(bool | None | Unset, data)
+
+        reply_sender_proven = _parse_reply_sender_proven(d.pop("reply_sender_proven", UNSET))
+
         reply_empty = d.pop("reply_empty", UNSET)
 
         unmatched = d.pop("unmatched", UNSET)
@@ -263,6 +293,8 @@ class GetLeadStoreShareOutboundStatusResponse200RowsItem:
             reply_subject=reply_subject,
             reply_text=reply_text,
             reply_message_id=reply_message_id,
+            reply_sender=reply_sender,
+            reply_sender_proven=reply_sender_proven,
             reply_empty=reply_empty,
             unmatched=unmatched,
             reply_from=reply_from,

@@ -179,17 +179,23 @@ _LONG_RUNNING_UPDATE_PREFIX = "/v1/ads/"
 _POST_PATH = re.compile(r"/v1/posts(?:/[^/]+)?")
 
 
-def _copies_media(method: str, path: str, data: dict[str, Any] | None) -> bool:
-    """Whether the API copies the post's files before it answers: a video of a
-    few GB takes over a minute."""
-    if method not in ("POST", "PUT") or not _POST_PATH.fullmatch(path):
-        return False
+def _has_media(data: object) -> bool:
     if not isinstance(data, dict):
         return False
     targets = data.get("platforms")
     return bool(data.get("mediaItems")) or any(
         isinstance(target, dict) and target.get("customMedia")
         for target in (targets if isinstance(targets, list) else ())
+    )
+
+
+def _copies_media(method: str, path: str, data: dict[str, Any] | None) -> bool:
+    """Whether the API copies the post's files before it answers: a video of a
+    few GB takes over a minute."""
+    return (
+        method in ("POST", "PUT")
+        and _POST_PATH.fullmatch(path) is not None
+        and _has_media(data)
     )
 
 
@@ -205,6 +211,16 @@ def _runs_long_inside_request(
             _LONG_RUNNING_POST_PATH_PATTERN.fullmatch(path)
         )
     return method in ("PUT", "PATCH") and path.startswith(_LONG_RUNNING_UPDATE_PREFIX)
+
+
+def _not_retried_message(
+    method: str, path: str, problem: str, error: httpx.TransportError
+) -> str:
+    return (
+        f"{method.upper()} {path} {problem} and was NOT retried: the request may "
+        f"have completed server-side. Check before retrying; retrying may repeat "
+        f"it or create a duplicate. ({error})"
+    )
 
 
 class BaseClient:
@@ -441,9 +457,7 @@ class BaseClient:
                     method.upper(), path, kwargs.get("json")
                 ):
                     last_error = LateTimeoutError(
-                        f"{method.upper()} {path} timed out and was NOT retried: the request may "
-                        f"have completed server-side. Check before retrying; retrying may repeat "
-                        f"it or create a duplicate. ({e})"
+                        _not_retried_message(method, path, "timed out", e)
                     )
                     # A POST that timed out client-side may have fully succeeded server-side:
                     # replaying it creates a second live post. The server keys idempotency on
@@ -455,6 +469,17 @@ class BaseClient:
 
             except httpx.ConnectError as e:
                 last_error = LateConnectionError(f"Connection failed: {e}")
+
+            except (httpx.NetworkError, httpx.RemoteProtocolError) as e:
+                # The connection dropped after the request went out, so the same
+                # rule as a timeout applies: the API may have done the work.
+                if method.upper() == "POST" or _runs_long_inside_request(
+                    method.upper(), path, kwargs.get("json")
+                ):
+                    raise LateConnectionError(
+                        _not_retried_message(method, path, "lost its connection", e)
+                    ) from e
+                last_error = LateConnectionError(f"Connection lost: {e}")
 
             except httpx.HTTPStatusError:
                 # Already handled in _handle_response
@@ -696,9 +721,7 @@ class BaseClient:
                     method.upper(), path, kwargs.get("json")
                 ):
                     last_error = LateTimeoutError(
-                        f"{method.upper()} {path} timed out and was NOT retried: the request may "
-                        f"have completed server-side. Check before retrying; retrying may repeat "
-                        f"it or create a duplicate. ({e})"
+                        _not_retried_message(method, path, "timed out", e)
                     )
                     # A POST that timed out client-side may have fully succeeded server-side:
                     # replaying it creates a second live post. The server keys idempotency on
@@ -710,6 +733,17 @@ class BaseClient:
 
             except httpx.ConnectError as e:
                 last_error = LateConnectionError(f"Connection failed: {e}")
+
+            except (httpx.NetworkError, httpx.RemoteProtocolError) as e:
+                # The connection dropped after the request went out, so the same
+                # rule as a timeout applies: the API may have done the work.
+                if method.upper() == "POST" or _runs_long_inside_request(
+                    method.upper(), path, kwargs.get("json")
+                ):
+                    raise LateConnectionError(
+                        _not_retried_message(method, path, "lost its connection", e)
+                    ) from e
+                last_error = LateConnectionError(f"Connection lost: {e}")
 
             except httpx.HTTPStatusError:
                 raise

@@ -101,7 +101,7 @@ from shipmill.forge.app_api import Api, UrllibApi
 from shipmill.forge.app_installation import app_check, app_login
 from shipmill.forge.app_tokens import app_token
 from shipmill.forge.auth_preflight import GH_MISSING_FIX, GitHubAuth, github_auth
-from shipmill.forge.budget import HOST, SHIMS, BudgetRecord, Priority, write_shim
+from shipmill.forge.budget import HOST, PRIORITY_ENV, SHIMS, BudgetRecord, Priority, write_shim
 from shipmill.forge.change_check import ChangeReads, through_gh
 from shipmill.forge.claim_refs import ClaimRefs
 from shipmill.forge.command import run_command
@@ -360,6 +360,7 @@ class Tick:
     precheck: Prechecker | None = None
     grants: GrantReads | None = None
     claims: Callable[[], ClaimsHub | None] | None = None
+    urgent_claims: Callable[[], ClaimsHub | None] | None = None  # D-238: claims's, at the write's reserve
     progress: ProgressWriter | None = None
     verdicts: VerdictRead | None = None
     cache: ListingCache | None = None
@@ -404,9 +405,7 @@ class Tick:
             return False
         still = "shipmill: the checkout isn't refreshed past a config that can't be read"
         try:
-            launched = running_launches(load_launches(self.state / RECORD), self.started, self.now)
-            listed = {s.id for s in self.claude.sessions(self.git.root, self.repo) if s.running or s.blocked}
-            if live := sorted(launched | listed):
+            if live := sorted(self.live_sessions()):
                 to_stderr(f"{still}: session {', '.join(live)} is live in it")
                 return False
             check_origin(self.git, self.repo)
@@ -417,6 +416,11 @@ class Tick:
             return False
         return True
 
+    def live_sessions(self) -> set[str]:
+        """The sessions of the gate that still run: those it launched, and those `claude agents` lists"""
+        launched = running_launches(load_launches(self.state / RECORD), self.started, self.now)
+        return launched | {s.id for s in self.claude.sessions(self.git.root, self.repo) if s.running or s.blocked}
+
     def refresh(self) -> Detached | None:
         """The checkout at the head of the branch releases land on, moved once a tick; the branch it was taken off"""
         if not self.refresh_checkout or self.dry_run:
@@ -424,7 +428,9 @@ class Tick:
         if self.refreshed:
             return self.detached
         self.refreshed = True
-        self.detached = refresh(GitCheckout(self.git), lambda: self.now, to_stderr, detach=True)
+        self.detached = refresh(
+            GitCheckout(self.git), lambda: self.now, to_stderr, detach=True, live=self.live_sessions
+        )
         return self.detached
 
     @property
@@ -591,6 +597,12 @@ class LaunchFile:
 
     def save(self, launches: Launches) -> None:
         save_launches(self.path, launches)
+
+    def restore(self, launches: Launches | None) -> None:
+        if launches is None:
+            self.path.unlink(missing_ok=True)
+        else:
+            save_launches(self.path, launches)
 
     def unreleased(self) -> tuple[Launch, ...]:
         return load_unreleased(self.path.with_name(UNRELEASED))
@@ -795,7 +807,7 @@ class HostSide:
         c = self.tick
         held = self.at_limit()
         if held is None:
-            pause = noted_refusal(self.seams, c.repo, self.bucket_of, c.now, c.dry_run)
+            pause = noted_refusal(self.seams, c.repo, self.bucket_of, c.clock(), c.dry_run)
             held = HostHeld(refused_until(f"{pause.started()} on {self.bucket_of}", pause.lifts_at()))
         return held.reason
 
@@ -1021,7 +1033,9 @@ def ports(tick: Tick, host: Callable[[], str]) -> Ports:
         launches=LaunchFile(tick.state / RECORD),
         hands=HandFile(tick.state),
         files=Files(tick),
-        claims=None if tick.claims is None else TickClaims(tick.claims, timed, tick.now, tick.dry_run),
+        claims=None
+        if tick.claims is None
+        else TickClaims(tick.claims, timed, tick.now, tick.dry_run, tick.urgent_claims),
         report=report,
         pauses=pauses,
         precheck=None if tick.precheck is None else partial(first_read, tick, tick.precheck),
@@ -1059,6 +1073,9 @@ class Starts:
 
     def process(self, pid: int) -> Process:
         return Process(pid, self.tick.started(pid))
+
+    def own(self) -> Process:
+        return self.process(os.getpid())
 
     def stop(self, session: str) -> None:
         self.tick.claude.stop(session)
@@ -1557,6 +1574,7 @@ class Wiring:
             # spec 087, Per item: a sandboxed launch's item's labels, read as the tick reads (spec 093)
             grants=Deferred(lambda: GhCli(root, env=self.reads.env())) if args.sandbox else None,
             claims=self.claims,
+            urgent_claims=self.urgent_claims,
             progress=self.progress,
             # S-141-5: a dry run with --walk reads `script pr-gate` once for every open pull request
             verdicts=self.verdicts() if args.dry_run and args.walk else None,
@@ -1728,6 +1746,34 @@ class Wiring:
         if not self.writes():
             return None
         return ClaimRefs(self.repo, RepoGh(self.root, environ=self.reading()), self.writer)
+
+    def urgent_claims(self) -> ClaimsHub | None:
+        """D-238: the claim refs as `claims` reads and writes them, their reads at the write's reserve, for the
+        renewal of a tick the bucket's pause ends"""
+        if not self.writes():
+            return None
+        reads = RepoGh(self.root, environ=self.at_write())
+        return ClaimRefs(self.repo, reads, self.writer, beside=reads)
+
+    def at_write(self) -> Mapping[str, str]:
+        """D-238: the tick's read environment, its token included (D-169), whose `gh` is the shim at `write`
+        priority in place of the tick's, so its reads go at the write's reserve on the tick's bucket"""
+        env = dict(self.reading())
+        by = self.reads.reads_as
+        if self.gh is None or self.args.dry_run or by is None:
+            return env
+        bucket = self.bucket(by)
+        folder = write_shim(
+            self.state / SHIMS / Priority.WRITE.value / bucket.name,
+            Path(sys.executable),
+            Path(self.gh),
+            bucket,
+            Priority.WRITE,
+        )
+        rest = (p for p in env.get("PATH", "").split(os.pathsep) if p and SHIMS not in Path(p).parts)
+        env["PATH"] = os.pathsep.join((str(folder), *rest))
+        env[PRIORITY_ENV] = Priority.WRITE.value
+        return env
 
     def verdicts(self) -> VerdictRead:
         return listing_verdicts(self.repo, self.reads.env)

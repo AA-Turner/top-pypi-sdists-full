@@ -4,16 +4,15 @@ Leaflet GeoJson and miscellaneous features.
 """
 
 import functools
+import html
 import json
+import math
 import operator
+import os
 import warnings
 from collections.abc import Callable, Iterable, Sequence
-from typing import (
-    Any,
-    Optional,
-    Union,
-    get_args,
-)
+from decimal import Decimal
+from typing import Any, TypeAlias, get_args
 
 import numpy as np
 import requests
@@ -32,7 +31,7 @@ from branca.utilities import color_brewer
 from folium.elements import JSCSSMixin
 from folium.folium import Map
 from folium.map import Class, FeatureGroup, Icon, Layer, Marker, Popup, Tooltip
-from folium.template import Template, _to_escaped_json
+from folium.template import Template, _json_default, _to_escaped_json
 from folium.utilities import (
     JsCode,
     TypeBoundsReturn,
@@ -43,10 +42,12 @@ from folium.utilities import (
     TypePosition,
     _parse_size,
     escape_backticks,
+    get_and_assert_figure_root,
     get_bounds,
     get_obj_in_upper_tree,
     image_to_url,
     javascript_identifier_path_to_array_notation,
+    missing_to_nan,
     none_max,
     none_min,
     remove_empty,
@@ -155,6 +156,13 @@ class Vega(JSCSSMixin):
         ("jquery", "https://code.jquery.com/jquery-3.7.1.min.js"),
     ]
 
+    data: Any
+    width: tuple[float, str]
+    height: tuple[float, str]
+    left: tuple[float, str]
+    top: tuple[float, str]
+    position: str
+
     def __init__(
         self,
         data: Any,
@@ -181,12 +189,13 @@ class Vega(JSCSSMixin):
         self.top = _parse_size(top)
         self.position = position
 
-    def render(self, **kwargs):
+    def render(self, **kwargs: Any) -> None:  # type: ignore[override]
         """Renders the HTML representation of the element."""
         super().render(**kwargs)
 
-        self.json = json.dumps(self.data)
+        self.json = _to_escaped_json(self.data)
 
+        assert isinstance(self._parent, (Figure, Popup))
         self._parent.html.add_child(
             Element(Template("""
             <div id="{{this.get_name()}}"></div>
@@ -260,6 +269,14 @@ class VegaLite(MacroElement):
 
     _template = Template("")
 
+    data: Any
+    json: str
+    width: tuple[float, str]
+    height: tuple[float, str]
+    left: tuple[float, str]
+    top: tuple[float, str]
+    position: str
+
     def __init__(
         self,
         data: Any,
@@ -275,20 +292,25 @@ class VegaLite(MacroElement):
         if isinstance(self.data, str):
             self.data = json.loads(self.data)
 
-        self.json = json.dumps(self.data)
+        self.json = _to_escaped_json(self.data)
 
         # Size Parameters.
-        self.width = _parse_size(
-            self.data.get("width", "100%") if width is None else width
-        )
+        self.width = _parse_size(self._spec_size("width") if width is None else width)
         self.height = _parse_size(
-            self.data.get("height", "100%") if height is None else height
+            self._spec_size("height") if height is None else height
         )
         self.left = _parse_size(left)
         self.top = _parse_size(top)
         self.position = position
 
-    def render(self, **kwargs):
+    def _spec_size(self, key: str) -> Any:
+        """Return the `width` or `height` of the chart as a size for the div."""
+        size = self.data.get(key, "100%")
+        # With a step size, such as {"step": 20}, Vega-Lite computes the total.
+        # With "container", the chart takes the size of the div around it.
+        return "100%" if isinstance(size, dict) or size == "container" else size
+
+    def render(self, **kwargs: Any) -> None:  # type: ignore[override]
         """Renders the HTML representation of the element."""
         parent = self._parent
         if not isinstance(parent, (Figure, Div, Popup)):
@@ -332,7 +354,8 @@ class VegaLite(MacroElement):
 
         # Version 2 is assumed as the default, if no version is given in the schema.
         embed_vegalite = embed_mapping.get(
-            self.vegalite_major_version, self._embed_vegalite_v2
+            self.vegalite_major_version,  # type: ignore[arg-type]
+            self._embed_vegalite_v2,
         )
         embed_vegalite(figure=figure, parent=parent)
 
@@ -473,6 +496,7 @@ class GeoJson(Layer):
         * If dict, then data will be converted to JSON and embedded
         in the JavaScript.
         * If str, then data will be passed to the JavaScript as-is.
+        * If `pathlib.Path`, it is used like a str with the path to a file.
         * If `__geo_interface__` is available, the `__geo_interface__`
         dictionary will be serialized to JSON and
         reprojected if `to_crs` is available.
@@ -573,8 +597,12 @@ class GeoJson(Layer):
             var opts = {{ this.marker.options | tojavascript }};
             {% if this.marker._name == 'Marker' and this.marker.icon %}
             const iconOptions = {{ this.marker.icon.options | tojavascript }}
+            {%- if this.marker.icon._name == "BeautifyIcon" %}
+            opts.icon = new L.BeautifyIcon.Icon(iconOptions)
+            {%- else %}
             const iconRootAlias = L{%- if this.marker.icon._name == "Icon" %}.AwesomeMarkers{%- endif %}
             opts.icon = new iconRootAlias.{{ this.marker.icon._name }}(iconOptions)
+            {%- endif %}
             {% endif %}
             {%- if this.style_function %}
             let style = {{ this.get_name()}}_styler(feature)
@@ -590,8 +618,8 @@ class GeoJson(Layer):
                 parent.eachLayer(function (child) {
                     if (child.feature === undefined) { child.feature = feature; }
                     propagate(child);
-                })
-            })(layer)
+                });
+            })(layer);
             {%- if this.on_each_feature %}
             ({{this.on_each_feature}})(feature, layer);
             {%- endif %}
@@ -649,6 +677,8 @@ class GeoJson(Layer):
                 onEachFeature: {{ this.get_name() }}_onEachFeature,
             {% if this.style %}
                 style: {{ this.get_name() }}_styler,
+            {%- else %}
+                style: function(feature) {return (feature.properties || {}).style;},
             {%- endif %}
             {%- if this.marker %}
                 pointToLayer: {{ this.get_name() }}_pointToLayer,
@@ -668,35 +698,55 @@ class GeoJson(Layer):
         {%- endif %}
 
         {%- if not this.style %}
-        {{this.get_name()}}.setStyle(function(feature) {return feature.properties.style;});
+        {{this.get_name()}}.setStyle(function(feature) {return (feature.properties || {}).style;});
         {%- endif %}
 
         {% endmacro %}
         """)  # noqa
 
+    embed: bool
+    embed_link: str | None
+    json: None
+    parent_map: Element | None
+    smooth_factor: float | None
+    style: bool
+    highlight: bool
+    zoom_on_click: bool
+    popup_keep_highlighted: bool
+    marker: Marker | None
+    on_each_feature: JsCode | None
+    options: dict[str, Any]
+    data: dict[str, Any]
+
+    style_function: Callable[[Any], dict[str, Any]]
+    style_map: dict[str, Any]
+    highlight_function: Callable[[Any], dict[str, Any]]
+    highlight_map: dict[str, Any]
+    feature_identifier: str
+
     def __init__(
         self,
         data: Any,
-        style_function: Callable | None = None,
-        highlight_function: Callable | None = None,
+        style_function: Callable[[Any], dict[str, Any]] | None = None,
+        highlight_function: Callable[[Any], dict[str, Any]] | None = None,
         popup_keep_highlighted: bool = False,
         name: str | None = None,
         overlay: bool = True,
         control: bool = True,
         show: bool = True,
         smooth_factor: float | None = None,
-        tooltip: Union[str, Tooltip, "GeoJsonTooltip", None] = None,
+        tooltip: "str | Tooltip | GeoJsonTooltip | None" = None,
         embed: bool = True,
-        popup: Optional["GeoJsonPopup"] = None,
+        popup: "GeoJsonPopup | None" = None,
         zoom_on_click: bool = False,
         on_each_feature: JsCode | None = None,
-        marker: Circle | CircleMarker | Marker | None = None,
+        marker: Marker | None = None,
         **kwargs: Any,
     ):
         super().__init__(name=name, overlay=overlay, control=control, show=show)
         self._name = "GeoJson"
         self.embed = embed
-        self.embed_link: str | None = None
+        self.embed_link = None
         self.json = None
         self.parent_map = None
         self.smooth_factor = smooth_factor
@@ -726,11 +776,11 @@ class GeoJson(Layer):
             if style_function is not None:
                 self._validate_function(style_function, "style_function")
                 self.style_function = style_function
-                self.style_map: dict = {}
+                self.style_map = {}
             if highlight_function is not None:
                 self._validate_function(highlight_function, "highlight_function")
                 self.highlight_function = highlight_function
-                self.highlight_map: dict = {}
+                self.highlight_map = {}
             self.feature_identifier = self.find_identifier()
 
         if isinstance(tooltip, (GeoJsonTooltip, Tooltip)):
@@ -740,8 +790,10 @@ class GeoJson(Layer):
         if isinstance(popup, (GeoJsonPopup, Popup)):
             self.add_child(popup)
 
-    def process_data(self, data: Any) -> dict:
+    def process_data(self, data: Any) -> dict[str, Any]:
         """Convert an unknown data input into a geojson dictionary."""
+        if isinstance(data, os.PathLike):
+            data = os.fspath(data)
         if isinstance(data, dict):
             self.embed = True
             return data
@@ -764,7 +816,10 @@ class GeoJson(Layer):
             self.embed = True
             if hasattr(data, "to_crs"):
                 data = data.to_crs("EPSG:4326")
-            return json.loads(json.dumps(data.__geo_interface__))
+            return json.loads(json.dumps(data.__geo_interface__, default=_json_default))
+        elif hasattr(data, "read"):
+            self.embed = True
+            return json.load(data)
         else:
             raise ValueError(
                 "Cannot render objects with any missing geometries" f": {data!r}"
@@ -807,6 +862,26 @@ class GeoJson(Layer):
                 "data['features'] and returns a dictionary."
             )
 
+    @staticmethod
+    def _has_unique_identifiers(values: Iterable[Any]) -> bool:
+        """Check candidate style keys without collecting a whole invalid column."""
+        seen: set[str | int | float] = set()
+        for value in values:
+            if not isinstance(value, (str, int, float)):
+                return False
+            # JavaScript compares numeric switch cases as binary64 numbers.
+            if isinstance(value, int):
+                try:
+                    value = float(value)
+                except OverflowError:
+                    return False
+            if isinstance(value, float) and not math.isfinite(value):
+                return False
+            if value in seen:
+                return False
+            seen.add(value)
+        return True
+
     def find_identifier(self) -> str:
         """Find a unique identifier for each feature, create it if needed.
 
@@ -817,29 +892,40 @@ class GeoJson(Layer):
 
         """
         feats = self.data["features"]
-        # Each feature has an 'id' field with a unique value.
-        unique_ids = {feat.get("id", None) for feat in feats}
-        if None not in unique_ids and len(unique_ids) == len(feats):
+        if self._has_unique_identifiers(feat.get("id") for feat in feats):
             return "feature.id"
-        # Each feature has a unique string or int property.
-        if all(isinstance(feat.get("properties", None), dict) for feat in feats):
+        # Properties can be used as switch keys under the same rules as IDs.
+        if all(isinstance(feat.get("properties"), dict) for feat in feats):
             for key in feats[0]["properties"]:
-                unique_values = {
-                    feat["properties"].get(key, None)
-                    for feat in feats
-                    if isinstance(feat["properties"].get(key, None), (str, int))
-                }
-                if len(unique_values) == len(feats):
+                if self._has_unique_identifiers(
+                    feat["properties"].get(key) for feat in feats
+                ):
                     if key.isidentifier():
                         return f"feature.properties.{key}"
                     # Keys like "Time (UTC)" or "@id" need bracket notation
                     # to be valid Javascript.
                     return f"feature.properties[{_to_escaped_json(key)}]"
-        # We add an 'id' field with a unique value to the data.
         if self.embed:
-            for i, feature in enumerate(feats):
-                feature["id"] = str(i)
-            return "feature.id"
+            member = "id"
+            if all(feat.get("id") is not None for feat in feats):
+                # Preserve existing IDs for callbacks even when they don't
+                # identify each feature. Avoid overwriting foreign members.
+                member = "_folium_id"
+                while any(
+                    member in feat and feat[member] != str(i)
+                    for i, feat in enumerate(feats)
+                ):
+                    member += "_"
+
+            # A caller may reuse the collection across layers or include the
+            # same feature twice. Keep the generated IDs local to each entry.
+            self.data = {
+                **self.data,
+                "features": [
+                    {**feature, member: str(i)} for i, feature in enumerate(feats)
+                ],
+            }
+            return f"feature.{member}"
         raise ValueError(
             "There is no unique identifier for each feature and because "
             "`embed=False` it cannot be added. Consider adding an `id` "
@@ -854,7 +940,7 @@ class GeoJson(Layer):
         """
         return get_bounds(self.data, lonlat=True)
 
-    def render(self, **kwargs):
+    def render(self, **kwargs: Any) -> None:  # type: ignore[override]
         self.parent_map = get_obj_in_upper_tree(self, Map)
         # Need at least one feature, otherwise style mapping fails
         if (self.style or self.highlight) and self.data["features"]:
@@ -863,10 +949,25 @@ class GeoJson(Layer):
                 self.style_map = mapper.get_style_map(self.style_function)
             if self.highlight:
                 self.highlight_map = mapper.get_highlight_map(self.highlight_function)
+        if self.marker and self.marker.icon:
+            self._add_icon_resources(self.marker.icon)
         super().render()
 
+    def _add_icon_resources(self, icon: "Icon | DivIcon") -> None:
+        """Add the links and styles that the icon of the marker needs.
 
-TypeStyleMapping = dict[str, str | list[str | int]]
+        The icon is created in Javascript for each feature, so unlike the icon
+        of a regular marker it is not rendered as an element.
+        """
+        figure = get_and_assert_figure_root(self)
+        if isinstance(icon, JSCSSMixin):
+            icon._add_links_to_header(figure)
+        header = getattr(icon._template.module, "header", None)
+        if header is not None:
+            figure.header.add_child(Element(header(icon, {})), name=icon.get_name())
+
+
+TypeStyleMapping: TypeAlias = dict[str, str | list[str | int | float]]
 
 
 class GeoJsonStyleMapper:
@@ -875,9 +976,13 @@ class GeoJsonStyleMapper:
     :meta private:
     """
 
+    data: dict[str, Any]
+    feature_identifier: str
+    geojson_obj: GeoJson
+
     def __init__(
         self,
-        data: dict,
+        data: dict[str, Any],
         feature_identifier: str,
         geojson_obj: GeoJson,
     ):
@@ -885,36 +990,58 @@ class GeoJsonStyleMapper:
         self.feature_identifier = feature_identifier
         self.geojson_obj = geojson_obj
 
-    def get_style_map(self, style_function: Callable) -> TypeStyleMapping:
+    def get_style_map(
+        self, style_function: Callable[[Any], dict[str, Any]]
+    ) -> TypeStyleMapping:
         """Return a dict that maps style parameters to features."""
-        return self._create_mapping(style_function, "style")
+        return self._create_mapping(style_function)
 
-    def get_highlight_map(self, highlight_function: Callable) -> TypeStyleMapping:
+    def get_highlight_map(
+        self, highlight_function: Callable[[Any], dict[str, Any]]
+    ) -> TypeStyleMapping:
         """Return a dict that maps highlight parameters to features."""
-        return self._create_mapping(highlight_function, "highlight")
+        return self._create_mapping(highlight_function)
 
-    def _create_mapping(self, func: Callable, switch: str) -> TypeStyleMapping:
+    def _create_mapping(
+        self, func: Callable[[Any], dict[str, Any]]
+    ) -> TypeStyleMapping:
         """Internal function to create the mapping."""
         mapping: TypeStyleMapping = {}
         for feature in self.data["features"]:
-            content = func(feature)
-            if switch == "style":
-                for key, value in content.items():
-                    if isinstance(value, MacroElement):
-                        # Make sure objects are rendered:
-                        if value._parent is None:
-                            value._parent = self.geojson_obj
-                            value.render()
-                        # Replace objects with their Javascript var names:
-                        content[key] = "{{'" + value.get_name() + "'}}"
+            # Copy, so the dict of the user keeps its objects.
+            content = dict(func(feature))
+            for key, value in content.items():
+                if isinstance(value, MacroElement):
+                    self._render_in_figure(value)
+                    # Replace objects with their Javascript var names:
+                    content[key] = "{{'" + value.get_name() + "'}}"
             key = self._to_key(content)
             feature_id = self.get_feature_id(feature)
             mapping.setdefault(key, []).append(feature_id)  # type: ignore
         self._set_default_key(mapping)
         return mapping
 
-    def get_feature_id(self, feature: dict) -> str | int:
-        """Return a value identifying the feature."""
+    def _render_in_figure(self, element: MacroElement) -> None:
+        """Declare an element of a style in the figure of the GeoJson object.
+
+        The element can be used by several maps, or be a child of another one.
+        """
+        figure = get_and_assert_figure_root(self.geojson_obj)
+        if (
+            element.get_root() is figure
+            or element.get_name() in figure.script._children
+        ):
+            return
+        parent, element._parent = element._parent, self.geojson_obj
+        element.render()
+        element._parent = parent
+
+    def get_feature_id(self, feature: dict) -> str | int | float:
+        """Return a value identifying the feature.
+
+        A GeoJSON feature id can be a string or any number (RFC 7946), so
+        float ids are allowed as well.
+        """
         prefix = "feature.properties["
         if self.feature_identifier.startswith(prefix):
             key = json.loads(self.feature_identifier[len(prefix) : -1])
@@ -922,19 +1049,20 @@ class GeoJsonStyleMapper:
         else:
             fields = self.feature_identifier.split(".")[1:]
             value = functools.reduce(operator.getitem, fields, feature)
-        assert isinstance(value, (str, int))
+        assert isinstance(value, (str, int, float))
         return value
 
     @staticmethod
     def _to_key(d: dict) -> str:
         """Convert dict to str and enable Jinja2 template syntax."""
-        as_str = json.dumps(d, sort_keys=True)
+        as_str = json.dumps(d, sort_keys=True, default=_json_default)
         return as_str.replace('"{{', "{{").replace('}}"', "}}")
 
     @staticmethod
     def _set_default_key(mapping: TypeStyleMapping) -> None:
         """Replace the field with the most features with a 'default' field."""
-        key_longest = max(mapping, key=mapping.get)  # type: ignore
+        # Prefer the last group on ties for compatibility with GeoPandas.
+        key_longest = max(reversed(mapping), key=lambda key: len(mapping[key]))
         mapping["default"] = key_longest
         del mapping[key_longest]
 
@@ -951,7 +1079,9 @@ class TopoJson(JSCSSMixin, Layer):
         embedded in Leaflet's JavaScript.
         * If dict, then data will be converted to JSON and embedded
         in the JavaScript.
-        * If str, then data will be passed to the JavaScript as-is.
+        * If str, it can be a TopoJSON string, a URL or a path to a file.
+        The data will be loaded and embedded in the JavaScript.
+        * If `pathlib.Path`, it is used like a str with the path to a file.
 
     object_path: str
         The path of the desired object into the TopoJson structure.
@@ -981,7 +1111,7 @@ class TopoJson(JSCSSMixin, Layer):
     --------
     >>> # Providing file that shall be embedded.
     >>> TopoJson(open("foo.json"), "object.myobject")
-    >>> # Providing filename that shall not be embedded.
+    >>> # Providing filename.
     >>> TopoJson("foo.json", "object.myobject")
     >>> # Providing dict.
     >>> TopoJson(json.load(open("foo.json")), "object.myobject")
@@ -1011,7 +1141,7 @@ class TopoJson(JSCSSMixin, Layer):
                     smoothFactor: {{ this.smooth_factor|tojson }},
                 {%- endif %}
                 }
-            ).addTo({{ this._parent.get_name() }});
+            );
             {{ this.get_name() }}.setStyle(function(feature) {
                 return feature.properties.style;
             });
@@ -1025,11 +1155,17 @@ class TopoJson(JSCSSMixin, Layer):
         ),
     ]
 
+    embed: bool
+    data: Any
+    object_path: str
+    style_function: Callable[[Any], dict[str, Any]]
+    smooth_factor: float | None
+
     def __init__(
         self,
         data: Any,
         object_path: str,
-        style_function: Callable | None = None,
+        style_function: Callable[[Any], dict[str, Any]] | None = None,
         name: str | None = None,
         overlay: bool = True,
         control: bool = True,
@@ -1041,12 +1177,24 @@ class TopoJson(JSCSSMixin, Layer):
         super().__init__(name=name, overlay=overlay, control=control, show=show)
         self._name = "TopoJson"
 
+        if isinstance(data, os.PathLike):
+            data = os.fspath(data)
+
         if "read" in dir(data):
             self.embed = True
             self.data = json.load(data)
-        elif type(data) is dict:
+        elif isinstance(data, dict):
             self.embed = True
             self.data = data
+        elif isinstance(data, str):
+            self.embed = True
+            if data.lower().startswith(("http:", "ftp:", "https:")):
+                self.data = requests.get(data).json()
+            elif data.lstrip()[:1] == "{":
+                self.data = json.loads(data)
+            else:
+                with open(data, "rb") as f:
+                    self.data = json.load(f)
         else:
             self.embed = False
             self.data = data
@@ -1072,10 +1220,25 @@ class TopoJson(JSCSSMixin, Layer):
     def style_data(self) -> None:
         """Applies self.style_function to each feature of self.data."""
 
+        # Write the styles into copies of the dicts on the object path, the
+        # geometries and their properties, so the dict that was passed in is
+        # left as it was and other layers made from it don't pick them up.
+        # The arcs, which hold most of the data, are not copied.
+        *keys, last_key = self.object_path.split(".")
+        self.data = parent = dict(self.data)
+        for key in keys:
+            parent[key] = dict(parent[key])
+            parent = parent[key]
+        parent[last_key] = dict(parent[last_key])
+        if "geometries" in parent[last_key]:
+            parent[last_key]["geometries"] = [
+                dict(geometry) for geometry in parent[last_key]["geometries"]
+            ]
         for feature in self._get_geometries():
-            feature.setdefault("properties", {}).setdefault("style", {}).update(
-                self.style_function(feature)
-            )  # noqa
+            properties = dict(feature.get("properties") or {})
+            properties["style"] = dict(properties.get("style") or {})
+            feature["properties"] = properties
+            properties["style"].update(self.style_function(feature))
 
     def _get_geometries(self) -> list:
         """Return the selected TopoJSON object as a list of geometries."""
@@ -1089,7 +1252,7 @@ class TopoJson(JSCSSMixin, Layer):
         geometry = recursive_get(self.data, self.object_path.split("."))
         return geometry["geometries"] if "geometries" in geometry else [geometry]
 
-    def render(self, **kwargs):
+    def render(self, **kwargs: Any) -> None:  # type: ignore[override]
         """Renders the HTML representation of the element."""
         self.style_data()
         super().render(**kwargs)
@@ -1103,30 +1266,46 @@ class TopoJson(JSCSSMixin, Layer):
         if not self.embed:
             raise ValueError("Cannot compute bounds of non-embedded TopoJSON.")
 
+        # The transform is optional. Only with a transform are the positions in
+        # an arc relative to the previous one, otherwise they are coordinates.
+        is_quantized = "transform" in self.data
+        transform: dict[str, Any] = self.data.get(
+            "transform", {"scale": [1, 1], "translate": [0, 0]}
+        )
+        scale, translate = transform["scale"], transform["translate"]
+
         xmin, xmax, ymin, ymax = None, None, None, None
 
+        positions = []
         for arc in self.data["arcs"]:
             x, y = 0, 0
-            for dx, dy in arc:
-                x += dx
-                y += dy
-                xmin = none_min(x, xmin)
-                xmax = none_max(x, xmax)
-                ymin = none_min(y, ymin)
-                ymax = none_max(y, ymax)
+            for dx, dy, *_ in arc:
+                x = x + dx if is_quantized else dx
+                y = y + dy if is_quantized else dy
+                positions.append((x, y))
+
+        # Points hold their own (quantized) position instead of referring to arcs.
+        def collect_points(geometry: dict[str, Any]) -> None:
+            if geometry.get("type") == "Point":
+                positions.append(tuple(geometry["coordinates"][:2]))
+            elif geometry.get("type") == "MultiPoint":
+                positions.extend(tuple(c[:2]) for c in geometry["coordinates"])
+            for child in geometry.get("geometries", ()):
+                collect_points(child)
+
+        for geometry in self._get_geometries():
+            collect_points(geometry)
+
+        for x, y in positions:
+            xmin = none_min(x, xmin)
+            xmax = none_max(x, xmax)
+            ymin = none_min(y, ymin)
+            ymax = none_max(y, ymax)
+        if xmin is None:
+            return [[None, None], [None, None]]
         return [
-            [
-                self.data["transform"]["translate"][1]
-                + self.data["transform"]["scale"][1] * ymin,  # noqa
-                self.data["transform"]["translate"][0]
-                + self.data["transform"]["scale"][0] * xmin,  # noqa
-            ],
-            [
-                self.data["transform"]["translate"][1]
-                + self.data["transform"]["scale"][1] * ymax,  # noqa
-                self.data["transform"]["translate"][0]
-                + self.data["transform"]["scale"][0] * xmax,  # noqa
-            ],
+            [translate[1] + scale[1] * ymin, translate[0] + scale[0] * xmin],
+            [translate[1] + scale[1] * ymax, translate[0] + scale[0] * xmax],
         ]
 
 
@@ -1141,7 +1320,7 @@ class GeoJsonDetail(MacroElement):
     let div = L.DomUtil.create('div');
     {% if this.fields %}
     let handleObject = feature => {
-        if (feature === null) {
+        if (feature === null || feature === undefined) {
             return '';
         } else if (typeof(feature)=='object') {
             return JSON.stringify(feature);
@@ -1149,6 +1328,9 @@ class GeoJsonDetail(MacroElement):
             return feature;
         }
     }
+    let escapeHtml = value => String(value).replace(/[&<>"']/g, c => (
+        {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]
+    ));
     let fields = {{ this.fields | tojson | safe }};
     let aliases = {{ this.aliases | tojson | safe }};
     let table = '<table>' +
@@ -1158,7 +1340,7 @@ class GeoJsonDetail(MacroElement):
         `<tr>{% if this.labels %}
             <th>${aliases[i]{% if this.localize %}.toLocaleString(){% endif %}}</th>
             {% endif %}
-            <td>${handleObject(layer.feature.properties[v]){% if this.localize %}.toLocaleString(){% endif %}}</td>
+            <td>${escapeHtml(handleObject((layer.feature.properties || {})[v]){% if this.localize %}.toLocaleString(){% endif %})}</td>
         </tr>`).join(''))
     +'</table>';
     div.innerHTML=table;
@@ -1166,6 +1348,13 @@ class GeoJsonDetail(MacroElement):
     return div
     }
     """
+
+    fields: Sequence[str]
+    aliases: Sequence[str]
+    labels: bool
+    localize: bool
+    class_name: str
+    style: str
 
     def __init__(
         self,
@@ -1189,7 +1378,10 @@ class GeoJsonDetail(MacroElement):
         assert isinstance(localize, bool), "localize must be bool."
         self._name = "GeoJsonDetail"
         self.fields = fields
-        self.aliases = aliases if aliases is not None else fields
+        self.aliases = [
+            html.escape(alias) if isinstance(alias, str) else alias
+            for alias in (aliases if aliases is not None else fields)
+        ]
         self.labels = labels
         self.localize = localize
         self.class_name = class_name
@@ -1199,6 +1391,11 @@ class GeoJsonDetail(MacroElement):
             ), "Pass a valid inline HTML style property string to style."
             # noqa outside of type checking.
             self.style = style
+
+    @property
+    def _class_names(self) -> str:
+        """Return the CSS classes, with one that only this element has for `style`."""
+        return f"{self.class_name} {self.get_name()}"
 
     def _geojson_features(self) -> list:
         """Return the parent GeoJson's features, whatever form its data has."""
@@ -1210,7 +1407,7 @@ class GeoJsonDetail(MacroElement):
             # A single Feature.
             return [data]
         # A bare geometry has no properties.
-        return []
+        return [{"type": "Feature", "properties": None, "geometry": data}]
 
     def warn_for_geometry_collections(self) -> None:
         """Checks for GeoJson GeometryCollection features to warn user about incompatibility."""
@@ -1229,31 +1426,39 @@ class GeoJsonDetail(MacroElement):
                 UserWarning,
             )
 
-    def render(self, **kwargs):
+    def render(self, **kwargs: Any) -> None:  # type: ignore[override]
         """Renders the HTML representation of the element."""
         figure = self.get_root()
         if isinstance(self._parent, GeoJson):
             features = self._geojson_features()
-            keys = tuple(
-                (features[0].get("properties") or {}).keys() if features else []
-            )
             self.warn_for_geometry_collections()
         elif isinstance(self._parent, TopoJson):
-            keys = tuple(self._parent._get_geometries()[0]["properties"].keys())
+            features = self._parent._get_geometries()
         else:
             raise TypeError(
                 f"You cannot add a {self._name} to anything other than a "
                 "GeoJson or TopoJson object."
             )
-        keys = tuple(x for x in keys if x not in ("style", "highlight"))
-        for value in self.fields:
+        # Each feature can have different properties.
+        keys = tuple(
+            dict.fromkeys(
+                key
+                for feature in features
+                for key in (feature.get("properties") or {})
+                if key not in ("style", "highlight")
+            )
+        )
+        # Without features, e.g. in an empty API response, no field is wrong.
+        for value in self.fields if features else ():
             assert (
                 value in keys
             ), f"The field {value} is not available in the data. Choose from: {keys}."
+
+        assert isinstance(figure, Figure)
         figure.header.add_child(
             Element(Template("""
                     <style>
-                        .{{ this.class_name }} {
+                        .{{ this.get_name() }} {
                             {{ this.style }}
                         }
                        .{{ this.class_name }} table{
@@ -1323,10 +1528,15 @@ class GeoJsonTooltip(GeoJsonDetail):
     {% macro script(this, kwargs) %}
     {{ this._parent.get_name() }}.bindTooltip("""
         + GeoJsonDetail.base_template
-        + """,{{ this.tooltip_options | tojavascript }});
+        + """,{
+        ...{{ this.tooltip_options | tojavascript }},
+        className: {{ this._class_names | tojson }}
+    });
                      {% endmacro %}
                      """
     )
+
+    tooltip_options: dict[str, Any]
 
     def __init__(
         self,
@@ -1348,7 +1558,7 @@ class GeoJsonTooltip(GeoJsonDetail):
             class_name=class_name,
         )
         self._name = "GeoJsonTooltip"
-        kwargs.update({"sticky": sticky, "class_name": class_name})
+        kwargs.update({"sticky": sticky})
         self.tooltip_options = kwargs
 
 
@@ -1391,10 +1601,15 @@ class GeoJsonPopup(GeoJsonDetail):
     {% macro script(this, kwargs) %}
     {{ this._parent.get_name() }}.bindPopup("""
         + GeoJsonDetail.base_template
-        + """,{{ this.popup_options | tojavascript }});
+        + """,{
+        ...{{ this.popup_options | tojavascript }},
+        className: {{ this._class_names | tojson }}
+    });
                      {% endmacro %}
                      """
     )
+
+    popup_options: dict[str, Any]
 
     def __init__(
         self,
@@ -1415,7 +1630,6 @@ class GeoJsonPopup(GeoJsonDetail):
             style=style,
         )
         self._name = "GeoJsonPopup"
-        kwargs.update({"class_name": self.class_name})
         self.popup_options = kwargs
 
 
@@ -1537,6 +1751,8 @@ class Choropleth(FeatureGroup):
     ... )
     """
 
+    color_scale: StepColormap | None
+
     def __init__(
         self,
         geo_data: Any,
@@ -1560,7 +1776,7 @@ class Choropleth(FeatureGroup):
         smooth_factor: float | None = None,
         highlight: bool = False,
         use_jenks: bool = False,
-        **kwargs,
+        **kwargs: Any,
     ):
         super().__init__(name=name, overlay=overlay, control=control, show=show)
         self._name = "Choropleth"
@@ -1593,7 +1809,7 @@ class Choropleth(FeatureGroup):
         elif hasattr(data, "to_dict"):
             # This is a pd.Series
             color_data = data.to_dict()  # type: ignore
-        elif data:
+        elif data is not None:
             color_data = dict(data)
         else:
             color_data = None
@@ -1601,8 +1817,22 @@ class Choropleth(FeatureGroup):
         self.color_scale = None
 
         if color_data is not None and key_on is not None:
+            color_data = {
+                # Numpy can't compare or bin decimals together with floats.
+                k: float(v) if isinstance(v, Decimal) else missing_to_nan(v)
+                for k, v in color_data.items()
+            }
             real_values = np.array(list(color_data.values()))
             real_values = real_values[~np.isnan(real_values)]
+            if real_values.size == 0:
+                color_data = {}
+
+        if color_data == {}:
+            # Every feature is missing. There are no values to classify or show in a legend.
+            def color_scale_fun(x):
+                return nan_fill_color, nan_fill_opacity
+
+        elif color_data is not None and key_on is not None:
             if use_jenks:
                 from jenkspy import jenks_breaks
 
@@ -1612,6 +1842,10 @@ class Choropleth(FeatureGroup):
                         f' Invalid value "{bins}" received.'
                     )
                 bin_edges = np.array(jenks_breaks(real_values, bins), dtype=float)
+                # Jenks breaks are inclusive upper bounds. Move each inner
+                # edge up one float so values on the break keep their class
+                # in both the color scale and the np.digitize lookup below.
+                bin_edges[1:-1] = np.nextafter(bin_edges[1:-1], np.inf)
             else:
                 _, bin_edges = np.histogram(real_values, bins=bins)
 
@@ -1625,7 +1859,11 @@ class Choropleth(FeatureGroup):
 
             # We add the colorscale
             nb_bins = len(bin_edges) - 1
-            color_range = color_brewer(fill_color, n=nb_bins)
+            # ColorBrewer schemes have at least 3 colors. With fewer bins,
+            # use the ends of the 3 color scheme.
+            color_range = color_brewer(fill_color, n=max(nb_bins, 3))
+            if nb_bins < 3:
+                color_range = [color_range[0], color_range[-1]][-nb_bins:]
             self.color_scale = StepColormap(
                 color_range,
                 index=list(bin_edges),
@@ -1707,29 +1945,23 @@ class Choropleth(FeatureGroup):
             self.add_child(self.color_scale)
 
     @classmethod
-    def _get_by_key(cls, obj: dict | list, key: str) -> float | str | None:
+    def _get_by_key(cls, obj: object, key: str) -> float | str | None:
         key_parts = key.split(".")
         first_key_part = key_parts[0]
-        if first_key_part.isdigit():
-            value = obj[int(first_key_part)]
+        if isinstance(obj, dict):
+            value = obj.get(first_key_part)
+        elif isinstance(obj, (list, tuple)) and first_key_part.isdecimal():
+            index = int(first_key_part)
+            if index >= len(obj):
+                return None
+            value = obj[index]
         else:
-            value = obj.get(first_key_part, None)  # type: ignore
+            return None
         if len(key_parts) > 1:
             new_key = ".".join(key_parts[1:])
             return cls._get_by_key(value, new_key)
         else:
             return value
-
-    def render(self, **kwargs):
-        """Render the GeoJson/TopoJson and color scale objects."""
-        if self.color_scale:
-            # ColorMap needs Map as its parent
-            assert isinstance(
-                self._parent, Map
-            ), "Choropleth must be added to a Map object."
-            self.color_scale._parent = self._parent
-
-        super().render(**kwargs)
 
 
 class DivIcon(MacroElement):
@@ -1766,6 +1998,8 @@ class DivIcon(MacroElement):
         {% endmacro %}
         """)  # noqa
 
+    options: dict[str, Any]
+
     def __init__(
         self,
         html: str | None = None,
@@ -1795,14 +2029,14 @@ class LatLngPopup(MacroElement):
     _template = Template("""
             {% macro script(this, kwargs) %}
                 var {{this.get_name()}} = L.popup();
-                function latLngPop(e) {
+                function {{ this.get_name() }}_latLngPop(e) {
                     {{this.get_name()}}
                         .setLatLng(e.latlng)
                         .setContent("Latitude: " + e.latlng.lat.toFixed(4) +
                                     "<br>Longitude: " + e.latlng.lng.toFixed(4))
                         .openOn({{this._parent.get_name()}});
                     }
-                {{this._parent.get_name()}}.on('click', latLngPop);
+                {{this._parent.get_name()}}.on('click', {{ this.get_name() }}_latLngPop);
             {% endmacro %}
             """)  # noqa
 
@@ -1833,7 +2067,7 @@ class ClickForMarker(MacroElement):
 
     _template = Template("""
             {% macro script(this, kwargs) %}
-                function newMarker(e){
+                function {{ this.get_name() }}_newMarker(e){
                     var new_mark = L.marker().setLatLng(e.latlng).addTo({{this._parent.get_name()}});
                     new_mark.dragging.enable();
                     new_mark.on('dblclick', function(e){ {{this._parent.get_name()}}.removeLayer(e.target)})
@@ -1841,9 +2075,11 @@ class ClickForMarker(MacroElement):
                        lng = e.latlng.lng.toFixed(4);
                     new_mark.bindPopup({{ this.popup }});
                     };
-                {{this._parent.get_name()}}.on('click', newMarker);
+                {{this._parent.get_name()}}.on('click', {{ this.get_name() }}_newMarker);
             {% endmacro %}
             """)  # noqa
+
+    popup: str
 
     def __init__(self, popup: IFrame | Html | str | None = None):
         super().__init__()
@@ -1852,7 +2088,8 @@ class ClickForMarker(MacroElement):
         if isinstance(popup, Element):
             popup = popup.render()
         if popup:
-            self.popup = "`" + escape_backticks(popup) + "`"  # type: ignore
+            # ${lat} and ${lng} are documented placeholders, so keep them.
+            self.popup = "`" + escape_backticks(popup, interpolate=True) + "`"  # type: ignore
         else:
             self.popup = '"Latitude: " + lat + "<br>Longitude: " + lng '
 
@@ -1875,16 +2112,19 @@ class ClickForLatLng(MacroElement):
 
     _template = Template("""
             {% macro script(this, kwargs) %}
-                function getLatLng(e){
+                function {{ this.get_name() }}_getLatLng(e){
                     var lat = e.latlng.lat.toFixed(6),
                         lng = e.latlng.lng.toFixed(6);
                     var txt = {{this.format_str}};
                     navigator.clipboard.writeText(txt);
                     {% if this.alert %}alert("Copied to clipboard : \\n    " + txt);{% endif %}
                     };
-                {{this._parent.get_name()}}.on('click', getLatLng);
+                {{this._parent.get_name()}}.on('click', {{ this.get_name() }}_getLatLng);
             {% endmacro %}
             """)  # noqa
+
+    format_str: str
+    alert: bool
 
     def __init__(self, format_str: str | None = None, alert: bool = True):
         super().__init__()
@@ -1899,11 +2139,11 @@ class CustomIcon(Icon):
 
     Parameters
     ----------
-    icon_image : string or array-like object
+    icon_image : string, pathlib.Path or array-like object
         The data to use as an icon.
 
-        * If string is a path to an image file, its content will be converted and
-          embedded.
+        * If string or Path is a path to an image file, its content will be
+          converted and embedded.
         * If string is a URL, it will be linked.
         * Otherwise a string will be assumed to be JSON and embedded.
         * If array-like, it will be converted to PNG base64 string and embedded.
@@ -1951,7 +2191,12 @@ class CustomIcon(Icon):
             icon_url=image_to_url(icon_image),
             icon_size=icon_size,
             icon_anchor=icon_anchor,
-            shadow_url=shadow_image and image_to_url(shadow_image),
+            shadow_url=(
+                None
+                if shadow_image is None
+                or (isinstance(shadow_image, str) and not shadow_image)
+                else image_to_url(shadow_image)
+            ),
             shadow_size=shadow_size,
             shadow_anchor=shadow_anchor,
             popup_anchor=popup_anchor,
@@ -1969,6 +2214,7 @@ class ColorLine(FeatureGroup):
     colors: iterable of float
         Values that determine the color of a line segment.
         It must have length equal to `len(positions)-1`.
+        Segments with a missing value (None, NaN or pandas.NA) are not drawn.
     colormap: branca.colormap.Colormap or list or tuple
         The colormap to use. If a list or tuple of colors is provided,
         a LinearColormap will be created from it.
@@ -1993,28 +2239,30 @@ class ColorLine(FeatureGroup):
         colors: Iterable[float],
         colormap: ColorMap | Sequence[Any] | None = None,
         nb_steps: int = 12,
-        weight: int | None = None,
-        opacity: float | None = None,
+        weight: int = 2,
+        opacity: float = 1,
         **kwargs: Any,
     ):
         super().__init__(**kwargs)
         self._name = "ColorLine"
         coords = validate_locations(positions)
+        colors = [missing_to_nan(color) for color in colors]
+        real_colors = [color for color in colors if not math.isnan(color)]
+        if not real_colors:
+            # There are no values to color, so there is nothing to draw.
+            return
 
         if colormap is None:
+            colormap = ["green", "yellow", "red"]
+
+        if isinstance(colormap, (list, tuple)):
             cm: StepColormap = LinearColormap(
-                ["green", "yellow", "red"],
-                vmin=min(colors),
-                vmax=max(colors),
+                colormap,
+                vmin=min(real_colors),
+                vmax=max(real_colors),
             ).to_step(nb_steps)
         elif isinstance(colormap, LinearColormap):
             cm = colormap.to_step(nb_steps)
-        elif isinstance(colormap, list) or isinstance(colormap, tuple):
-            cm = LinearColormap(
-                colormap,
-                vmin=min(colors),
-                vmax=max(colors),
-            ).to_step(nb_steps)
         elif isinstance(colormap, StepColormap):
             cm = colormap
         else:
@@ -2024,6 +2272,8 @@ class ColorLine(FeatureGroup):
 
         out: dict[str, list[list[list[float]]]] = {}
         for (lat1, lng1), (lat2, lng2), color in zip(coords[:-1], coords[1:], colors):
+            if math.isnan(color):
+                continue
             out.setdefault(cm(color), []).append([[lat1, lng1], [lat2, lng2]])
         for key, val in out.items():
             self.add_child(PolyLine(val, color=key, weight=weight, opacity=opacity))
@@ -2064,12 +2314,15 @@ class Control(JSCSSMixin, Class):
       {% endmacro %}
     """)
 
+    args: tuple[Any, ...]
+    options: dict[str, Any]
+
     def __init__(
         self,
         control: str | None = None,
-        *args,
+        *args: Any,
         position: TypePosition | None = None,
-        **kwargs,
+        **kwargs: Any,
     ):
         super().__init__()
         if control:

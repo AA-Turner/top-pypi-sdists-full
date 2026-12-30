@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: bitfab-py
-Version: 0.90.21
+Version: 0.91.0
 Summary: Bitfab client for provider-based API calls with local BAML execution
 Author: Harvest Team
 Requires-Python: >=3.10
@@ -131,14 +131,14 @@ bitfab = Bitfab(api_key="bf_your_api_key_here")
 add_trace_processor(bitfab.get_openai_tracing_processor())
 
 agent = Agent(name="my-agent", instructions="...")
-# The run wrapper records a replayable root carrying the run input.
+# The run wrapper records a runnable root carrying the run input.
 handler = bitfab.get_openai_agent_handler("my-agent")
 
 # Swap Runner.run(agent, input) -> handler.wrap_run(agent, input)
 result = await handler.wrap_run(agent, "user input here")
 ```
 
-The processor alone records a root with no input, so a processor-only trace is not replayable; `wrap_run` (a drop-in for `Runner.run`) records the keyed, replayable root.
+The processor alone records a root with no input, so a processor-only trace is not runnable; `wrap_run` (a drop-in for `Runner.run`) records the keyed, runnable root.
 
 **Note:** If you try to use `get_openai_tracing_processor()` without installing the `openai-tracing` extra, you'll get a helpful error message telling you to install it.
 
@@ -147,7 +147,7 @@ The processor alone records a root with no input, so a processor-only trace is n
 - `api_key`: **Required** - Your Bitfab API key (generate from your Bitfab dashboard)
 - `service_url`: Optional - The Bitfab service URL (defaults to `https://bitfab.ai`)
 - `env_vars`: Optional - Environment variables for LLM providers (e.g., `{"OPENAI_API_KEY": "..."}`)
-- `capture_enabled`: Optional - Capture traced calls. When `False`, decorated functions still execute but no spans are sent; replay still records inside each item and `seed_trace` still records the one call it runs. Left out, `BITFAB_CAPTURE_ENABLED` (`0` or `1`) decides, and capture stays on when it is unset. `enabled` is a deprecated alias.
+- `capture_enabled`: Optional - Capture traced calls. When `False`, decorated functions still execute but no spans are sent; each scenario run still records its trace and `seed_trace` still records the one call it runs. Left out, `BITFAB_CAPTURE_ENABLED` (`0` or `1`) decides, and capture stays on when it is unset. `enabled` is a deprecated alias.
 
 ## OpenTelemetry Transport
 
@@ -157,7 +157,7 @@ manage the bounded queue, batch worker, export scheduling, flush, and shutdown
 lifecycle. Pipelines are created lazily on the first trace send and are not
 installed globally, so an unused or disabled client starts no OTel worker and
 the SDK does not replace an application's OTel setup. Framework integrations
-submit the existing replay-safe Bitfab payload through the same transport
+submit the existing Bitfab payload, safe to run scenarios from, through the same transport
 interface. Flush and shutdown honor one total caller-supplied deadline.
 Long-running processes that create transient clients should call
 `client.close()` or use `with Bitfab(...) as client:` to release that client's
@@ -184,8 +184,8 @@ Every root trace also records the commit its code ran at as `commit_ref`. Deploy
 Each carrier is encoded once and the request body is assembled from those
 encodings, so a batch is never re-encoded to measure its size.
 
-Before finalizing a replay, the SDK flushes OTel and polls Bitfab's
-replay-status API until every expected trace completion and span count is
+Before finalizing a run, the SDK flushes OTel and polls Bitfab's
+run-status API until every expected trace completion and span count is
 persisted.
 
 If Bitfab accepts only part of a batch, it returns the standard OTLP
@@ -193,7 +193,7 @@ If Bitfab accepts only part of a batch, it returns the standard OTLP
 
 See the
 [OpenTelemetry Transport Architecture](https://docs.bitfab.ai/otel-architecture)
-for the full component ownership, carrier format, replay barrier, batching, and
+for the full component ownership, carrier format, wait before a run is finalized, batching, and
 lifecycle design.
 
 ## Development Tasks

@@ -19,13 +19,21 @@ You should have received a copy of the GNU General Public License
 along with evo.  If not, see <http://www.gnu.org/licenses/>.
 """
 
+from __future__ import annotations
+
 import copy
 import logging
-import typing
+from itertools import pairwise
+from typing import TYPE_CHECKING
 
 import numpy as np
+
 from evo import EvoException
-from evo.core.trajectory import PosePath3D
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from evo.core.trajectory import PosePath3D
 
 logger = logging.getLogger(__name__)
 
@@ -34,7 +42,7 @@ class ResultException(EvoException):
     pass
 
 
-class Result(object):
+class Result:
     def __init__(self):
         self.info = {}
         self.stats = {}
@@ -86,10 +94,15 @@ class Result(object):
         self.stats.update(stats_dict)
 
     def add_trajectory(self, name: str, traj: PosePath3D) -> None:
+        if name in self.trajectories:
+            logger.warning(
+                "Trajectory '%s' was already added to result, overwriting it.",
+                name,
+            )
         self.trajectories[name] = traj
 
 
-def merge_results(results: typing.Sequence[Result]) -> Result:
+def merge_results(results: Sequence[Result]) -> Result:
     if not results or not all(isinstance(r, Result) for r in results):
         raise ValueError("no results to merge")
     if len(results) == 1:
@@ -98,7 +111,7 @@ def merge_results(results: typing.Sequence[Result]) -> Result:
     # Check if all results share keys for "stats" and "np_arrays" dicts.
     dict_lists = [[r.np_arrays for r in results], [r.stats for r in results]]
     for dicts in dict_lists:
-        if not all(a.keys() == b.keys() for a, b in zip(dicts, dicts[1:])):
+        if not all(a.keys() == b.keys() for a, b in pairwise(dicts)):
             raise ResultException("can't merge results with non-matching keys")
 
     # Determine merge strategy:
@@ -107,7 +120,7 @@ def merge_results(results: typing.Sequence[Result]) -> Result:
         {key: array.size for key, array in r.np_arrays.items()}
         for r in results
     ]
-    if not all(a == b for a, b in zip(array_sizes, array_sizes[1:])):
+    if not all(a == b for a, b in pairwise(array_sizes)):
         logger.warning("Appending raw value arrays due to different lengths.")
         strategy = "append"
     else:

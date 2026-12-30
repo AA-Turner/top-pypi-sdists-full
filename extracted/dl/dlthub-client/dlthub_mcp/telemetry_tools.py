@@ -4,9 +4,10 @@ from __future__ import annotations
 
 # Python internals
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
-from typing import Any, Literal, Mapping, Optional
+from datetime import UTC, datetime, timedelta
+from typing import Any, Literal
 
 # Current package
 from dlthub_dlt_shim import Annotated
@@ -57,11 +58,11 @@ def _window(days: int) -> tuple[datetime, datetime]:
     Returns:
         The start and end of the window, in UTC.
     """
-    end = datetime.now(timezone.utc)
+    end = datetime.now(UTC)
     return end - timedelta(days=max(1, min(days, MAX_WINDOW_DAYS))), end
 
 
-def _status(status: Optional[str]) -> Optional[PipelineRunStatus]:
+def _status(status: str | None) -> PipelineRunStatus | None:
     """Read a status filter, refusing one the runtime cannot filter on.
 
     Args:
@@ -129,7 +130,7 @@ def _without_values(entry: Any) -> Any:
 
 
 def _slice(
-    trace: Mapping[str, Any], detail: str, step: Optional[str]
+    trace: Mapping[str, Any], detail: str, step: str | None
 ) -> tuple[dict[str, Any], tuple[str, ...]]:
     """Cut a trace down to what was asked for.
 
@@ -264,11 +265,11 @@ def dlthub_get_telemetry_status(
 @with_mcp_tool_telemetry()
 @tool
 def dlthub_list_pipeline_runs(
-    job_run_id: Optional[str] = None,
-    pipeline_name: Optional[str] = None,
-    status: Optional[Literal["succeeded", "failed"]] = None,
-    dataset: Optional[str] = None,
-    destination: Optional[str] = None,
+    job_run_id: str | None = None,
+    pipeline_name: str | None = None,
+    status: Literal["succeeded", "failed"] | None = None,
+    dataset: str | None = None,
+    destination: str | None = None,
     empty_only: bool = False,
     days: int = WINDOW_DAYS,
     limit: int = PAGE_SIZE,
@@ -349,7 +350,7 @@ def dlthub_get_pipeline_run(
 def dlthub_get_pipeline_run_trace(
     pipeline_run_id: str,
     detail: Literal["summary", "config", "full"] = "summary",
-    step: Optional[Literal["extract", "normalize", "load"]] = None,
+    step: Literal["extract", "normalize", "load"] | None = None,
     max_chars: int = TRACE_CHARS,
     environment: TEnvironmentArgument = None,
 ) -> Annotated[PipelineRunTraceText, CONTEXT_READ]:
@@ -395,9 +396,9 @@ def dlthub_get_pipeline_run_trace(
 @with_mcp_tool_telemetry()
 @tool
 def dlthub_list_pipelines(
-    pipeline_name: Optional[str] = None,
-    status: Optional[Literal["succeeded", "failed"]] = None,
-    destination: Optional[str] = None,
+    pipeline_name: str | None = None,
+    status: Literal["succeeded", "failed"] | None = None,
+    destination: str | None = None,
     days: int = WINDOW_DAYS,
     limit: int = ACTIVITY_PAGE_SIZE,
     offset: int = 0,
@@ -444,9 +445,9 @@ def dlthub_list_pipelines(
 @with_mcp_tool_telemetry()
 @tool
 def dlthub_list_datasets(
-    dataset_name: Optional[str] = None,
-    status: Optional[Literal["succeeded", "failed"]] = None,
-    destination: Optional[str] = None,
+    dataset_name: str | None = None,
+    status: Literal["succeeded", "failed"] | None = None,
+    destination: str | None = None,
     days: int = ACTIVITY_DAYS,
     limit: int = ACTIVITY_PAGE_SIZE,
     offset: int = 0,

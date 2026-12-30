@@ -5,7 +5,7 @@ from __future__ import annotations
 import sys
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from datetime import datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from cayu.approvals.tools import PendingToolApproval, resolution_actor_payload
@@ -27,6 +27,7 @@ from cayu.runtime import _session_request_boundary as session_request_boundary
 from cayu.runtime._durable_tool_round import _environment_name as _environment_name
 from cayu.runtime._environment_lifecycle import EnvironmentLifecycle
 from cayu.runtime._event_writer import RuntimeEventWriter
+from cayu.runtime._held_tool_call_stop import TakenRounds
 from cayu.runtime._interruption_coordinator import (
     _INTERRUPTIBLE_SESSION_STATUSES,
     _PENDING_SESSION_INTERRUPT_CHECKPOINT_KEY,
@@ -50,6 +51,7 @@ from cayu.runtime._session_finalization import (
     _collect_through_event_type,
     _runtime_interruption_event,
 )
+from cayu.runtime._session_interruption_cleanup import SessionInterruptionCleanup
 from cayu.runtime._terminal_event_publication import TerminalEventPublication
 from cayu.runtime._terminal_evidence_finalization import TerminalEvidenceFinalization
 from cayu.runtime._terminal_evidence_reader import TerminalEvidenceReader
@@ -96,6 +98,9 @@ from cayu.sessions.recovery import (
 from cayu.sessions.requests import InterruptSessionRequest
 from cayu.sessions.store import SessionStore
 from cayu.vaults.redaction import SecretRedactor
+
+if TYPE_CHECKING:
+    from cayu.runtime._held_tool_calls import HeldToolCalls
 
 
 def _store_time_checkpoint_with_claimed_pending_session_interrupt(
@@ -191,6 +196,7 @@ class SessionInterruption:
         terminal_evidence: TerminalEvidenceReader,
         terminal_finalization: TerminalEvidenceFinalization,
         session_finalization: SessionFinalization,
+        held_calls: HeldToolCalls,
         terminal_event_publication: TerminalEventPublication,
         background_interruption_coordinator: BackgroundInterruptionCoordinator,
         secret_redactor: SecretRedactor,
@@ -202,6 +208,7 @@ class SessionInterruption:
         ],
         model_completion_recovery: ModelCompletionRecovery,
         user_input_evidence: UserInputRecoveryEvidence,
+        interruption_cleanup: SessionInterruptionCleanup,
         stop_parked_waits: Callable[[str], Awaitable[None]] | None = None,
     ) -> None:
         self.session_store = session_store
@@ -212,6 +219,7 @@ class SessionInterruption:
         self._terminal_evidence = terminal_evidence
         self._terminal_finalization = terminal_finalization
         self._session_finalization = session_finalization
+        self._held_calls = held_calls
         self._terminal_event_publication = terminal_event_publication
         self._background_interruption_coordinator = background_interruption_coordinator
         self._secret_redactor = secret_redactor
@@ -221,6 +229,7 @@ class SessionInterruption:
         self._get_registered_environment_for_session = get_registered_environment_for_session
         self._model_completion_recovery = model_completion_recovery
         self._user_input_evidence = user_input_evidence
+        self._interruption_cleanup = interruption_cleanup
         self._stop_parked_waits = stop_parked_waits
 
     async def interrupt_session(
@@ -234,6 +243,7 @@ class SessionInterruption:
             redactor=self._secret_redactor,
             store_resolved_session_id=store_resolved_session_id,
         )
+        await self._session_control.stop_saving_files(request.session_id)
         loaded_session = await self.session_store.load(request.session_id)
         if loaded_session is None:
             raise KeyError(f"Session not found: {request.session_id}")
@@ -260,6 +270,7 @@ class SessionInterruption:
             # caller reads. The interruption itself supersedes the sleeping round
             # atomically; an attempt that runs anyway finds it closed.
             await self._stop_parked_waits(loaded_session.id)
+        interrupted_checkpoint = None
         interrupted_pending_user_input = None
         interrupted_ambiguous_user_input = None
         interrupted_foreground_wait = None
@@ -350,6 +361,7 @@ class SessionInterruption:
                         parent_session_id=loaded_session.id,
                         interrupt_payload=repaired_event.payload,
                         create_if_missing=False,
+                        allow_failed_retry=False,
                     )
                 yield repaired_event
                 return
@@ -411,6 +423,7 @@ class SessionInterruption:
                             interrupt_payload=existing_interrupt_event.payload,
                             create_if_missing=False,
                             retry_request=retry_request,
+                            allow_failed_retry=retry_request is not None,
                         )
                 yield existing_interrupt_event
                 if retry_event is not None:
@@ -465,6 +478,7 @@ class SessionInterruption:
                         parent_session_id=loaded_session.id,
                         interrupt_payload=existing_interrupt_event.payload,
                         create_if_missing=False,
+                        allow_failed_retry=False,
                     )
                 yield existing_interrupt_event
                 return
@@ -727,6 +741,7 @@ class SessionInterruption:
         interrupt_latest_interaction_event_id: str | None = None
         cascade_suppressed = interruption_cascade_suppressed()
         finalization.begin_request(interruption_request_id)
+        taken = TakenRounds(self.session_store, loaded_session.id)
 
         async def clear_locally_claimed_adopted_interrupt(
             event: Event,
@@ -759,6 +774,7 @@ class SessionInterruption:
                         interrupt_terminal_decision,
                         interrupt_latest_interaction_event_id,
                     ) = await prepare_interrupt_terminal_decision()
+                    await taken.look()
                     try:
                         transition_kwargs: dict[str, Any] = {}
                         if terminal_interaction_publication_supported:
@@ -776,22 +792,24 @@ class SessionInterruption:
                                 from_statuses=interruptible_statuses,
                                 to_status=SessionStatus.INTERRUPTING,
                                 store_time_checkpoint_transform=(
-                                    _store_time_checkpoint_with_claimed_pending_session_interrupt(
-                                        interrupt_payload,
-                                        claim_id=finalization.claim_id,
-                                        claim_lease=self._recovery_ownership.claim_lease_duration,
-                                        include_interruption_cascade=not cascade_suppressed,
-                                        cascade_created_at=self._clock(),
-                                        expected_interrupted_user_input=(
-                                            interrupted_pending_user_input
-                                        ),
-                                        expected_ambiguous_user_input=(
-                                            interrupted_ambiguous_user_input
-                                        ),
-                                        terminal_decision=interrupt_terminal_decision,
-                                        expected_foreground_child_wait=interrupted_foreground_wait,
-                                        expected_interrupted_approval=interrupted_pending_approval,
-                                        redactor=self._secret_redactor,
+                                    taken.of(
+                                        _store_time_checkpoint_with_claimed_pending_session_interrupt(
+                                            interrupt_payload,
+                                            claim_id=finalization.claim_id,
+                                            claim_lease=self._recovery_ownership.claim_lease_duration,
+                                            include_interruption_cascade=not cascade_suppressed,
+                                            cascade_created_at=self._clock(),
+                                            expected_interrupted_user_input=(
+                                                interrupted_pending_user_input
+                                            ),
+                                            expected_ambiguous_user_input=(
+                                                interrupted_ambiguous_user_input
+                                            ),
+                                            terminal_decision=interrupt_terminal_decision,
+                                            expected_foreground_child_wait=interrupted_foreground_wait,
+                                            expected_interrupted_approval=interrupted_pending_approval,
+                                            redactor=self._secret_redactor,
+                                        )
                                     )
                                 ),
                                 **transition_kwargs,
@@ -811,24 +829,28 @@ class SessionInterruption:
                                     from_statuses=interruptible_statuses,
                                     to_status=SessionStatus.INTERRUPTING,
                                     store_time_checkpoint_transform=(
-                                        _store_time_checkpoint_with_claimed_pending_session_interrupt(
-                                            interrupt_payload,
-                                            claim_id=finalization.claim_id,
-                                            claim_lease=self._recovery_ownership.claim_lease_duration,
-                                            include_interruption_cascade=(not cascade_suppressed),
-                                            cascade_created_at=self._clock(),
-                                            expected_interrupted_user_input=(
-                                                interrupted_pending_user_input
-                                            ),
-                                            expected_ambiguous_user_input=(
-                                                interrupted_ambiguous_user_input
-                                            ),
-                                            terminal_decision=None,
-                                            expected_foreground_child_wait=(
-                                                interrupted_foreground_wait
-                                            ),
-                                            expected_interrupted_approval=interrupted_pending_approval,
-                                            redactor=self._secret_redactor,
+                                        taken.of(
+                                            _store_time_checkpoint_with_claimed_pending_session_interrupt(
+                                                interrupt_payload,
+                                                claim_id=finalization.claim_id,
+                                                claim_lease=self._recovery_ownership.claim_lease_duration,
+                                                include_interruption_cascade=(
+                                                    not cascade_suppressed
+                                                ),
+                                                cascade_created_at=self._clock(),
+                                                expected_interrupted_user_input=(
+                                                    interrupted_pending_user_input
+                                                ),
+                                                expected_ambiguous_user_input=(
+                                                    interrupted_ambiguous_user_input
+                                                ),
+                                                terminal_decision=None,
+                                                expected_foreground_child_wait=(
+                                                    interrupted_foreground_wait
+                                                ),
+                                                expected_interrupted_approval=interrupted_pending_approval,
+                                                redactor=self._secret_redactor,
+                                            )
                                         )
                                     ),
                                     expected_latest_interaction_event_id=(
@@ -882,9 +904,15 @@ class SessionInterruption:
                             parent_session_id=session.id,
                             interrupt_payload=repaired_event.payload,
                             create_if_missing=False,
+                            allow_failed_retry=False,
                         )
                     yield repaired_event
                     return
+            # A pause took its round with it, here or in the stop that this one goes on with.
+            if adopted_user_input_interrupt_payload is None:
+                await taken.withdraw(self._held_calls)
+            else:
+                await self._held_calls.withdraw_taken(session.id)
             # The stop is stored. Until the run is cancelled below, a call can still finish.
             self._session_control.hold_events_until_stopped(
                 session.id, run_identity=(session.instance_id, session.run_epoch)
@@ -910,6 +938,13 @@ class SessionInterruption:
                 if existing_interrupt_event is not None:
                     await clear_locally_claimed_adopted_interrupt(existing_interrupt_event)
                     await finalization.finish_preparation(None)
+                    if not interruption_cascade_suppressed():
+                        self._session_finalization.schedule_background_interruption_cascade(
+                            parent_session_id=session.id,
+                            interrupt_payload=existing_interrupt_event.payload,
+                            create_if_missing=False,
+                            allow_failed_retry=False,
+                        )
                     yield existing_interrupt_event
                     return
                 raise TimeoutError(f"Session interruption is still finalizing: {session.id}")
@@ -965,6 +1000,8 @@ class SessionInterruption:
             await finalization.finish_preparation(preparation_failure)
             raise
         except ValueError:
+            if finalization.preparation_cleaned:
+                raise  # From letting go of the claim, not from a concurrent stop.
             reconciliation_failure: BaseException | None = None
             try:
                 reloaded_session = await self.session_store.load(loaded_session.id)
@@ -1017,6 +1054,7 @@ class SessionInterruption:
                                 parent_session_id=reloaded_session.id,
                                 interrupt_payload=existing_interrupt_event.payload,
                                 create_if_missing=False,
+                                allow_failed_retry=False,
                             )
                         await finalization.finish_preparation(None)
                         yield existing_interrupt_event
@@ -1243,6 +1281,19 @@ class SessionInterruption:
                                 "Offline interruption changed its frozen execution profile."
                             )
                         terminal_profile = invocation_context.profile
+                    if interrupted_foreground_wait is not None:
+                        # No run is left to close the round that waited on the subagent.
+                        await self._session_finalization.activate_latest_open_interaction(
+                            session.id
+                        )
+                        async for _closed in self._interruption_cleanup.close_durable_pending_tool_round_after_interrupt(
+                            session=session,
+                            registered_agent=registered_agent,
+                            registered_environment=registered_environment,
+                            execution_profile=terminal_profile,
+                            invocation_context=invocation_context,
+                        ):
+                            pass
                     async for (
                         decided_event
                     ) in self._session_finalization.handle_session_interrupted(
@@ -1288,6 +1339,7 @@ class SessionInterruption:
                             parent_session_id=session.id,
                             interrupt_payload=existing_interrupt_event.payload,
                             create_if_missing=False,
+                            allow_failed_retry=False,
                         )
                     yield existing_interrupt_event
                     return
@@ -1361,6 +1413,7 @@ class SessionInterruption:
                         parent_session_id=session.id,
                         interrupt_payload=interrupted_event.payload,
                         create_if_missing=False,
+                        allow_failed_retry=False,
                     )
                 for event in terminal_prefix:
                     yield event

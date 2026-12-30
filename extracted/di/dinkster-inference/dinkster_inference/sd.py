@@ -1,9 +1,13 @@
+import copy
 import json
+from contextlib import contextmanager, ExitStack
+import functools
+import numbers
 import torch
 from enum import Enum
 import logging
 
-from dinkster_inference import model_management
+from dinkster_inference import model_management, clip_execution
 from dinkster_inference.utils import ProgressBar
 from .ldm.models.autoencoder import AutoencoderKL, AutoencodingEngine
 from .ldm.cascade.stage_a import StageA
@@ -27,10 +31,12 @@ import dinkster_inference.ldm.cogvideo.vae
 import dinkster_inference.ldm.hunyuan_video.vae
 import dinkster_inference.ldm.mmaudio.vae.autoencoder
 import dinkster_inference.ldm.audio.vae_sa3
+import dinkster_inference.ldm.ace.music_flash_decoder
 import dinkster_inference.ldm.minimax_music.dav
 import dinkster_inference.ldm.modules.diffusionmodules.model
 import dinkster_inference.pixel_space_convert
 import dinkster_inference.weight_adapter
+from dinkster_inference.weight_adapter.bypass import parse_bypass_target
 import yaml
 import math
 import os
@@ -39,6 +45,7 @@ import dinkster_inference.utils
 import dinkster_inference.checkpoint_convert
 import dinkster_inference.ops
 import dinkster_inference.model_prefetch
+import dinkster_inference.memory_reservations
 import dinkster_inference.storage
 import dinkster_inference.gguf
 import dinkster_inference.gguf_ops
@@ -96,6 +103,7 @@ import dinkster_inference.ldm.minimax.audio_vae
 import dinkster_inference.text_encoders.boogu
 import dinkster_inference.text_encoders.ernie
 import dinkster_inference.text_encoders.gemma4
+import dinkster_inference.text_encoders.muse_glimmer
 import dinkster_inference.text_encoders.cogvideo
 import dinkster_inference.text_encoders.sa3
 import dinkster_inference.text_encoders.gpt_oss
@@ -203,7 +211,8 @@ def load_bypass_lora_for_models(model, clip, lora, strength_model, strength_clip
         model_sd_keys = set(new_modelpatcher.model.state_dict().keys())
 
         for key, adapter in bypass_patches.items():
-            if key in model_sd_keys:
+            weight_key, _ = parse_bypass_target(key)
+            if weight_key in model_sd_keys:
                 manager.add_adapter(key, adapter, strength=strength_model)
                 k.add(key)
             else:
@@ -212,7 +221,7 @@ def load_bypass_lora_for_models(model, clip, lora, strength_model, strength_clip
         injections = manager.create_injections(new_modelpatcher.model)
 
         if manager.get_hook_count() > 0:
-            new_modelpatcher.set_injections("bypass_lora", injections)
+            new_modelpatcher.set_injections("bypass_lora", [*(new_modelpatcher.get_injections("bypass_lora") or []), *injections])
     else:
         new_modelpatcher = None
 
@@ -229,13 +238,14 @@ def load_bypass_lora_for_models(model, clip, lora, strength_model, strength_clip
         clip_sd_keys = set(new_clip.cond_stage_model.state_dict().keys())
 
         for key, adapter in bypass_patches.items():
-            if key in clip_sd_keys:
+            weight_key, _ = parse_bypass_target(key)
+            if weight_key in clip_sd_keys:
                 clip_manager.add_adapter(key, adapter, strength=strength_clip)
                 k1.add(key)
 
         clip_injections = clip_manager.create_injections(new_clip.cond_stage_model)
         if clip_manager.get_hook_count() > 0:
-            new_clip.patcher.set_injections("bypass_lora", clip_injections)
+            new_clip.patcher.set_injections("bypass_lora", [*(new_clip.patcher.get_injections("bypass_lora") or []), *clip_injections])
     else:
         new_clip = None
 
@@ -327,7 +337,11 @@ class CLIP:
         n.tokenizer_options = self.tokenizer_options.copy()
         n.use_clip_schedule = self.use_clip_schedule
         n.apply_hooks_to_conds = self.apply_hooks_to_conds
+        n._clip_execution = getattr(self, "_clip_execution", None)
         return n
+
+    def with_execution_preferences(self, *, devices=None, counts=None, max_gpus=None, strategy="auto"):
+        return clip_execution.preferences(self, devices=devices, counts=counts, max_gpus=max_gpus, strategy=strategy)
 
     def add_patches(self, patches, strength_patch=1.0, strength_model=1.0):
         return self.patcher.add_patches(patches, strength_patch, strength_model)
@@ -351,6 +365,8 @@ class CLIP:
             pooled_dict["hooks"] = self.apply_hooks_to_conds
         return pooled_dict
 
+    @clip_execution.encoding
+    @dinkster_inference.model_prefetch.graph_execution()
     def encode_from_tokens_scheduled(self, tokens, unprojected=False, add_dict: dict[str]={}, show_pbar=True):
         all_cond_pooled: list[tuple[torch.Tensor, dict[str]]] = []
         all_hooks = self.patcher.forced_hooks
@@ -414,6 +430,8 @@ class CLIP:
             all_hooks.reset()
         return all_cond_pooled
 
+    @clip_execution.encoding
+    @dinkster_inference.model_prefetch.graph_execution()
     def encode_from_tokens(self, tokens, return_pooled=False, return_dict=False):
         self.cond_stage_model.reset_clip_options()
 
@@ -487,22 +505,114 @@ class CLIP:
     def get_key_patches(self):
         return self.patcher.get_key_patches()
 
-    def generate(self, tokens, do_sample=True, max_length=256, temperature=1.0, top_k=50, top_p=0.95, min_p=0.0, repetition_penalty=1.0, seed=None, presence_penalty=0.0, mtp=True, state=None):
+    @dinkster_inference.memory_reservations.running_its_patcher
+    def generate(self, tokens, do_sample=True, max_length=256, temperature=1.0, top_k=50, top_p=0.95, min_p=0.0, repetition_penalty=1.0, seed=None, presence_penalty=0.0, mtp=True, state=None, *, weight_split=None):
         """Generate tokens into a model state, reusing the CLIP's managed state model."""
+        if self.cond_stage_model is not self.patcher.model:
+            self = copy.copy(self)
+            self.cond_stage_model = self.patcher.model
+        preference = getattr(self, "_clip_execution", None) if weight_split is None else None
+        if weight_split is not None or preference is not None:
+            from dinkster_inference.block_placement import PlacementRefused
+            from dinkster_inference.qwen_placement import place_qwen_ranges, validate_qwen_source
+
+            forced = preference is None or preference[1] or preference[2] is not None
+            try:
+                if preference is not None:
+                    method, required, exact, limit, devices, counts = preference
+                    if method != "layer_ranges":
+                        raise PlacementRefused(f"generation strategy {method!r} has no adapter; sequential placement requires 'layer_ranges'")
+                    if devices is None or counts is None:
+                        raise PlacementRefused("layer_ranges generation requires explicit devices and layer counts")
+                    if exact is not None and len(devices) != exact:
+                        raise PlacementRefused("layer_ranges devices do not match the exact device count")
+                    if limit is not None and len(devices) > limit:
+                        raise PlacementRefused("layer_ranges devices exceed the device count limit")
+                    weight_split = {"devices": devices, "counts": counts}
+                if not isinstance(weight_split, dict) or set(weight_split) != {"devices", "counts"}:
+                    raise PlacementRefused("weight_split requires only explicit devices and layer counts")
+                if any(not isinstance(weight_split[key], (list, tuple)) or not weight_split[key] for key in ("devices", "counts")):
+                    raise PlacementRefused("weight_split requires explicit device and layer-count sequences")
+                patcher = self.patcher
+                outer = patcher.model
+                if not isinstance(outer, sd1_clip.SD1ClipModel):
+                    raise PlacementRefused("weight-split generation requires a dense text Qwen CLIP")
+                encoder = getattr(outer, outer.clip)
+                if not isinstance(encoder, sd1_clip.SDClipModel):
+                    raise PlacementRefused("weight-split generation requires a dense text Qwen encoder")
+                batches = next(iter(tokens.values()), []) if isinstance(tokens, dict) else tokens
+                metadata = {} if state is None else state.metadata
+                pending = metadata.get("pending", [])
+                pending_resume = (
+                    metadata.get("qwen_ranges") == 1
+                    and type(metadata.get("length")) is int and metadata["length"] > 0
+                    and isinstance(pending, list) and bool(pending)
+                    and all(isinstance(token, numbers.Integral) for token in pending)
+                    and bool(state.tensors)
+                )
+                if (not batches or (any(not batch for batch in batches) and not pending_resume)
+                        or any(not isinstance(token[0], numbers.Integral) for batch in batches for token in batch)):
+                    raise PlacementRefused("weight-split generation requires nonempty text token batches")
+                if state is not None and len(batches) != 1:
+                    raise PlacementRefused("managed Qwen ranges require a single token sequence")
+                if type(max_length) is not int or max_length < 1:
+                    raise PlacementRefused("weight-split generation requires a positive output length")
+                model = encoder.transformer
+                validate_qwen_source(model, patcher)
+                capacity = metadata.get("length", 0) + len(metadata.get("pending", [])) + max(len(batch) for batch in batches) + max_length
+            except PlacementRefused as error:
+                if forced:
+                    raise
+                logging.warning("CLIP generation preference unavailable: %s. Keeping ordinary generation on %s.", error, self.patcher.load_device)
+                weight_split = None
+        if weight_split is not None:
+            with place_qwen_ranges(
+                    model, weight_split["devices"], capacity,
+                    counts=weight_split["counts"], batch=len(batches), replay=False,
+                    source_patcher=patcher, head_device=weight_split["devices"][0],
+                ) as (placed, placement):
+                encoder = copy.copy(encoder)
+                encoder._modules = dict(encoder._modules)
+                encoder.transformer = placed
+                with model_management.cuda_device_context(placement.embedding_device):
+                    output = encoder.generate(
+                        tokens, do_sample=do_sample, max_length=max_length,
+                        temperature=temperature, top_k=top_k, top_p=top_p,
+                        min_p=min_p, repetition_penalty=repetition_penalty,
+                        seed=seed, presence_penalty=presence_penalty, mtp=mtp,
+                        generation_model=placed, execution_device=placement.embedding_device,
+                        model_state=state,
+                    )
+            return output
         self.cond_stage_model.reset_clip_options()
+        self.cond_stage_model.set_clip_options({"mtp": mtp})
 
-        self.load_model(tokens)
-        device = self.patcher.load_device
-        self.cond_stage_model.set_clip_options({"layer": None})
-        self.cond_stage_model.set_clip_options({"execution_device": device})
+        with ExitStack() as execution:
+            if self.patcher.is_dynamic() and isinstance(self.cond_stage_model, sd1_clip.SD1ClipModel):
+                from dinkster_inference.text_encoders import llama
 
-        if state is None:
-            state = dinkster_inference.model_state.ModelState()
-            model_management.register_ephemeral_model(state)
-        state.owner = self.patcher
-        with model_management.cuda_device_context(device), dinkster_inference.ops.use_quantized_matmul(self.cond_stage_model, device):
-            self.cond_stage_model.set_clip_options({"model_state": state})
-            return self.cond_stage_model.generate(tokens, do_sample=do_sample, max_length=max_length, temperature=temperature, top_k=top_k, top_p=top_p, min_p=min_p, repetition_penalty=repetition_penalty, seed=seed, presence_penalty=presence_penalty, mtp=mtp)
+                encoder = getattr(self.cond_stage_model, self.cond_stage_model.clip)
+                transformer = getattr(encoder, "transformer", None)
+                if type(transformer) in (llama.Qwen3_06B, llama.Qwen3_4B, llama.Qwen3_8B):
+                    body = transformer.model
+                    fresh = (not self.patcher.model.dynamic_vbars.get(self.patcher.load_device)
+                             and not any(hasattr(module, "_v") for module in body.modules()))
+                    # Clones share slots. An incompatible existing layout stays
+                    # eager rather than inventing new spans over those slots.
+                    if fresh or llama.dense_decode_layout(body):
+                        execution.enter_context(llama.dense_generation_units(body))
+            self.load_model(tokens)
+            device = self.patcher.load_device
+            self.cond_stage_model.set_clip_options({"layer": None})
+            self.cond_stage_model.set_clip_options({"execution_device": device})
+
+            if state is None:
+                state = dinkster_inference.model_state.ModelState()
+                model_management.register_ephemeral_model(state)
+            state.owner = self.patcher
+            with model_management.cuda_device_context(device), dinkster_inference.ops.use_quantized_matmul(self.cond_stage_model, device):
+                self.cond_stage_model.set_clip_options({"model_state": state})
+                return self.cond_stage_model.generate(tokens, do_sample=do_sample, max_length=max_length, temperature=temperature, top_k=top_k, top_p=top_p, min_p=min_p, repetition_penalty=repetition_penalty, seed=seed, presence_penalty=presence_penalty, mtp=mtp)
 
     def decode(self, token_ids, skip_special_tokens=True):
         return self.tokenizer.decode(token_ids, skip_special_tokens=skip_special_tokens)
@@ -510,8 +620,34 @@ class CLIP:
     def is_dynamic(self):
         return self.patcher.is_dynamic()
 
+SEAMLESS_PAD = 18  # latent cells wrapped around each tiling edge
+
+def _runs_vae(operation):
+    @functools.wraps(operation)
+    def run(self, *args, **kwargs):
+        self.throw_exception_if_invalid()
+        with dinkster_inference.memory_reservations.executing([self.patcher]):
+            if getattr(self, "_execution_preferences", None) is not None:
+                from dinkster_inference.vae_execution import execute
+                if not args:
+                    key = "pixel_samples" if operation.__name__.startswith("encode") else "samples_in" if operation.__name__ == "decode" else "samples"
+                    kwargs = kwargs.copy()
+                    args = (kwargs.pop(key),)
+                try:
+                    return execute(self, operation, *args, **kwargs)
+                except model_management.OOM_EXCEPTION as error:
+                    if self._execution_preferences[1]:
+                        # Node callers must not turn Require into tiled/untiled recovery.
+                        raise RuntimeError("Required VAE execution ran out of memory; execution recovery is disabled") from error
+                    raise
+            return operation(self, *args, **kwargs)
+    return run
+
+
 class VAE:
-    def __init__(self, sd=None, device=None, config=None, dtype=None, metadata=None, no_init=False):
+    seamless_tiling = (False, False)  # (y, x) edges that wrap around
+
+    def __init__(self, sd=None, device=None, config=None, dtype=None, metadata=None, no_init=False, *, on_missing_component=None):
         # Only checked spatial encoders opt in; dimensions do not prove independence.
         self.encode_independent_images = False
         if no_init:
@@ -565,6 +701,19 @@ class VAE:
                 self.memory_used_decode = lambda shape, dtype: (shape[-1] * 512 * 1400 + 800_000_000) * model_management.dtype_size(dtype)
                 def _no_encode(*args, **kwargs):
                     raise RuntimeError("MiniMax Music3 DAV cannot encode audio")
+                self.memory_used_encode = _no_encode
+            elif "bottleneck_block.act.inverse_beta" in sd and "pre_split_block.transposed_conv.weight" in sd:
+                self.first_stage_model = dinkster_inference.ldm.ace.music_flash_decoder.AceMusicFlashDecoder(dinkster_inference.ops.disable_weight_init)
+                self.latent_channels = 128
+                self.output_channels = 2
+                self.upscale_ratio = self.downscale_ratio = 1920
+                self.audio_sample_rate = 48000
+                self.latent_dim = 1
+                self.process_input = self.process_output = lambda audio: audio
+                self.working_dtypes = [torch.float16, torch.float32]
+                self.memory_used_decode = lambda shape, dtype: min(128, shape[-1]) * 4 * 2048 * 512 * model_management.dtype_size(dtype)
+                def _no_encode(*args, **kwargs):
+                    raise RuntimeError("ACE Music Flash provides a decode-only audio model")
                 self.memory_used_encode = _no_encode
             elif "decoder.mid.block_1.mix_factor" in sd:
                 encoder_config = {'double_z': True, 'z_channels': 4, 'resolution': 256, 'in_channels': 3, 'out_ch': 3, 'ch': 128, 'ch_mult': [1, 2, 4, 4], 'num_res_blocks': 2, 'attn_resolutions': [], 'dropout': 0.0}
@@ -623,12 +772,12 @@ class VAE:
                 self.working_dtypes = [torch.float16, torch.bfloat16, torch.float32]
                 self.memory_used_decode = lambda shape, dtype: (2500 * math.prod(shape[2:])) * model_management.dtype_size(dtype)
                 self.memory_used_encode = lambda shape, dtype: (2500 * math.prod(shape[2:])) * model_management.dtype_size(dtype)
-                self.first_stage_model = dinkster_inference.ldm.trellis2.vae.ShapeVae()
+                self.first_stage_model = dinkster_inference.ldm.trellis2.vae.ShapeVae(sdforcer="shape_dec.sdf_field.corner_proj.weight" in sd)
             elif "txt_dec.blocks.3.4.conv2.weight" in sd: # trellis2 texture vae
                 self.working_dtypes = [torch.float16, torch.bfloat16, torch.float32]
                 self.memory_used_decode = lambda shape, dtype: (2500 * math.prod(shape[2:])) * model_management.dtype_size(dtype)
                 self.memory_used_encode = lambda shape, dtype: (2500 * math.prod(shape[2:])) * model_management.dtype_size(dtype)
-                self.first_stage_model = dinkster_inference.ldm.trellis2.vae.TextureVae()
+                self.first_stage_model = dinkster_inference.ldm.trellis2.vae.TextureVae(encoder="txt_enc.to_latent.weight" in sd)
             elif "decoder.up_blocks.2.upsamplers.0.upscale_conv.weight" in sd: # seedvr2
                 self.first_stage_model = dinkster_inference.ldm.seedvr.vae.VideoAutoencoderKLWrapper()
                 self.latent_channels = dinkster_inference.ldm.seedvr.vae.SEEDVR2_LATENT_CHANNELS
@@ -1184,7 +1333,10 @@ class VAE:
                     raise RuntimeError("TripoSplat gaussian decoder: use the 'TripoSplat Decode' (VAEDecodeTripoSplat)")
                 self.memory_used_encode = self.memory_used_decode = _no_generic_io
             else:
-                logging.warning("WARNING: No VAE weights detected, VAE not initalized.")
+                if on_missing_component is None:
+                    logging.warning("WARNING: No VAE weights detected, VAE not initalized.")
+                else:
+                    on_missing_component("vae")
                 self.first_stage_model = None
                 return
         else:
@@ -1192,6 +1344,14 @@ class VAE:
             encoder_config = config['params']['ddconfig']
             self.encode_independent_images = not encoder_config.get("conv3d", False)
         self.first_stage_model = self.first_stage_model.eval()
+
+        # Only checked spatial decoders may distribute image batch entries.
+        decoder = getattr(self.first_stage_model, "decoder", None)
+        self.decode_independent_images = (
+            type(self.first_stage_model) in (dinkster_inference.taesd.taesd.TAESD, StageA, StageC_coder)
+            or (type(decoder) is dinkster_inference.ldm.modules.diffusionmodules.model.Decoder
+                and isinstance(decoder.conv_in, torch.nn.Conv2d))
+        )
 
         if device is None:
             device = model_management.vae_device()
@@ -1242,6 +1402,8 @@ class VAE:
         n.disable_offload = self.disable_offload
         n.not_video = self.not_video
         n.encode_independent_images = self.encode_independent_images
+        n.decode_independent_images = getattr(self, "decode_independent_images", False)
+        n._execution_preferences = getattr(self, "_execution_preferences", None)
         n.size = self.size
         n.downscale_index_formula = self.downscale_index_formula
         n.upscale_index_formula = self.upscale_index_formula
@@ -1253,6 +1415,7 @@ class VAE:
         n.device = self.device
         n.vae_dtype = self.vae_dtype
         n.output_device = self.output_device
+        n.seamless_tiling = self.seamless_tiling
         if hasattr(self, "conv_out_channels"):
             n.conv_out_channels = self.conv_out_channels
         if hasattr(self, "audio_sample_rate_output"):
@@ -1262,6 +1425,21 @@ class VAE:
         if "_tile_bounded_shape" in self.__dict__:
             n._tile_bounded_shape = self._tile_bounded_shape
         return n
+
+    def with_execution_preferences(self, *, max_gpus=None, strategy="auto"):
+        from dinkster_inference.vae_execution import preferences
+        request = preferences(max_gpus, strategy)
+        n = self.clone()
+        n._execution_preferences = request
+        return n
+
+    @property
+    def encode_image_batch_size(self):
+        request = getattr(self, "_execution_preferences", None)
+        if request is None or request[0] != "batch" or not self.encode_independent_images:
+            return 1
+        devices = {self.device, *model_management.get_all_torch_devices()}
+        return min(len(devices), request[2] or len(devices))
 
     def model_size(self):
         if self.size is not None:
@@ -1298,10 +1476,51 @@ class VAE:
                 pixels = torch.nn.functional.pad(pixels, (0, self.output_channels - pixels.shape[-1]), mode=mode, value=value)
         return pixels
 
+    def seamless_pad(self, x, dims, scale):
+        # wrap the tiling edges around past the VAE's receptive field so the cropped result is periodic
+        for dim, tile in zip(dims, self.seamless_tiling):
+            if tile:
+                pad = SEAMLESS_PAD * scale
+                x = x.index_select(dim, torch.arange(-pad, x.shape[dim] + pad, device=x.device) % x.shape[dim])
+        return x
+
+    def seamless_crop(self, x, dims, scale):
+        if not any(self.seamless_tiling):
+            return x
+        for dim, tile in zip(dims, self.seamless_tiling):
+            if tile:
+                x = x.narrow(dim, SEAMLESS_PAD * scale, x.shape[dim] - 2 * SEAMLESS_PAD * scale)
+        return x.contiguous()
+
     def vae_output_dtype(self):
         return model_management.intermediate_dtype()
 
-    def decode_tiled_(self, samples, tile_x=64, tile_y=64, overlap = 16):
+    @contextmanager
+    def _decode_replicas(self, pool, memory_used):
+        patchers = [self.patcher, *self.patcher.get_additional_models_with_key("multigpu")]
+        replicas = {patcher.load_device: patcher for patcher in patchers}
+        if not pool.devices or self.device not in pool.devices or not set(pool.devices).issubset(replicas):
+            raise ValueError("VAE tile workers require a prepared replica for every pool device")
+        replicas = {device: replicas[device] for device in pool.devices}
+        if len({id(patcher.model) for patcher in replicas.values()}) != len(replicas):
+            raise ValueError("VAE tile workers require independent decoder models")
+        with dinkster_inference.memory_reservations.executing(list(replicas.values())):
+            job = dinkster_inference.memory_reservations.current()
+            job.place(working={device: memory_used for device in replicas},
+                      weights={patcher: patcher.model_size() for patcher in replicas.values()})
+            model_management.load_models_gpu(list(replicas.values()), memory_required=memory_used,
+                                             force_full_load=self.disable_offload)
+            def callback(model):
+                decode = model.decode_tile_batch if self.handles_tiling else model.decode
+                def evaluate(tile):
+                    if self.handles_tiling:
+                        return decode(tile)
+                    output = decode(tile.to(dtype=self.vae_dtype))
+                    return output.to(dtype=self.vae_output_dtype())
+                return evaluate
+            yield {device: callback(patcher.model) for device, patcher in replicas.items()}
+
+    def decode_tiled_(self, samples, tile_x=64, tile_y=64, overlap = 16, *, tile_workers=None, tile_pool=None):
         steps = samples.shape[0] * dinkster_inference.utils.get_tiled_scale_steps(samples.shape[3], samples.shape[2], tile_x, tile_y, overlap)
         steps += samples.shape[0] * dinkster_inference.utils.get_tiled_scale_steps(samples.shape[3], samples.shape[2], tile_x // 2, tile_y * 2, overlap)
         steps += samples.shape[0] * dinkster_inference.utils.get_tiled_scale_steps(samples.shape[3], samples.shape[2], tile_x * 2, tile_y // 2, overlap)
@@ -1309,9 +1528,9 @@ class VAE:
 
         decode_fn = lambda a: self.first_stage_model.decode(a.to(self.vae_dtype).to(self.device)).to(dtype=self.vae_output_dtype())
         output = self.process_output(
-            (dinkster_inference.utils.tiled_scale(samples, decode_fn, tile_x // 2, tile_y * 2, overlap, upscale_amount = self.upscale_ratio, out_channels=self.output_channels, output_device=self.output_device, pbar = pbar) +
-            dinkster_inference.utils.tiled_scale(samples, decode_fn, tile_x * 2, tile_y // 2, overlap, upscale_amount = self.upscale_ratio, out_channels=self.output_channels, output_device=self.output_device, pbar = pbar) +
-             dinkster_inference.utils.tiled_scale(samples, decode_fn, tile_x, tile_y, overlap, upscale_amount = self.upscale_ratio, out_channels=self.output_channels, output_device=self.output_device, pbar = pbar))
+            (dinkster_inference.utils.tiled_scale(samples, decode_fn, tile_x // 2, tile_y * 2, overlap, upscale_amount = self.upscale_ratio, out_channels=self.output_channels, output_device=self.output_device, pbar = pbar, tile_workers=tile_workers, tile_pool=tile_pool) +
+            dinkster_inference.utils.tiled_scale(samples, decode_fn, tile_x * 2, tile_y // 2, overlap, upscale_amount = self.upscale_ratio, out_channels=self.output_channels, output_device=self.output_device, pbar = pbar, tile_workers=tile_workers, tile_pool=tile_pool) +
+             dinkster_inference.utils.tiled_scale(samples, decode_fn, tile_x, tile_y, overlap, upscale_amount = self.upscale_ratio, out_channels=self.output_channels, output_device=self.output_device, pbar = pbar, tile_workers=tile_workers, tile_pool=tile_pool))
             / 3.0)
         return output
 
@@ -1325,9 +1544,9 @@ class VAE:
 
         return self.process_output(dinkster_inference.utils.tiled_scale_multidim(samples, decode_fn, tile=(tile_x,), overlap=overlap, upscale_amount=self.upscale_ratio, out_channels=self.output_channels, output_device=self.output_device))
 
-    def decode_tiled_3d(self, samples, tile_t=999, tile_x=32, tile_y=32, overlap=(1, 8, 8)):
+    def decode_tiled_3d(self, samples, tile_t=999, tile_x=32, tile_y=32, overlap=(1, 8, 8), *, tile_workers=None, tile_pool=None):
         decode_fn = lambda a: self.first_stage_model.decode(a.to(self.vae_dtype).to(self.device)).to(dtype=self.vae_output_dtype())
-        return self.process_output(dinkster_inference.utils.tiled_scale_multidim(samples, decode_fn, tile=(tile_t, tile_x, tile_y), overlap=overlap, upscale_amount=self.upscale_ratio, out_channels=self.output_channels, index_formulas=self.upscale_index_formula, output_device=self.output_device))
+        return self.process_output(dinkster_inference.utils.tiled_scale_multidim(samples, decode_fn, tile=(tile_t, tile_x, tile_y), overlap=overlap, upscale_amount=self.upscale_ratio, out_channels=self.output_channels, index_formulas=self.upscale_index_formula, output_device=self.output_device, tile_workers=tile_workers, tile_pool=tile_pool))
 
     def _decode_tiled_owned(self, samples, **kwargs):
         out = self.first_stage_model.decode_tiled(samples.to(self.vae_dtype).to(self.device), **kwargs)
@@ -1388,8 +1607,21 @@ class VAE:
             args["overlap_t"] = overlap_t
         return args
 
-    def decode(self, samples_in, vae_options={}):
-        self.throw_exception_if_invalid()
+    @_runs_vae
+    @dinkster_inference.model_prefetch.graph_execution()
+    def decode(self, samples_in, vae_options={}, *, tile_pool=None):
+        if tile_pool is not None:
+            if not hasattr(self.first_stage_model, "decode_tile_batch"):
+                raise ValueError("This VAE requires decode_tiled for replica dispatch")
+            padded_shape = list(samples_in.shape)
+            for axis, enabled in zip((-2, -1), self.seamless_tiling):
+                if enabled:
+                    padded_shape[axis] += 2 * SEAMLESS_PAD
+            memory_used = self.memory_used_decode(tuple(padded_shape), self.vae_dtype)
+            with self._decode_replicas(tile_pool, memory_used) as workers:
+                return self.decode(samples_in, {**vae_options, "tile_workers": workers, "tile_pool": tile_pool})
+        samples_in = self.seamless_pad(samples_in, (-2, -1), 1)
+        tile_options = {key: vae_options[key] for key in ("tile_workers", "tile_pool") if key in vae_options}
         pixel_samples = None
         do_tile = False
         if self.latent_dim == 2 and samples_in.ndim == 5:
@@ -1432,6 +1664,8 @@ class VAE:
                         del out
                     self.process_output(pixel_samples[x:x+batch_number])
             except Exception as e:
+                if getattr(self, "_execution_no_fallback", False):
+                    raise
                 model_management.raise_non_oom(e)
                 logging.warning("Warning: Ran out of memory when regular VAE decoding, retrying with tiled VAE decoding.")
                 #NOTE: We don't know what tensors were allocated to stack variables at the time of the
@@ -1450,7 +1684,7 @@ class VAE:
                     if self.handles_tiling:
                         tile = 256 // self.spacial_compression_decode()
                         overlap = tile // 4
-                        pixel_samples = self._decode_tiled_owned(samples_in, tile_x=tile, tile_y=tile, overlap=overlap)
+                        pixel_samples = self._decode_tiled_owned(samples_in, tile_x=tile, tile_y=tile, overlap=overlap, **tile_options)
                     else:
                         pixel_samples = self.decode_tiled_(samples_in)
                 elif dims == 3:
@@ -1463,7 +1697,7 @@ class VAE:
                     if self.handles_tiling:
                         memory_used = self.memory_used_decode(self._tile_bounded_shape(samples_in.shape, tile, tile, None), self.vae_dtype)
                         model_management.load_models_gpu([self.patcher], memory_required=memory_used, force_full_load=self.disable_offload)
-                        pixel_samples = self._decode_tiled_owned(samples_in, tile_x=tile, tile_y=tile, overlap=overlap)
+                        pixel_samples = self._decode_tiled_owned(samples_in, tile_x=tile, tile_y=tile, overlap=overlap, **tile_options)
                     else:
                         # Reserve as much as an untiled decode could use (capped by what the device can provide), then size the tiles to fill that reservation:
                         # shrink the temporal tile until one tile fits, then grow the spatial tile while it still fits.
@@ -1479,7 +1713,7 @@ class VAE:
                         pixel_samples = self.decode_tiled_3d(samples_in, tile_t=tile_t, tile_x=tile, tile_y=tile, overlap=(1, overlap, overlap))
 
         pixel_samples = pixel_samples.to(self.output_device).movedim(1,-1)
-        return pixel_samples
+        return self.seamless_crop(pixel_samples, (-3, -2), self.spacial_compression_decode())
 
     def prepare_decode(self, sample_shape, memory_required=None):
         """For VAEs whose real decode entry point bypasses decode()"""
@@ -1509,9 +1743,36 @@ class VAE:
             s[-1] = min(s[-1], tile_x)
         return tuple(s)
 
-    def decode_tiled(self, samples, tile_x=None, tile_y=None, overlap=None, tile_t=None, overlap_t=None):
-        self.throw_exception_if_invalid()
+    @_runs_vae
+    @dinkster_inference.model_prefetch.graph_execution()
+    def decode_tiled(self, samples, tile_x=None, tile_y=None, overlap=None, tile_t=None, overlap_t=None, *, tile_pool=None):
+        samples = self.seamless_pad(samples, (-2, -1), 1)
         memory_used = self.memory_used_decode(self._tile_bounded_shape(samples.shape, tile_x, tile_y, tile_t), self.vae_dtype)
+        if tile_pool is not None:
+            if self.handles_tiling and not hasattr(self.first_stage_model, "decode_tile_batch"):
+                raise ValueError("This VAE does not support replica dispatch for owned tiles")
+            if self.handles_tiling:
+                memory_used = self.memory_used_decode(samples.shape, self.vae_dtype)
+            if not self.handles_tiling and samples.ndim == 4 and self.extra_1d_channel is None:
+                tx, ty = 64 if tile_x is None else tile_x, 64 if tile_y is None else tile_y
+                memory_used = max(self.memory_used_decode(self._tile_bounded_shape(samples.shape, x, y, None), self.vae_dtype)
+                                  for x, y in ((tx, ty), (tx // 2, ty * 2), (tx * 2, ty // 2)))
+            with self._decode_replicas(tile_pool, memory_used) as workers:
+                if self.handles_tiling:
+                    output = self._decode_tiled_owned(samples, tile_workers=workers, tile_pool=tile_pool)
+                else:
+                    settings = {key: value for key, value in dict(tile_x=tile_x, tile_y=tile_y, overlap=overlap).items() if value is not None}
+                    if samples.ndim == 4 and self.extra_1d_channel is None:
+                        output = self.decode_tiled_(samples, **settings, tile_workers=workers, tile_pool=tile_pool)
+                    elif samples.ndim == 5:
+                        spatial_overlap = 8 if overlap is None else overlap
+                        settings["overlap"] = (max(1, 1 if overlap_t is None else overlap_t), spatial_overlap, spatial_overlap)
+                        if tile_t is not None:
+                            settings["tile_t"] = max(2, tile_t)
+                        output = self.decode_tiled_3d(samples, **settings, tile_workers=workers, tile_pool=tile_pool)
+                    else:
+                        raise ValueError("VAE replica tiling supports image and video latents")
+            return self.seamless_crop(output.movedim(1, -1), (-3, -2), self.spacial_compression_decode())
         model_management.load_models_gpu([self.patcher], memory_required=memory_used, force_full_load=self.disable_offload)
         dims = samples.ndim - 2
         args = {}
@@ -1539,12 +1800,14 @@ class VAE:
                     args["tile_t"] = max(2, tile_t)
 
                 output = self.decode_tiled_3d(samples, **args)
-        return output.movedim(1, -1)
+        return self.seamless_crop(output.movedim(1, -1), (-3, -2), self.spacial_compression_decode())
 
+    @_runs_vae
+    @dinkster_inference.model_prefetch.graph_execution()
     def encode(self, pixel_samples, *, on_tiled_fallback=None):
         """Encode pixels, optionally reporting the settings of an OOM tile retry."""
-        self.throw_exception_if_invalid()
         pixel_samples = self.vae_encode_crop_pixels(pixel_samples)
+        pixel_samples = self.seamless_pad(pixel_samples, (-3, -2), self.spacial_compression_encode())
         pixel_samples = pixel_samples.movedim(-1, 1)
         do_tile = False
         if self.latent_dim == 3 and pixel_samples.ndim < 5:
@@ -1574,6 +1837,8 @@ class VAE:
                     samples[x:x + batch_number] = out
 
             except Exception as e:
+                if getattr(self, "_execution_no_fallback", False):
+                    raise
                 model_management.raise_non_oom(e)
                 if on_tiled_fallback is None:
                     logging.warning("Warning: Ran out of memory when regular VAE encoding, retrying with tiled VAE encoding.")
@@ -1604,13 +1869,16 @@ class VAE:
                     on_tiled_fallback(dict(tile_options))
                 samples = encode_tiles(pixel_samples, **tile_options)
 
+        samples = self.seamless_crop(samples, (-2, -1), 1)
         if self.format_encoded is not None:
             samples = self.format_encoded(samples)
         return samples
 
+    @_runs_vae
+    @dinkster_inference.model_prefetch.graph_execution()
     def encode_tiled(self, pixel_samples, tile_x=None, tile_y=None, overlap=None, tile_t=None, overlap_t=None):
-        self.throw_exception_if_invalid()
         pixel_samples = self.vae_encode_crop_pixels(pixel_samples)
+        pixel_samples = self.seamless_pad(pixel_samples, (-3, -2), self.spacial_compression_encode())
         dims = self.latent_dim
         pixel_samples = pixel_samples.movedim(-1, 1)
         if dims == 3 and pixel_samples.ndim < 5:
@@ -1656,6 +1924,7 @@ class VAE:
 
                     samples = self.encode_tiled_3d(pixel_samples[:,:,:maximum], **args)
 
+        samples = self.seamless_crop(samples, (-2, -1), 1)
         if self.format_encoded is not None:
             samples = self.format_encoded(samples)
         return samples
@@ -1674,6 +1943,24 @@ class VAE:
             return self.downscale_ratio[-1]
         except:
             return self.downscale_ratio
+
+    def video_frame_spans(self, latent_shape):
+        """Picture frames represented by each video latent, including encoder-only VAEs."""
+        shape = list(latent_shape)
+        count = shape[2]
+        if isinstance(self.first_stage_model, dinkster_inference.ldm.minimax.vae.MiniMaxH3VideoVAE):
+            from dinkster_inference.ldm.minimax.model import FRAME_PER_TOKEN
+            return [FRAME_PER_TOKEN[i % len(FRAME_PER_TOKEN)] for i in range(count)]
+
+        output_shape = getattr(self.first_stage_model, "decode_output_shape", None)
+        spans = []
+        previous = 0
+        for cells in range(1, count + 1):
+            shape[2] = cells
+            end = int(output_shape(shape)[2] if output_shape is not None else self.upscale_ratio[0](cells))
+            spans.append(end - previous)
+            previous = end
+        return spans
 
     def temporal_compression_decode(self):
         try:
@@ -1838,6 +2125,7 @@ class TEModel(Enum):
     WEVISONE_2B = 39
     WEVISONE_4B = 40
     QWEN3VL_2B = 41
+    MUSE_GLIMMER_30B = 42
 
 
 def detect_te_model(sd):
@@ -1866,6 +2154,8 @@ def detect_te_model(sd):
         return TEModel.T5_BASE
     if "model.encoder.layers.0.pre_self_attn_layernorm.weight" in sd:
         return TEModel.T5_GEMMA
+    if dinkster_inference.text_encoders.muse_glimmer.is_muse_state_dict(sd):
+        return TEModel.MUSE_GLIMMER_30B
     if 'model.layers.0.post_feedforward_layernorm.weight' in sd:
         if 'model.layers.59.self_attn.q_norm.weight' in sd:
             return TEModel.GEMMA_4_31B
@@ -1962,6 +2252,8 @@ def load_text_encoder_state_dicts(state_dicts=[], embedding_directory=None, clip
         pass
 
     for i in range(len(clip_data)):
+        if dinkster_inference.text_encoders.muse_glimmer.is_muse_state_dict(clip_data[i]):
+            clip_data[i] = dinkster_inference.text_encoders.muse_glimmer.normalize_state_dict(clip_data[i])
         if "transformer.resblocks.0.ln_1.weight" in clip_data[i]:
             clip_data[i] = dinkster_inference.utils.clip_text_transformers_convert(clip_data[i], "", "")
         else:
@@ -1993,6 +2285,11 @@ def load_text_encoder_state_dicts(state_dicts=[], embedding_directory=None, clip
             clip_target.clip = dinkster_inference.text_encoders.sensenova.SenseNovaTextEncoder
             clip_target.tokenizer = dinkster_inference.text_encoders.sensenova.SenseNovaTokenizer
             clip_target.params = dinkster_inference.text_encoders.sensenova.clip_parameters(clip_data[0])
+        elif te_model == TEModel.MUSE_GLIMMER_30B:
+            tokenizer_data["tokenizer_json"] = clip_data[0].pop("tokenizer_json", tokenizer_data.get("tokenizer_json"))
+            config = dinkster_inference.text_encoders.muse_glimmer.checkpoint_config(clip_data[0])
+            clip_target.clip = dinkster_inference.text_encoders.muse_glimmer.muse_glimmer_te(**llama_detect(clip_data), config=config, dflash_config=clip_data[0].get("dflash.config"))
+            clip_target.tokenizer = dinkster_inference.text_encoders.muse_glimmer.MuseGlimmerTokenizer
         elif te_model == TEModel.CLIP_G:
             if clip_type == CLIPType.STABLE_CASCADE:
                 clip_target.clip = sdxl_clip.StableCascadeClipModel
@@ -2149,7 +2446,8 @@ def load_text_encoder_state_dicts(state_dicts=[], embedding_directory=None, clip
             else:
                 qwen35_type = {TEModel.QWEN35_08B: "qwen35_08b", TEModel.QWEN35_2B: "qwen35_2b", TEModel.QWEN35_4B: "qwen35_4b", TEModel.QWEN35_9B: "qwen35_9b", TEModel.QWEN35_27B: "qwen35_27b"}[te_model]
                 clip_target.clip = dinkster_inference.text_encoders.qwen35.te(**llama_detect(clip_data), model_type=qwen35_type, mtp="mtp.fc.weight" in clip_data[0],
-                    vocab_size=clip_data[0]["model.embed_tokens.weight"].shape[0], tokenizer_json=tokenizer_data.get("{}_tokenizer_json".format(qwen35_type)))
+                    vocab_size=clip_data[0]["model.embed_tokens.weight"].shape[0], tokenizer_json=tokenizer_data.get("{}_tokenizer_json".format(qwen35_type)),
+                    dflash_config=clip_data[0].get("dflash.config"))
                 clip_target.tokenizer = dinkster_inference.text_encoders.qwen35.tokenizer(model_type=qwen35_type)
         elif te_model in (TEModel.QWEN3VL_2B, TEModel.QWEN3VL_4B, TEModel.QWEN3VL_8B):
             if clip_type == CLIPType.IDEOGRAM4 and te_model == TEModel.QWEN3VL_8B:  # Ideogram4 reuses the full Qwen3-VL-8B (13-layer tap for conditioning + multimodal generate).
@@ -2366,10 +2664,11 @@ def load_checkpoint(config_path=None, ckpt_path=None, output_vae=True, output_cl
 
     return (model, clip, vae)
 
-def load_checkpoint_guess_config(ckpt_path, output_vae=True, output_clip=True, output_clipvision=False, embedding_directory=None, output_model=True, model_options={}, te_model_options={}, disable_dynamic=False):
+def load_checkpoint_guess_config(ckpt_path, output_vae=True, output_clip=True, output_clipvision=False, embedding_directory=None, output_model=True, model_options={}, te_model_options={}, disable_dynamic=False, *, on_missing_component=None):
+    """Pass 'vae' or 'clip' to on_missing_component instead of logging missing weights."""
     sd, metadata = dinkster_inference.utils.load_torch_file(ckpt_path, return_metadata=True)
     sd = dinkster_inference.checkpoint_convert.convert_checkpoint(sd)
-    out = load_state_dict_guess_config(sd, output_vae, output_clip, output_clipvision, embedding_directory, output_model, model_options, te_model_options=te_model_options, metadata=metadata, disable_dynamic=disable_dynamic)
+    out = load_state_dict_guess_config(sd, output_vae, output_clip, output_clipvision, embedding_directory, output_model, model_options, te_model_options=te_model_options, metadata=metadata, disable_dynamic=disable_dynamic, on_missing_component=on_missing_component)
     if out is None:
         raise RuntimeError("ERROR: Could not detect model type of: {}\n{}".format(ckpt_path, model_detection_error_hint(ckpt_path, sd)))
     if out[0] is not None:
@@ -2434,7 +2733,7 @@ def load_checkpoint_guess_config_clip_only(ckpt_path, embedding_directory=None, 
             disable_dynamic=disable_dynamic)
     return clip.patcher
 
-def load_state_dict_guess_config(sd, output_vae=True, output_clip=True, output_clipvision=False, embedding_directory=None, output_model=True, model_options={}, te_model_options={}, metadata=None, disable_dynamic=False):
+def load_state_dict_guess_config(sd, output_vae=True, output_clip=True, output_clipvision=False, embedding_directory=None, output_model=True, model_options={}, te_model_options={}, metadata=None, disable_dynamic=False, *, on_missing_component=None):
     clip = None
     clipvision = None
     vae = None
@@ -2456,7 +2755,7 @@ def load_state_dict_guess_config(sd, output_vae=True, output_clip=True, output_c
         diffusion_model = load_diffusion_model_state_dict(sd, model_options={})
         if diffusion_model is None:
             return None
-        return (diffusion_model, None, VAE(sd={}), None)  # The VAE object is there to throw an exception if it's actually used'
+        return (diffusion_model, None, VAE(sd={}, on_missing_component=on_missing_component), None)  # The VAE object is there to throw an exception if it's actually used'
 
     unet_weight_dtype = list(model_config.supported_inference_dtypes)
     if model_config.quant_config is not None:
@@ -2492,7 +2791,7 @@ def load_state_dict_guess_config(sd, output_vae=True, output_clip=True, output_c
         vae_sd = dinkster_inference.utils.state_dict_prefix_replace(sd, {k: "" for k in model_config.vae_key_prefix}, filter_keys=True)
         vae_sd = model_config.process_vae_state_dict(vae_sd)
         vae_device = model_options.get("load_device", None)
-        vae = VAE(sd=vae_sd, metadata=metadata, device=vae_device)
+        vae = VAE(sd=vae_sd, metadata=metadata, device=vae_device, on_missing_component=on_missing_component)
 
     if output_clip:
         if te_model_options.get("custom_operations", None) is None:
@@ -2523,8 +2822,10 @@ def load_state_dict_guess_config(sd, output_vae=True, output_clip=True, output_c
                 parameters = dinkster_inference.utils.calculate_parameters(clip_sd)
                 tokenizer_data = {**clip_sd, **{k: v for k, v in (metadata or {}).items() if k.endswith("_tokenizer_json")}}
                 clip = CLIP(clip_target, embedding_directory=embedding_directory, tokenizer_data=tokenizer_data, parameters=parameters, state_dict=clip_sd, model_options=te_model_options, disable_dynamic=disable_dynamic)
-            else:
+            elif on_missing_component is None:
                 logging.warning("no CLIP/text encoder weights in checkpoint, the text encoder model will not be loaded.")
+            else:
+                on_missing_component("clip")
 
     left_over = sd.keys()
     if len(left_over) > 0:

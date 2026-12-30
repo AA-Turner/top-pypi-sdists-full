@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from typing import Any, Literal, TypedDict, cast
 from urllib.parse import quote
@@ -25,7 +26,7 @@ TraceTargetOccurrence = Literal["first", "last"] | int
 TraceAssertionSource = Literal["human", "agent"]
 AssertionKind = Literal["bitfab", "external"]
 """Who decides an assertion. ``"bitfab"`` (the default): Bitfab decides it on
-every replay, with its code where it has some and the LLM judge otherwise.
+every scenario run, with its code where it has some and the LLM judge otherwise.
 ``"external"``: Bitfab never judges it; your own system posts each verdict with
 ``verdicts.save_external``. An external assertion takes no code, and an
 assertion's kind is set when it is created and never changes."""
@@ -67,7 +68,7 @@ class TracePropertyValue(TypedDict):
     ``value`` is a number for a ``"metric"`` and one of ``options`` for a
     ``"classification"``. ``options`` is the property's full list of options,
     empty for a metric. ``traceFunctionKey`` is the trace function that defines
-    the property. A value belongs to the trace it was saved on, so a replay of
+    the property. A value belongs to the trace it was saved on, so a scenario run of
     that trace does not carry it. Bitfab's judges read a trace's values.
     """
 
@@ -141,8 +142,8 @@ class AssertionCode(TypedDict):
     that throws counts as ``"defer"`` with no data. It gets one second of
     compute and may load the data of at most 50 spans within ten seconds.
     ``spanNames`` lists every span name the code expects a correct run to
-    produce; a name missing from a replay and from the function's other
-    sampled replays marks the code broken instead of failing the replay.
+    produce; a name missing from a scenario run and from the function's other
+    sampled runs marks the code broken instead of failing the scenario run.
     """
 
     source: str
@@ -151,6 +152,9 @@ class AssertionCode(TypedDict):
 
 class TraceAssertion(StatusFields):
     """A saved assertion. ``category_assertion_id`` is a deprecated alias carrying the same value as ``category_id``.
+
+    ``scenarioId`` is the scenario the assertion belongs to, or ``None`` when
+    its trace has no scenario.
 
     ``codeHints`` holds pointers for whoever writes code to check the
     assertion: span names, field paths, which span holds the answer. The LLM
@@ -164,6 +168,7 @@ class TraceAssertion(StatusFields):
 
     id: str
     traceId: str
+    scenarioId: str | None
     assertion: str
     humanNote: str | None
     category_id: str | None
@@ -202,7 +207,7 @@ class AssertionRewrite(TypedDict):
     minutes after the save, in which case the text stays as sent and ``error``
     says why. ``not_checked`` means the rewrite was skipped or the entry
     carried no assertion text. A save returns ``pending`` for every checked
-    entry, and ``get_assertions`` returns the result once the check finishes.
+    entry, and ``assertions.get`` returns the result once the check finishes.
     ``sentAssertion`` is the text the caller sent, or None when the entry sent
     none. ``changes``
     has one sentence per change saying what changed and why.
@@ -226,7 +231,7 @@ class SavedTraceAssertion(TraceAssertion):
 
 
 class ReadTraceAssertion(TraceAssertion):
-    """An assertion returned by ``get_assertions``, with its latest guided rewrite, or None when no check ever ran on it."""
+    """An assertion returned by ``assertions.get``, with its latest guided rewrite, or None when no check ever ran on it."""
 
     rewrite: AssertionRewrite | None
 
@@ -549,8 +554,8 @@ class SaveAssertion(TypedDict):
     clear it. ``category_assertion_id`` is a deprecated alias for ``category_id``;
     when both are set, ``category_id`` wins. Pass ``code`` to set the
     assertion's code, ``None`` to remove it so the LLM judge decides every
-    run, or omit it to keep the current code. The code is run on this trace
-    before saving, and the save is refused when it throws, runs out of time,
+    run, or omit it to keep the current code. The code is run on the
+    scenario's run before saving, and the save is refused when it throws, runs out of time,
     or returns something other than a result. Bitfab may also write code for
     an assertion on its own after the save, in the background.
 
@@ -679,7 +684,7 @@ def _wire_assertion(assertion: SaveAssertion) -> dict[str, Any]:
     return entry
 
 
-def _wire_updates(updates: list[TraceAssertionsUpdate]) -> list[dict[str, Any]]:
+def _wire_updates(updates: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     return [
         {
             **update,
@@ -692,7 +697,7 @@ def _wire_updates(updates: list[TraceAssertionsUpdate]) -> list[dict[str, Any]]:
 
 
 def _save_assertions_payload(
-    updates: list[TraceAssertionsUpdate],
+    updates: Sequence[Mapping[str, Any]],
     source: TraceAssertionSource,
     skip_guided_rewrite: bool,
 ) -> dict[str, Any]:
@@ -829,7 +834,7 @@ class TracesClient:
         matches whole words rather than inside a word. ``name_contains`` matches
         any part of the name, including inside a word, and needs at least 3
         characters. Both name filters ignore case. ``experiment_id`` returns
-        only the replay traces that experiment produced. ``created_after`` and
+        only the traces that experiment's scenario runs produced. ``created_after`` and
         ``created_before`` keep traces created at or after, and at or before,
         the given time: a ``datetime`` (a naive one is read as UTC) or an ISO
         8601 string. They narrow the other filters and cannot be the only one.
@@ -863,6 +868,11 @@ class TracesClient:
         return result  # type: ignore[return-value]
 
     def get_assertions(self, trace_id: str) -> TraceAssertionsResult:
+        """Read the assertions on one trace.
+
+        Deprecated: use ``client.assertions.get`` with the scenario's id. A
+        trace id keeps working for now.
+        """
         return _from_wire_assertions_read(
             self._http_client.get(_trace_assertions_path(trace_id))
         )
@@ -876,6 +886,11 @@ class TracesClient:
         skip_guided_rewrite: bool = False,
     ) -> list[SavedTraceAssertion]:
         """Save assertions on one trace. Works like ``save_assertions_all`` for a single trace.
+
+        Deprecated: use ``client.assertions.save`` with the scenario's id. A
+        trace id keeps working for now and saves on the trace's scenario.
+        Organizations that require a scenario refuse a new assertion sent with
+        a trace id.
 
         Returns once the text is saved. Each entry with assertion text comes
         back with ``rewrite["status"] == "pending"`` while Bitfab checks it
@@ -919,6 +934,11 @@ class TracesClient:
     ) -> list[SavedTraceAssertion]:
         """Save assertions on several traces in one request.
 
+        Deprecated: use ``client.assertions.save_all`` with each scenario's id.
+        A trace id keeps working for now and saves on the trace's scenario.
+        Organizations that require a scenario refuse a new assertion sent with
+        a trace id.
+
         Returns once the text is saved as sent. Bitfab then checks each entry's
         assertion text against the writing rules in the background and, when it
         breaks one (two claims in one, a condition, a value pointed at
@@ -959,6 +979,12 @@ class TracesClient:
         regenerate: bool | None = None,
         timeout: float = DEFAULT_GENERATION_TIMEOUT_SECONDS,
     ) -> list[TraceAssertion]:
+        """Draft assertions from one trace and wait for them.
+
+        Deprecated: it drafts from a trace, and organizations that require a
+        scenario and an invariant refuse it. Write the assertions yourself with
+        ``client.assertions.save`` and the scenario's id.
+        """
         started: _GenerateAssertionsResponse = self._http_client.request(  # type: ignore[assignment]
             _trace_assertions_path(trace_id, "/generate"),
             _generation_payload(guidance, category_ids, regenerate),
@@ -984,6 +1010,12 @@ class TracesClient:
         regenerate: bool | None = None,
         timeout: float = DEFAULT_GENERATION_TIMEOUT_SECONDS,
     ) -> list[TraceAssertion]:
+        """Draft assertions from one trace and wait for them without blocking the event loop.
+
+        Deprecated: it drafts from a trace, and organizations that require a
+        scenario and an invariant refuse it. Write the assertions yourself with
+        ``client.assertions.save`` and the scenario's id.
+        """
         started = cast(
             _GenerateAssertionsResponse,
             await asyncio.to_thread(
@@ -1005,6 +1037,11 @@ class TracesClient:
                 return _drafts_in_generation_order(read, generation)
 
     def archive_assertions(self, trace_id: str, assertion_ids: list[str]) -> list[str]:
+        """Archive assertions on one trace and return the archived ids.
+
+        Deprecated: use ``client.assertions.archive`` with the scenario's id. A
+        trace id keeps working for now.
+        """
         result = self._http_client.request(
             _trace_assertions_path(trace_id, "/archive"),
             {"assertionIds": assertion_ids},
@@ -1014,8 +1051,8 @@ class TracesClient:
     def get_property_values(self, trace_id: str) -> list[TracePropertyValue]:
         """Read every property value saved on one trace.
 
-        A value saved on the trace a replay came from is not returned for the
-        replay: each trace carries only its own values.
+        A value saved on the trace a scenario run came from is not returned for the
+        run's trace: each trace carries only its own values.
         """
         result = self._http_client.get(_trace_property_values_path(trace_id))
         return list(result["values"])
@@ -1086,7 +1123,7 @@ class TracesClient:
         even while the scenario is generating or the scenario callback is
         still working on it (waiting for its answer, or it answered 202 less
         than a day ago), and ``force`` without ``regenerate`` is
-        refused. A replay, a trace
+        refused. The trace of a scenario run, a trace
         outside the organization, or a trace Bitfab cannot build a scenario for
         (not ``noah-agent-turn`` and no scenario callback) raises
         ``requests.HTTPError``. Adding a trace to a dataset starts the same

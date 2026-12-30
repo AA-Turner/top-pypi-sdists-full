@@ -154,7 +154,10 @@ def safe_replay_invocation(
     try:
         return build()
     except Exception:
-        logger.debug("Bitfab: Error building the replay invocation", exc_info=True)
+        logger.debug(
+            "Bitfab: Error building the record of how the run was started",
+            exc_info=True,
+        )
         return None
 
 

@@ -51,6 +51,9 @@ class Principal:
             because customer organisations have a `manager` role too. The admin console shows a "not a staff account" screen
             and calls no staff endpoint unless this is `true`; it fails closed, so `null` (the engine did not compute it) is
             treated as not staff.
+        signup_device_wanted (bool | Unset): Whether the web console should send its browser id once, as `device_id` on
+            `PATCH /v1/me`. `true` only for the owner of a new account while the platform has this switched on, and `false`
+            again once the id is stored.
     """
 
     user: User
@@ -60,6 +63,7 @@ class Principal:
     email_warning: EmailWarning | None | Unset = UNSET
     email_bounce: EmailBounce | None | Unset = UNSET
     is_staff: bool | None | Unset = UNSET
+    signup_device_wanted: bool | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -104,6 +108,8 @@ class Principal:
         else:
             is_staff = self.is_staff
 
+        signup_device_wanted = self.signup_device_wanted
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -121,6 +127,8 @@ class Principal:
             field_dict["email_bounce"] = email_bounce
         if is_staff is not UNSET:
             field_dict["is_staff"] = is_staff
+        if signup_device_wanted is not UNSET:
+            field_dict["signup_device_wanted"] = signup_device_wanted
 
         return field_dict
 
@@ -197,6 +205,8 @@ class Principal:
 
         is_staff = _parse_is_staff(d.pop("is_staff", UNSET))
 
+        signup_device_wanted = d.pop("signup_device_wanted", UNSET)
+
         principal = cls(
             user=user,
             capabilities=capabilities,
@@ -205,6 +215,7 @@ class Principal:
             email_warning=email_warning,
             email_bounce=email_bounce,
             is_staff=is_staff,
+            signup_device_wanted=signup_device_wanted,
         )
 
         principal.additional_properties = d

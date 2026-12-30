@@ -1,128 +1,132 @@
-Metadata-Version: 2.4
+Metadata-Version: 2.5
 Name: yahooquery
-Version: 2.4.1
+Version: 3.8.1
 Summary: Python wrapper for an unofficial Yahoo Finance API
+Project-URL: Documentation, https://dpguthrie.github.io/yahooquery/3.8/
+Project-URL: Source, https://github.com/dpguthrie/yahooquery
 Author-email: Doug Guthrie <douglas.p.guthrie@gmail.com>
 License: MIT
 License-File: LICENSE.txt
 Keywords: API,Yahoo Finance,finance,python,stocks
-Requires-Python: <4.0,>=3.9
-Requires-Dist: beautifulsoup4>=4.12.2
+Requires-Python: <4.0,>=3.11
+Requires-Dist: certifi
 Requires-Dist: curl-cffi>=0.10.0
-Requires-Dist: lxml>=4.9.3
-Requires-Dist: pandas>=2.2.0
-Requires-Dist: requests-futures>=1.0.1
-Requires-Dist: tqdm>=4.65.0
+Requires-Dist: lxml>=6.1.0
+Requires-Dist: tzdata>=2024.1
+Provides-Extra: calendars
+Requires-Dist: pandas-market-calendars>=5.7.3; extra == 'calendars'
 Provides-Extra: dev
-Requires-Dist: mkdocs-material>=9.6.0; extra == 'dev'
-Requires-Dist: pre-commit>=4.2.0; extra == 'dev'
+Requires-Dist: mkdocs-material>=9.7.7; (python_version >= '3.12') and extra == 'dev'
+Requires-Dist: mypy>=1.15; extra == 'dev'
 Requires-Dist: pytest-cov>=6.1.0; extra == 'dev'
 Requires-Dist: pytest>=8.3.0; extra == 'dev'
 Requires-Dist: ruff>=0.11.0; extra == 'dev'
-Provides-Extra: premium
-Requires-Dist: selenium>=4.32.0; extra == 'premium'
+Requires-Dist: unasync==0.6.0; extra == 'dev'
+Provides-Extra: mcp
+Requires-Dist: mcp<3,>=2.4.1; extra == 'mcp'
+Requires-Dist: pydantic<3,>=2.12; extra == 'mcp'
+Provides-Extra: pandas
+Requires-Dist: pandas>=2.2; extra == 'pandas'
+Provides-Extra: polars
+Requires-Dist: polars>=1.0; extra == 'polars'
+Provides-Extra: stream
+Requires-Dist: protobuf<8,>=6.33.5; extra == 'stream'
+Requires-Dist: websockets<17,>=15; extra == 'stream'
 Description-Content-Type: text/markdown
 
-<p align="center">
-    <a href="#"><img src="docs/docs/img/full.png"></a>
-</p>
-<p align="center">
-    <em>Python wrapper for an unofficial Yahoo Finance API</em>
-</p>
-<p align="center">
-    <a href="https://codecov.io/gh/dpguthrie/yahooquery" target="_blank">
-        <img src="https://img.shields.io/codecov/c/github/dpguthrie/yahooquery" alt="Coverage">
-    </a>
-    <a href="https://pypi.org/project/yahooquery" target="_blank">
-        <img src="https://badge.fury.io/py/yahooquery.svg" alt="Package version">
-    </a>
-    <a href="https://pepy.tech/project/yahooquery" target="_blank">
-        <img src="https://pepy.tech/badge/yahooquery" alt="Downloads">
-    </a>
-</p>
+# YahooQuery
 
----
+A Python library for retrieving market and financial data from Yahoo Finance. Get quotes, historical prices, financial statements, options, funds, news and screeners through one consistent interface, whether you are analyzing a single symbol, tracking a portfolio, building an async application or connecting an AI agent.
 
-**Documentation**: <a target="_blank" href="https://yahooquery.dpguthrie.com">https://yahooquery.dpguthrie.com</a>
+[Documentation](https://dpguthrie.github.io/yahooquery/) · [Quickstart](https://dpguthrie.github.io/yahooquery/3.8/quickstart/) · [API reference](https://dpguthrie.github.io/yahooquery/3.8/api/) · [PyPI](https://pypi.org/project/yahooquery/) · [Changelog](https://dpguthrie.github.io/yahooquery/3.8/release_notes/)
 
-**Interactive Demo**: <a target="_blank" href="https://yahooquery.streamlit.app/">https://yahooquery.streamlit.app/</a>
+## Get started
 
-**Source Code**: <a target="_blank" href="https://github.com/dpguthrie/yahooquery">https://github.com/dpguthrie/yahooquery</a>
+Requires Python 3.11 or later. Install with [uv](https://docs.astral.sh/uv/) in an existing project:
 
-**Blog Post**: <a target="_blank" href="https://towardsdatascience.com/the-unofficial-yahoo-finance-api-32dcf5d53df">https://towardsdatascience.com/the-unofficial-yahoo-finance-api-32dcf5d53df</a>
-
----
-
-## Overview
-
-Yahooquery is a python interface to unofficial Yahoo Finance API endpoints. The package allows a user to retrieve nearly all the data visible via the Yahoo Finance front-end.
-
-Some features of yahooquery:
-
-- **Fast**: Data is retrieved through API endpoints instead of web scraping. Additionally, asynchronous requests can be utilized with simple configuration
-- **Simple**: Data for multiple symbols can be retrieved with simple one-liners
-- **User-friendly**: Pandas Dataframes are utilized where appropriate
-- **Premium**: Yahoo Finance premium subscribers are able to retrieve data available through their subscription
-
-## Requirements
-
-Python 3.9+ - **Versions on or after 2.4.0 require python 3.9+**
-
-- [Pandas](https://pandas.pydata.org) - Fast, powerful, flexible and easy to use open source data analysis and manipulation tool
-- [Requests](https://requests.readthedocs.io/en/master/) - The elegant and simple HTTP library for Python, built for human beings.
-- [Requests-Futures](https://github.com/ross/requests-futures) - Asynchronous Python HTTP Requests for Humans
-
-### Yahoo Finance Premium Subscribers
-
-- [Selenium](https://www.selenium.dev/selenium/docs/api/py/) - Web browser automation
-
-  Selenium is only utilized to login to Yahoo, which is done when the user passes certain keyword arguments. Logging into Yahoo enables users who are subscribers to Yahoo Finance Premium to retrieve data only accessible to premium subscribers.
-
-## Installation
-
-If you're a Yahoo Finance premium subscriber and would like to retrieve data available through your subscription, do the following:
-
-```bash
-pip install yahooquery[premium]
+```sh
+uv add yahooquery
 ```
 
-Otherwise, omit the premium argument:
+Or use pip:
 
-```bash
-pip install yahooquery
+```sh
+python -m pip install yahooquery
 ```
 
-You can also install with uv if you have that installed:
-```bash
-uv pip install yahooquery
-```
-
-## Example
-
-The majority of the data available through the unofficial Yahoo Finance API is related to a company, which is represented in yahooquery as a `Ticker`. You can instantiate the `Ticker` class by passing the company's ticker symbol. For instance, to get data for Apple, Inc., pass `aapl` as the first argument to the `Ticker` class:
+Retrieve the last available daily close for Apple and Microsoft:
 
 ```python
-from yahooquery import Ticker
+import yahooquery as yq
 
-aapl = Ticker('aapl')
+with yq.Client() as client:
+    history = client.history(["AAPL", "MSFT"], period="5d", events=None)
 
-aapl.summary_detail
+for symbol, bars in history.data.items():
+    if bars:
+        print(symbol, bars[-1]["date"], bars[-1]["close"])
+
+for symbol, error in history.errors.items():
+    print(symbol, error)
 ```
 
-## Multiple Symbol Example
+Request many symbols with the same client. Results retain successful data and per-symbol failures, and can be converted to Python records, pandas or Polars without another network request.
 
-The `Ticker` class also makes it easy to retrieve data for a list of symbols with the same API. Simply pass a list of symbols as the argument to the `Ticker` class.
+## Choose your workflow
 
-```python
-from yahooquery import Ticker
+| I want to… | Start here |
+| --- | --- |
+| Find the right ticker, exchange or financial metric | [Discover instruments and fields](https://dpguthrie.github.io/yahooquery/3.8/guide/discovery/) |
+| Retrieve quotes, company profiles or fund holdings | [Get quotes and company data](https://dpguthrie.github.io/yahooquery/3.8/guide/quotes/) · [Explore funds](https://dpguthrie.github.io/yahooquery/3.8/guide/funds/) |
+| Analyze prices, dividends or corporate actions | [Retrieve historical prices](https://dpguthrie.github.io/yahooquery/3.8/guide/history/) |
+| Compare revenue, earnings and valuations | [Compare financial statements](https://dpguthrie.github.io/yahooquery/3.8/guide/financials/) |
+| Find investments that meet my criteria | [Build a screen](https://dpguthrie.github.io/yahooquery/3.8/guide/screening/) |
+| Research news, analyst ratings and market events | [Research companies](https://dpguthrie.github.io/yahooquery/3.8/guide/research/) · [Track events](https://dpguthrie.github.io/yahooquery/3.8/guide/events/) |
+| Explore futures and option contracts | [Explore derivatives](https://dpguthrie.github.io/yahooquery/3.8/guide/derivatives/) |
+| Build a notebook, service or data pipeline | [Work with a portfolio](https://dpguthrie.github.io/yahooquery/3.8/guide/) · [Async applications](https://dpguthrie.github.io/yahooquery/3.8/guide/async/) · [Stream prices](https://dpguthrie.github.io/yahooquery/3.8/guide/streaming/) |
+| Give an AI agent access to market data | [MCP server](https://dpguthrie.github.io/yahooquery/3.8/guide/mcp/) · [Improve MCP tools](https://dpguthrie.github.io/yahooquery/3.8/guide/mcp-observability/) |
 
-symbols = ['fb', 'aapl', 'amzn', 'nflx', 'goog']
+## Optional extras
 
-faang = Ticker(symbols)
+Install only the integrations you need.
 
-faang.summary_detail
+| Extra | Purpose |
+| --- | --- |
+| `yahooquery[pandas]` | Convert results to pandas DataFrames |
+| `yahooquery[polars]` | Convert results to Polars DataFrames |
+| `yahooquery[calendars]` | Label intraday bars using trading calendars |
+| `yahooquery[stream]` | Receive price updates over a WebSocket |
+| `yahooquery[mcp]` | Run the read-only local MCP server |
+
+For example, `uv add "yahooquery[polars]"` or `python -m pip install "yahooquery[polars]"`.
+
+### Connect an MCP host
+
+Configure your MCP client to launch the server over stdio:
+
+```json
+{
+  "mcpServers": {
+    "yahooquery": {
+      "command": "uvx",
+      "args": ["--from", "yahooquery[mcp]==3.8.1", "yahooquery-mcp"]
+    }
+  }
+}
 ```
 
-## License
+See [Codex, Claude Code and OpenAI Agents SDK setup](https://dpguthrie.github.io/yahooquery/3.8/guide/mcp-agents/) and the [MCP tool reference](https://dpguthrie.github.io/yahooquery/3.8/guide/mcp/). The MCP dependencies and tool observations are optional.
 
-This project is licensed under the terms of the MIT license.
+## Documentation for coding agents
+
+Use the [current Markdown index](https://dpguthrie.github.io/yahooquery/llms.txt) to locate the documentation for your installed version. The [3.8 combined guide](https://dpguthrie.github.io/yahooquery/3.8/llms-full.txt) includes examples and the generated API reference. Individual pages are also available as Markdown. Read the [agent integration guide](https://dpguthrie.github.io/yahooquery/3.8/guide/agents/) before choosing an API or tool.
+
+## Existing users
+
+Upgrading from the previous `Ticker`, `Screener` or `Research` API? Read the [migration guide](https://dpguthrie.github.io/yahooquery/3.8/guide/migration/) or use the [archived 2.x documentation](https://dpguthrie.github.io/yahooquery/2.x/). Python 3.9 and 3.10 users can use version 3.1.0 and its [versioned guide](https://dpguthrie.github.io/yahooquery/3.1/).
+
+Yahoo Finance's unofficial endpoints may change or restrict content; data availability varies by instrument. Subscriber methods require an authorized session. See [errors and retries](https://dpguthrie.github.io/yahooquery/3.8/errors/) and the [MIT license](LICENSE.txt).
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the development environment, offline tests, live checks and documentation build.

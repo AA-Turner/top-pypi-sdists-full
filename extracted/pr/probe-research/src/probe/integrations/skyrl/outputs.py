@@ -17,6 +17,7 @@ from probe.generated.samples import TurnsSource
 from probe.sdk.catalog.environments import EnvironmentRef, RunEnvironments
 from probe.sdk.run.samples import to_sampling_settings
 from probe.sdk.run.samples.rollout import Decode, build_decoded_turns
+from probe.sdk.run.samples.tokens import count_tokens
 
 from ..task_label import TASK_ID_FIELD, get_dataset_name, get_task_label
 
@@ -80,6 +81,11 @@ def render_prompt(prompt: Any) -> str:
     return "\n\n".join(f"{message.get('role', '')}: {_get_text(message.get('content'))}" for message in messages)
 
 
+def get_row_dataset_name(env_extras: Any) -> str | None:
+    """The row's own `dataset_name`, else its `data_source` (SkyRL's name for the set)."""
+    return get_dataset_name(env_extras, _get(env_extras, DATA_SOURCE_COLUMN))
+
+
 class OutputMapper:
     """GeneratorInput + GeneratorOutput -> `SamplePartIn`-shaped generator parts. ``decode`` turns token ids into
     text (the tokenizer's `decode`), ``tokens_to_text`` into one string per token; either may be None.
@@ -130,6 +136,7 @@ class OutputMapper:
                 "task_key": str(env_extras.get(TASK_KEY_COLUMN) or make_prompt_key(prompt)),
                 "scenario": self._get_scenario(env_extras),
                 "group_key": f"{call_id}:{instance}",
+                "dataset_name": get_row_dataset_name(env_extras),
                 **self.where,
             }
             if isinstance(scheduled, int):
@@ -218,20 +225,19 @@ class OutputMapper:
             "scenario": self._get_scenario(env_extras),
             "prompt": render_prompt(prompt),
             "response": self._decode_text(response_ids),
-            "response_tokens": len(response_ids),
             "generated_by": make_policy_pieces(versions),
             **get_task_label(env_extras),  # with the prompt: a start part's label alone sends nothing (D5b)
             **self.where,
         }
-        dataset_name = get_dataset_name(env_extras, env_extras.get(DATA_SOURCE_COLUMN))
+        dataset_name = get_row_dataset_name(env_extras)
         if dataset_name is not None:
             part["dataset_name"] = dataset_name
         label = _get_label(env_extras)
         if label is not None:
             part["label"] = label  # the SDK lifts it onto the task
         prompt_ids = _pick(output, "prompt_token_ids", row)
-        if prompt_ids is not None:
-            part["prompt_tokens"] = len(prompt_ids)
+        part.update(count_tokens(len(response_ids), _pick(output, "loss_masks", row),
+                                 prompt_length=len(prompt_ids) if prompt_ids is not None else None))
         if stop is not None:
             part["finish_reason"] = FINISH_REASONS.get(str(stop), "other")
         reward, token_rewards = read_reward(_pick(output, "rewards", row))

@@ -33,7 +33,8 @@ A revision a registered check found wrong (an open flag of a reason a check owns
 withheld when the application asks for it: with ``KnowledgeChecks(wrong="propose")``, the
 default, while a correction the check proposed waits for review the model reads the
 proposed text in its place, marked as unreviewed (:data:`KNOWLEDGE_WRONG_PREFIX`); with
-``wrong="withhold"`` the revision is listed without its text until the flag is settled.
+``wrong="withhold"`` or ``show_proposed=False`` the revision is listed without its text
+until the flag is settled.
 A revision a check's correction replaced without review (``wrong="correct"``, or the
 application's rule) is withheld the same way, with the entry's corrected text in its place
 (:data:`KNOWLEDGE_CORRECTED_INFIX`), while that correction is the current revision.
@@ -53,8 +54,9 @@ A reader can also mark the revisions that say nothing they rest on
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
@@ -68,18 +70,24 @@ from cayu.knowledge._review_wait import (
     MAX_KNOWLEDGE_REVIEW_LINE_BYTES,
     awaiting_review,
 )
+from cayu.knowledge.base import current_knowledge_entries
 from cayu.knowledge.checks import (
     DEFAULT_KNOWLEDGE_CHECK_FLAG_TITLE,
-    MAX_KNOWLEDGE_CHECKS_PER_USE,
     KnowledgeAtUseVerdicts,
     KnowledgeCheckBinding,
+    KnowledgeChecks,
     check_knowledge_at_use,
     current_knowledge_checks,
 )
 from cayu.knowledge.corrections import (
+    _check_correction_owner,
+    correction_among,
     knowledge_correction_applied,
     knowledge_correction_audience,
+    knowledge_correction_id,
+    knowledge_correction_target,
     pending_knowledge_correction,
+    recreated_correction_id,
 )
 from cayu.knowledge.flags import (
     KnowledgeFlag,
@@ -89,7 +97,11 @@ from cayu.knowledge.flags import (
     knowledge_flag_audience,
     knowledge_flag_for_reader,
 )
-from cayu.knowledge.records import KnowledgeEntry, KnowledgeRevisionRef, KnowledgeStatus
+from cayu.knowledge.records import (
+    KnowledgeEntry,
+    KnowledgeRevisionRef,
+    KnowledgeStatus,
+)
 from cayu.knowledge.scopes import KnowledgeAccessScope
 from cayu.notices import NoticeStore
 
@@ -551,94 +563,49 @@ async def knowledge_use_notes(
         if own_read is not None:
             own_read.cancel()
         raise
+    await _last_look(binding, verdicts, knowledge, timeout_seconds, wanted)
     shown: dict[KnowledgeRevisionRef, list[KnowledgeFlag]] = {}
     unavailable = False
-    if not showing:
-        pass
-    elif flags is None:
-        shown = {ref: list(raised) for ref, raised in verdicts.flags.items()}
-    else:
-        found: dict[KnowledgeRevisionRef, list[KnowledgeFlag]] | None
-        if flags is binding.notices:
-            # The checks already read the flags on these revisions from this store, under
-            # their deadline; a failed read is not tried twice.
-            found = (
-                None
-                if verdicts.existing is None
-                else {
-                    ref: [flag for flag in listed if flag.status == "open"]
-                    for ref, listed in verdicts.existing.items()
-                }
-            )
-        else:
-            assert own_read is not None
-            found = await own_read
+    if showing:
+        # A question this use raised shows from the next use on.
+        shown = {
+            ref: [flag for flag in listed if not verdicts.seen[ref][flag.notice.key].asked_now]
+            for ref, listed in verdicts.flags.items()
+        }
+        unavailable = verdicts.flags_unread
+    if own_read is not None:
+        # The display store is another one: the open flags the checks raised in theirs are
+        # shown too, so a check's verdict never depends on which store a tool reads.
+        found = await own_read
         unavailable = found is None
-        shown = {ref: list(listed) for ref, listed in (found or {}).items()}
-        if flags is not binding.notices and verdicts.existing is not None:
-            # The display store is another one: the open flags the checks raised in
-            # theirs are shown too, so a check's verdict never depends on which store a
-            # tool reads.
-            owned = binding.checks.reasons | {RECHECK_CANNOT_TELL_REASON}
-            for ref, listed in verdicts.existing.items():
-                current = shown.setdefault(ref, [])
-                known = {flag.reason for flag in current}
-                current += [
-                    flag
-                    for flag in listed
-                    if flag.status == "open" and flag.reason in owned and flag.reason not in known
-                ]
-        for ref, raised in verdicts.flags.items():
-            listed = shown.setdefault(ref, [])
-            known = {flag.reason for flag in listed}
-            listed += [flag for flag in raised if flag.reason not in known]
-    display = binding.checks.unchecked
-    unchecked = frozenset(verdicts.unchecked)
+        owned = binding.checks.reasons | {RECHECK_CANNOT_TELL_REASON}
+        found = found or {}
+        for ref in shown.keys() | found.keys():
+            theirs = found.get(ref, [])
+            missing = owned - {flag.reason for flag in theirs}
+            shown[ref] = [*theirs, *(f for f in shown.get(ref, ()) if f.reason in missing)]
+    marked = _shown(shown)
+    said = _decide(binding, verdicts, wanted, displayed=marked.keys())
     reader = _ReaderScope(reader_scope, knowledge, timeout_seconds)
-    wrong = await _wrong_notes(binding, verdicts, knowledge, timeout_seconds, wanted, reader)
-    notes = KnowledgeUseNotes(
-        flags=MappingProxyType(
-            await _for_reader(_shown(shown), reader, binding.checks.agent_reasons())
-        ),
+    wrong = await _for_audience(said.stand_ins, reader)
+    display = binding.checks.unchecked
+    held = said.awaiting.keys()
+    return KnowledgeUseNotes(
+        flags=MappingProxyType(await _for_reader(marked, reader, binding.checks.agent_reasons())),
         flags_unavailable=unavailable,
-        unchecked=unchecked if display == "mark" else frozenset(),
+        unchecked=said.unchecked - held if display == "mark" else frozenset(),
         # Shown while its check runs on; "silent" says nothing about what isn't judged yet.
-        rechecking=frozenset(verdicts.rechecking) if display == "mark" else frozenset(),
-        withheld=(unchecked if display == "withhold" else frozenset()) | frozenset(wrong),
+        rechecking=(
+            frozenset(verdicts.rechecking) - said.unchecked - held
+            if display == "mark"
+            else frozenset()
+        ),
+        withheld=(said.unchecked if display == "withhold" else frozenset())
+        | wrong.keys()
+        | said.asking,
         wrong=MappingProxyType(wrong),
+        awaiting=MappingProxyType(said.awaiting),
     )
-    asked = [verdicts.existing or {}, verdicts.asked]
-    return await _awaiting(
-        notes,
-        binding,
-        [*asked, await _asked_since(binding, verdicts, asked, timeout_seconds)],
-        knowledge,
-        timeout_seconds,
-    )
-
-
-async def _asked_since(
-    binding: KnowledgeCheckBinding,
-    verdicts: KnowledgeAtUseVerdicts,
-    asked: Iterable[Mapping[KnowledgeRevisionRef, Iterable[KnowledgeFlag]]],
-    timeout_seconds: float,
-) -> Mapping[KnowledgeRevisionRef, Iterable[KnowledgeFlag]]:
-    """With ``ask_wait``, the flags read again, once the checks are done, on the revisions
-    no check judged in this use and not known to be asked about: another use may have
-    asked since this one read its flags (and held the recheck it would have run here).
-    A revision this use judged is shown on its judgement."""
-
-    if binding.checks.ask_wait is None or binding.notices is None:
-        return {}
-    known = {ref for source in asked for ref, listed in source.items() if _asking(listed)}
-    unsure = [ref for ref in verdicts.unchecked if ref not in known]
-    if not unsure:
-        return {}
-    return await _open_flags(binding.notices, unsure, timeout_seconds) or {}
-
-
-def _asking(flags: Iterable[KnowledgeFlag]) -> bool:
-    return any(f.reason == RECHECK_CANNOT_TELL_REASON and f.status == "open" for f in flags)
 
 
 async def _asked_without_checks(
@@ -694,18 +661,23 @@ async def _awaiting(
         awaiting = awaiting_review(binding.checks, [latest])
     else:
         limit = asyncio.Semaphore(binding.checks.max_concurrency)
+        until = asyncio.get_running_loop().time() + timeout_seconds
 
-        async def verify(ref: KnowledgeRevisionRef) -> bool:
-            async with limit:
-                return reviewable(await knowledge.get_entry(ref.entry_id), ref)
+        async def verify(ref: KnowledgeRevisionRef) -> bool | None:
+            """Whether ``ref`` is still the current one; ``None`` when that can't be read."""
+            try:
+                async with asyncio.timeout_at(until), limit:
+                    return reviewable(await knowledge.get_entry(ref.entry_id), ref)
+            except Exception as error:
+                _LOG.warning(
+                    "Could not verify current knowledge for review: %s", type(error).__name__
+                )
+                return None
 
-        try:
-            async with asyncio.timeout(timeout_seconds):
-                valid = await asyncio.gather(*(verify(ref) for ref in awaiting))
-        except Exception as error:
-            _LOG.warning("Could not verify current knowledge for review: %s", type(error).__name__)
-            return replace(notes, withheld=notes.withheld | frozenset(awaiting))
-        awaiting = {ref: awaiting[ref] for ref, ok in zip(awaiting, valid, strict=True) if ok}
+        valid = dict(zip(awaiting, await asyncio.gather(*map(verify, awaiting)), strict=True))
+        unread = frozenset(ref for ref, ok in valid.items() if ok is None)
+        notes = replace(notes, withheld=notes.withheld | unread)
+        awaiting = {ref: review for ref, review in awaiting.items() if valid[ref]}
     if not awaiting:
         return notes
     held = frozenset(awaiting)
@@ -718,114 +690,313 @@ async def _awaiting(
     )
 
 
-async def _wrong_notes(
+def _look_again(binding: KnowledgeCheckBinding, facts: KnowledgeAtUseVerdicts) -> bool:
+    """Whether what is about to be said depends on a flag or an entry that may have changed
+    since the checks read it: always when the use waited for a check. With ``ask_wait`` also
+    when it depends on a question to a person, whose answer can come at any time: one that
+    is open, or that another use may have asked about a revision left unjudged here."""
+
+    if facts.waited:
+        return True
+    if binding.checks.ask_wait is None or not binding.active:
+        # With checks off at use the flags were read just now.
+        return False
+    return bool(facts.unchecked) or any(
+        flag.reason == RECHECK_CANNOT_TELL_REASON
+        for listed in facts.flags.values()
+        for flag in listed
+    )
+
+
+async def _last_look(
     binding: KnowledgeCheckBinding,
-    verdicts: KnowledgeAtUseVerdicts,
+    facts: KnowledgeAtUseVerdicts,
     knowledge: Any,
     timeout_seconds: float,
     wanted: list[KnowledgeRevisionRef],
-    reader: _ReaderScope,
-) -> dict[KnowledgeRevisionRef, KnowledgeWrongNote]:
-    """The revisions withheld because a check found them wrong, and what stands in for
-    their text.
+) -> None:
+    """Add to ``facts``, in the reader's scope, the flags on ``wanted``, and every current
+    entry with the corrections proposed for those flags, all within ``timeout_seconds``. A
+    read that fails adds nothing, and the next one still runs.
 
-    A revision a check's correction replaced without review is withheld whatever the
-    setting, with the entry's current text in its place, while that correction is the
-    entry's current revision: read from the entry's own record (the corrected revision
-    says which revision it corrected), so it holds after the old revision's flag is
-    settled, for a read of that older revision or a recall frozen before the correction.
-    The current revision the checks read is used; the others are read again.
-
-    Otherwise, by the open flags a registered check raised, whether or not flags are
-    shown: with ``wrong="withhold"`` every such revision is withheld; otherwise only one
-    with a correction waiting for review, the correction shown in its place.
-
-    Reads are in the reader's scope, at most ``MAX_KNOWLEDGE_CHECKS_PER_USE`` of each kind,
-    together within ``timeout_seconds``. A failed or slow read withholds nothing: the
-    revision shows with its flag, as without a correction.
+    When the use waited for nothing (:func:`_look_again`), what the checks read is the last
+    look: only entries they didn't read, and flagged ones with their corrections, since the
+    two are compared, are read now. Otherwise all of it is read again, the flags first, so
+    an entry is never older than its flag. The entries are one ``get_entries`` either way,
+    with both ids a correction can have; one more only where the entry that names the
+    second wasn't read before, or is another one by now.
     """
 
-    owned = binding.checks.reasons
-    found: dict[KnowledgeRevisionRef, dict[str, KnowledgeFlag]] = {}
-    for source in (verdicts.existing or {}, verdicts.flags):
-        for ref, listed in source.items():
-            for flag in listed:
-                if flag.status == "open" and flag.reason in owned:
-                    found.setdefault(ref, {}).setdefault(flag.reason, flag)
-    pairs = (
-        []
-        if binding.checks.wrong == "withhold"
-        else [(ref, flags[reason]) for ref, flags in found.items() for reason in sorted(flags)]
-    )[:MAX_KNOWLEDGE_CHECKS_PER_USE]
-    looked_at = wanted[:MAX_KNOWLEDGE_CHECKS_PER_USE]
-    limit = asyncio.Semaphore(binding.checks.max_concurrency)
+    until = asyncio.get_running_loop().time() + timeout_seconds
+    again = _look_again(binding, facts)
+    if again and binding.notices is not None:
+        async with _on_its_own("flags", until):
+            await facts.read_flags(binding.notices, knowledge, wanted)
+    wrong = (
+        {}
+        if binding.checks.wrong == "withhold" or not binding.checks.show_proposed
+        else {r: _wrong(binding, facts, r) for r in wanted}
+    )
+    ids = [
+        ref.entry_id
+        for ref in wanted
+        if again or wrong.get(ref) or ref.entry_id not in facts.entries
+    ]
+    corrected = [(ref, reason) for ref in wrong for reason in wrong[ref]]
+    ids += [knowledge_correction_id(ref, reason) for ref, reason in corrected]
+    ids += [
+        recreated_correction_id(entry, reason)
+        for ref, reason in corrected
+        if (entry := facts.entries.get(ref.entry_id)) is not None and entry.revision == ref.revision
+    ]
+    if ids:
+        async with _on_its_own("entries", until), facts.reading(ids) as found:
+            found.update(await current_knowledge_entries(knowledge, ids))
+    unread = {correction_among(facts.entries, ref, reason)[1] for ref, reason in corrected}
+    if more := sorted(entry_id for entry_id in unread if entry_id and entry_id not in ids):
+        async with _on_its_own("corrections", until), facts.reading(more) as found:
+            found.update(await current_knowledge_entries(knowledge, more))
 
-    async def proposed(ref: KnowledgeRevisionRef, flag: KnowledgeFlag) -> Any:
-        async with limit:
-            return await pending_knowledge_correction(knowledge, ref, flag.reason)
 
-    async def now_current(ref: KnowledgeRevisionRef) -> Any:
-        if ref in verdicts.current:
-            return verdicts.current[ref]
-        async with limit:
-            return await knowledge.get_entry(ref.entry_id)
+@contextlib.asynccontextmanager
+async def _on_its_own(what: str, until: float) -> AsyncIterator[None]:
+    """One read of the last look: a failure is logged, and what follows still runs."""
 
     try:
-        async with asyncio.timeout(timeout_seconds):
-            read = await asyncio.gather(
-                *(now_current(ref) for ref in looked_at),
-                *(proposed(ref, flag) for ref, flag in pairs),
-                return_exceptions=True,
-            )
-    except TimeoutError:
-        _LOG.warning("Knowledge corrections could not be read in time.")
-        read = [None] * (len(looked_at) + len(pairs))
-    for value in read:
-        if isinstance(value, asyncio.CancelledError):
-            raise value
-    currents, proposals = read[: len(looked_at)], read[len(looked_at) :]
-    notes: dict[KnowledgeRevisionRef, KnowledgeWrongNote] = {}
-    for ref, entry in zip(looked_at, currents, strict=True):
-        if not isinstance(entry, KnowledgeEntry) or entry.status is not KnowledgeStatus.ACTIVE:
-            continue
-        applied = knowledge_correction_applied(entry)
-        if applied is None or applied.corrected != ref:
-            continue
-        flags = found.get(ref, {})
-        title = applied.title or (flags[applied.reason].title if applied.reason in flags else None)
-        notes[ref] = KnowledgeWrongNote(
-            title=title or DEFAULT_KNOWLEDGE_CHECK_FLAG_TITLE,
-            correction=entry.text,
-            corrected_revision=entry.revision,
+        async with asyncio.timeout_at(until):
+            yield
+    except Exception as error:
+        _LOG.warning(
+            "Knowledge %s could not be read after the checks: %s", what, type(error).__name__
         )
-    if binding.checks.wrong == "withhold":
-        for ref, flags in found.items():
-            notes.setdefault(ref, KnowledgeWrongNote(title=flags[min(flags)].title))
-        return notes
-    for (ref, flag), proposal in zip(pairs, proposals, strict=True):
-        if isinstance(proposal, BaseException):
-            _LOG.warning(
-                "A proposed correction of %s@%d could not be read: %s",
-                ref.entry_id,
-                ref.revision,
-                type(proposal).__name__,
+
+
+def _wrong(
+    binding: KnowledgeCheckBinding, facts: KnowledgeAtUseVerdicts, ref: KnowledgeRevisionRef
+) -> dict[str, KnowledgeFlag]:
+    """The open flags a registered check raised on ``ref``, by reason."""
+
+    return {
+        flag.reason: flag
+        for flag in reversed(facts.open_flags(ref))
+        if flag.reason in binding.checks.reasons
+    }
+
+
+@dataclass(frozen=True)
+class _Decision:
+    #: What stands in for a revision's text, with the proposal it is from.
+    stand_ins: Mapping[KnowledgeRevisionRef, tuple[KnowledgeWrongNote, KnowledgeEntry | None]]
+    #: The revisions that show as ``unchecked`` says.
+    unchecked: frozenset[KnowledgeRevisionRef]
+    #: The revisions withheld because a person is asked about them.
+    asking: frozenset[KnowledgeRevisionRef]
+    #: Those of them the model may wait for, with the review to wait on.
+    awaiting: dict[KnowledgeRevisionRef, str]
+
+
+def _decide(
+    binding: KnowledgeCheckBinding,
+    facts: KnowledgeAtUseVerdicts,
+    wanted: Iterable[KnowledgeRevisionRef],
+    *,
+    displayed: Iterable[KnowledgeRevisionRef],
+) -> _Decision:
+    """What the use shows of each revision, from ``facts`` alone.
+
+    What stands in for it, if anything does. Otherwise its own text, which counts as not
+    checked unless the checks judged exactly this revision, or none applies to it, and no
+    flag of theirs was open on it: a check with one didn't judge it again, so a flag closed
+    since doesn't make it checked. One found wrong that is ``displayed`` with the flag
+    saying so needs no other mark. Whatever else holds, a revision with an open question to a
+    person (``ask_wait``) is withheld, and a wait is offered while it is the current one. A
+    question answered since is no harm: the wait asks again as it starts.
+    """
+
+    checks = binding.checks
+    stand_ins, unchecked = {}, set()
+    for ref in wanted:
+        wrong = _wrong(binding, facts, ref)
+        stand_in = _stand_in(
+            ref,
+            wrong,
+            facts.entries,
+            withhold=checks.wrong == "withhold" or not checks.show_proposed,
+        )
+        if (
+            stand_in is None
+            and (hidden := _hidden_check_proposal(facts.entries.get(ref.entry_id), checks))
+            is not None
+        ):
+            stand_in = (hidden, None)
+        if stand_in is not None:
+            stand_ins[ref] = stand_in
+        elif (
+            ref in facts.unchecked
+            or (not binding.active and ref.entry_id not in facts.entries and not wrong)
+            or (
+                any(
+                    seen.was_open and seen.flag.reason in checks.reasons
+                    for seen in facts.seen.get(ref, {}).values()
+                )
+                and not (wrong and checks.unchecked == "mark" and ref in displayed)
             )
-            continue
-        if proposal is None or ref in notes:
-            continue
-        # Its own record says who its text is for, not the flag's (written by later runs).
-        audience = knowledge_correction_audience(proposal)
+        ):
+            unchecked.add(ref)
+    asking = {} if checks.ask_wait is None else awaiting_review(checks, [facts.flags])
+    return _Decision(
+        stand_ins=stand_ins,
+        unchecked=frozenset(unchecked),
+        asking=frozenset(asking),
+        awaiting={
+            ref: review
+            for ref, review in asking.items()
+            if reviewable(facts.entries.get(ref.entry_id), ref)
+        },
+    )
+
+
+def _hidden_check_proposal(
+    entry: KnowledgeEntry | None, checks: KnowledgeChecks
+) -> KnowledgeWrongNote | None:
+    """With ``show_proposed=False``, a pending correction a registered check proposed is
+    withheld even when read directly under its own entry id."""
+
+    if checks.show_proposed or entry is None or entry.status is not KnowledgeStatus.PENDING:
+        return None
+    target = knowledge_correction_target(entry)
+    if target is None or target[1] not in checks.reasons:
+        return None
+    owner = _check_correction_owner(entry)
+    if owner is None:
+        return None
+    reason = target[1]
+    title = next(
+        (check.title for check in checks.checks if check.id == owner and check.title),
+        None,
+    ) or next(
+        (check.title for check in checks.checks if reason in check.reasons and check.title),
+        None,
+    )
+    return KnowledgeWrongNote(title=title or DEFAULT_KNOWLEDGE_CHECK_FLAG_TITLE)
+
+
+def _withholding_hidden_check_proposals(
+    notes: KnowledgeUseNotes,
+    entries: Iterable[KnowledgeEntry],
+    checks: KnowledgeChecks | None = None,
+) -> KnowledgeUseNotes:
+    """Withhold any pending check proposal already present in ``entries`` when
+    ``show_proposed=False``, without relying on a follow-up entry read."""
+
+    if checks is None:
+        binding = current_knowledge_checks()
+        checks = None if binding is None else binding.checks
+    if checks is None or checks.show_proposed:
+        return notes
+    added: dict[KnowledgeRevisionRef, KnowledgeWrongNote] = {}
+    for entry in entries:
+        if (note := _hidden_check_proposal(entry, checks)) is not None:
+            ref = KnowledgeRevisionRef(entry_id=entry.id, revision=entry.revision)
+            if ref not in notes.wrong:
+                added[ref] = note
+    if not added:
+        return notes
+    refs = frozenset(added)
+    return replace(
+        notes,
+        unchecked=notes.unchecked - refs,
+        rechecking=notes.rechecking - refs,
+        withheld=notes.withheld | refs,
+        wrong=MappingProxyType({**notes.wrong, **added}),
+    )
+
+
+def _withholding_unverified_read(
+    notes: KnowledgeUseNotes, ref: KnowledgeRevisionRef
+) -> KnowledgeUseNotes:
+    """Fail closed on a direct read when ``show_proposed=False`` and the entry metadata
+    could not be loaded to verify it is not a hidden pending check proposal."""
+
+    return replace(
+        notes,
+        unchecked=notes.unchecked - {ref},
+        rechecking=notes.rechecking - {ref},
+        withheld=notes.withheld | {ref},
+    )
+
+
+def _stand_in(
+    ref: KnowledgeRevisionRef,
+    flags: Mapping[str, KnowledgeFlag],
+    entries: Mapping[str, KnowledgeEntry | None],
+    *,
+    withhold: bool,
+) -> tuple[KnowledgeWrongNote, KnowledgeEntry | None] | None:
+    """What stands in for the text of ``ref``, with the proposal it is from; ``None`` when
+    nothing does. ``flags`` are the open ones a registered check raised, by reason.
+
+    A published revision newer than the one shown always beats a proposal. When a check's
+    correction published it without review, its text stands in whatever the setting: read
+    from the entry's own record (the corrected revision says which revision it corrected),
+    so it holds after the old revision's flag is settled, for a read of that older revision
+    or a recall frozen before the correction.
+
+    Otherwise the flags decide, whether or not they are shown: with ``withhold``
+    (``wrong="withhold"`` or ``show_proposed=False``) every such revision is withheld;
+    otherwise only one with a correction waiting for review, the correction shown in its
+    place. A correction of an entry that was deleted for good and created again under its ID
+    says nothing of the new one, which has its own correction or shows its text.
+    """
+
+    current = entries.get(ref.entry_id)
+    published = (
+        current is not None
+        and current.status is KnowledgeStatus.ACTIVE
+        and current.revision > ref.revision
+    )
+    applied = knowledge_correction_applied(current) if current and published else None
+    if current is not None and applied is not None and applied.corrected == ref:
+        flag = flags.get(applied.reason)
+        title = applied.title or (None if flag is None else flag.title)
+        return KnowledgeWrongNote(
+            title=title or DEFAULT_KNOWLEDGE_CHECK_FLAG_TITLE,
+            correction=current.text,
+            corrected_revision=current.revision,
+        ), None
+    if withhold and flags:
+        return KnowledgeWrongNote(title=flags[min(flags)].title), None
+    if published:
+        return None
+    for reason in sorted(flags):
+        proposal = pending_knowledge_correction(
+            correction_among(entries, ref, reason)[0], ref, reason
+        )
+        if proposal is not None:
+            return KnowledgeWrongNote(
+                title=flags[reason].title,
+                correction=proposal.text,
+                proposal_id=proposal.id,
+                proposal_revision=proposal.revision,
+            ), proposal
+    return None
+
+
+async def _for_audience(
+    stand_ins: Mapping[KnowledgeRevisionRef, tuple[KnowledgeWrongNote, KnowledgeEntry | None]],
+    reader: _ReaderScope,
+) -> dict[KnowledgeRevisionRef, KnowledgeWrongNote]:
+    """The notes as this reader is shown them: the text of a proposal for another audience
+    is left out. Its own record says who it is for, not the flag's (written by later runs)."""
+
+    notes = {}
+    for ref, (note, proposal) in stand_ins.items():
+        audience = None if proposal is None else knowledge_correction_audience(proposal)
         if audience is not None and not knowledge_evidence_shown(
             audience, await reader.get(), agent_owned=False
         ):
-            notes[ref] = KnowledgeWrongNote(title=flag.title)
-            continue
-        notes[ref] = KnowledgeWrongNote(
-            title=flag.title,
-            correction=proposal.text,
-            proposal_id=proposal.id,
-            proposal_revision=proposal.revision,
-        )
+            note = KnowledgeWrongNote(title=note.title)
+        notes[ref] = note
     return notes
 
 

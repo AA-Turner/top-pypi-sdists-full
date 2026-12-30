@@ -13,13 +13,14 @@ def _do_nothing(*_args: Any, **_kwargs: Any) -> None:
     return None
 
 
-def is_disabled_mode() -> bool:
-    """``PROBE_MODE=disabled``. A value that is not a mode keeps the client online, as before this check."""
+def is_disabled_mode(token: str | None = None) -> bool:
+    """``PROBE_MODE=disabled``, or a read-only person's login (`resolve_mode`, which takes ``token``; "": the mode
+    alone). A value that is not a mode keeps the client online, as before this check."""
     from .. import errors
     from ..settings.settings import Mode, resolve_mode
 
     try:
-        return resolve_mode(None) is Mode.DISABLED
+        return resolve_mode(None, token=token) is Mode.DISABLED
     except errors.ValidationError:
         return False
 

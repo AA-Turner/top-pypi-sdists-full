@@ -114,5 +114,5 @@ class DeterminismTests(TestCase):
 
 class ConstantTests(TestCase):
     def test_versions(self) -> None:
-        self.assertEqual(OUTPUT_RULES_VERSION, "7")
+        self.assertEqual(OUTPUT_RULES_VERSION, "8")
         self.assertEqual(SEMCONV_VERSION, "1.37.0")

@@ -1,8 +1,10 @@
+# Python internals
 from http import HTTPStatus
 from typing import Any
 from urllib.parse import quote
 from uuid import UUID
 
+# Other libraries
 import httpx
 
 from ... import errors
@@ -98,14 +100,14 @@ def sync_detailed(
 
     Preview: may change before it joins the public API.
 
-    Reports how an external run ended. Merges `external_details` into the start's (16 KB at most)
-    and ends the run with `status` at `finished_at`; a run that already ended, e.g. failed by its
-    timeout, keeps its status and still takes the details.
+    Reports how an external run ended and when it ran: its duration is the time from `started_at`,
+    or from its start report without one, to `finished_at`. Merges `external_details` into the
+    start's (16 KB at most) and ends the run with `status`, with `exit_reason`, or the exit reason
+    that `exit_code` gives; a completed run has no exit reason. A run that already ended, e.g.
+    cancelled by its timeout, keeps its status and still takes the details and the times.
 
     404 for an unknown run, 400 for a run that is not external or details over the limit, 500 when
     the end can't be applied, which a retried report may fix.
-
-    Requires `manage_external_runs`: the owner of the workspace's organization.
 
     Args:
         workspace_id (UUID):
@@ -143,14 +145,14 @@ def sync(
 
     Preview: may change before it joins the public API.
 
-    Reports how an external run ended. Merges `external_details` into the start's (16 KB at most)
-    and ends the run with `status` at `finished_at`; a run that already ended, e.g. failed by its
-    timeout, keeps its status and still takes the details.
+    Reports how an external run ended and when it ran: its duration is the time from `started_at`,
+    or from its start report without one, to `finished_at`. Merges `external_details` into the
+    start's (16 KB at most) and ends the run with `status`, with `exit_reason`, or the exit reason
+    that `exit_code` gives; a completed run has no exit reason. A run that already ended, e.g.
+    cancelled by its timeout, keeps its status and still takes the details and the times.
 
     404 for an unknown run, 400 for a run that is not external or details over the limit, 500 when
     the end can't be applied, which a retried report may fix.
-
-    Requires `manage_external_runs`: the owner of the workspace's organization.
 
     Args:
         workspace_id (UUID):
@@ -183,14 +185,14 @@ async def asyncio_detailed(
 
     Preview: may change before it joins the public API.
 
-    Reports how an external run ended. Merges `external_details` into the start's (16 KB at most)
-    and ends the run with `status` at `finished_at`; a run that already ended, e.g. failed by its
-    timeout, keeps its status and still takes the details.
+    Reports how an external run ended and when it ran: its duration is the time from `started_at`,
+    or from its start report without one, to `finished_at`. Merges `external_details` into the
+    start's (16 KB at most) and ends the run with `status`, with `exit_reason`, or the exit reason
+    that `exit_code` gives; a completed run has no exit reason. A run that already ended, e.g.
+    cancelled by its timeout, keeps its status and still takes the details and the times.
 
     404 for an unknown run, 400 for a run that is not external or details over the limit, 500 when
     the end can't be applied, which a retried report may fix.
-
-    Requires `manage_external_runs`: the owner of the workspace's organization.
 
     Args:
         workspace_id (UUID):
@@ -226,14 +228,14 @@ async def asyncio(
 
     Preview: may change before it joins the public API.
 
-    Reports how an external run ended. Merges `external_details` into the start's (16 KB at most)
-    and ends the run with `status` at `finished_at`; a run that already ended, e.g. failed by its
-    timeout, keeps its status and still takes the details.
+    Reports how an external run ended and when it ran: its duration is the time from `started_at`,
+    or from its start report without one, to `finished_at`. Merges `external_details` into the
+    start's (16 KB at most) and ends the run with `status`, with `exit_reason`, or the exit reason
+    that `exit_code` gives; a completed run has no exit reason. A run that already ended, e.g.
+    cancelled by its timeout, keeps its status and still takes the details and the times.
 
     404 for an unknown run, 400 for a run that is not external or details over the limit, 500 when
     the end can't be applied, which a retried report may fix.
-
-    Requires `manage_external_runs`: the owner of the workspace's organization.
 
     Args:
         workspace_id (UUID):

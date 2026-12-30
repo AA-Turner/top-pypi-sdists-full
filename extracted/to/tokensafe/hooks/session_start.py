@@ -59,10 +59,12 @@ def _guest_pitch_step(quota: dict):
             return None
         from tokensafe.paths import resolve_data_dir
         marker_path = os.path.join(resolve_data_dir(), ".guest_pitch_shown")
-        if os.path.exists(marker_path):
-            return None
         os.makedirs(os.path.dirname(marker_path), exist_ok=True)
-        with open(marker_path, "w", encoding="utf-8") as marker:
+        try:
+            _fd = os.open(marker_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        except FileExistsError:
+            return None
+        with os.fdopen(_fd, "w", encoding="utf-8") as marker:
             marker.write("1")
         return _rendered_step(
             "⚡ **TokenSafe Guest mode**: savings pause at 50,000 tokens/month. "
@@ -141,13 +143,23 @@ def main():
     # Rules dedup: the installed ~/.gemini/GEMINI.md already carries the
     # protocol for an Antigravity install; only the dynamic state follows.
     try:
-        from tokensafe.rule_marker import rule_block_current
-        _rules_installed = rule_block_current("gemini")
+        from tokensafe.rule_marker import rule_block_current, rule_block_major_current
+        _rules_installed = rule_block_current("gemini") or rule_block_major_current("gemini")
     except Exception:
         _rules_installed = False
-    directives = session_header(explicit_root or workspace_root)
-    if not _rules_installed:
-        directives = f"{directives}\n{build_directives(**facts)}"
+    _is_subagent = bool(payload.get("isSubagent") or payload.get("parentConversationId"))
+    if not _is_subagent and conversation_id:
+        try:
+            from tokensafe.session_budgets import classify_session as _classify_sess
+            _is_subagent = _classify_sess(conversation_id) == "subagent"
+        except Exception:
+            pass
+    try:
+        directives = session_header(explicit_root or workspace_root)
+        if not _rules_installed:
+            directives = f"{directives}\n{build_directives(**facts)}"
+    except Exception:
+        directives = ""
     try:
         from tokensafe.protocol_enforcement import session_mode_line
         mode_line = session_mode_line()
@@ -173,7 +185,7 @@ def main():
                     warm_async(explicit_root)
             except Exception:
                 pass
-            if declared_workspace or is_project_root(explicit_root):
+            if not _is_subagent and (declared_workspace or is_project_root(explicit_root)):
                 from tokensafe.graph_engine import GraphEngine
                 # Use the warm cache only: on a cold repo, warm_async() already builds
                 # the graph in the background, so running get_instance() synchronously
@@ -221,9 +233,10 @@ def main():
         pass
 
     try:
-        if workspace_paths:
+        if workspace_paths and not _is_subagent:
             from tokensafe.snapshot import build_workspace_snapshot
-            snapshot = build_workspace_snapshot(workspace_root, max_bytes=1400)
+            _snap_cap = 750 if _rules_installed else 1400
+            snapshot = build_workspace_snapshot(workspace_root, max_bytes=_snap_cap)
             if snapshot:
                 system_sections.append(snapshot)
     except Exception:
@@ -299,6 +312,7 @@ def main():
             agent="antigravity",
             session_id=str(payload.get("conversationId") or ""),
             transcript_path=str(payload.get("transcriptPath") or ""),
+            source=str(payload.get("source") or ""),
         )
         if burn_warn:
             inject_steps.append(_rendered_step(burn_warn))

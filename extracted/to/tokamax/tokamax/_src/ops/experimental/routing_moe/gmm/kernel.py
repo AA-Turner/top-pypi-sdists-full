@@ -21,7 +21,6 @@ outside of the kernel to be consolidated here without scavenging other modules.
 
 import dataclasses
 import functools
-from typing import Any
 
 import jax
 from jax.experimental import pallas as pl
@@ -32,11 +31,12 @@ from tokamax._src.ops.experimental.routing_moe.common import extended_tpu_info
 from tokamax._src.ops.experimental.routing_moe.common import out_format as out_format_lib
 from tokamax._src.ops.experimental.routing_moe.common import spec as tensor_spec
 from tokamax._src.ops.experimental.routing_moe.gmm import config
-from tokamax._src.ops.experimental.routing_moe.gmm import memory_ref
 from tokamax._src.ops.experimental.routing_moe.gmm import metadata
 from tokamax._src.ops.experimental.routing_moe.gmm import pipeline
 from tokamax._src.ops.experimental.routing_moe.gmm import plan
 from tokamax._src.ops.experimental.routing_moe.gmm import spec as gmm_spec_lib
+from tokamax._src.ops.experimental.routing_moe.gmm.memory import data_ref
+from tokamax._src.ops.experimental.routing_moe.gmm.memory import sram_io
 
 
 def _padded_indices(
@@ -50,14 +50,13 @@ def _padded_indices(
 
 def _weight_ref(
     wrapper: arg.SingleWeightWrapper[jax.Array],
-) -> memory_ref.SingleWeightRef[jax.Array]:
+) -> data_ref.SingleWeightRef[jax.Array]:
   """Unwraps a `SingleWeightWrapper` into a `SingleWeightRef`."""
-  w_scale = wrapper.scale
-  if isinstance(wrapper.spec.quant, tensor_spec.SubchannelQuantSpec):
-    assert w_scale is not None
-    w_scale = w_scale.astype(jnp.float32)
-  return memory_ref.SingleWeightRef(
-      weight=wrapper.weight, scale=w_scale, bias=wrapper.bias
+  return data_ref.SingleWeightRef(
+      weight=wrapper.weight,
+      scale=wrapper.scale,
+      bias=wrapper.bias,
+      global_scale=wrapper.global_scale,
   )
 
 
@@ -65,31 +64,23 @@ def _prepare_kernel_args(
     x: arg.ActivationWrapper[jax.Array],
     w: arg.SingleWeightWrapper[jax.Array],
     w2: arg.SingleWeightWrapper[jax.Array] | None,
-    group_sizes: jax.Array,
     *,
-    row_group: jax.Array | None,
-    group_offset: jax.Array | None,
+    metadata_ref: metadata.MetadataRef[jax.Array],
     gather: arg.RoutingWrapper[jax.Array] | None,
     scatter: arg.RoutingWrapper[jax.Array] | None,
     cfg: config.RoutingGmmConfig,
 ) -> tuple[
-    metadata.MetadataInputs[jax.Array],
-    Any,
-    memory_ref.PipelineInputs[jax.Array],
+    metadata.MetadataRef[jax.Array],
+    sram_io.PipelineInputs[jax.Array],
     pltpu.MemorySpace,
 ]:
   """Preprocesses XLA inputs and binds memory-space constraints."""
-  if group_offset is None:
-    group_offset = jnp.array([0], dtype=jnp.int32)
-  else:
-    group_offset = jnp.atleast_1d(group_offset).astype(jnp.int32)
-
   # Wrap inputs in the pipeline's parameter object. emit_pipeline needs HBM
   # refs and VMEM allocations to share one pytree structure, so the API
   # wrappers are reduced to their data here.
   smem_indices = cfg.plan.smem_indices
   pad_size = 0 if smem_indices else cfg.plan.tile_m_idx
-  inputs = memory_ref.PipelineInputs[jax.Array](
+  inputs = sram_io.PipelineInputs[jax.Array](
       x=x.data,
       w=_weight_ref(w),
       w2=None if w2 is None else _weight_ref(w2),
@@ -97,18 +88,14 @@ def _prepare_kernel_args(
       scatter_idx=_padded_indices(scatter, pad_size),
   )
 
-  row_group_i32 = None if row_group is None else row_group.astype(jnp.int32)
-  metadata_in, metadata_scratch = metadata.create_metadata(
-      group_sizes.astype(jnp.int32), group_offset, cfg, row_group=row_group_i32
-  )
-
+  # Re-bind SMEM after pl.kernel resets returned avals to Device memory space.
+  metadata_ref = sram_io.map_memory_constraint(metadata_ref, pltpu.SMEM)
   idx_space = pltpu.SMEM if smem_indices else pltpu.HBM
   inputs = inputs.with_memory_constraints(
       x_space=cfg.x.memory_space, idx_space=idx_space
   )
-  metadata_in = memory_ref.map_memory_constraint(metadata_in, pltpu.SMEM)
   out = pltpu.HBM(cfg.out.spec.physical_compact_shape, cfg.out.spec.dtype)
-  return metadata_in, metadata_scratch, inputs, out
+  return metadata_ref, inputs, out
 
 
 def _unfused_plans(
@@ -164,6 +151,11 @@ def routing_gmm(
   if x.scale is not None:
     raise NotImplementedError(
         "Separate x.scale is not supported; pass scales inline in x.data."
+    )
+  if x.phased_sync is not None:
+    raise NotImplementedError(
+        "Phased activation sync (x.phased_sync) is not yet supported in"
+        " routing_gmm."
     )
   gather_spec = None if gather is None else gather.spec
   scatter_spec = None if scatter is None else scatter.spec
@@ -232,21 +224,23 @@ def routing_gmm(
       tpu_info=tpu_info,
   )
 
-  # Step 2: Prepare kernel inputs and memory space constraints.
-  metadata_in, metadata_scratch, inputs, out = _prepare_kernel_args(
+  # Step 2: Compute per-tile SMEM metadata in a standalone helper kernel.
+  metadata_ref = metadata.compute_metadata(
+      group_sizes, group_offset, cfg, row_group=row_group
+  )
+
+  # Step 3: Prepare kernel inputs and memory space constraints.
+  metadata_ref, inputs, out = _prepare_kernel_args(
       x,
       w,
       w2,
-      group_sizes,
-      row_group=row_group,
-      group_offset=group_offset,
+      metadata_ref=metadata_ref,
       gather=gather,
       scatter=scatter,
       cfg=cfg,
   )
-  remote = cfg.out.mode == config.RoutingMode.REMOTE
 
-  # Step 3: Call kernel.
+  # Step 4: Call kernel.
   num_cores = cfg.tpu_info.num_cores
   # NOTE: On megacore hardware, this will incur redundant compute. Frture work
   # is needed to enable parallelism in such hardware.
@@ -254,17 +248,16 @@ def routing_gmm(
       functools.partial(pipeline.outer_pipeline, cfg=cfg),
       mesh=pltpu.TensorCoreMesh(axis_name="core", num_cores=num_cores),
       out_type=out,
-      scratch_types=(metadata_scratch,),
       compiler_params=pltpu.CompilerParams(
           vmem_limit_bytes=cfg.plan.vmem_limit_bytes,
           disable_bounds_checks=True,
           # Remote DMA barriers use the collective barrier semaphore.
-          collective_id=0 if remote else None,
+          collective_id=cfg.collective_id,
           # NOTE: This is critical to ensure DMA instructions are correctly
           # scheduled to avoid resource contention.
           flags={"XLA_TPU_EVENLY_DISTRIBUTE_CRITICAL_NODES": True},
       ),
       name=cfg.kernel_name,
       metadata=cfg.kernel_metadata,
-  )(metadata_in, inputs)
+  )(metadata_ref, inputs)
   return arg.ActivationWrapper(data=out_data, scale=None, spec=cfg.out.spec)

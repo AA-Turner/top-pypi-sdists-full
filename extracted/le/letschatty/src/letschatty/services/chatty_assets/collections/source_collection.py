@@ -19,3 +19,6 @@ class SourceCollection(AssetCollection[SourceBase, ChattyAssetPreview]):
             preview_type=None
         )
 
+    def create_instances(self, docs):
+        return SourceFactory.instantiate_sources(docs)
+

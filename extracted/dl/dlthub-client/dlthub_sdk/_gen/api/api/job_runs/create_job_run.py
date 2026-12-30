@@ -1,8 +1,10 @@
+# Python internals
 from http import HTTPStatus
 from typing import Any
 from urllib.parse import quote
 from uuid import UUID
 
+# Other libraries
 import httpx
 
 from ... import errors
@@ -121,10 +123,9 @@ def sync_detailed(
     externally controlled job answers 409 with `externally_controlled`: its external runner
     starts it.
 
-    Requires the viewer role (or higher) in the workspace. Viewers may run only jobs that declare
-    read or no data access; a job that declares write access needs the developer role and answers
-    403. A job definition that declares no access is judged by its profile: `access` reads, any
-    other profile writes.
+    A job that declares write access answers 403 to a caller who may only read data. A job
+    definition that declares no access is judged by its profile: `access` reads, any other profile
+    writes.
 
     Args:
         workspace_id (UUID):
@@ -175,10 +176,9 @@ def sync(
     externally controlled job answers 409 with `externally_controlled`: its external runner
     starts it.
 
-    Requires the viewer role (or higher) in the workspace. Viewers may run only jobs that declare
-    read or no data access; a job that declares write access needs the developer role and answers
-    403. A job definition that declares no access is judged by its profile: `access` reads, any
-    other profile writes.
+    A job that declares write access answers 403 to a caller who may only read data. A job
+    definition that declares no access is judged by its profile: `access` reads, any other profile
+    writes.
 
     Args:
         workspace_id (UUID):
@@ -224,10 +224,9 @@ async def asyncio_detailed(
     externally controlled job answers 409 with `externally_controlled`: its external runner
     starts it.
 
-    Requires the viewer role (or higher) in the workspace. Viewers may run only jobs that declare
-    read or no data access; a job that declares write access needs the developer role and answers
-    403. A job definition that declares no access is judged by its profile: `access` reads, any
-    other profile writes.
+    A job that declares write access answers 403 to a caller who may only read data. A job
+    definition that declares no access is judged by its profile: `access` reads, any other profile
+    writes.
 
     Args:
         workspace_id (UUID):
@@ -276,10 +275,9 @@ async def asyncio(
     externally controlled job answers 409 with `externally_controlled`: its external runner
     starts it.
 
-    Requires the viewer role (or higher) in the workspace. Viewers may run only jobs that declare
-    read or no data access; a job that declares write access needs the developer role and answers
-    403. A job definition that declares no access is judged by its profile: `access` reads, any
-    other profile writes.
+    A job that declares write access answers 403 to a caller who may only read data. A job
+    definition that declares no access is judged by its profile: `access` reads, any other profile
+    writes.
 
     Args:
         workspace_id (UUID):

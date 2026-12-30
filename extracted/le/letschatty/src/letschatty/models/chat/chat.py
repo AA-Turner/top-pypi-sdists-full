@@ -370,6 +370,7 @@ class Chat(CompanyAssetModel):
             self.channel,
             free_seconds=self.time_left_for_free_conversation,
             ad_seconds=self.time_left_for_free_template_window,
+            never_wrote=self.free_conversation_expire_date is None,
         )
 
     def is_chat_assigned_to_agent(self, agent_id: StrObjectId) -> bool:

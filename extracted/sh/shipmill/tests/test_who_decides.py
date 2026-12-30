@@ -9,7 +9,7 @@ from types import ModuleType
 
 import pytest
 
-from shipmill.commands import script_decisions_add
+from shipmill.commands import adr_add
 from shipmill.domain.errors import ShipmillError
 from shipmill.domain.marks import question_family
 from shipmill.domain.marks.agent_marker import marked
@@ -72,7 +72,7 @@ def test_s030_21_code_first_then_the_model_then_the_strictest_level() -> None:
     model = who.index("**Then the model.**")
     strictest = who.index("**The strictest level wins.**")
     assert code < model < strictest
-    assert "ask `shipmill decide classify` through the CLI the skill pins, with `--pr <n> --json`, or `--files" in who
+    assert "ask `shipmill zone classify` through the CLI the skill pins, with `--pr <n> --json`, or `--files" in who
     assert "The zones it prints hold, whatever the session thinks of them" in who
     assert "never zones" in who and "call the change `rule-departure`" in who
     assert "When two zones could fit, pick the one with the stricter level; when none fits, it is `unknown`" in who
@@ -104,7 +104,7 @@ def test_s040_12_decisions_add_refuses_the_agent_stages_in_decisions_as_the_pack
     config = tmp_path / "shipmill.toml"
     config.write_text('[decisions]\nland = "ask"\n', encoding="utf-8")
     with pytest.raises(ShipmillError, match=r"land is set in \[autonomy\] land"):
-        script_decisions_add.policy(config, config)
+        adr_add.policy(config, config)
 
 
 def test_s030_21_the_four_paths() -> None:

@@ -136,9 +136,11 @@ def sync_detailed(
     `offer_not_on_sale`, `offer_not_sold_here`, `offer_currency`, `currency_invalid`,
     `settlement_unsupported`, `settlement_not_enabled`, `brand_required`, `brand_field_invalid`,
     `brand_website_invalid`, `target_required`, `target_url_invalid`, `target_not_on_brand_site`,
-    `anchor_too_long`, `notes_too_long`, `buyer_ref_invalid`, `not_linked`; a missing `Idempotency-Key`
-    is refused too. Status changes are published on `/v1/partner/events` as `seo_order.<status>`, one
-    event per status (served from 2026-12-14). Requires `partner.seo_autopilot`.
+    `anchor_too_long`, `notes_too_long`, `buyer_ref_invalid`, `business_required`,
+    `business_field_invalid`, `business_field_unknown` (Local Listings packs, `details[0].field` =
+    `business.<name>`), `not_linked`; a missing `Idempotency-Key` is refused too. Status changes are
+    published on `/v1/partner/events` as `seo_order.<status>`, one event per status (served from
+    2026-12-14). Requires `partner.seo_autopilot`.
 
     **AI site fixes** (`seo_fix_pack_small`, `seo_fix_pack_full`, `ai_site_speedup`, (g)): our AI
     changes the files of a site WE host, so the order needs `consent_site_changes: true` (the buyer
@@ -204,9 +206,11 @@ def sync(
     `offer_not_on_sale`, `offer_not_sold_here`, `offer_currency`, `currency_invalid`,
     `settlement_unsupported`, `settlement_not_enabled`, `brand_required`, `brand_field_invalid`,
     `brand_website_invalid`, `target_required`, `target_url_invalid`, `target_not_on_brand_site`,
-    `anchor_too_long`, `notes_too_long`, `buyer_ref_invalid`, `not_linked`; a missing `Idempotency-Key`
-    is refused too. Status changes are published on `/v1/partner/events` as `seo_order.<status>`, one
-    event per status (served from 2026-12-14). Requires `partner.seo_autopilot`.
+    `anchor_too_long`, `notes_too_long`, `buyer_ref_invalid`, `business_required`,
+    `business_field_invalid`, `business_field_unknown` (Local Listings packs, `details[0].field` =
+    `business.<name>`), `not_linked`; a missing `Idempotency-Key` is refused too. Status changes are
+    published on `/v1/partner/events` as `seo_order.<status>`, one event per status (served from
+    2026-12-14). Requires `partner.seo_autopilot`.
 
     **AI site fixes** (`seo_fix_pack_small`, `seo_fix_pack_full`, `ai_site_speedup`, (g)): our AI
     changes the files of a site WE host, so the order needs `consent_site_changes: true` (the buyer
@@ -267,9 +271,11 @@ async def asyncio_detailed(
     `offer_not_on_sale`, `offer_not_sold_here`, `offer_currency`, `currency_invalid`,
     `settlement_unsupported`, `settlement_not_enabled`, `brand_required`, `brand_field_invalid`,
     `brand_website_invalid`, `target_required`, `target_url_invalid`, `target_not_on_brand_site`,
-    `anchor_too_long`, `notes_too_long`, `buyer_ref_invalid`, `not_linked`; a missing `Idempotency-Key`
-    is refused too. Status changes are published on `/v1/partner/events` as `seo_order.<status>`, one
-    event per status (served from 2026-12-14). Requires `partner.seo_autopilot`.
+    `anchor_too_long`, `notes_too_long`, `buyer_ref_invalid`, `business_required`,
+    `business_field_invalid`, `business_field_unknown` (Local Listings packs, `details[0].field` =
+    `business.<name>`), `not_linked`; a missing `Idempotency-Key` is refused too. Status changes are
+    published on `/v1/partner/events` as `seo_order.<status>`, one event per status (served from
+    2026-12-14). Requires `partner.seo_autopilot`.
 
     **AI site fixes** (`seo_fix_pack_small`, `seo_fix_pack_full`, `ai_site_speedup`, (g)): our AI
     changes the files of a site WE host, so the order needs `consent_site_changes: true` (the buyer
@@ -333,9 +339,11 @@ async def asyncio(
     `offer_not_on_sale`, `offer_not_sold_here`, `offer_currency`, `currency_invalid`,
     `settlement_unsupported`, `settlement_not_enabled`, `brand_required`, `brand_field_invalid`,
     `brand_website_invalid`, `target_required`, `target_url_invalid`, `target_not_on_brand_site`,
-    `anchor_too_long`, `notes_too_long`, `buyer_ref_invalid`, `not_linked`; a missing `Idempotency-Key`
-    is refused too. Status changes are published on `/v1/partner/events` as `seo_order.<status>`, one
-    event per status (served from 2026-12-14). Requires `partner.seo_autopilot`.
+    `anchor_too_long`, `notes_too_long`, `buyer_ref_invalid`, `business_required`,
+    `business_field_invalid`, `business_field_unknown` (Local Listings packs, `details[0].field` =
+    `business.<name>`), `not_linked`; a missing `Idempotency-Key` is refused too. Status changes are
+    published on `/v1/partner/events` as `seo_order.<status>`, one event per status (served from
+    2026-12-14). Requires `partner.seo_autopilot`.
 
     **AI site fixes** (`seo_fix_pack_small`, `seo_fix_pack_full`, `ai_site_speedup`, (g)): our AI
     changes the files of a site WE host, so the order needs `consent_site_changes: true` (the buyer

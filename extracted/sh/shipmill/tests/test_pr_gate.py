@@ -19,15 +19,13 @@ from typing import Any, NoReturn
 
 import pytest
 
-from shipmill.commands import decide_classify
-from shipmill.commands.decide_classify import Reads
+from shipmill.commands import zone_classify
 from shipmill.commands.script_pr__gate import once
+from shipmill.commands.zone_classify import Reads
 from shipmill.domain.gate.check_entries import newest_checks
 from shipmill.domain.gate.merge_verdict import RANK, Check, Gate, GateError
 from shipmill.domain.gate.protected import matches, protected_areas
 from shipmill.domain.gate.pull_change import FileChange, RepoPath, SpecIssue
-from shipmill.domain.gate.renumbering import log_change
-from shipmill.domain.gate.renumbering import renumbered as with_ids
 from shipmill.domain.gate.review_facts import PullCommit
 from shipmill.domain.items.pull_plan import plan_problems
 from shipmill.domain.items.window import Hold, QueuedLine, queued
@@ -41,12 +39,11 @@ from shipmill.forge.gate_base import GAINED
 from shipmill.forge.gate_shipmill import parse_window, parse_zones
 from shipmill.forge.gate_threads import thread_read
 from shipmill.host.merge_base import direction_ids, release_workflows
-from shipmill.host.same_change import same_change
 from shipmill.ops import gate_specs
 from shipmill.ops.change_zones import Classification
 from shipmill.ops.classify import classify_change, classify_paths
 from shipmill.ops.gate_lines import polls
-from shipmill.policy import Policy
+from shipmill.policy import read_settings
 from shipmill.policy.change_base import ChangeBase
 from shipmill.policy.table import loads
 from shipmill.store.cache import Cache, NoReads
@@ -2480,7 +2477,7 @@ def test_a_subdirectory_review_md_glob_also_matches_relative_to_its_folder(tmp_p
     assert run_gate(tmp_path, work, {7: pr(files=("skills/other/x.py",))}).returncode == 0
 
 
-# S-030-11, S-030-12: the decision policy's zones, from `shipmill decide classify`
+# S-030-11, S-030-12: the decision policy's zones, from `shipmill zone classify`
 
 AGENTS = '[agents]\nprompt = "/t"\n'
 PLUGIN_VERSION = json.loads((SCRIPT.parents[3] / ".claude-plugin" / "plugin.json").read_text())["version"]
@@ -2510,7 +2507,7 @@ SECURITY_ZONE = {"zone": "security", "level": "notify", "reason": ".github/workf
 
 
 def classify_as(tmp_path: Path, zones: dict[int, list[dict[str, str]]]) -> Path:
-    """A uvx on the gate's PATH whose `shipmill decide classify` prints zones; its calls are recorded"""
+    """A uvx on the gate's PATH whose `shipmill zone classify` prints zones; its calls are recorded"""
     fakes = tmp_path / "fakes"
     fakes.mkdir(exist_ok=True)
     uvx = fakes / "uvx"
@@ -2549,7 +2546,7 @@ def test_s030_11_a_never_zone_is_maintainer_only_with_or_without_acceptance(tmp_
         assert lines[1:] == [f"  maintainer-only: direction: {DIRECTION_ZONE['reason']}"]  # the D-34 ask is classify's
     [call, _] = uvx_calls(record)
     assert call == [
-        f"shipmill=={PLUGIN_VERSION}", "--repo", str(agents), "decide", "classify", "--pr", "7",
+        f"shipmill=={PLUGIN_VERSION}", "--repo", str(agents), "zone", "classify", "--pr", "7",
         "--ref", "origin/main", "--json",
     ]  # fmt: skip
 
@@ -2647,7 +2644,7 @@ def test_2341_park_leaves_a_pr_carrying_both_as_it_is(tmp_path: Path, agents: Pa
     assert proc.stdout.splitlines()[-1] == (
         "  parked: left as it is: labelled role:maintainer and assigned `@romamo`; it waits on their hand merge"
     )
-    assert [c[3] for c in uvx_calls(record)] == ["decide", "roles"]  # no edit
+    assert [c[3] for c in uvx_calls(record)] == ["zone", "roles"]  # no edit
 
 
 def test_2341_park_writes_nothing_for_another_verdict_or_without_the_flag(tmp_path: Path, agents: Path) -> None:
@@ -2656,7 +2653,7 @@ def test_2341_park_writes_nothing_for_another_verdict_or_without_the_flag(tmp_pa
     assert asked.returncode == 5, asked.stdout + asked.stderr
     plain = run_gate(tmp_path, agents, {7: parked_pr()}, "--bot-login", BOT)
     assert plain.returncode == 7 and "parked:" not in plain.stdout
-    assert [c[3] for c in uvx_calls(record)] == ["decide", "decide"]
+    assert [c[3] for c in uvx_calls(record)] == ["zone", "zone"]
 
 
 @pytest.mark.parametrize(
@@ -2712,7 +2709,7 @@ def test_2712_without_park_the_reviewed_pr_with_no_checks_is_left_as_it_is(tmp_p
     record = park_as(tmp_path, {7: []}, ["romamo"])
     proc = run_gate(tmp_path, agents, {7: unchecked_pr()}, "--bot-login", BOT, reviews={7: [recorded("merge")]})
     assert (proc.returncode, proc.stdout.splitlines()[1:]) == (gate.PENDING, [NO_CHECKS])
-    assert [c[3] for c in uvx_calls(record)] == ["decide"]
+    assert [c[3] for c in uvx_calls(record)] == ["zone"]
 
 
 @pytest.mark.parametrize(
@@ -2730,7 +2727,7 @@ def test_2712_park_leaves_a_pr_without_a_counting_review_record(
     record = park_as(tmp_path, {7: []}, ["romamo"])
     proc = run_gate(tmp_path, agents, {7: unchecked_pr()}, "--bot-login", BOT, "--park", reviews={7: reviews})
     assert (proc.returncode, proc.stdout.splitlines()[1:]) == (gate.PENDING, [NO_CHECKS]), proc.stderr
-    assert [c[3] for c in uvx_calls(record)] == ["decide"]
+    assert [c[3] for c in uvx_calls(record)] == ["zone"]
 
 
 @pytest.mark.parametrize(
@@ -2754,7 +2751,7 @@ def test_2712_park_leaves_a_pr_with_no_checks_in_a_repo_with_pr_ci(tmp_path: Pat
     reviews = {7: [recorded("merge")]}
     proc = run_gate(tmp_path, work, {7: unchecked_pr()}, "--bot-login", BOT, "--park", reviews=reviews)
     assert (proc.returncode, proc.stdout.splitlines()[1:]) == (gate.PENDING, [NO_CHECKS]), proc.stderr
-    assert [c[3] for c in uvx_calls(record)] == ["decide"]
+    assert [c[3] for c in uvx_calls(record)] == ["zone"]
 
 
 def test_2712_park_leaves_a_pr_with_a_check_pending_or_failing(tmp_path: Path, agents: Path) -> None:
@@ -2765,7 +2762,7 @@ def test_2712_park_leaves_a_pr_with_a_check_pending_or_failing(tmp_path: Path, a
         proc = run_gate(tmp_path, agents, {7: pull}, "--bot-login", BOT, "--park", reviews={7: [recorded("merge")]})
         assert proc.returncode == code, proc.stdout + proc.stderr
         assert "parked:" not in proc.stdout
-        assert [c[3] for c in uvx_calls(record)] == ["decide"]
+        assert [c[3] for c in uvx_calls(record)] == ["zone"]
         record.unlink()
 
 
@@ -2797,14 +2794,14 @@ DEPLOY_WORKFLOW = ".github/workflows/deploy.yml"
 
 
 def printed_zones(found: Classification) -> list[dict[str, Any]]:
-    """What the gate reads of each zone `decide classify --json` prints"""
+    """What the gate reads of each zone `zone classify --json` prints"""
     return [{"zone": z.zone.value, "level": z.level.value, "reason": z.reason} for z in found.zones]
 
 
 def test_s063_8_a_deploy_step_zone_needs_a_decision_until_the_maintainer_accepts(tmp_path: Path, agents: Path) -> None:
     """The zone and its reason as shipmill's own classify gives them, at the default levels"""
     text = "on: workflow_dispatch\njobs:\n  deploy:\n    environment: production\n    runs-on: x\n"
-    policy = Policy.parse(loads(POLICY, "base"), "base")
+    policy = read_settings(loads(POLICY, "base"), "base")
     found = classify_paths(ChangeBase(policy, {}, None, {DEPLOY_WORKFLOW: text}), [RepoPath(DEPLOY_WORKFLOW)])
     zones = printed_zones(found)
     [deploy] = [z for z in zones if z["zone"] == "deploy-step"]
@@ -2851,13 +2848,13 @@ def test_s030_12_without_agents_on_the_base_a_direction_edit_gates_as_before(
 
 
 def test_s171_9_a_stray_key_on_the_default_branch_leaves_the_gate_judging(tmp_path: Path, agents: Path) -> None:
-    """Spec 171 section 5: `decide classify` itself, run on the base the gate names, whose config holds
+    """Spec 171 section 5: `zone classify` itself, run on the base the gate names, whose config holds
     a key shipmill doesn't know, gives the zones the gate judges an agent's pull request by"""
     based(tmp_path, agents, "zzz = 1\n" + POLICY + "\n" + AGENTS + "state_labels = true\n")
     pulls = decide_cli.FakePulls((FileChange("src/x.py", "modified", "@@ -1 +1 @@\n+x"),))
     reads = Reads(pulls, FakeReads(), None)
     argv = ["--repo", str(agents), "--pr", "7", "--ref", "origin/main"]
-    found = answer(command(decide_classify, *argv, reads=lambda root: reads))
+    found = answer(command(zone_classify, *argv, reads=lambda root: reads))
     assert [r["key"] for r in found["refused"]] == ["top level zzz", "[agents] state_labels"]
     record = classify_as(tmp_path, {7: found["zones"]})
     proc = run_gate(tmp_path, agents, {7: pr()}, "--bot-login", BOT)
@@ -2869,7 +2866,7 @@ def test_s030_11_a_failing_classify_stops_the_gate(tmp_path: Path, agents: Path)
     classify_as(tmp_path, {})
     proc = run_gate(tmp_path, agents, {7: pr()}, "--bot-login", BOT)
     assert proc.returncode == 2
-    assert "decide classify --pr 7 --ref origin/main --json` failed for #7: classify failed for #7" in proc.stderr
+    assert "zone classify --pr 7 --ref origin/main --json` failed for #7: classify failed for #7" in proc.stderr
     assert (
         f"shipmill=={PLUGIN_VERSION} is the release the plugin pins: if PyPI doesn't serve it yet, wait for its "
         "publish, or pass --tool <path or URL> to run another shipmill" in proc.stderr
@@ -2879,6 +2876,27 @@ def test_s030_11_a_failing_classify_stops_the_gate(tmp_path: Path, agents: Path)
     assert (
         "failed for #7: classify failed for #7; check that --tool ./shipmill is a shipmill uvx can run" in tool.stderr
     )
+
+
+OLDER_UVX = """#!{python}
+import json, sys
+said = {{"code": "BAD_ARGUMENTS", "message": "shipmill has no command " + repr(sys.argv[-7]), "fix": "", "next": "you"}}
+print(json.dumps({{"ok": False, "command": "shipmill", "refusals": [said]}}))
+sys.exit(2)
+"""
+
+
+def test_3827_an_older_shipmill_stops_the_gate_naming_the_fix(tmp_path: Path, agents: Path) -> None:
+    """The gate's code newer than the shipmill it runs: a checkout past its last release, or an old --tool"""
+    classify_as(tmp_path, {7: []})
+    (tmp_path / "fakes" / "uvx").write_text(OLDER_UVX.format(python=sys.executable), encoding="utf-8")
+    for given, fix in (
+        ((), f"shipmill=={PLUGIN_VERSION} is older than this gate, as in a checkout newer than its last release"),
+        (("--tool", "./old"), "--tool ./old is a shipmill older than this gate: name one that has `zone classify`"),
+    ):
+        proc = run_gate(tmp_path, agents, {7: pr()}, "--bot-login", BOT, *given)
+        assert (proc.returncode, proc.stdout) == (2, ""), proc.stderr
+        assert "shipmill has no command 'zone'" in proc.stderr and fix in proc.stderr
 
 
 @pytest.mark.skipif(shutil.which("uvx", path="/usr/bin:/bin") is not None, reason="uvx is on the gate's PATH")
@@ -2898,9 +2916,9 @@ def test_s030_11_a_zone_the_gate_doesnt_know_stops_it() -> None:
 
 def part_zones(config: str, *paths: str) -> list[dict[str, Any]]:
     """The zones shipmill's own classify gives the paths, the base holding config and a REVIEW.md
-    that protects src/land.py, as `decide classify --json` prints them"""
+    that protects src/land.py, as `zone classify --json` prints them"""
     areas = protected_areas("## Protected areas\n\n- `src/land.py`: pushes\n", "REVIEW.md")
-    policy = Policy.parse(loads(POLICY + config, "base"), "base")
+    policy = read_settings(loads(POLICY + config, "base"), "base")
     found = classify_paths(ChangeBase(policy, {"REVIEW.md": tuple(areas)}, None), [RepoPath(p) for p in paths])
     return printed_zones(found)
 
@@ -2956,6 +2974,33 @@ def test_s030_11_tool_runs_classify_from_another_shipmill(tmp_path: Path, agents
     ],
 )
 def test_a_glob_matches_as_decisions_scopes_do(glob: str, path: str, hit: bool) -> None:
+    assert matches(glob, path) is hit
+
+
+@pytest.mark.parametrize(
+    ("glob", "path", "hit"),
+    [
+        ("**/secrets.py", "a/secrets.py", True),
+        ("**/secrets.py", "a/b/secrets.py", True),
+        ("**/secrets.py", "secrets.py", True),
+        ("**/*.tf", "main.tf", True),
+        ("**/migrations/**", "migrations/1.py", True),
+        ("**/migrations/**", "a/migrations/b/1.py", True),
+        ("src/**/auth.py", "src/auth.py", True),
+        ("src/**/auth.py", "src/a/auth.py", True),
+        ("**/src/**/auth.py", "src/auth.py", True),
+        ("**/src/**/auth.py", "a/src/auth.py", True),
+        ("**/**/auth.py", "auth.py", True),
+        ("**/secrets.py", "my_secrets.py", False),
+        ("**/migrations/**", "migrations.py", False),
+        ("src/**/auth.py", "auth.py", False),
+        ("src/**/auth.py", "srcauth.py", False),
+        ("src/a**/auth.py", "src/auth.py", False),  # `**` that is only part of a folder's name
+        ("*/secrets.py", "secrets.py", False),  # one star keeps its slash
+    ],
+)
+def test_3829_two_stars_and_a_slash_match_no_folder_too(glob: str, path: str, hit: bool) -> None:
+    """As git reads them: at any depth, the root included"""
     assert matches(glob, path) is hit
 
 
@@ -3714,7 +3759,7 @@ def test_s055_10_a_spec_prs_other_files_are_still_compared_byte_for_byte(tmp_pat
     assert proc.stdout.splitlines()[-1] == f"  needs-decision: answered at {answered[:7]}, and the change differs since"
 
 
-# #1265: a spec PR rebased with the D-n it claims renumbered (D-49) is the same change (D-81)
+# S-177-20: a spec PR whose claimed D-n was renumbered since the answer
 
 LOG = "docs/decisions.md"
 FRAGMENT = "changelog.d/12-release-digest.md"
@@ -3730,66 +3775,40 @@ def entry(number: int, title: str, rule: str = "a digest is posted with each rel
 DECISIONS_LOG = "# Decisions\n" + entry(1, "First", "r")
 
 
-def claiming(number: int, cited: int | None = None) -> dict[str, str]:
+def claiming(number: int) -> dict[str, str]:
     """A spec PR's files claiming D-number: its spec, the log's entry, and a fragment, citing it"""
     spec = SPEC_TEXT.replace("nobody reads", f"nobody reads, as D-{number} says,")
     spec += f"\n## Decisions relied on\n\n- D-{number}: Digest\n"
-    fragment = f"### Added\n\n- A release digest, by D-{cited or number} (#12)\n"
+    fragment = f"### Added\n\n- A release digest, by D-{number} (#12)\n"
     return {SPEC: spec, FRAGMENT: fragment}
-
-
-def renumbered(tmp_path: Path, work: Path, head_files: dict[str, str]) -> tuple[str, str]:
-    """A spec PR answered while it claims D-2; main then takes D-2, and the PR is rebuilt on it
-    with head_files: the answered head and the judged one"""
-    origin = tmp_path / "origin"
-    for where in (work, origin):
-        git(where, "config", "user.email", "t@example.com")
-        git(where, "config", "user.name", "t")
-    committed(origin, {LOG: DECISIONS_LOG}, "The log")
-    git(work, "fetch", "-q", "origin")
-    git(work, "switch", "-q", "-c", "feat", "origin/main")
-    answered = committed(work, {**claiming(2), LOG: DECISIONS_LOG + entry(2, "Digest")}, "Spec")
-    committed(origin, {LOG: DECISIONS_LOG + entry(2, "Theirs", "theirs")}, "Main takes D-2")
-    git(work, "fetch", "-q", "origin")
-    git(work, "switch", "-q", "-c", "rebuilt", "origin/main")
-    return answered, committed(work, head_files, "Spec, rebuilt")
 
 
 THEIRS = DECISIONS_LOG + entry(2, "Theirs", "theirs")
 
 
-@pytest.mark.parametrize(
-    ("head_files", "covered"),
-    [
-        pytest.param({**claiming(3), LOG: THEIRS + entry(3, "Digest")}, True, id="renumbered"),
-        pytest.param(
-            {**claiming(3), LOG: THEIRS + entry(3, "Digest", "a digest is posted weekly")}, False, id="rule changed"
-        ),
-        pytest.param({**claiming(3), LOG: THEIRS + entry(3, "Digest") + entry(4, "More")}, False, id="a second entry"),
-        pytest.param(
-            {**claiming(3), LOG: THEIRS.replace("- Why: w", "- Why: ours", 1) + entry(3, "Digest")},
-            False,
-            id="an existing entry edited",
-        ),
-        pytest.param({**claiming(3, cited=1), LOG: THEIRS + entry(3, "Digest")}, False, id="another citation"),
-    ],
-)
-def test_1265_a_claimed_decision_renumbered_by_a_rebase_is_still_covered(
-    tmp_path: Path, agents: Path, head_files: dict[str, str], covered: bool
-) -> None:
+def test_s177_20_a_claimed_decision_renumbered_since_the_answer_asks_again(tmp_path: Path, agents: Path) -> None:
+    """A spec PR answered while it claims D-2; main then takes D-2, and the PR is rebuilt on it as D-3, its text
+    otherwise the same. A reserved number never moves (D-252), so one that did is a change"""
     classify_as(tmp_path, {7: [SCOPE_ZONE]})
-    answered, head = renumbered(tmp_path, agents, head_files)
-    files = (SPEC, FRAGMENT, LOG)
-    data = headed(head, ((head, at(13)),), body=SPEC_BODY, files=files, added=(SPEC, FRAGMENT))
+    origin = tmp_path / "origin"
+    for where in (agents, origin):
+        git(where, "config", "user.email", "t@example.com")
+        git(where, "config", "user.name", "t")
+    committed(origin, {LOG: DECISIONS_LOG}, "The log")
+    git(agents, "fetch", "-q", "origin")
+    git(agents, "switch", "-q", "-c", "feat", "origin/main")
+    answered = committed(agents, {**claiming(2), LOG: DECISIONS_LOG + entry(2, "Digest")}, "Spec")
+    committed(origin, {LOG: THEIRS}, "Main takes D-2")
+    git(agents, "fetch", "-q", "origin")
+    git(agents, "switch", "-q", "-c", "rebuilt", "origin/main")
+    head = committed(agents, {**claiming(3), LOG: THEIRS + entry(3, "Digest")}, "Spec, rebuilt")
+    data = headed(head, ((head, at(13)),), body=SPEC_BODY, files=(SPEC, FRAGMENT, LOG), added=(SPEC, FRAGMENT))
     proc = protected(tmp_path, agents, data, thread(asked(head=answered), comment("1", at(12))), issues=ISSUES)
-    if covered:
-        assert (proc.returncode, proc.stdout) == (0, ready_line(head)), proc.stdout + proc.stderr
-    else:
-        assert proc.returncode == 5, proc.stdout + proc.stderr
-        assert proc.stdout.splitlines()[1:] == [
-            "  needs-decision: scope: a new spec",
-            f"  needs-decision: answered at {answered[:7]}, and the change differs since",
-        ]
+    assert proc.returncode == 5, proc.stdout + proc.stderr
+    assert proc.stdout.splitlines()[1:] == [
+        "  needs-decision: scope: a new spec",
+        f"  needs-decision: answered at {answered[:7]}, and the change differs since",
+    ]
 
 
 # #1311: a PR editing an approved or built spec past its format asks again (D-81)
@@ -3920,94 +3939,6 @@ def test_1271_a_covering_answer_clears_the_accepted_spec_ask_with_a_stricter_zon
     unanswered = spec_gate(tmp_path, agents, spec_pr(), thread(asked()))
     assert unanswered.returncode == 5, unanswered.stdout + unanswered.stderr
     assert NOT_DECIDED in unanswered.stdout.splitlines()
-
-
-def test_1265_an_id_not_moved_keeps_its_spelling() -> None:
-    """Renumbering rewrites only the ids moved: a zero-padded D-01 the PR didn't move stays as
-    written, so a log entry citing it reads the same on both heads"""
-    assert with_ids("D-01, D-2 and D-07", {2: 3}) == "D-01, D-3 and D-07"
-    log = "# Decisions\n\n## D-1: First\n\n- Rule: as D-01 says\n"
-    texts = {("base", LOG): "# Decisions\n", ("answered", LOG): log, ("head", LOG): log}
-
-    def read(commit: str, path: str) -> str | None:
-        return texts.get((commit, path))
-
-    assert log_change(read, "base", "answered", LOG, {}) == log_change(read, "base", "head", LOG, {})
-
-
-# #2389: a claimed D-n renumbered by a rebase over a main that also changed a file citing it
-CITING = "".join(f"v{n} = {n}\n" for n in range(1, 10))  # src/app.py on main: v1 = 1 to v9 = 9
-MAINS_CITING = CITING.replace("v9 = 9\n", "v9 = 9  # D-2\n")  # main's own D-2, cited on main
-
-
-def cited(number: int, app: str = CITING, line: str = "v5 = 5  # D-{n}\n") -> dict[str, str]:
-    """The PR's files claiming D-number: the log's entry, a source comment, and a fragment citing it"""
-    return {
-        "src/app.py": app.replace("v5 = 5\n", line.format(n=number)),
-        FRAGMENT: f"### Added\n\n- A release digest, by D-{number} (#12)\n",
-    }
-
-
-@pytest.mark.parametrize(
-    ("head_files", "same"),
-    [
-        pytest.param(cited(3, "v0 = 0\n" + MAINS_CITING), True, id="renumbered"),
-        pytest.param(cited(3, "v0 = 0\n" + MAINS_CITING, "v5 = 51  # D-{n}\n"), False, id="a changed line"),
-        pytest.param(cited(3, "v0 = 0\n" + MAINS_CITING, "v5 = 5  # D-1\n"), False, id="another citation"),
-        pytest.param(
-            cited(3, "v0 = 0\n" + MAINS_CITING.replace("# D-2", "# D-3")), False, id="main's citation renumbered too"
-        ),
-        pytest.param(
-            {**cited(3, "v0 = 0\n" + MAINS_CITING), "src/more.py": "# D-3\n"}, False, id="a new file citing it"
-        ),
-    ],
-)
-def test_2389_a_renumber_only_rebase_over_a_main_that_changed_a_citing_file_is_the_same_change(
-    tmp_path: Path, head_files: dict[str, str], same: bool
-) -> None:
-    """#2285: answered while claiming D-2, cited from a source comment and a fragment; main takes
-    D-2 and adds a line on top of the source file, and the rebase renumbers the claim to D-3. Only
-    the id moved and git's merge moved the rest, so the change is the one answered; any other line
-    differing from git's merge with the id renumbered still differs"""
-    work = checkout(tmp_path, {LOG: DECISIONS_LOG, "src/app.py": CITING})
-    answered = branched(
-        tmp_path,
-        work,
-        {**cited(2), LOG: DECISIONS_LOG + entry(2, "Digest")},
-        {LOG: THEIRS, "src/app.py": "v0 = 0\n" + MAINS_CITING},
-    )
-    head = again(work, {**head_files, LOG: THEIRS + entry(3, "Digest")})
-    assert same_change(str(work), "origin/main", answered, head, ()) is same
-
-
-def both_citing(own: int, mains: int) -> str:
-    """src/app.py after the rebase: the PR's line citing D-own, and main's own line, written alike,
-    citing D-mains"""
-    return "v0 = 0\n" + CITING.replace("v5 = 5\n", f"v5 = 5\n# see D-{own}\n").replace(
-        "v9 = 9\n", f"v9 = 9\n# see D-{mains}\n"
-    )
-
-
-@pytest.mark.parametrize(
-    ("app", "same"),
-    [
-        pytest.param(both_citing(3, 2), True, id="the PR's line renumbered"),
-        pytest.param(both_citing(3, 3), False, id="main's line renumbered too"),
-        pytest.param(both_citing(2, 3), False, id="main's line renumbered instead"),
-    ],
-)
-def test_2389_a_line_of_mains_written_as_the_prs_is_mains_by_its_place(tmp_path: Path, app: str, same: bool) -> None:
-    """#2389: main's own line citing the D-n main took reads exactly as the line the PR added citing
-    its claim; renumbering main's line changes main's code, whatever text the PR's line has"""
-    work = checkout(tmp_path, {LOG: DECISIONS_LOG, "src/app.py": CITING})
-    answered = branched(
-        tmp_path,
-        work,
-        {"src/app.py": CITING.replace("v5 = 5\n", "v5 = 5\n# see D-2\n"), LOG: DECISIONS_LOG + entry(2, "Digest")},
-        {LOG: THEIRS, "src/app.py": "v0 = 0\n" + CITING.replace("v9 = 9\n", "v9 = 9\n# see D-2\n")},
-    )
-    head = again(work, {"src/app.py": app, LOG: THEIRS + entry(3, "Digest")})
-    assert same_change(str(work), "origin/main", answered, head, ()) is same
 
 
 # S-055-12 to S-055-15: an agent's code pull request needs a review record of its head
@@ -4734,7 +4665,7 @@ def test_s056_4_a_held_pr_reads_queued_while_the_window_is_closed(tmp_path: Path
         "  queued: held by the land window (rollout:high); opens 2026-11-16 10:00 Asia/Nicosia",
     ]
     cli = ["--repo", str(windowed), "window", "--json", "--ref", "origin/main"]
-    assert uvx_calls(record) == [[f"shipmill=={PLUGIN_VERSION}", *cli]]  # run as decide classify is
+    assert uvx_calls(record) == [[f"shipmill=={PLUGIN_VERSION}", *cli]]  # run as zone classify is
     assert label_reads(tmp_path) == [["pr", "view", "7", "--json", "labels"]]
 
 
@@ -5094,7 +5025,7 @@ def test_s067_7_the_thread_is_read_once_for_the_decided_comment_and_the_answer(t
 
 def draft_spec_zones(config: str, filed: SpecIssue) -> list[dict[str, Any]]:
     """classify's zones for #7 adding SPEC as a draft, its body `Spec for #12`, #12 filed as filed is"""
-    policy = Policy.parse(loads(config, "base"), "base")
+    policy = read_settings(loads(config, "base"), "base")
     texts = {(decide_cli.HEAD, SPEC): decide_cli.spec_text("draft")}
     added = (FileChange(SPEC, "added", decide_cli.patch("x")),)
     pulls = decide_cli.FakePulls(added, texts, body=SPEC_BODY, issues={12: filed})

@@ -39,6 +39,7 @@ from cayu.budgets.base import (
     BudgetPolicy,
     BudgetReservationResult,
     _effective_budget_limit_id,
+    _is_ceiling,
     budget_check_payload,
     budget_limits_for_session,
     budget_reservation_payload,
@@ -85,6 +86,7 @@ from cayu.context.footprints import (
     analyze_request_footprint,
     copy_request_footprint_config,
 )
+from cayu.deadlines import current_execution_deadline, effective_deadline
 from cayu.events import (
     Event,
     EventType,
@@ -132,8 +134,12 @@ from cayu.runtime._durable_tool_round import _environment_name
 from cayu.runtime._event_writer import (
     RuntimeEventWriter,
 )
-from cayu.runtime._fork_cap_requests import require_fork_cap_request
+from cayu.runtime._fork_cap_requests import call_size, require_fork_cap_request
 from cayu.runtime._fork_simulation import session_simulated_tools, session_stand_in_tools
+from cayu.runtime._interruption_coordinator import (
+    _PENDING_INTERRUPTION_CASCADE_CHECKPOINT_KEY,
+    BackgroundInterruptionCoordinator,
+)
 from cayu.runtime._model_execution_selection import _session_agent_spec
 from cayu.runtime._recovery_ownership import (
     RecoveryOwnership,
@@ -145,6 +151,7 @@ from cayu.runtime._run_limits import (
     BudgetReservationLeaseLost,
     BudgetReservationLeaseLostBeforeModelDispatch,
     BudgetStepReservation,
+    CallSize,
     RunLimitController,
     add_budget_failure_note,
 )
@@ -152,6 +159,7 @@ from cayu.runtime._task_execution_admission import verifier_aware_task_execution
 from cayu.runtime._task_store_operation_boundary import (
     raise_task_store_operation_failure,
 )
+from cayu.runtime._transcript_view import checkpoint_projection_cursor
 from cayu.runtime.execution_identity import ExecutionProfileBehaviorIdentity
 from cayu.runtime.execution_profiles import (
     ExecutionProfileMismatchError,
@@ -162,7 +170,6 @@ from cayu.runtime.loop_policies import (
 from cayu.sessions._execution_profile_checkpoint import (
     execution_profile_from_session_metadata,
 )
-from cayu.sessions._execution_profile_rules import session_model_projection_cursor
 from cayu.sessions._invocation_scope import (
     attribute_event_to_current_interaction,
     attribute_events_to_current_interaction,
@@ -171,6 +178,7 @@ from cayu.sessions._operation_records import SessionOperationPublication
 from cayu.sessions.event_queries import EventQuery
 from cayu.sessions.records import (
     Session,
+    SessionInterruptionCascadePending,
 )
 from cayu.sessions.recovery import _incomplete_recovery_claim_from_checkpoint
 from cayu.sessions.requests import (
@@ -903,8 +911,10 @@ class SessionCompaction:
             [str | None], runtime_records.RegisteredEnvironment | None
         ],
         execution_profile_process_identity: str,
+        background_interruption_coordinator: BackgroundInterruptionCoordinator | None = None,
     ) -> None:
         self.session_store = session_store
+        self._background_interruption_coordinator = background_interruption_coordinator
         self._task_store = task_store
         self._get_budget_policy = get_budget_policy
         self._event_writer = event_writer
@@ -1157,6 +1167,31 @@ class SessionCompaction:
                     ):
                         yield event
                     return
+        if (
+            loaded_session.status in _session_checkpoint_admission._RESUMABLE_SESSION_STATUSES
+            and loaded_session.run_epoch == request.expected_run_epoch
+            and checkpoint_before_claim is not None
+            and _PENDING_INTERRUPTION_CASCADE_CHECKPOINT_KEY in checkpoint_before_claim
+            and self._background_interruption_coordinator is not None
+        ):
+            compaction_deadline = effective_deadline(
+                current_execution_deadline(),
+                loaded_session.execution_deadline,
+            )
+            cascade_state = await (
+                self._background_interruption_coordinator.wait_for_pending_interruption_cascade(
+                    loaded_session.id,
+                    deadline=compaction_deadline,
+                )
+            )
+            if cascade_state == "pending":
+                raise SessionInterruptionCascadePending(
+                    "Session has an incomplete background interruption cascade still in progress."
+                )
+            if cascade_state == "none":
+                checkpoint_before_claim = await self.session_store.load_checkpoint(
+                    loaded_session.id
+                )
         _session_checkpoint_admission._reject_unresumable_session_checkpoint(
             loaded_session,
             checkpoint_before_claim,
@@ -1174,7 +1209,15 @@ class SessionCompaction:
             )
 
         registered_agent = self._get_registered_agent(loaded_session.agent_name)
-        context_policy = registered_agent.context_policy
+        try:
+            session_provider = self._get_registered_provider(loaded_session.provider_name).provider
+        except KeyError:
+            session_provider = None
+        context_policy, _ = registered_agent.session_context_policies(
+            provider_name=loaded_session.provider_name,
+            provider=session_provider,
+            model=loaded_session.model,
+        )
         from cayu.context.adaptive import AdaptiveCompactionContextPolicy
         from cayu.context.plan import PlanContextPolicy
         from cayu.memory.context import AutomaticRecallContextPolicy
@@ -1207,7 +1250,9 @@ class SessionCompaction:
                     "Session compaction source transcript cursor is stale: expected "
                     f"{request.expected_transcript_cursor}, current {source_transcript_cursor}."
                 )
-            projection_cursor = session_model_projection_cursor(loaded_session)
+            projection_cursor = checkpoint_projection_cursor(
+                loaded_session, checkpoint_before_claim
+            )
             if projection_cursor:
                 transcript = list(
                     _transcript._project_model_target_snapshot(
@@ -1256,6 +1301,7 @@ class SessionCompaction:
                 causal_budget_id=loaded_session.causal_budget_id,
             ),
             *await self._run_limit_controller.fork_lineage_budget_limits(loaded_session),
+            *self._run_limit_controller.ceilings(),
         )
         candidate_request_budget_limits = request_budget_limits_for_session(
             limits=request.budget_limits,
@@ -1332,11 +1378,19 @@ class SessionCompaction:
         else:
             app_policy_budget_limits = candidate_app_policy_budget_limits
             budget_limits = (*app_policy_budget_limits, *candidate_request_budget_limits)
+
+        def current_ceilings(limits: tuple[BudgetLimit, ...]) -> tuple[BudgetLimit, ...]:
+            # A compaction can make several calls, and a ceiling can change between them.
+            if compactor_provider_name is None:
+                return limits
+            return self._run_limit_controller.with_current_ceilings(limits)
+
         dispatch_settlement_budget_limits = tuple(
             limit
             for limit in budget_limits
             if (
                 limit.reservation is not None
+                or _is_ceiling(limit)
                 or has_deferred_contextual_price(
                     limit.pricing,
                     provider_name=compactor_provider_name,
@@ -2476,8 +2530,8 @@ class SessionCompaction:
                 budget_operation_event_count = len(budget_operation_events)
                 budget_error = await self._enforce_compaction_budget_limits(
                     session=loaded_session,
-                    budget_limits=budget_limits,
-                    app_policy_budget_limits=app_policy_budget_limits,
+                    budget_limits=current_ceilings(budget_limits),
+                    app_policy_budget_limits=current_ceilings(app_policy_budget_limits),
                     attempt_events=budget_operation_events,
                     reached_budget_keys=reached_budget_keys,
                     request=request,
@@ -2501,7 +2555,7 @@ class SessionCompaction:
                     session=loaded_session,
                     registered_agent=registered_agent,
                     environment_name=environment_name,
-                    budget_limits=dispatch_settlement_budget_limits,
+                    budget_limits=current_ceilings(dispatch_settlement_budget_limits),
                     provider_name=actual_pricing_provider_name,
                     model=actual_model,
                     model_attempt_identity=model_attempt_identity,
@@ -2514,6 +2568,8 @@ class SessionCompaction:
                     billing_identity=billing_identity,
                     may_repeat_requests=provider.may_repeat_requests,
                     reports_request_charge=provider.reports_request_charge,
+                    size=lambda: call_size(provider, actual_pricing_provider_name, model_request),
+                    registered_provider=actual_provider_name,
                     reservation_identity_guard=reservation_identity_guard,
                     execution_profile_fingerprint=(compaction_execution_profile.fingerprint),
                 )
@@ -2968,8 +3024,8 @@ class SessionCompaction:
             final_budget_operation_event_count = len(final_budget_operation_events)
             budget_error = await self._enforce_compaction_budget_limits(
                 session=loaded_session,
-                budget_limits=budget_limits,
-                app_policy_budget_limits=app_policy_budget_limits,
+                budget_limits=current_ceilings(budget_limits),
+                app_policy_budget_limits=current_ceilings(app_policy_budget_limits),
                 attempt_events=final_budget_operation_events,
                 reached_budget_keys=reached_budget_keys,
                 request=request,
@@ -4114,139 +4170,142 @@ class SessionCompaction:
                 raise SessionCompactionAttemptSuperseded(
                     "Session compaction operation claim expired before renewal."
                 )
-            try:
-                await asyncio.wait_for(
-                    stop.wait(),
-                    timeout=min(sleep_seconds, remaining_claim_seconds),
-                )
-            except TimeoutError:
-                confirmed_claim_expires_at = state.confirmed_claim_expires_at
-                if (
-                    confirmed_claim_expires_at is not None
-                    and confirmed_claim_expires_at > claim_expires_at
-                ):
-                    claim_expires_at = confirmed_claim_expires_at
+            if sleep_seconds > 0:
                 try:
-                    claim_expires_at = (
-                        await self._reconcile_compaction_operation_claim_before_deadline(
-                            session_id=session.id,
-                            idempotency_key=request.idempotency_key,
-                            operation_id=operation_id,
-                            attempt_id=attempt_id,
-                            state=state,
-                        )
+                    await asyncio.wait_for(
+                        stop.wait(),
+                        timeout=min(sleep_seconds, remaining_claim_seconds / 2),
                     )
-                except SessionCompactionAttemptSuperseded:
-                    raise
-                except Exception:
-                    # The renewal transaction below revalidates the exact claim
-                    # against store time. A failed read cannot make a worker
-                    # clock authoritative for lease ownership.
+                except TimeoutError:
                     pass
-                remaining_seconds = state.remaining_claim_seconds()
-                if remaining_seconds <= 0:
-                    raise SessionCompactionAttemptSuperseded(
-                        "Session compaction operation claim expired before renewal."
-                    ) from None
-                renewal_started_monotonic = time.monotonic()
-                renewal_task = asyncio.create_task(
-                    self._renew_compaction_operation_claim(
-                        session=session,
-                        request=request,
-                        operation_id=operation_id,
-                        attempt_id=attempt_id,
-                        claim_expires_at=claim_expires_at,
-                        commit_started=(renewal_commit_started := threading.Event()),
-                    )
+                else:
+                    return
+            if stop.is_set():
+                return
+            confirmed_claim_expires_at = state.confirmed_claim_expires_at
+            if (
+                confirmed_claim_expires_at is not None
+                and confirmed_claim_expires_at > claim_expires_at
+            ):
+                claim_expires_at = confirmed_claim_expires_at
+            try:
+                claim_expires_at = await self._reconcile_compaction_operation_claim_before_deadline(
+                    session_id=session.id,
+                    idempotency_key=request.idempotency_key,
+                    operation_id=operation_id,
+                    attempt_id=attempt_id,
+                    state=state,
                 )
-                state.pending_store_task = renewal_task
-                renewal_task.add_done_callback(state.observe_store_task)
-                try:
-                    done, _pending = await asyncio.wait(
-                        {renewal_task},
-                        timeout=remaining_seconds,
-                    )
-                    if renewal_task not in done:
-                        if not renewal_commit_started.is_set():
-                            renewal_task.cancel()
-                        confirmed_claim_expires_at = state.confirmed_claim_expires_at
-                        if (
-                            confirmed_claim_expires_at is not None
-                            and confirmed_claim_expires_at > claim_expires_at
-                        ):
-                            claim_expires_at = (
-                                await self._reconcile_compaction_operation_claim_before_deadline(
-                                    session_id=session.id,
-                                    idempotency_key=request.idempotency_key,
-                                    operation_id=operation_id,
-                                    attempt_id=attempt_id,
-                                    state=state,
-                                )
-                            )
-                            sleep_seconds = _SESSION_OPERATION_CLAIM_HEARTBEAT_INTERVAL_SECONDS
-                            continue
-                        raise SessionCompactionAttemptSuperseded(
-                            "Session compaction operation claim renewal was not confirmed "
-                            "before its lease deadline."
-                        )
-                    claim_expires_at = renewal_task.result()
-                    state.confirm_claim(
-                        claim_expires_at,
-                        claim_deadline_monotonic=(
-                            renewal_started_monotonic
-                            + _SESSION_OPERATION_CLAIM_LEASE.total_seconds()
-                        ),
-                    )
-                except asyncio.CancelledError as cancellation:
-                    renewal_failure: BaseException | None = None
-                    if renewal_task.done():
-                        renewal_failure = _completed_session_operation_child_failure(
-                            renewal_task,
-                            operation="Session compaction claim renewal",
-                        )
-                    elif not renewal_commit_started.is_set():
+            except SessionCompactionAttemptSuperseded:
+                raise
+            except Exception:
+                # The renewal transaction below revalidates the exact claim
+                # against store time. A failed read cannot make a worker
+                # clock authoritative for lease ownership.
+                pass
+            remaining_seconds = state.remaining_claim_seconds()
+            if remaining_seconds <= 0:
+                raise SessionCompactionAttemptSuperseded(
+                    "Session compaction operation claim expired before renewal."
+                )
+            renewal_started_monotonic = time.monotonic()
+            renewal_task = asyncio.create_task(
+                self._renew_compaction_operation_claim(
+                    session=session,
+                    request=request,
+                    operation_id=operation_id,
+                    attempt_id=attempt_id,
+                    claim_expires_at=claim_expires_at,
+                    commit_started=(renewal_commit_started := threading.Event()),
+                )
+            )
+            state.pending_store_task = renewal_task
+            renewal_task.add_done_callback(state.observe_store_task)
+            try:
+                done, _pending = await asyncio.wait(
+                    {renewal_task},
+                    timeout=remaining_seconds,
+                )
+                if renewal_task not in done:
+                    if not renewal_commit_started.is_set():
                         renewal_task.cancel()
-                    if renewal_failure is not None:
-                        cancellation.add_note(
-                            "Session compaction claim renewal also failed during "
-                            f"cancellation: {type(renewal_failure).__name__}: "
-                            f"{renewal_failure}"
-                        )
-                        raise cancellation from renewal_failure
-                    raise
-                except SessionCompactionAttemptSuperseded:
-                    raise
-                except Exception as exc:
-                    try:
-                        durable_claim_expires_at = (
+                    confirmed_claim_expires_at = state.confirmed_claim_expires_at
+                    if (
+                        confirmed_claim_expires_at is not None
+                        and confirmed_claim_expires_at > claim_expires_at
+                    ):
+                        claim_expires_at = (
                             await self._reconcile_compaction_operation_claim_before_deadline(
                                 session_id=session.id,
                                 idempotency_key=request.idempotency_key,
                                 operation_id=operation_id,
                                 attempt_id=attempt_id,
                                 state=state,
-                                candidate_claim_deadline_monotonic=(
-                                    renewal_started_monotonic
-                                    + _SESSION_OPERATION_CLAIM_LEASE.total_seconds()
-                                ),
                             )
                         )
-                    except SessionCompactionAttemptSuperseded as ownership_failure:
-                        raise ownership_failure from exc
-                    except Exception as reconciliation_failure:
-                        exc.add_note(
-                            "Session compaction claim renewal reconciliation also failed: "
-                            f"{type(reconciliation_failure).__name__}: "
-                            f"{reconciliation_failure}"
+                        sleep_seconds = 0.0
+                        continue
+                    raise SessionCompactionAttemptSuperseded(
+                        "Session compaction operation claim renewal was not confirmed "
+                        "before its lease deadline."
+                    )
+                claim_expires_at = renewal_task.result()
+                state.confirm_claim(
+                    claim_expires_at,
+                    claim_deadline_monotonic=(
+                        renewal_started_monotonic + _SESSION_OPERATION_CLAIM_LEASE.total_seconds()
+                    ),
+                )
+            except asyncio.CancelledError as cancellation:
+                renewal_failure: BaseException | None = None
+                if renewal_task.done():
+                    renewal_failure = _completed_session_operation_child_failure(
+                        renewal_task,
+                        operation="Session compaction claim renewal",
+                    )
+                elif not renewal_commit_started.is_set():
+                    renewal_task.cancel()
+                if renewal_failure is not None:
+                    cancellation.add_note(
+                        "Session compaction claim renewal also failed during "
+                        f"cancellation: {type(renewal_failure).__name__}: "
+                        f"{renewal_failure}"
+                    )
+                    raise cancellation from renewal_failure
+                raise
+            except SessionCompactionAttemptSuperseded:
+                raise
+            except Exception as exc:
+                try:
+                    durable_claim_expires_at = (
+                        await self._reconcile_compaction_operation_claim_before_deadline(
+                            session_id=session.id,
+                            idempotency_key=request.idempotency_key,
+                            operation_id=operation_id,
+                            attempt_id=attempt_id,
+                            state=state,
+                            candidate_claim_deadline_monotonic=(
+                                renewal_started_monotonic
+                                + _SESSION_OPERATION_CLAIM_LEASE.total_seconds()
+                            ),
                         )
-                    else:
-                        if durable_claim_expires_at > claim_expires_at:
-                            claim_expires_at = durable_claim_expires_at
-                            sleep_seconds = _SESSION_OPERATION_CLAIM_HEARTBEAT_INTERVAL_SECONDS
-                            continue
-                    sleep_seconds = _SESSION_OPERATION_CLAIM_HEARTBEAT_RETRY_SECONDS
-                    continue
-                sleep_seconds = _SESSION_OPERATION_CLAIM_HEARTBEAT_INTERVAL_SECONDS
+                    )
+                except SessionCompactionAttemptSuperseded as ownership_failure:
+                    raise ownership_failure from exc
+                except Exception as reconciliation_failure:
+                    exc.add_note(
+                        "Session compaction claim renewal reconciliation also failed: "
+                        f"{type(reconciliation_failure).__name__}: "
+                        f"{reconciliation_failure}"
+                    )
+                else:
+                    if durable_claim_expires_at > claim_expires_at:
+                        claim_expires_at = durable_claim_expires_at
+                        sleep_seconds = _SESSION_OPERATION_CLAIM_HEARTBEAT_INTERVAL_SECONDS
+                        continue
+                sleep_seconds = _SESSION_OPERATION_CLAIM_HEARTBEAT_RETRY_SECONDS
+                continue
+            sleep_seconds = _SESSION_OPERATION_CLAIM_HEARTBEAT_INTERVAL_SECONDS
 
     async def _persist_compaction_attempt_events(
         self,
@@ -4520,7 +4579,9 @@ class SessionCompaction:
         billing_identity: BillingIdentity | None = None,
         may_repeat_requests: bool = False,
         reports_request_charge: bool | None = None,
+        registered_provider: str | None = None,
         execution_profile_fingerprint: str | None = None,
+        size: CallSize | None = None,
     ) -> BudgetReservationResult | None:
         model_attempt_identity = copy_model_attempt_identity(model_attempt_identity)
         setup = await self._run_limit_controller.reserve_operation_budgets(
@@ -4533,6 +4594,8 @@ class SessionCompaction:
             model_attempt_identity=model_attempt_identity,
             may_repeat_requests=may_repeat_requests,
             reports_request_charge=reports_request_charge,
+            size=size,
+            registered_provider=registered_provider,
             environment_name=environment_name,
             settlement_event_payload=self._event_writer.prepare_budget_settlement_template(
                 Event(

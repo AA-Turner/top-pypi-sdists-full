@@ -27,7 +27,7 @@ def user_feedback(
     trace_id: str,
     span_id: str,
     rated_trace_id: str,
-    conversation_id: str,
+    conversation_id: Optional[str],
     source_agent_id: str,
     timestamp: Timestamp,
     progress_ts: Timestamp,
@@ -50,6 +50,7 @@ def user_feedback(
     comment in one record.
     ``timestamp`` is when the user gave the feedback, and ``progress_ts`` the feedback's
     own source progress time, which becomes ``montecarlo.collected_ts``.
+    ``conversation_id`` is the rated turn's value, or ``None`` when that turn has none.
 
     The MC runtime must stamp ``montecarlo.agent_name`` on spans, or ``service.name`` must be
     in the resource attributes, or AO drops feedback rows. The instrumentation scope alone

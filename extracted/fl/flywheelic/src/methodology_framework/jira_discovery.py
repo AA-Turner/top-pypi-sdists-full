@@ -504,6 +504,19 @@ def discover_custom_fields(
     return result
 
 
+def _resolve_name_matches(
+    kind: str, canonical_name: str, project_key: str, matches: list[tuple[str, str]]
+) -> str:
+    first_name, first_id = matches[0]
+    for name, item_id in matches[1:]:
+        if item_id != first_id:
+            raise DiscoveryError(
+                f"Ambiguous {kind} {canonical_name!r} in Jira project {project_key}: "
+                f"{first_name!r} (id={first_id}) and {name!r} (id={item_id})."
+            )
+    return first_id
+
+
 def discover_statuses(
     session: Any,
     base_url: str,
@@ -514,17 +527,18 @@ def discover_statuses(
     resp.raise_for_status()
     raw: list[dict[str, Any]] = resp.json()
 
-    name_to_id: dict[str, str] = {}
+    matches_by_name: dict[str, list[tuple[str, str]]] = {}
     for issue_type in raw:
         for status in issue_type.get("statuses", []):
-            name_to_id[status["name"]] = status["id"]
+            name = status["name"]
+            matches_by_name.setdefault(name.casefold(), []).append((name, status["id"]))
 
     result: dict[str, str] = {}
     for name in _canonical_status_names():
-        status_id = name_to_id.get(name)
-        if status_id is None:
+        matches = matches_by_name.get(name.casefold())
+        if not matches:
             raise _fail("status", name, project_key)
-        result[name] = status_id
+        result[name] = _resolve_name_matches("status", name, project_key, matches)
     return result
 
 
@@ -585,19 +599,26 @@ def discover_transitions(
     resp.raise_for_status()
     transitions_data: dict[str, Any] = resp.json()
 
-    name_to_id: dict[str, str] = {}
+    matches_by_name: dict[str, list[tuple[str, str]]] = {}
     for transition in transitions_data.get("transitions", []):
-        name_to_id[transition["name"]] = str(transition["id"])
+        name = transition["name"]
+        matches_by_name.setdefault(name.casefold(), []).append((name, str(transition["id"])))
 
-    missing = _canonical_transition_names() - set(name_to_id.keys())
+    canonical_names = sorted(_canonical_transition_names())
+    missing = [name for name in canonical_names if name.casefold() not in matches_by_name]
     if missing:
         raise DiscoveryError(
             f"Project {project_key}'s workflow is missing required transition(s): "
-            f"{', '.join(sorted(missing))}. "
+            f"{', '.join(missing)}. "
             f"Run 'methodology-framework bootstrap-jira --verify "
             f"--project-key={project_key}' to identify the gaps."
         )
-    return name_to_id
+    return {
+        name: _resolve_name_matches(
+            "transition", name, project_key, matches_by_name[name.casefold()]
+        )
+        for name in canonical_names
+    }
 
 
 def discover_link_types(

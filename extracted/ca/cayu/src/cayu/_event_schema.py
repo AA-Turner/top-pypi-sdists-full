@@ -19,6 +19,7 @@ from cayu.providers.request_controls import (
 )
 from cayu.releases import RELEASE_EVENT_PAYLOAD_KEY, ReleaseIdentity
 from cayu.tools._argument_publication import ARGUMENTS_IDENTITY_FIELD
+from cayu.tools._replaced_result_schema import REPLACED_RESULT_DIGEST_FIELD
 from cayu.tools._shared_artifact_result_schema import (
     SHARED_ARTIFACT_RESULT_AUTHORITY_FIELD,
     SHARED_ARTIFACT_RESULT_EVENT_SCHEMA_PATHS,
@@ -437,6 +438,7 @@ _MODEL_CONTEXT_PRESSURE_NESTED_PATHS = frozenset(
         ("context_pressure", "estimated_structured_output_input_tokens"),
         ("context_pressure", "estimated_request_options_input_tokens"),
         ("context_pressure", "estimated_request_overhead_input_tokens"),
+        ("context_pressure", "request_overhead_sha256"),
     }
 )
 
@@ -763,6 +765,8 @@ _TOOL_RESULT_NESTED_PATHS = frozenset(
         ("result", "structured", "durable_value_error_observed_lower_bound"),
         ("result", "structured", "isolated_tool_failure_code"),
         ("result", "structured", "isolated_tool_cleanup_failure_code"),
+        ("result", "structured", "stopped_after_seconds"),
+        ("result", "structured", "stopped_by"),
         ("result", "structured", "tool_execution_boundary"),
         ("result", "structured", "tool_timeout_strength"),
     }
@@ -848,12 +852,19 @@ _PENDING_TOOL_CALL_FIELD_NAMES = frozenset(
         "arguments",
         "arguments_state",
         "metadata",
+        "planned_runs",
         "policy_decision",
         "policy_evidence",
         "reason",
         "tool_call_id",
         "tool_name",
     }
+)
+
+
+# One run of a call's ``planned_runs``. Its arguments are quarantined like the call's.
+_PENDING_PLANNED_RUN_FIELD_NAMES = frozenset(
+    {"arguments", "key", "needs_approval", "place", "reason", "taint_labels", "tool_name"}
 )
 
 
@@ -876,6 +887,7 @@ _PENDING_APPROVAL_FIELD_NAMES = frozenset(
         "model_step_id",
         "publish_arguments",
         "reason",
+        "replay_after_worker_loss",
         "retry_policy",
         "secret_resolution_scope",
         "structured_output",
@@ -943,6 +955,10 @@ def _pause_schema_paths(
             *(
                 (container_name, "tool_calls", "*", field_name)
                 for field_name in _PENDING_TOOL_CALL_FIELD_NAMES
+            ),
+            *(
+                (container_name, "tool_calls", "*", "planned_runs", "*", field_name)
+                for field_name in _PENDING_PLANNED_RUN_FIELD_NAMES
             ),
         }
     )
@@ -1377,7 +1393,7 @@ def _event_policies() -> dict[EventType, EventPayloadPolicy]:
             | _MODEL_BILLING_IDENTITY_NESTED_PATHS
             | _MODEL_BUDGET_SETTLEMENT_NESTED_PATHS
             | {("retry_decision", key) for key in RetryDecision.model_fields}
-            | {("request_charge", "amount"), ("request_charge", "currency")}
+            | {("request_charge", key) for key in ("amount", "currency", "request_id")}
         ),
         nested_authority_paths=(
             auxiliary_start.nested_authority_paths | _MODEL_BUDGET_SETTLEMENT_AUTHORITY_PATHS
@@ -1526,6 +1542,7 @@ def _event_policies() -> dict[EventType, EventPayloadPolicy]:
         "step_classification",
         "stop_reason",
         "stop_sequence",
+        "stream_cleanup_failed",
         "tool_round_id",
         "transcript_cursor",
         "usage",
@@ -1546,6 +1563,7 @@ def _event_policies() -> dict[EventType, EventPayloadPolicy]:
                 ("step_classification", "reason"),
                 ("request_charge", "amount"),
                 ("request_charge", "currency"),
+                ("request_charge", "request_id"),
             }
         ),
         authority_keys=_MODEL_EXECUTION_AUTHORITY_KEYS,
@@ -1661,6 +1679,7 @@ def _event_policies() -> dict[EventType, EventPayloadPolicy]:
     )
     policies[EventType.MODEL_ERROR] = _policy(
         *model_failure_keys,
+        "output_before_failure",
         "purpose",
         "execution_admission",
         "provider_operation_progress",
@@ -1681,6 +1700,7 @@ def _event_policies() -> dict[EventType, EventPayloadPolicy]:
         public_authority_keys=_EXECUTION_PROFILE_PUBLIC_AUTHORITY_KEYS,
     )
     policies[EventType.MODEL_ATTEMPT_DISCARDED] = _policy(
+        "output_before_failure",
         "attempt",
         "retry",
         "retry_disposition",
@@ -1999,6 +2019,8 @@ def _event_policies() -> dict[EventType, EventPayloadPolicy]:
         "manual_recovery",
         "outcome_unknown",
         "registration_state",
+        "stopped_after_seconds",
+        "stopped_by",
         "terminal_outcome",
         "failure_evidence",
         "places",
@@ -2007,6 +2029,7 @@ def _event_policies() -> dict[EventType, EventPayloadPolicy]:
         "tool_timeout_strength",
         WEB_ACCESS_RESULT_AUTHORITY_FIELD,
         SHARED_ARTIFACT_RESULT_AUTHORITY_FIELD,
+        REPLACED_RESULT_DIGEST_FIELD,
         *_TOOL_TERMINAL_TIMING_KEYS,
     }
     tool_actor_paths = _resolution_actor_nested_paths("resolved_by")
@@ -2183,11 +2206,13 @@ def _event_policies() -> dict[EventType, EventPayloadPolicy]:
                 "resolution_request_digest",
                 WEB_ACCESS_RESULT_AUTHORITY_FIELD,
                 SHARED_ARTIFACT_RESULT_AUTHORITY_FIELD,
+                REPLACED_RESULT_DIGEST_FIELD,
                 *_TOOL_TERMINAL_TIMING_KEYS,
             },
             internal_authority_keys={
                 WEB_ACCESS_RESULT_AUTHORITY_FIELD,
                 SHARED_ARTIFACT_RESULT_AUTHORITY_FIELD,
+                REPLACED_RESULT_DIGEST_FIELD,
             },
             public_authority_keys=(
                 _EXECUTION_PROFILE_PUBLIC_AUTHORITY_KEYS
@@ -3266,9 +3291,10 @@ def _event_policies() -> dict[EventType, EventPayloadPolicy]:
         "bound_workspace_id configured_workspace_id environment_factory_release error "
         "error_type execution_profile_fingerprint factory_allocation_action failures final_git_receipt final_revision final_snapshot has_bound_runner "
         "has_configured_runner outcome phase_timings source_publication_receipt source_workspace_id "
-        "terminal_outcome",
+        "terminal_outcome reason resolved_by",
         owned_nested_paths=(
             terminal_finalization_owned_paths
+            | _resolution_actor_nested_paths("resolved_by")
             | {
                 ("source_publication_receipt", field_name)
                 for field_name in {

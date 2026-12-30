@@ -24,6 +24,8 @@ from methodology_framework.router_skill import skill_paths
 logger = logging.getLogger(__name__)
 
 MANIFEST_PATH = ".flywheel/skeleton-manifest.json"
+STORY_PR_SUITE_PATH = ".github/workflows/story-pr-test-suite.yml"
+STORY_PR_SUITE_TEMPLATE = ("templates", "github_workflows", "consumer", "story-pr-test-suite.yml")
 
 SKELETON_INVENTORY: tuple[str, ...] = (
     ".flywheel/version",
@@ -34,6 +36,8 @@ SKELETON_INVENTORY: tuple[str, ...] = (
     ".github/workflows/flywheel-populate-story-acus.yml",
     ".github/workflows/flywheel-story-lint.yml",
     ".github/workflows/flywheel-story-post-exec-gate.yml",
+    ".github/workflows/flywheel-test-folder-pr-check.yml",
+    ".github/workflows/flywheel-test-story-evidence-gate.yml",
     ".github/workflows/flywheel-sync.yml",
     ".github/workflows/flywheel-version-guard.yml",
     ".github/workflows/flywheel-jira-close-on-merge.yml",
@@ -42,6 +46,9 @@ SKELETON_INVENTORY: tuple[str, ...] = (
     ".github/workflows/populate-story-acus.yml",
     ".github/workflows/story-lint.yml",
     ".github/workflows/story-post-exec-gate.yml",
+    ".github/workflows/test-folder-pr-check.yml",
+    ".github/workflows/test-story-evidence-gate.yml",
+    STORY_PR_SUITE_PATH,
     ".github/workflows/flywheel-materialize.yml",
     ".github/workflows/claude-review.yml",
     ".github/workflows/jira-close-on-merge.yml",
@@ -84,6 +91,14 @@ TEMPLATE_MAP: tuple[tuple[tuple[str, ...] | None, str], ...] = (
         ".github/workflows/flywheel-story-post-exec-gate.yml",
     ),
     (
+        ("templates", "github_workflows", "wrappers", "flywheel-test-folder-pr-check.yml"),
+        ".github/workflows/flywheel-test-folder-pr-check.yml",
+    ),
+    (
+        ("templates", "github_workflows", "wrappers", "flywheel-test-story-evidence-gate.yml"),
+        ".github/workflows/flywheel-test-story-evidence-gate.yml",
+    ),
+    (
         ("templates", "github_workflows", "wrappers", "flywheel-sync.yml"),
         ".github/workflows/flywheel-sync.yml",
     ),
@@ -116,6 +131,15 @@ TEMPLATE_MAP: tuple[tuple[tuple[str, ...] | None, str], ...] = (
         ("templates", "github_workflows", "consumer", "story-post-exec-gate.yml"),
         ".github/workflows/story-post-exec-gate.yml",
     ),
+    (
+        ("templates", "github_workflows", "consumer", "test-folder-pr-check.yml"),
+        ".github/workflows/test-folder-pr-check.yml",
+    ),
+    (
+        ("templates", "github_workflows", "consumer", "test-story-evidence-gate.yml"),
+        ".github/workflows/test-story-evidence-gate.yml",
+    ),
+    (STORY_PR_SUITE_TEMPLATE, STORY_PR_SUITE_PATH),
     (
         ("templates", "github_workflows", "consumer", "flywheel-materialize.yml"),
         ".github/workflows/flywheel-materialize.yml",
@@ -186,6 +210,8 @@ WRAPPER_DESTINATIONS: tuple[str, ...] = (
     ".github/workflows/flywheel-populate-story-acus.yml",
     ".github/workflows/flywheel-story-lint.yml",
     ".github/workflows/flywheel-story-post-exec-gate.yml",
+    ".github/workflows/flywheel-test-folder-pr-check.yml",
+    ".github/workflows/flywheel-test-story-evidence-gate.yml",
     ".github/workflows/flywheel-sync.yml",
     ".github/workflows/flywheel-version-guard.yml",
     ".github/workflows/flywheel-jira-close-on-merge.yml",
@@ -200,6 +226,9 @@ CONSUMER_WORKFLOW_DESTINATIONS: tuple[str, ...] = (
     ".github/workflows/sync-stories-to-jira.yml",
     ".github/workflows/populate-story-acus.yml",
     ".github/workflows/story-post-exec-gate.yml",
+    ".github/workflows/test-folder-pr-check.yml",
+    ".github/workflows/test-story-evidence-gate.yml",
+    STORY_PR_SUITE_PATH,
     ".github/workflows/flywheel-materialize.yml",
     ".github/workflows/jira-close-on-merge.yml",
     ".github/workflows/writeback-merge.yml",

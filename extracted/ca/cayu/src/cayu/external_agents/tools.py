@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import AsyncIterator, Iterable
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
 from uuid import uuid4
 
+from cayu._application_registration_entrances import _with_approval_floor
 from cayu.agents import AgentSpec
 from cayu.applications import CayuApp
 from cayu.approvals.authorization_grants import APPROVED_ARGUMENTS_REAUTHORIZATION_METADATA_KEY
@@ -28,6 +32,10 @@ from cayu.tools._terminal_bounds import MIN_TOOL_TERMINAL_PAYLOAD_BYTES
 from cayu.tools.base import Tool, ToolContext, ToolEffect, ToolResult, ToolSpec
 from cayu.tools.policy import ToolPolicy, ToolPolicyDecision, ToolPolicyRequest, ToolPolicyResult
 
+# The session whose tool call the current task, or one that started it, dispatches.
+_DISPATCHES: ContextVar[str] = ContextVar("external_tool_dispatch", default="")
+_LOG = logging.getLogger(__name__)
+_CALLER_GONE = "The external agent no longer waits for this call."
 _DISPATCH_PROVIDER = "cayu-tool-dispatch"
 _DISPATCH_MODEL = "tool-dispatch"
 _FREE_STEP: dict[str, Any] = {
@@ -82,8 +90,9 @@ class _ToolDispatchProvider(ModelProvider):
 
 
 class _LiveToolHook(RuntimeHook):
-    def __init__(self, app, active, invocations) -> None:
-        self.app, self.active, self.invocations = app, active, invocations
+    def __init__(self, app, active, started, invocations) -> None:
+        self.app, self.active, self.started = app, active, started
+        self.invocations = invocations
 
     async def before_tool_call(self, context):
         if context.session.id not in self.active:
@@ -109,6 +118,7 @@ class _LiveToolHook(RuntimeHook):
             )
         task = asyncio.current_task()
         assert task is not None
+        self.started[context.session.id] = _DISPATCHES.get() == context.session.id
         self.invocations.setdefault(context.session.id, set()).add(task)
         return None
 
@@ -145,12 +155,12 @@ class ExternalPermissionTool(Tool):
 
 
 class _ExternalToolPolicy(ToolPolicy):
-    def __init__(self, inner: ToolPolicy, tools: dict[str, Tool]) -> None:
+    def __init__(self, bridge: CayuToolBridge, inner: ToolPolicy) -> None:
+        self.bridge = bridge
         self.inner = inner
-        self.tools = tools
 
     async def authorize(self, request: ToolPolicyRequest) -> ToolPolicyResult:
-        tool = self.tools.get(request.tool_name)
+        tool = self.bridge.tools.get(request.tool_name)
         if isinstance(tool, ExternalPermissionTool):
             if request.metadata.get(APPROVED_ARGUMENTS_REAUTHORIZATION_METADATA_KEY) is True:
                 return ToolPolicyResult(
@@ -163,7 +173,35 @@ class _ExternalToolPolicy(ToolPolicy):
                     "metadata": {**request.metadata, "cayu:external_builtin_permission": True},
                 }
             )
-        return await self.inner.authorize(request)
+        result = await self.inner.authorize(request)
+        if result.decision is ToolPolicyDecision.HOLD:
+            # The external agent waits for this answer, and a call approved after it left
+            # doesn't run.
+            result = result.model_copy(update={"decision": ToolPolicyDecision.REQUIRE_APPROVAL})
+        if result.decision is not ToolPolicyDecision.REQUIRE_APPROVAL:
+            return result
+        running = self.bridge.running_unwaited(request.tool_name, request.session.parent_session_id)
+        if not running:
+            return result
+        # The model was told that such a call timed out. Only a person can tell what a
+        # second one beside it would do.
+        note = (
+            "An earlier call of this tool by the same external agent was still running when "
+            f"this was asked, and nobody waits for its result: {', '.join(running)}."
+        )
+        reason = note if result.reason is None else f"{result.reason}\n{note}"
+        return result.model_copy(update={"reason": reason})
+
+
+@dataclass
+class ToolCaller:
+    """Whoever waits for one tool call."""
+
+    session_id: str = ""
+    #: The external agent's session that the call came from.
+    parent_session_id: str = ""
+    #: Why it stopped waiting, for whoever sees the call's approval.
+    left: str | None = None
 
 
 class CayuToolBridge:
@@ -189,7 +227,12 @@ class CayuToolBridge:
         self.environment_name = environment_name
         self.tools = {tool.name: tool for tool in tools}
         self.active: set[str] = set()
+        # The active ones whose tool was let through to run, and whether their own call runs it.
+        # After an approval it runs in the decision of the one who gave it.
+        self.started: dict[str, bool] = {}
         self.invocations: dict[str, set[asyncio.Task]] = {}
+        # The started ones that go on although nobody waits for them.
+        self.unwaited: dict[str, tuple[str, str]] = {}
         self.calls: dict[str, dict[str, Any]] = {}
         # Each bridge owns its provider registration; sharing its commercial
         # identity does not share mutable call state.
@@ -200,8 +243,11 @@ class CayuToolBridge:
         app.register_agent(
             AgentSpec(name=name, provider_name=provider.name, model=_DISPATCH_MODEL),
             tools=list(self.tools.values()),
-            runtime_hooks=[_LiveToolHook(app, self.active, self.invocations)],
-            tool_policy=_ExternalToolPolicy(policy, self.tools),
+            runtime_hooks=[_LiveToolHook(app, self.active, self.started, self.invocations)],
+            # The tools' own approvals are asked for beneath, so that they too name such a call.
+            tool_policy=_ExternalToolPolicy(
+                self, _with_approval_floor(policy, list(self.tools.values())) or policy
+            ),
         )
 
     async def call(
@@ -212,10 +258,17 @@ class CayuToolBridge:
         parent_session_id: str,
         execution_deadline: ExecutionDeadline,
         call_id: str,
+        caller: ToolCaller | None = None,
     ) -> ToolResult:
+        """Run one tool call. Cancelling this breaks it off, and closes an open approval."""
+
         if name not in self.tools:
             return ToolResult(content="Tool is not offered to this external agent.", is_error=True)
         session_id = f"external-tool-{uuid4().hex}"
+        if caller is None:
+            caller = ToolCaller()
+        caller.session_id = session_id
+        caller.parent_session_id = parent_session_id
         parent = await self.app.session_store.load(parent_session_id)
         if (
             parent is None
@@ -244,6 +297,7 @@ class CayuToolBridge:
                 messages=[Message.text("user", session_id)],
                 max_steps=2,
             )
+            _DISPATCHES.set(session_id)
             async for _event in self.app.run(request):
                 pass
             while True:
@@ -281,10 +335,17 @@ class CayuToolBridge:
                     )
                 execution_deadline.require_admission("external tool approval wait")
                 await asyncio.sleep(min(0.1, execution_deadline.remaining_seconds() or 0.1))
+        except BaseException:
+            self.active.discard(session_id)
+            if session_id not in self.started:
+                await join_cleanup(self._close(session_id, caller.left or _CALLER_GONE))
+            raise
         finally:
             # A late approval cannot execute a tool after its external caller
             # has left, nor after process restart where this set is empty.
             self.active.discard(session_id)
+            self.started.pop(session_id, None)
+            self.unwaited.pop(session_id, None)
             self.calls.pop(session_id, None)
             calls = self.invocations.pop(session_id, set()) - {asyncio.current_task()}
 
@@ -294,6 +355,51 @@ class CayuToolBridge:
                 await asyncio.gather(*calls, return_exceptions=True)
 
             await join_cleanup(stop_calls())
+
+    def caller_left(self, name: str, caller: ToolCaller, *, cancelled: bool) -> bool:
+        """Decide what becomes of a call nobody waits for: whether to break it off.
+
+        A tool that has started is broken off only if that leaves nothing to settle: one
+        with an outside effect would leave a call whose outcome a person has to find out, and
+        so would one that a person approved: it runs in their decision, which would be cut off.
+        ``cancelled`` says that the caller asked for it. A connection that closed did not.
+        """
+
+        if caller.session_id in self.started:
+            effect = self.tools[name].spec.effect
+            stops = (
+                cancelled and self.started[caller.session_id] and effect is not ToolEffect.EXTERNAL
+            )
+            if not stops:
+                self.unwaited[caller.session_id] = (name, caller.parent_session_id)
+            return stops
+        # From here on the tool can't start any more, whoever approves it.
+        self.active.discard(caller.session_id)
+        return True
+
+    def running_unwaited(self, name: str, parent_session_id: str | None) -> list[str]:
+        """The sessions of an external run's calls of a tool that go on with nobody waiting."""
+
+        return [
+            self.app.project_session_id_for_exposure(session_id)
+            for session_id, call in self.unwaited.items()
+            if call == (name, parent_session_id)
+        ]
+
+    async def _close(self, session_id: str, reason: str) -> None:
+        """Take the approval of a call that never started away from whoever would decide it."""
+
+        try:
+            state = await self.app.session_store.load_state(session_id)
+            if state is not None and state.status is SessionStatus.INTERRUPTED:
+                await self.app.close_session(session_id, reason=reason)
+        except Exception as error:
+            # The approval stays to be seen. The hook refuses the call it is for.
+            _LOG.warning(
+                "The approval of external tool session %s couldn't be closed: %s",
+                session_id,
+                type(error).__name__,
+            )
 
     async def authorize(
         self,
@@ -352,6 +458,29 @@ async def external_tool_scope(
         await join_cleanup(endpoint.close())
 
 
+@dataclass
+class StartedToolCall:
+    """A call that goes on by itself, whether its result is waited for or not."""
+
+    bridge: CayuToolBridge
+    params: dict[str, Any]
+    caller: ToolCaller
+    task: asyncio.Task[dict[str, Any]]
+
+    def leave(self, reason: str, *, cancelled: bool) -> None:
+        """The caller stopped waiting. A second reason counts only if it asks for more."""
+
+        if self.task.done():
+            return
+        self.caller.left = self.caller.left or reason
+        if not self.caller.session_id or self.bridge.caller_left(
+            self.params["name"], self.caller, cancelled=cancelled
+        ):
+            self.task.cancel()
+        # Nobody asks for the result, so nobody would hear of an error either.
+        self.task.add_done_callback(lambda task: task.cancelled() or task.exception())
+
+
 class CallableToolEndpoint:
     def __init__(
         self, bridge: CayuToolBridge, session_id: str, deadline: ExecutionDeadline
@@ -369,7 +498,19 @@ class CallableToolEndpoint:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
 
-    async def dispatch(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+    def begin(self, params: dict[str, Any]) -> StartedToolCall:
+        """Start a ``tools/call`` whose caller may stop waiting for it."""
+
+        caller = ToolCaller()
+        task = asyncio.create_task(self.dispatch("tools/call", params, caller=caller))
+        # Also before its first step, so that closing this endpoint stops it.
+        self.tasks.add(task)
+        task.add_done_callback(self.tasks.discard)
+        return StartedToolCall(self.bridge, params, caller, task)
+
+    async def dispatch(
+        self, method: str, params: dict[str, Any], *, caller: ToolCaller | None = None
+    ) -> dict[str, Any]:
         """MCP method handler; transport authentication stays in the service."""
         if not self.active:
             raise PermissionError("External tool capability has expired.")
@@ -391,6 +532,7 @@ class CallableToolEndpoint:
                     parent_session_id=self.session_id,
                     execution_deadline=self.deadline,
                     call_id=f"mcp-{uuid4().hex}",
+                    caller=caller,
                 )
         finally:
             self.tasks.discard(task)

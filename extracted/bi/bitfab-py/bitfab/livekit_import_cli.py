@@ -47,7 +47,7 @@ def _parser() -> argparse.ArgumentParser:
         prog="bitfab-import-livekit --registry <path>",
         description=(
             "Import LiveKit calls Bitfab did not record, from a session report "
-            "or from LiveKit Cloud, as call traces that replay like recorded "
+            "or from LiveKit Cloud, as call traces that can be run again like recorded "
             "ones. Nothing runs and no LLM is called. Importing the same call "
             "again (same --external-id, by default its room ID) updates its "
             "trace instead of adding another."
@@ -57,7 +57,7 @@ def _parser() -> argparse.ArgumentParser:
         "pipeline",
         nargs="?",
         help=(
-            "The registry entry that replays whole calls: what "
+            "The registry entry that runs whole calls: what "
             "integration.simulate_call() returned. Optional when the registry "
             "has only one such entry."
         ),
@@ -128,7 +128,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--userdata",
         help=(
-            "A JSON object a replay hands the agent as the scenario's userdata, "
+            "A JSON object a scenario run hands the agent as the scenario's userdata, "
             "as instrument(session, replay_userdata=) records it."
         ),
     )
@@ -148,7 +148,7 @@ def _parser() -> argparse.ArgumentParser:
         "--call-direction",
         choices=("inbound", "outbound"),
         help=(
-            "outbound when the agent placed the call, so a replay has the "
+            "outbound when the agent placed the call, so a scenario run has the "
             "simulated person answer as the party it called. Omitted, the "
             "simulated person plays the caller."
         ),
@@ -172,7 +172,7 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help=(
             "Also import each user turn as its own trace under the integration's "
-            "key, as a recorded call's turns are, so a run_turn() entry replays "
+            "key, as a recorded call's turns are, so a run_turn() entry can run "
             "one turn on its own. Each turn links to the call's trace."
         ),
     )
@@ -197,18 +197,18 @@ def _pipeline(registry: ReplayRegistry, named: str | None, stderr: TextIO) -> st
         return entries[0]
     if not entries:
         raise ValueError(
-            "The registry has no entry that replays recorded LiveKit calls. "
+            "The registry has no entry that runs recorded LiveKit calls. "
             "Register what integration.simulate_call() returns."
         )
     raise ValueError(
-        "The registry has more than one entry that replays LiveKit calls, so "
+        "The registry has more than one entry that runs LiveKit calls, so "
         f"name one: {', '.join(entries)}"
     )
 
 
 def _replay_hint(registry_path: str, pipeline: str, trace_ids: list[str]) -> str:
     return (
-        f"[import] Replay with: bitfab-replay --registry {registry_path} "
+        f"[import] Run with: bitfab-run-scenarios --registry {registry_path} "
         f"{pipeline} --trace-ids {','.join(trace_ids)} "
         "--code-change working-tree --experiment-group-id <uuid>"
     )
@@ -226,11 +226,11 @@ def _turn_hint(
     ]
     if not entries:
         return (
-            "[import] To replay a turn on its own, register what run_turn() "
+            "[import] To run a turn on its own, register what run_turn() "
             f'returns under "{key}".'
         )
     return (
-        f"[import] Replay turns with: bitfab-replay --registry {registry_path} "
+        f"[import] Run turns with: bitfab-run-scenarios --registry {registry_path} "
         f"{entries[0]} --trace-ids {','.join(turn_ids)} "
         "--code-change working-tree --experiment-group-id <uuid>"
     )

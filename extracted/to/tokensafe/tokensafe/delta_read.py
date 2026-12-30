@@ -50,7 +50,7 @@ def record_delivered_slice(
     if not abs_path or not full_text or len(full_text.encode("utf-8", errors="ignore")) > _MAX_SNAPSHOT_BYTES:
         return
     sha = hashlib.sha256(full_text.encode("utf-8", errors="replace")).hexdigest()
-    key = (str(session_id or "default"), os.path.realpath(abs_path))
+    key = (str(session_id or "default"), os.path.normcase(os.path.realpath(abs_path)))
     lo, hi = max(1, int(start_line)), max(1, int(end_line))
     if hi < lo:
         return
@@ -91,13 +91,17 @@ def subtract_covered_ranges(
     if not delta_read_enabled() or not abs_path or not full_text:
         return None
     sha = hashlib.sha256(full_text.encode("utf-8", errors="replace")).hexdigest()
-    key = (str(session_id or "default"), os.path.realpath(abs_path))
+    key = (str(session_id or "default"), os.path.normcase(os.path.realpath(abs_path)))
     with _LOCK:
         prev = _SNAPSHOTS.get(key)
     if not prev or prev[0] != sha:
         return None
+    lines = full_text.splitlines()
+    if not lines:
+        return None
     covered = prev[2]
-    req_lo, req_hi = max(1, int(start_line)), max(1, int(end_line))
+    req_lo = max(1, min(len(lines), int(start_line)))
+    req_hi = max(1, min(len(lines), int(end_line)))
     if req_hi < req_lo:
         return None
     unread: List[Tuple[int, int]] = []
@@ -118,7 +122,6 @@ def subtract_covered_ranges(
     total_unread = sum(b - a + 1 for a, b in unread)
     if total_unread >= total_req:
         return None
-    lines = full_text.splitlines()
     name = os.path.basename(abs_path)
     if not unread:
         return {
@@ -152,12 +155,16 @@ def compute_post_edit_delta(
     if len(new_text.encode("utf-8", errors="ignore")) > _MAX_SNAPSHOT_BYTES:
         return None
     new_sha = hashlib.sha256(new_text.encode("utf-8", errors="replace")).hexdigest()
-    key = (str(session_id or "default"), os.path.realpath(abs_path))
+    key = (str(session_id or "default"), os.path.normcase(os.path.realpath(abs_path)))
     with _LOCK:
         prev = _SNAPSHOTS.get(key)
     if not prev or prev[0] == new_sha:
         return None
     old_lines = prev[1].splitlines()
+    # Require full-file prior coverage before computing a post-edit whole-file delta.
+    _cov = prev[2] or []
+    if not _cov or _cov[0][0] > 1 or _cov[-1][1] < len(old_lines):
+        return None
     new_lines = new_text.splitlines()
     if len(new_lines) < 40:
         return None
@@ -173,9 +180,12 @@ def compute_post_edit_delta(
     if changed == 0 or changed > max_changed_lines or (changed / float(max(1, len(new_lines)))) > max_changed_ratio:
         return None
     orig_tok = count_tokens(new_text)
-    _, marker = stash_block(new_text, source=f"delta:{os.path.basename(abs_path)}")
     header = f"// [TokenSafe Post-Edit Delta: +{adds}/-{dels} lines in {os.path.basename(abs_path)} vs last read; force_full=true for full file]"
-    body = "\n".join([header] + diff_lines + [marker])
+    preview_body = "\n".join([header] + diff_lines)
+    if count_tokens(preview_body) + 32 >= orig_tok * 0.70:
+        return None
+    _, marker = stash_block(new_text, source=f"delta:{os.path.basename(abs_path)}")
+    body = preview_body + "\n" + marker
     new_tok = count_tokens(body)
     if new_tok >= orig_tok * 0.70:
         return None

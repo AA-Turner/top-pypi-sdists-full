@@ -59,7 +59,9 @@ fn ensure_consumer_config(layout: &Layout) -> Result<bool, MarsError> {
         return Ok(true);
     }
 
-    crate::fs::atomic_write(&config_path, b"[dependencies]\n")?;
+    let floor = mars_schema::config::PORTABLE_SINCE;
+    let text = format!("[settings]\nmin_mars_version = \"{floor}\"\n\n[dependencies]\n");
+    crate::fs::atomic_write(&config_path, text.as_bytes())?;
     Ok(false)
 }
 
@@ -186,6 +188,7 @@ pub fn run(args: &InitArgs, explicit_root: Option<&Path>, json: bool) -> Result<
         let mut publish_diag = crate::diagnostic::DiagnosticCollector::new();
         let (lens, prepared) = crate::resolve::PublishLens::load(
             &project_root,
+            None,
             crate::package_prepare::FileFindings::Print,
             &mut publish_diag,
         )?;

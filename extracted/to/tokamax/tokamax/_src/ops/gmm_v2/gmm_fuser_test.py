@@ -263,7 +263,7 @@ class GmmFuserTest(parameterized.TestCase):
 
     actual = fused_gmm(lhs, rhs, group_sizes)
     ref_h_f32 = gmm_v2.gmm_v2(
-        lhs, rhs, group_sizes, preferred_element_type=jnp.float32
+        lhs, rhs, group_sizes, preferred_element_type=jnp.float32  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     )
     expected = act_and_grad(ref_h_f32)
     self.assertEqual(actual[0].dtype, jnp.bfloat16)
@@ -320,7 +320,7 @@ class GmmFuserTest(parameterized.TestCase):
         group_sizes,
         rhs_scale=rhs_scale,
         fuse_act="silu",
-        preferred_element_type=jnp.bfloat16,
+        preferred_element_type=jnp.bfloat16,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     )
     chex.assert_trees_all_close(actual, expected, atol=2e-2, rtol=2e-2)
 
@@ -409,7 +409,7 @@ class GmmFuserTest(parameterized.TestCase):
               rhs * rhs_gain,
               group_sizes,
               num_groups,
-              preferred_element_type=jnp.bfloat16,
+              preferred_element_type=jnp.bfloat16,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
           )
           + out_bias
       )
@@ -451,7 +451,7 @@ class GmmFuserTest(parameterized.TestCase):
             dout,
             gs_tgmm,
             num_groups,
-            preferred_element_type=jnp.bfloat16,
+            preferred_element_type=jnp.bfloat16,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
             transpose_out=True,
         )
         + out_bias_t
@@ -501,7 +501,7 @@ class GmmFuserTest(parameterized.TestCase):
         num_groups,
         rhs_scale=rhs_scale,
         lhs_scale=lhs_scale,
-        preferred_element_type=jnp.bfloat16,
+        preferred_element_type=jnp.bfloat16,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
         transpose_out=False,
     )
     chex.assert_trees_all_close(actual, expected, atol=2e-2, rtol=2e-2)
@@ -566,7 +566,7 @@ class GmmFuserTest(parameterized.TestCase):
     with config.disable_multi_core_mode(disable_multi_core_mode):
       actual = run_tgmm(lhs, dout, gs)
       expected = tgmm_v2.tgmm_v2(
-          lhs, dout, gs, num_groups, preferred_element_type=jnp.bfloat16
+          lhs, dout, gs, num_groups, preferred_element_type=jnp.bfloat16  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
       )
       chex.assert_trees_all_equal(actual, expected)
 
@@ -586,7 +586,7 @@ class GmmFuserTest(parameterized.TestCase):
         lhs, dout, group_sizes, num_groups, preferred_element_type=jnp.bfloat16
     )
     tgmm_expected = tgmm_v2.tgmm_v2(
-        lhs, dout, group_sizes, num_groups, preferred_element_type=jnp.bfloat16
+        lhs, dout, group_sizes, num_groups, preferred_element_type=jnp.bfloat16  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     )
     chex.assert_trees_all_equal(tgmm_actual, tgmm_expected)
 
@@ -603,7 +603,7 @@ class GmmFuserTest(parameterized.TestCase):
         group_sizes,
         num_groups,
         partial_sum=tgmm_psum_init,
-        preferred_element_type=jnp.bfloat16,
+        preferred_element_type=jnp.bfloat16,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     )
     chex.assert_trees_all_close(
         tgmm_with_psum, tgmm_expected + tgmm_psum_init, atol=2e-2, rtol=2e-2
@@ -658,7 +658,7 @@ class GmmFuserTest(parameterized.TestCase):
             gs,
             rhs_scale=rhs_scale,
             lhs_scale=row_lhs_scale,
-            preferred_element_type=jnp.bfloat16,
+            preferred_element_type=jnp.bfloat16,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
         )
         + out_bias
     )
@@ -719,7 +719,7 @@ class GmmFuserTest(parameterized.TestCase):
               lhs_quant_block_size=256,
               lhs_f32_scale=True,
               lhs_hoist_quant=True,
-              preferred_element_type=jnp.bfloat16,
+              preferred_element_type=jnp.bfloat16,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
           )
           + out_bias
       )
@@ -799,7 +799,7 @@ class GmmFuserTest(parameterized.TestCase):
               gs,
               transpose_rhs=True,
               rhs_contract_scale=contract_scale,
-              preferred_element_type=jnp.bfloat16,
+              preferred_element_type=jnp.bfloat16,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
           )
           + out_bias
       )
@@ -824,17 +824,20 @@ class GmmFuserTest(parameterized.TestCase):
               rhs_scale=rhs_scale,
               dequant_rhs_in_vmem=True,
               rhs_dequant_dtype=jnp.bfloat16,
-              preferred_element_type=jnp.bfloat16,
+              preferred_element_type=jnp.bfloat16,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
           )
           + out_bias
       )
       chex.assert_trees_all_close(actual_dq, expected_dq, atol=2e-2, rtol=2e-2)
 
-  def test_fusible_rhs_contract_dequant_unsupported_with_fused_rhs(self):
+  @parameterized.product(transpose_rhs=[True, False])
+  def test_fusible_rhs_contract_dequant_unsupported_with_fused_rhs(
+      self, transpose_rhs
+  ):
     if pltpu.get_tpu_info().generation <= 5:
       self.skipTest("FP8 tests require TPU gen 6+.")
     lhs = jnp.zeros((128, 256), dtype=jnp.bfloat16)
-    rhs_bf16_t = jnp.zeros((4, 256, 256), dtype=jnp.bfloat16)
+    rhs_bf16 = jnp.zeros((4, 256, 256), dtype=jnp.bfloat16)
     contract_scale = jnp.ones((4, 1, 256), dtype=jnp.float32)
     gs = jnp.array([32, 32, 32, 32], dtype=jnp.int32)
 
@@ -845,12 +848,12 @@ class GmmFuserTest(parameterized.TestCase):
           x,
           r.astype(jnp.float8_e4m3fn),
           group_sizes,
-          transpose_rhs=True,
+          transpose_rhs=transpose_rhs,
           rhs_contract_scale=cs,
       )
 
     with self.assertRaisesRegex(NotImplementedError, "rhs_contract_scale"):
-      fused_rhs_cdq(lhs, rhs_bf16_t, contract_scale, gs)
+      fused_rhs_cdq(lhs, rhs_bf16, contract_scale, gs)
 
   @parameterized.product(transpose_rhs=[False, True])
   def test_fusible_vmem_rhs_dequant_prologue_rhs(self, transpose_rhs):
@@ -889,9 +892,65 @@ class GmmFuserTest(parameterized.TestCase):
         transpose_rhs=transpose_rhs,
         dequant_rhs_in_vmem=True,
         rhs_dequant_dtype=jnp.bfloat16,
-        preferred_element_type=jnp.bfloat16,
+        preferred_element_type=jnp.bfloat16,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     )
     chex.assert_trees_all_equal(actual, expected)
+
+  @parameterized.parameters(fuser.fuse, op_fusion.fuse)
+  def test_fusible_out_scale(self, fuse_decorator):
+    if pltpu.get_tpu_info().generation < 7:
+      self.skipTest("FP8 e5m2 out_scale test requires TPU gen 7+.")
+    m, k, n, num_groups = 256, 256, 256, 4
+    k0, k1, k2, k3, k4, k5 = jax.random.split(jax.random.key(13), 6)
+    lhs = jax.random.normal(k0, (m, k), jnp.bfloat16)
+    rms_weight = jax.random.normal(k1, (1, k), jnp.bfloat16)
+    rhs_codes_t = jax.random.normal(
+        k2, (num_groups, n, k), jnp.float32
+    ).astype(jnp.float8_e4m3fn)
+    contract_scale = (
+        jnp.abs(jax.random.normal(k3, (num_groups, 1, k), jnp.float32)) + 0.2
+    )
+    out_scale = jax.random.uniform(k4, (m, 1), jnp.float32, 0.5, 10.0)
+    out_bias = jax.random.normal(k5, (1, n), jnp.bfloat16)
+    gs = jnp.array([19, 0, 145, 92], dtype=jnp.int32)
+    q_dtype = jnp.dtype(jnp.float8_e5m2)
+
+    @jax.jit
+    @fuse_decorator
+    def fused_out_scale(x, w, rc, cs, os, b, group_sizes):
+      out = gmm_fuser.gmm_v2_fusible(
+          _rms_norm(x, w),
+          rc,
+          group_sizes,
+          lhs_quant_dtype=q_dtype,
+          transpose_rhs=True,
+          out_scale=os,
+          rhs_contract_scale=cs,
+          preferred_element_type=jnp.dtype(jnp.bfloat16),
+      )
+      return out + b
+
+    lowered = fused_out_scale.lower(
+        lhs, rms_weight, rhs_codes_t, contract_scale, out_scale, out_bias, gs
+    ).as_text()
+    self.assertIn("-os", lowered)
+    actual = fused_out_scale(
+        lhs, rms_weight, rhs_codes_t, contract_scale, out_scale, out_bias, gs
+    )
+    expected = (
+        gmm_v2.gmm_v2(
+            _rms_norm(lhs, rms_weight),
+            rhs_codes_t,
+            gs,
+            lhs_quant_dtype=q_dtype,
+            transpose_rhs=True,
+            out_scale=out_scale,
+            rhs_contract_scale=contract_scale,
+            preferred_element_type=jnp.dtype(jnp.bfloat16),
+        )
+        + out_bias
+    )
+    chex.assert_trees_all_close(actual, expected, atol=5e-2, rtol=5e-2)
 
 
 if __name__ == "__main__":

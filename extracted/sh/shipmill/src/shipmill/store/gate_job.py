@@ -11,6 +11,7 @@ from pathlib import Path
 
 from shipmill.domain.errors import ShipmillError
 from shipmill.domain.gate.app_identity import Identity, default_key
+from shipmill.domain.gate.checkout import DISPLACED, EDITS
 from shipmill.domain.gate.launchd_job import label, plist_of
 from shipmill.domain.gate.plugin_install import GateCli
 from shipmill.domain.release.version import Version
@@ -25,9 +26,11 @@ from shipmill.store.walk_records import SWEEP, load_swept
 type Runner = Callable[[list[str]], subprocess.CompletedProcess[str]]
 """A command's run: a test's stand-in, else `host.launchd.host_run`"""
 # the gate log's decision lines (QUIET, LAUNCH, ...), and the lines a failed tick leaves:
-# cli.run's "shipmill: <error>", uvx's "error: ...", or a traceback
+# a refusal's "shipmill: <error>", uvx's "error: ...", or a traceback
 DECISION = re.compile(r"^[A-Z][A-Z_]*: ")
 FAILURE = re.compile(r"^(?:shipmill: |error: |Traceback )")
+# #3841: the lines a refusal tells under its own: its fix, who's next, what it wrote; never the failure
+TOLD = re.compile(r"^shipmill: (?:fix|next|written): ")
 # spec 113 (S-113-7): the UTC time `shipmill gate` starts each of its text lines with
 STAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+00:00 ")
 UV_CAUSE = re.compile(r"^\s+Caused by: (.*)$")  # the chain uv prints under its `error:` line
@@ -47,6 +50,8 @@ def parse_job(
     causes: list[str] | None = None  # an `error:` line's `Caused by:` chain, as uv prints it
     for stamped in (log or "").splitlines():
         line = STAMP.sub("", stamped, count=1)  # spec 113: a gate line's time, which no reader matches on
+        if TOLD.match(line):
+            continue
         if DECISION.match(line) or FAILURE.match(line):
             last, traceback = line, line.startswith("Traceback ")
             causes = [line.removeprefix("error: ")] if line.startswith("error: ") else None
@@ -175,9 +180,12 @@ def gate_of(
 def with_tick(gate: Gate, state: Path | None) -> Gate:
     """Spec 048: the gate's last real tick, tick.json in its state folder, and spec 047: its last
     sweep's config-upgrade proposal, from sweep.json, for the gate check; one that can't be read is
-    that check's error, never the report's end (D-55). A folder outside git keeps neither"""
+    that check's error, never the report's end (D-55). And the tracked changes its ticks set aside (D-251), in the
+    private git dirs of the repo's worktrees, beside the state folder. A folder outside git keeps none"""
     if state is None:
         return gate
+    saved = sorted(state.parent.glob(f"worktrees/*/{DISPLACED}/*{EDITS}"))
+    gate = dataclasses.replace(gate, saved_edits=tuple(saved))
     try:
         gate = dataclasses.replace(gate, tick=load_tick(state / TICK))
     except CHECK_FAILURES as exc:

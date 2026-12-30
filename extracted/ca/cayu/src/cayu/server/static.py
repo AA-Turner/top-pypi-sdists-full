@@ -11,10 +11,15 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
-from fastapi import Request
-from fastapi.staticfiles import StaticFiles
-from starlette.exceptions import HTTPException
-from starlette.responses import Response
+from cayu.server._extra import reraise_missing_server_extra
+
+try:
+    from fastapi import Request
+    from fastapi.staticfiles import StaticFiles
+    from starlette.exceptions import HTTPException
+    from starlette.responses import Response
+except ModuleNotFoundError as exc:
+    reraise_missing_server_extra(exc)
 
 from cayu.server._diagnostics import dashboard_pricing_metadata
 from cayu.server.auth import AuthDependency, resolve_auth_context
@@ -162,7 +167,8 @@ def _should_serve_index(path: str, scope: Scope, exc: HTTPException) -> bool:
         return False
     if path == "assets" or path.startswith("assets/"):
         return False
-    return PurePosixPath(path).suffix == ""
+    # An entry's page ends in its id, which may have a dot.
+    return PurePosixPath(path).suffix == "" or path.startswith("knowledge/")
 
 
 def _is_index_path(path: str, scope: Scope) -> bool:

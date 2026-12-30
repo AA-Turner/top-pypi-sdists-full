@@ -3,14 +3,23 @@
 import math
 import statistics
 
-from excel_mcp.calc.functions.continuous import freedom, log_beta, require
-from excel_mcp.calc.functions.helpers import OMITTED, Omitted, array_numbers, as_grid, pairs
+from excel_mcp.calc.functions.continuous import freedom, log_beta
+from excel_mcp.calc.functions.helpers import (
+    OMITTED,
+    Omitted,
+    array_numbers,
+    as_grid,
+    pairs,
+    require,
+)
 from excel_mcp.calc.functions.math import naive_sum
+from excel_mcp.calc.functions.statistical import variance
 from excel_mcp.calc.registry import function
 from excel_mcp.calc.specfun import beta_i, gamma_q, log_gamma_rise, solve_unbounded
 from excel_mcp.calc.values import (
     DIV0,
     NA,
+    VALUE,
     ExcelError,
     FormulaError,
     Scalar,
@@ -171,22 +180,17 @@ def _sample(array: Value) -> list[float]:
     return values
 
 
-def _variance(values: list[float]) -> float:
-    mean = naive_sum(values) / len(values)
-    return naive_sum((v - mean) ** 2 for v in values) / (len(values) - 1)
-
-
-@function("F.TEST", "FTEST", array=True)
+@function("F.TEST", "FTEST", array=True, omitted={0: VALUE, 1: VALUE})
 def f_test(first: Value, second: Value) -> float:
     one, two = _sample(first), _sample(second)
-    v1, v2 = _variance(one), _variance(two)
+    v1, v2 = variance(one, sample=True), variance(two, sample=True)
     if v1 == 0 or v2 == 0:
         raise FormulaError(DIV0)
     ratio, d1, d2 = v1 / v2, len(one) - 1, len(two) - 1
     return min(1.0, 2 * min(_f_left(ratio, d1, d2), _f_right(ratio, d1, d2)))
 
 
-@function("T.TEST", "TTEST", array=True)
+@function("T.TEST", "TTEST", array=True, omitted={0: VALUE, 1: VALUE})
 def t_test(first: Value, second: Value, tails: Value, kind: Value) -> float:
     count, test = to_int(tails), to_int(kind)
     require(count in (1, 2) and test in (1, 2, 3))
@@ -202,7 +206,7 @@ def t_test(first: Value, second: Value, tails: Value, kind: Value) -> float:
 
 def _paired(one: list[float], two: list[float]) -> tuple[float, float]:
     differences = [a - b for a, b in zip(one, two, strict=True)]
-    spread = _variance(differences)
+    spread = variance(differences, sample=True)
     if spread == 0:
         raise FormulaError(DIV0)
     n = len(differences)
@@ -211,7 +215,7 @@ def _paired(one: list[float], two: list[float]) -> tuple[float, float]:
 
 def _independent(one: list[float], two: list[float], equal: bool) -> tuple[float, float]:
     n1, n2 = len(one), len(two)
-    v1, v2 = _variance(one), _variance(two)
+    v1, v2 = variance(one, sample=True), variance(two, sample=True)
     difference = naive_sum(one) / n1 - naive_sum(two) / n2
     if equal:
         pooled = ((n1 - 1) * v1 + (n2 - 1) * v2) / (n1 + n2 - 2)
@@ -226,21 +230,24 @@ def _independent(one: list[float], two: list[float], equal: bool) -> tuple[float
     return difference / error, df
 
 
-@function("Z.TEST", "ZTEST", array=(0,))
+@function("Z.TEST", "ZTEST", array=(0,), omitted={0: 0})
 def z_test(array: Value, x: Scalar, sigma: Scalar | Omitted = OMITTED) -> float:
     values = array_numbers(array)
-    n = len(values)
+    n, mean = len(values), to_number(x)
+    known = None if isinstance(sigma, Omitted) else to_number(sigma)
     if not n:
         raise FormulaError(NA)
     if n < 2:
         raise FormulaError(DIV0)
-    deviation = statistics.stdev(values) if isinstance(sigma, Omitted) else to_number(sigma)
+    deviation = statistics.stdev(values) if known is None else known
+    if known is None and deviation == 0:
+        raise FormulaError(DIV0)
     require(deviation > 0)
-    z = (naive_sum(values) / n - to_number(x)) / (deviation / math.sqrt(n))
+    z = (naive_sum(values) / n - mean) / (deviation / math.sqrt(n))
     return 1 - statistics.NormalDist().cdf(z)
 
 
-@function("CHISQ.TEST", "CHITEST", array=True)
+@function("CHISQ.TEST", "CHITEST", array=True, omitted={0: VALUE, 1: VALUE})
 def chisq_test(actual: Value, expected: Value) -> float:
     observed, wanted = as_grid(actual), as_grid(expected)
     if (observed.height, observed.width) != (wanted.height, wanted.width):
@@ -257,5 +264,5 @@ def chisq_test(actual: Value, expected: Value) -> float:
         if is_number(a) and is_number(e):
             if e == 0:
                 raise FormulaError(DIV0)
-            statistic += (a - e) ** 2 / e  # pyright: ignore[reportOperatorIssue]
+            statistic += (a - e) ** 2 / e
     return gamma_q(df / 2, statistic / 2)

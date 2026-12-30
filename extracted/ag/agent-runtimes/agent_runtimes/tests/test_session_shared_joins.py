@@ -223,7 +223,7 @@ def test_somebody_it_is_shared_with_reads_it_and_posts_in_it_as_themselves(
     assert kept is not None and asyncio.run(kept.get(bob)).scope == "bob"
     # She does not rename, fork or delete it.
     assert (
-        remote.put(at, headers=as_("carol"), json={"title": "Mine"}).status_code == 404
+        remote.put(at, headers=as_("carol"), json={"name": "Mine"}).status_code == 404
     )
     assert remote.post(f"{at}/fork", headers=as_("carol"), json={}).status_code == 404
     assert remote.delete(at, headers=as_("carol")).status_code == 404
@@ -240,7 +240,7 @@ def test_a_shared_session_the_agent_refuses_them_is_not_posted_in(
     remote: TestClient,  # noqa: F811 - the fixture
 ) -> None:
     """Shared with her, but ai-agents does not let her in (the agent is not
-    running for her, or has spent its limit): its sentence, nothing posted."""
+    running on her behalf, or has spent its limit): its sentence, nothing posted."""
     refusal = "Notes has spent its limit for today: try again tomorrow."
 
     async def refuses(
@@ -369,7 +369,7 @@ def test_somebody_it_is_shared_with_drives_nothing_but_their_posts(
     carol = as_("carol")
     rule = {"name": "no-buying", "decision": "deny", "classes": ["buy"]}
     refused = {
-        "rename": remote.put(at, headers=carol, json={"title": "Mine"}),
+        "rename": remote.put(at, headers=carol, json={"name": "Mine"}),
         "delete": remote.delete(at, headers=carol),
         "fork": remote.post(f"{at}/fork", headers=carol, json={}),
         "import": remote.put(
@@ -787,7 +787,7 @@ def test_shared_to_read_they_post_nothing(
     assert not live.turn_posted_by(reader) and not live.pressed_by(reader)
     assert not live.may_answer(reader)
     # Every other route stays closed to her, as to anybody a session is shared with.
-    assert remote.put(at, headers=carol, json={"title": "Mine"}).status_code == 404
+    assert remote.put(at, headers=carol, json={"name": "Mine"}).status_code == 404
     assert remote.delete(at, headers=carol).status_code == 404
     assert remote.post(f"{at}/stop", headers=carol).status_code == 404
     # Somebody it is not shared with is told nothing of it.
@@ -1191,6 +1191,7 @@ def test_somebody_it_is_shared_with_who_has_not_let_it_act_in_their_name_is_told
     from pydantic_ai.toolsets import FunctionToolset
 
     from agent_runtimes.agents import acting
+    from agent_runtimes.agents.principal import principal_uid_of
     from agent_runtimes.mcp import datalayer_gateway, displays
     from agent_runtimes.models.models import remember_agentspec_instance
     from agent_runtimes.tests.test_app_sessions import Said
@@ -1233,7 +1234,9 @@ def test_somebody_it_is_shared_with_who_has_not_let_it_act_in_their_name_is_told
     acting.remember_servers_in_users_name(
         "notes-assistant", [SimpleNamespace(server="odoo", acts_as="user")]
     )
-    notice = acting.goes_without_instruction(["odoo"])
+    # Carol posts from a terminal, in the session: the hint names its command.
+    notice = acting.goes_without_instruction(["odoo"], "cli")
+    assert "`agent sessions join <address> --in-my-name`" in notice
     try:
         _open(remote, "own-bob", "bob")
         at = f"{S()}/{uid('own-bob')}"
@@ -1244,7 +1247,9 @@ def test_somebody_it_is_shared_with_who_has_not_let_it_act_in_their_name_is_told
         platform.share("own-bob", "bob", "carol")
         events = events_of(
             remote.post(
-                f"{at}/messages", headers=as_("carol"), json={"text": "Carol joins in"}
+                f"{at}/messages",
+                headers={**as_("carol"), "X-Datalayer-Channel": "cli"},
+                json={"text": "Carol joins in"},
             )
         )
         # IAM was asked once more, with her own token: his is never used for her.
@@ -1257,7 +1262,15 @@ def test_somebody_it_is_shared_with_who_has_not_let_it_act_in_their_name_is_told
             for event in events
             if event.get("type") == "CUSTOM"
             and event.get("name") == acting.ACTING_REQUIRED_EVENT
-        ] == [{"deployment_uid": DEPLOYMENT, "servers": ["odoo"]}]
+        ] == [
+            {
+                "deployment_uid": DEPLOYMENT,
+                "principal_uid": principal_uid_of(DEPLOYMENT),
+                # Whose turn it was: a chat shows its notice to her alone.
+                "person_uid": "carol",
+                "servers": ["odoo"],
+            }
+        ]
         # Bob's next turn, within his token's lifetime: IAM is not asked
         # again, and nothing is said of what Carol's went without.
         events = events_of(

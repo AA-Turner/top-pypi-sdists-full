@@ -8,6 +8,9 @@ from uuid import UUID
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.order_existing_plan_renewal_type_1 import OrderExistingPlanRenewalType1
+from ..models.order_existing_plan_renewal_type_2_type_1 import OrderExistingPlanRenewalType2Type1
+from ..models.order_existing_plan_renewal_type_3_type_1 import OrderExistingPlanRenewalType3Type1
 from ..models.order_status import OrderStatus
 from ..types import UNSET, Unset
 
@@ -75,6 +78,19 @@ class PayOrderResponse200:
             date and currency; `null` otherwise (no plan, a renewal order, or lines that renew apart). Computed on one order
             (`GET /v1/orders/{orderId}` and the checkout responses); always `null` in the `GET /v1/orders` list, which pages
             many orders.
+        existing_plan_renewal (None | OrderExistingPlanRenewalType1 | OrderExistingPlanRenewalType2Type1 |
+            OrderExistingPlanRenewalType3Type1 | Unset): Set only on an UNPAID order that renews a plan the customer already
+            has, pays it ahead or pays what is still owed on it: `automatic` when that plan is charged by itself at each
+            renewal, `manual` when it is not (it is invoiced each period, or it was cancelled at the end of its term).
+            Paying the order never changes this, so the payment window offers no "renew automatically" on a `manual` one and
+            no renewing PayPal agreement on either. `null` for every other order, and always `null` in the `GET /v1/orders`
+            list.
+        paypal_renewal (bool | None | Unset): Whether PayPal may renew what this UNPAID order buys: the decision `POST
+            /v1/orders/{orderId}/paypal-subscription` makes, so the payment window offers "renew automatically with PayPal"
+            only on `true`. `false` when the order creates no plan that would carry the agreement (time paid ahead, an
+            outstanding balance, a renewal bill, an extra, a statement, a domain), covers several periods, is discounted for
+            its first period, or its market or currency has no PayPal renewals: PayPal is then a one-time payment. `null` on
+            every order that is not waiting for payment and in the `GET /v1/orders` list.
         customer_action (PayOrderResponse200CustomerAction | Unset): Present only when the attempt needs the customer to
             finish it in a browser (PayPal approval, a crypto invoice, a 3-D Secure step). Short-lived and never stored —
             request it again rather than keeping it.
@@ -104,6 +120,14 @@ class PayOrderResponse200:
     coverage: None | PaymentCoverage | Unset = UNSET
     payment_failure: None | PaymentFailure | Unset = UNSET
     renewal: None | OrderRenewalPreview | Unset = UNSET
+    existing_plan_renewal: (
+        None
+        | OrderExistingPlanRenewalType1
+        | OrderExistingPlanRenewalType2Type1
+        | OrderExistingPlanRenewalType3Type1
+        | Unset
+    ) = UNSET
+    paypal_renewal: bool | None | Unset = UNSET
     customer_action: PayOrderResponse200CustomerAction | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -204,6 +228,24 @@ class PayOrderResponse200:
         else:
             renewal = self.renewal
 
+        existing_plan_renewal: None | str | Unset
+        if isinstance(self.existing_plan_renewal, Unset):
+            existing_plan_renewal = UNSET
+        elif isinstance(self.existing_plan_renewal, OrderExistingPlanRenewalType1):
+            existing_plan_renewal = self.existing_plan_renewal.value
+        elif isinstance(self.existing_plan_renewal, OrderExistingPlanRenewalType2Type1):
+            existing_plan_renewal = self.existing_plan_renewal.value
+        elif isinstance(self.existing_plan_renewal, OrderExistingPlanRenewalType3Type1):
+            existing_plan_renewal = self.existing_plan_renewal.value
+        else:
+            existing_plan_renewal = self.existing_plan_renewal
+
+        paypal_renewal: bool | None | Unset
+        if isinstance(self.paypal_renewal, Unset):
+            paypal_renewal = UNSET
+        else:
+            paypal_renewal = self.paypal_renewal
+
         customer_action: dict[str, Any] | Unset = UNSET
         if not isinstance(self.customer_action, Unset):
             customer_action = self.customer_action.to_dict()
@@ -250,6 +292,10 @@ class PayOrderResponse200:
             field_dict["payment_failure"] = payment_failure
         if renewal is not UNSET:
             field_dict["renewal"] = renewal
+        if existing_plan_renewal is not UNSET:
+            field_dict["existing_plan_renewal"] = existing_plan_renewal
+        if paypal_renewal is not UNSET:
+            field_dict["paypal_renewal"] = paypal_renewal
         if customer_action is not UNSET:
             field_dict["customer_action"] = customer_action
 
@@ -409,6 +455,63 @@ class PayOrderResponse200:
 
         renewal = _parse_renewal(d.pop("renewal", UNSET))
 
+        def _parse_existing_plan_renewal(
+            data: object,
+        ) -> (
+            None
+            | OrderExistingPlanRenewalType1
+            | OrderExistingPlanRenewalType2Type1
+            | OrderExistingPlanRenewalType3Type1
+            | Unset
+        ):
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                existing_plan_renewal_type_1 = OrderExistingPlanRenewalType1(data)
+
+                return existing_plan_renewal_type_1
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                existing_plan_renewal_type_2_type_1 = OrderExistingPlanRenewalType2Type1(data)
+
+                return existing_plan_renewal_type_2_type_1
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                existing_plan_renewal_type_3_type_1 = OrderExistingPlanRenewalType3Type1(data)
+
+                return existing_plan_renewal_type_3_type_1
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(
+                None
+                | OrderExistingPlanRenewalType1
+                | OrderExistingPlanRenewalType2Type1
+                | OrderExistingPlanRenewalType3Type1
+                | Unset,
+                data,
+            )
+
+        existing_plan_renewal = _parse_existing_plan_renewal(d.pop("existing_plan_renewal", UNSET))
+
+        def _parse_paypal_renewal(data: object) -> bool | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(bool | None | Unset, data)
+
+        paypal_renewal = _parse_paypal_renewal(d.pop("paypal_renewal", UNSET))
+
         _customer_action = d.pop("customer_action", UNSET)
         customer_action: PayOrderResponse200CustomerAction | Unset
         if isinstance(_customer_action, Unset):
@@ -441,6 +544,8 @@ class PayOrderResponse200:
             coverage=coverage,
             payment_failure=payment_failure,
             renewal=renewal,
+            existing_plan_renewal=existing_plan_renewal,
+            paypal_renewal=paypal_renewal,
             customer_action=customer_action,
         )
 

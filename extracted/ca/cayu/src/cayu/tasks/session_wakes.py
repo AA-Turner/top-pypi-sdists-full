@@ -216,7 +216,8 @@ def _successor(previous: Task) -> TaskCreate | None:
 
 
 async def _publish_session_wake(app: CayuApp, pending: PendingUserInput) -> None:
-    """Create the first wake attempt for a committed pause; a replay converges on it."""
+    """Create the first wake attempt for a committed pause; a replay converges on it. A call
+    that may wake already gets its early attempt too, so it goes on at once."""
 
     wake = pending.wake
     if wake is None:
@@ -224,6 +225,16 @@ async def _publish_session_wake(app: CayuApp, pending: PendingUserInput) -> None
     await app.create_task(
         _attempt_task(pending.session_id, pending.input_id, wake.deadline, 1, wake.deadline)
     )
+    try:
+        # What the call waits on may have ended before the pause was committed, when there was
+        # no sleeping call to wake. Asked now, after the commit, it is seen here; ended later,
+        # it finds this call asleep.
+        await _ensure_early_attempt(app, pending, asleep=True)
+    except Exception as exc:
+        # Reconciliation on the worker's cadence asks again.
+        _logger.warning(
+            "Could not ask whether %s may wake early (%s).", pending.session_id, type(exc).__name__
+        )
 
 
 async def _open_wake(app: CayuApp, session: Session) -> tuple[PendingUserInput | None, bool]:
@@ -353,6 +364,22 @@ async def _deliver(
     # the gate stops does.
     try:
         if asleep:
+            # Before anything of the wake is stored: if the files that the last turn left
+            # can't be saved, the session still sleeps, and a later delivery finds it so.
+            await app._session_recovery.save_owed_files(session, goes_on=True)
+            current = await app.session_store.load(session_id)
+            if current is None or current.run_epoch != session.run_epoch:
+                # Saving them took the session, or another delivery did meanwhile, and it may
+                # sleep under another wake by now. So this wake is checked from the start.
+                return await _deliver(
+                    app,
+                    session_id=session_id,
+                    wake_id=wake_id,
+                    task_worker_id=task_worker_id,
+                    task_handoff_id=task_handoff_id,
+                    early=early,
+                    asked=asked,
+                )
             await close_pending_wake(
                 session_store=app.session_store,
                 event_writer=app._event_writer,
@@ -1226,6 +1253,8 @@ def _evaluates(app: CayuApp, parked: TaskParkedWait) -> bool:
     external wait is read from the session's own continuation index.
     """
 
+    if parked.kind == "kept_run":
+        return False  # Its session runs. Only who holds the run's files can tell more.
     return parked.kind == "external_wait" or app._uses_session_wakes
 
 
@@ -1574,6 +1603,8 @@ async def _subagent_may_sleep(app: CayuApp, session: Session) -> bool:
     carried out, whose own continuation keeps the authority it was resolved with.
     """
 
+    from cayu.runtime._foreground_child_continuation import has_unsettled_parent_spawn
+
     top: Session = session
     gated = False
     for _ in range(MAX_FOREGROUND_CHAIN_DEPTH):
@@ -1585,7 +1616,11 @@ async def _subagent_may_sleep(app: CayuApp, session: Session) -> bool:
         ):
             break
         parent = await app.session_store.load(top.parent_session_id)
-        if parent is None:
+        if parent is None or not await has_unsettled_parent_spawn(
+            top, parent, store=app.session_store
+        ):
+            # A stopped parent took nothing more from this subagent. What it does since
+            # then, and the task it does it under, hold nothing here.
             break
         checkpoint = await app.session_store.load_checkpoint(parent.id) or {}
         gated = gated or any(

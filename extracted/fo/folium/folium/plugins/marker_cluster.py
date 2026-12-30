@@ -1,7 +1,18 @@
+from collections.abc import Iterable, Mapping
+from itertools import repeat
+from typing import Any
+
 from folium.elements import JSCSSMixin
-from folium.map import Layer, Marker
+from folium.features import DivIcon
+from folium.map import Icon, Layer, Marker, Popup
 from folium.template import Template
-from folium.utilities import remove_empty, validate_locations
+from folium.utilities import (
+    JsCode,
+    TypeJsonValue,
+    TypeLine,
+    remove_empty,
+    validate_locations,
+)
 
 
 class MarkerCluster(JSCSSMixin, Layer):
@@ -12,9 +23,9 @@ class MarkerCluster(JSCSSMixin, Layer):
     ----------
     locations: list of list or array of shape (n, 2).
         Data points of the form [[lat, lng]].
-    popups: list of length n, default None
+    popups: iterable of length n, default None
         Popup for each marker, either a Popup object or a string or None.
-    icons: list of length n, default None
+    icons: iterable of length n, default None
         Icon for each marker, either an Icon object or a string or None.
     name : string, default None
         The name of the Layer, as it will appear in LayerControls
@@ -24,7 +35,7 @@ class MarkerCluster(JSCSSMixin, Layer):
         Whether the Layer will be included in LayerControls.
     show: bool, default True
         Whether the layer will be shown on opening.
-    icon_create_function : string, default None
+    icon_create_function : string or JsCode, default None
         Override the default behaviour, making possible to customize
         markers colors and sizes.
     options : dict, default None
@@ -73,18 +84,21 @@ class MarkerCluster(JSCSSMixin, Layer):
         ),
     ]
 
+    options: dict[str, Any]
+    icon_create_function: str | None
+
     def __init__(
         self,
-        locations=None,
-        popups=None,
-        icons=None,
-        name=None,
-        overlay=True,
-        control=True,
-        show=True,
-        icon_create_function=None,
-        options=None,
-        **kwargs,
+        locations: TypeLine | None = None,
+        popups: Iterable[Popup | str | None] | None = None,
+        icons: Iterable[Icon | DivIcon | None] | None = None,
+        name: str | None = None,
+        overlay: bool = True,
+        control: bool = True,
+        show: bool = True,
+        icon_create_function: str | JsCode | None = None,
+        options: Mapping[str, Any] | None = None,
+        **kwargs: TypeJsonValue,
     ):
         if options is not None:
             kwargs.update(options)  # options argument is legacy
@@ -93,14 +107,16 @@ class MarkerCluster(JSCSSMixin, Layer):
 
         if locations is not None:
             locations = validate_locations(locations)
-            for i, location in enumerate(locations):
-                self.add_child(
-                    Marker(
-                        location, popup=popups and popups[i], icon=icons and icons[i]
-                    )
-                )
+            if popups is None:
+                popups = repeat(None, len(locations))
+            if icons is None:
+                icons = repeat(None, len(locations))
+            for location, popup, icon in zip(locations, popups, icons, strict=True):
+                self.add_child(Marker(location, popup=popup, icon=icon))
 
         self.options = remove_empty(**kwargs)
+        if isinstance(icon_create_function, JsCode):
+            icon_create_function = icon_create_function.js_code
         if icon_create_function is not None:
             assert isinstance(icon_create_function, str)
         self.icon_create_function = icon_create_function

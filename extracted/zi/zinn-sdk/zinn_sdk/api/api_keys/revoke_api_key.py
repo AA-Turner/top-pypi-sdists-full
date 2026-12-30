@@ -73,7 +73,8 @@ def sync_detailed(
     """Revoke an API key.
 
      Revokes the key — it stops authenticating immediately and drops out of the list. The revocation is
-    recorded in the audit log. Requires `apikeys.manage`.
+    recorded in the audit log. Requires `apikeys.manage`. It also works for a signed-in person while the
+    account is suspended or has an overdue payment; creating a key does not.
 
     Args:
         api_key_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -106,7 +107,8 @@ def sync(
     """Revoke an API key.
 
      Revokes the key — it stops authenticating immediately and drops out of the list. The revocation is
-    recorded in the audit log. Requires `apikeys.manage`.
+    recorded in the audit log. Requires `apikeys.manage`. It also works for a signed-in person while the
+    account is suspended or has an overdue payment; creating a key does not.
 
     Args:
         api_key_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -134,7 +136,8 @@ async def asyncio_detailed(
     """Revoke an API key.
 
      Revokes the key — it stops authenticating immediately and drops out of the list. The revocation is
-    recorded in the audit log. Requires `apikeys.manage`.
+    recorded in the audit log. Requires `apikeys.manage`. It also works for a signed-in person while the
+    account is suspended or has an overdue payment; creating a key does not.
 
     Args:
         api_key_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -165,7 +168,8 @@ async def asyncio(
     """Revoke an API key.
 
      Revokes the key — it stops authenticating immediately and drops out of the list. The revocation is
-    recorded in the audit log. Requires `apikeys.manage`.
+    recorded in the audit log. Requires `apikeys.manage`. It also works for a signed-in person while the
+    account is suspended or has an overdue payment; creating a key does not.
 
     Args:
         api_key_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

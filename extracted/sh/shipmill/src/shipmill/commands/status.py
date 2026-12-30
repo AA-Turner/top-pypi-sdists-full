@@ -39,7 +39,6 @@ from shipmill.domain.gate.plugin_install import GateCli
 from shipmill.domain.gate.start_record import start_of
 from shipmill.domain.gate.triage_line import TriageIssue, kept_of
 from shipmill.domain.gate.watch_row import WatchRow
-from shipmill.domain.grammar import LOGIN
 from shipmill.domain.items import label as label_names
 from shipmill.domain.items import label_registry
 from shipmill.domain.items.agent_as_person import NAME as AGENT_AS_PERSON
@@ -93,6 +92,7 @@ from shipmill.ops.host_checks import guarded as guarded
 from shipmill.ops.host_checks import load_fix as load_fix
 from shipmill.ops.host_checks import prune_check as prune_check
 from shipmill.ops.host_checks import row_fix as row_fix
+from shipmill.ops.host_checks import saved_edits as saved_edits
 from shipmill.ops.host_checks import sessions_check as sessions_check
 from shipmill.ops.host_checks import shipmill_check as shipmill_check
 from shipmill.policy import requires, role_table
@@ -168,7 +168,6 @@ INTAKE_LINES = (("spec due", "SPEC_DUE"), ("feedback due", "FEEDBACK_DUE"))
 # #1680: watch_state.py's goal plans waiting on the maintainer's answer, `#N ...`, as fleet.py
 # queue lists them: each a WAITS ON YOU reason naming its link, on the goal plan line
 PLAN_OPEN = "PLAN_OPEN"
-PLAN_NUMBERS = re.compile(r"#[1-9]\d*(?: #[1-9]\d*)*")
 YOURS_ROWS = (
     "HOLD",
     "PROMOTION_DUE",
@@ -541,22 +540,13 @@ def numbers(found: Sequence[int]) -> str:
 
 
 def _row_numbers(rows: Sequence[Row], state: str) -> list[int]:
-    return [int(n) for r in rows if r.state == state for n in re.findall(r"#(\d+)", r.detail)]
+    """The items the state's rows list (#3818: their named)"""
+    return [n for r in rows if r.state == state for n in r.named]
 
 
 def to_land(rows: Sequence[Row]) -> list[int]:
-    """The pull requests in the PRS_OPEN row, newest first; its detail is only `#N` tokens"""
-    for r in rows:
-        if r.state == "PRS_OPEN" and re.fullmatch(r"#\d+(?: #\d+)*", r.detail) is None:
-            raise ShipmillError(f"watch_state.py's PRS_OPEN row is unreadable: {r.detail!r}")
-    return sorted(set(_row_numbers(rows, "PRS_OPEN")), reverse=True)
-
-
-PARKED_PULL = re.compile(r" #(\d+) \((@[^()]+)\)")
-PARKED_MERGE = re.compile(r"TO_MERGE((?: #\d+)+)")
-# spec 041 (#1645): a pull request that depends on items still open (S-160-23), and those items
-PARKED_WAIT = re.compile(r" #(\d+) \(([\w.-]+/[\w.-]+#\d+(?: [\w.-]+/[\w.-]+#\d+)*)\)")
-PARKED_PARTS = ("WITH_PERSON ", "TO_MERGE ", "WAITS_ON ")  # the order watch_state.py writes them in
+    """The pull requests the PRS_OPEN row lists (#3818: its named), newest first"""
+    return sorted({n for r in rows if r.state == "PRS_OPEN" for n in r.named}, reverse=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -571,37 +561,12 @@ class Parked:
 
 
 def parked(rows: Sequence[Row]) -> Parked:
-    """The PRS_PARKED rows as watch_state.py writes them: `WITH_PERSON #N (@login ...) ...`,
-    `TO_MERGE #N ...`, and `WAITS_ON #N (owner/repo#M ...) ...`, each at most once, in that
-    order, joined by `; `, and nothing else"""
-    people: list[tuple[int, str]] = []
-    merge: list[int] = []
-    waits: list[tuple[int, tuple[str, ...]]] = []
-    for r in rows:
-        if r.state != PRS_PARKED:
-            continue
-        parts = r.detail.split("; ")
-        kinds = [next((i for i, k in enumerate(PARKED_PARTS) if part.startswith(k)), -1) for part in parts]
-        if -1 in kinds or kinds != sorted(set(kinds)):
-            raise ShipmillError(f"watch_state.py's {PRS_PARKED} row is unreadable: {r.detail!r}")
-        for part in parts:
-            if (to_merge := PARKED_MERGE.fullmatch(part)) is not None:
-                merge += [int(n) for n in re.findall(r"#(\d+)", to_merge.group(1))]
-                continue
-            if part.startswith("WAITS_ON "):
-                rest = part.removeprefix("WAITS_ON")
-                held = PARKED_WAIT.findall(rest)
-                if not held or "".join(f" #{n} ({on})" for n, on in held) != rest:
-                    raise ShipmillError(f"watch_state.py's {PRS_PARKED} row is unreadable: {r.detail!r}")
-                waits += [(int(n), tuple(on.split(" "))) for n, on in held]
-                continue
-            rest = part.removeprefix("WITH_PERSON")
-            pulls = PARKED_PULL.findall(rest)
-            named = all(p[:1] == "@" and LOGIN.fullmatch(p[1:]) for _, who in pulls for p in who.split(" "))
-            if rest == part or not pulls or "".join(f" #{n} ({p})" for n, p in pulls) != rest or not named:
-                raise ShipmillError(f"watch_state.py's {PRS_PARKED} row is unreadable: {r.detail!r}")
-            people += [(int(n), who) for n, who in pulls]
-    return Parked(sorted(people, reverse=True), sorted(set(merge), reverse=True), sorted(waits, reverse=True))
+    """The PRS_PARKED rows' pull requests (#3818: their people, to_merge and waits): each person's with
+    whom it waits on as @login, the ones to merge, and the ones that wait on open items"""
+    people = [(n, " ".join(who)) for r in rows if r.state == PRS_PARKED for n, who in r.people]
+    merge = {n for r in rows if r.state == PRS_PARKED for n in r.to_merge}
+    waits = [wait for r in rows if r.state == PRS_PARKED for wait in r.waits]
+    return Parked(sorted(people, reverse=True), sorted(merge, reverse=True), sorted(waits, reverse=True))
 
 
 def parked_pulls(rows: Sequence[Row]) -> list[tuple[int, str]]:
@@ -617,11 +582,8 @@ def open_plans(facts: Facts) -> list[tuple[int, str]]:
     asked = set(waiting(facts).issues)
     found = []
     for r in facts.rows:
-        if r.state == PLAN_OPEN:
-            if PLAN_NUMBERS.fullmatch(r.detail) is None:
-                raise ShipmillError(f"watch_state.py's {PLAN_OPEN} row is unreadable: {r.detail!r}")
-            numbers = (int(n) for n in re.findall(r"#(\d+)", r.detail))
-            found += [(n, row_fix(facts.repo, r)) for n in numbers if n not in asked]
+        if r.state == PLAN_OPEN:  # #3818: the plans it lists, its named
+            found += [(n, row_fix(facts.repo, r)) for n in r.named if n not in asked]
     return found
 
 
@@ -803,8 +765,7 @@ def repo_line(facts: Facts) -> str:
     problems = ["no release workflow"] if any(r.state == "BOT_NONE" for r in facts.rows) else []
     for r in facts.rows:
         if r.state in RELEASE_PROBLEMS:
-            run = re.search(r"https://\S+", r.detail) if r.state == "BOT_FAILED" else None
-            problems.append(f"{r.state} {run.group() if run else r.subject}")
+            problems.append(f"{r.state} {r.run or r.subject}")  # #3818: a BOT_FAILED row's failed run
     at = f" {facts.version.text()}" if facts.version.tag is not None else f", {facts.version.text()}"
     return line_of("repo", f"{state}{at}, {'; '.join(problems) or 'release ok'}")
 
@@ -816,9 +777,8 @@ def _subject_item(repo: str, r: Row) -> str:
 
 
 def _promotion(repo: str, r: Row) -> str:
-    """The environment, and the proposal issue's link when operate opened one"""
-    proposal = re.match(r"#(\d+) ", r.detail)
-    return f"{r.subject} {item(repo, int(proposal.group(1)), False)}" if proposal else f"{r.subject}: {r.detail}"
+    """The environment, and the proposal issue's link when operate opened one (#3818: its named)"""
+    return f"{r.subject} {item(repo, r.named[0], False)}" if r.named else f"{r.subject}: {r.detail}"
 
 
 def issue_value(repo: str, issue: Issue) -> str:
@@ -920,7 +880,7 @@ def item_lines(facts: Facts) -> list[str]:
     lines += _fixed("postmortem", [(_subject_item(repo, r), fixed(r)) for r in of("POSTMORTEM_DUE")])
     lines += _fixed("promotion", [(_promotion(repo, r), fixed(r)) for r in of("PROMOTION_DUE")])
     lines += _fixed("operate", [(f"{r.subject} {r.detail}", fixed(r)) for r in of("OPERATE_FAILED", "UNHEALTHY")])
-    untrusted = [(r, int(n)) for r in of("UNTRUSTED") for n in re.findall(r"#(\d+)", r.detail)]
+    untrusted = [(r, n) for r in of("UNTRUSTED") for n in r.named]
     lines += _fixed("untrusted", [(item(repo, n, n in pulls), fixed(r)) for r, n in untrusted])
     lines += _fixed("chain", [(chain_value(r), fixed(r)) for r in of(*CHAIN_ROWS)])
     # spec 086: each head idle a week or more, its subject and detail, and its chains.py show
@@ -937,13 +897,13 @@ def item_lines(facts: Facts) -> list[str]:
         lines += _group(name, [f"{item(repo, n, False)}{check}" for n in closed])
     lines += _fixed("branches", [("merged branches kept", fixed(r)) for r in of("BRANCH_DELETE_OFF")][:1])
     # S-039-6: the project- and local-scope installs that shadow the user install, with plugin-clean
-    lines += _fixed("plugin", [(r.detail.partition("; ")[0], fixed(r)) for r in of("PLUGIN_SHADOWING")])
+    lines += _fixed("plugin", [(r.finding, fixed(r)) for r in of("PLUGIN_SHADOWING")])  # #3818: its finding
     lines += _fixed("upgrade", [upgrade_value(facts, o) for o in facts.upgrades])
     # spec 053: an approved spec nobody split, an ISSUES row of its own that triage_state.py doesn't read
-    unsplit = [r for r in of("ISSUES") if r.detail.startswith(f"{SPEC_UNSPLIT} ")]
-    lines += _fixed("to split", [(f"{r.detail.split(' ')[1]} {r.subject}", r.fix) for r in unsplit])
-    for name, state in INTAKE_LINES:  # spec 074: each issue's link, never its text (D-16)
-        listed = [(r, int(n)) for r in of(state) for n in re.findall(r"#(\d+)", r.detail)]
+    # (#3818: its spec)
+    lines += _fixed("to split", [(f"{r.spec} {r.subject}", r.fix) for r in of("ISSUES") if r.spec])
+    for name, state in INTAKE_LINES:  # spec 074: each issue's link, never its text (D-16); #3818: its named
+        listed = [(r, n) for r in of(state) for n in r.named]
         lines += _fixed(name, [(item(repo, n, False), r.fix) for r, n in listed])
     # an upgrade's issue is github-ship-watch's, listed on its upgrade line, never as triage's work
     owned = {o.issue for o in facts.upgrades if o.issue is not None}
@@ -1071,6 +1031,12 @@ def factory_lines(facts: Facts) -> list[str]:
     return with_fixes(line_of("factory", factory_value(checks, facts.command)), fixes)
 
 
+def saved_edits_lines(facts: Facts) -> list[str]:
+    """D-251: after the factory line, each copy of tracked changes the gate set aside, until it is deleted; its
+    path alone, never what it holds"""
+    return [line_of(d.label, d.value) for d in saved_edits(facts.gate)]
+
+
 def agent_as_person_lines(facts: Facts) -> list[str]:
     """S-012-7: a WARN row when agent-marked items went out under a person's login, its fix on
     an indented `fix:` line (S-011-12); a warning beside the verdict, not a reason for it"""
@@ -1097,6 +1063,7 @@ def report(facts: Facts) -> Report:
         count_line("pull requests", len(facts.pulls), f"{github(facts.repo)}/pulls"),
         *agents_lines(facts),
         *factory_lines(facts),
+        *saved_edits_lines(facts),
         *refused_lines(facts),
         *agent_as_person_lines(facts),
     ]
@@ -1221,6 +1188,7 @@ class Status(ops.Result):
     checks: tuple[Mapping[str, object], ...]
     notes: tuple[str, ...]
     refused: tuple[Mapping[str, str], ...] = ()  # S-052-11: the config's refused keys, as autonomy gives them
+    saved_edits: tuple[str, ...] = ()  # D-251: the folders of tracked changes the gate set aside, until deleted
 
     @property
     def heading(self) -> str:
@@ -1292,7 +1260,7 @@ def read(asked: Asked, root: Path, host: Host | None = None) -> Status | StatusR
         notes += watched.notes
         if gate is None:
             return StatusRows(NAME, repo, watched.action, watched.rows, tuple(notes))
-        rows = tuple(WatchRow.of(r) for r in watched.rows) + host_rows(repo, top, now, host)
+        rows = watched.rows + host_rows(repo, top, now, host)
         failed = {section: error for section, error in host_failures(rows)}
         gate = dataclasses.replace(gate, sessions_error=failed.get("sessions"), shipmill_error=failed.get("shipmill"))
         rows = tuple(r for r in rows if r.state != FAILED_SECTION)
@@ -1337,6 +1305,7 @@ def read(asked: Asked, root: Path, host: Host | None = None) -> Status | StatusR
         tuple(c.record() for c in host_checks(facts)),
         tuple(notes),
         tuple(key.record() for key in facts.refused),
+        tuple(str(path) for path in facts.gate.saved_edits),
     )
 
 
@@ -1350,7 +1319,7 @@ def host_rows(repo: str, top: Path, now: dt.datetime, host: Host) -> tuple[Watch
     found: list[WatchRow] = []
     for section in HOST_SECTIONS:
         try:
-            found += (WatchRow.of(r) for r in host.watch(WatchAsked(repo, host=section), top, now, None).rows)
+            found += host.watch(WatchAsked(repo, host=section), top, now, None).rows
         except CHECK_FAILURES as exc:
             found.append(WatchRow(FAILED_SECTION, section, first_line(exc), False))
     return tuple(found)

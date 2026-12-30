@@ -201,6 +201,44 @@ class TestDiscoverStatuses:
         assert result["Won't do"] == "10104"
         assert result["Blocked"] == "10103"
 
+    def test_discovers_statuses_ignoring_case(self) -> None:
+        statuses = [
+            {
+                "name": "Story",
+                "statuses": [
+                    {**status, "name": "Won't Do"} if status["name"] == "Won't do" else status
+                    for status in STATUSES_RESPONSE[0]["statuses"]
+                ],
+            },
+            {"name": "Task", "statuses": [{"id": "10104", "name": "Won't Do"}]},
+        ]
+        session = _mock_session(statuses=statuses)
+        result = discover_statuses(session, BASE_URL, "SCRUM")
+        assert result["Won't do"] == "10104"
+        assert "Won't Do" not in result
+
+    def test_raises_on_case_collision(self) -> None:
+        statuses = [
+            *STATUSES_RESPONSE,
+            {"name": "Task", "statuses": [{"id": "10268", "name": "Won't Do"}]},
+        ]
+        session = _mock_session(statuses=statuses)
+        with pytest.raises(DiscoveryError) as exc_info:
+            discover_statuses(session, BASE_URL, "SCRUM")
+        message = str(exc_info.value)
+        assert "Won't do" in message and "10104" in message
+        assert "Won't Do" in message and "10268" in message
+
+    def test_raises_on_empty_status_list(self) -> None:
+        session = _mock_session(statuses=[{"name": "Story", "statuses": []}])
+        with pytest.raises(DiscoveryError) as exc_info:
+            discover_statuses(session, BASE_URL, "SCRUM")
+        assert str(exc_info.value) == (
+            "Required status 'To Do' not found in Jira project SCRUM; "
+            "run 'methodology-framework bootstrap-jira --verify --project-key=SCRUM' "
+            "to identify the gap."
+        )
+
     def test_raises_on_missing_status(self) -> None:
         statuses = [
             {

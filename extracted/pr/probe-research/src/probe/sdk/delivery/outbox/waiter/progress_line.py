@@ -6,6 +6,8 @@ from __future__ import annotations
 import time
 from collections import deque
 
+from probe.generated.units import format_file_size
+
 #: The window the rate is measured over, seconds.
 _RATE_WINDOW_SECONDS = 30.0
 
@@ -38,7 +40,7 @@ class ProgressLine:
         left = view.pending + view.best_effort
         parts = [f"probe: run {self.run_ref}: {left:,} write(s)"]
         if view.pending_bytes:
-            parts[0] += f" ({_size(view.pending_bytes)})"
+            parts[0] += f" ({format_file_size(view.pending_bytes)})"
         parts[0] += " left"
         if rate > 0:
             parts.append(f"{rate:,.1f}/s, about {_duration(left / rate)} to go")
@@ -70,13 +72,6 @@ def render_stuck_line(run_ref: str, stuck: dict) -> str:
     return (f"probe: run {run_ref}: its results are waiting to send: {why}; "
             "Probe sends them by itself once it moves (Ctrl-C to stop waiting: they stay queued)")
 
-
-def _size(n: int) -> str:
-    for unit in ("B", "KB", "MB", "GB"):
-        if n < 1024 or unit == "GB":
-            return f"{n:,.0f} {unit}" if unit == "B" else f"{n:,.1f} {unit}"
-        n /= 1024
-    return f"{n:,.1f} GB"
 
 
 def _duration(seconds: float) -> str:

@@ -17,7 +17,8 @@ class FloatImage(MacroElement):
         Horizontal position from the left, as a percentage of screen width.
     **kwargs
         Additional keyword arguments are applied as CSS properties.
-        For example: `width='300px'`.
+        Underscores in the names become hyphens.
+        For example: `width='300px'`, `max_width='50%'`.
 
     """
 
@@ -37,16 +38,23 @@ class FloatImage(MacroElement):
 
             {% macro html(this,kwargs) %}
             <img id="{{this.get_name()}}" alt="float_image"
-                 src="{{ this.image }}"
+                 src="{{ this.image|e }}"
                  style="z-index: 999999">
             </img>
             {% endmacro %}
             """)
 
-    def __init__(self, image, bottom=75, left=75, **kwargs):
+    image: str
+    bottom: int
+    left: int
+    css: dict[str, str | float]
+
+    def __init__(
+        self, image: str, bottom: int = 75, left: int = 75, **kwargs: str | float
+    ):
         super().__init__()
         self._name = "FloatImage"
         self.image = image
         self.bottom = bottom
         self.left = left
-        self.css = kwargs
+        self.css = {key.replace("_", "-"): value for key, value in kwargs.items()}

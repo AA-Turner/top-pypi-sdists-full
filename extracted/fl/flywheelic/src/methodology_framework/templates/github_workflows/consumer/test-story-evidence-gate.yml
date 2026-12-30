@@ -1,0 +1,14 @@
+name: Test story evidence gate (advisory caller)
+
+# Managed by Flywheel; do not edit by hand.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+
+jobs:
+  test-story-evidence-gate:
+    permissions:
+      checks: read
+      contents: read
+    uses: ./.github/workflows/flywheel-test-story-evidence-gate.yml

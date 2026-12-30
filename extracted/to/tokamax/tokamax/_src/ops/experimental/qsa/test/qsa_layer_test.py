@@ -452,12 +452,82 @@ class QsaLayerTest(parameterized.TestCase):
     )
 
   @parameterized.named_parameters(
-      ("bf16_k1", jnp.bfloat16), ("fp8_k1", jnp.float8_e4m3fn)
+      ("bf16_k1", jnp.bfloat16, 1),
+      ("fp8_k1", jnp.float8_e4m3fn, 1),
+      ("bf16_k1_grouped", jnp.bfloat16, 16),
   )
-  def test_empty_trailing_chunk(self, kv_dtype):
-    # 300 real rows padded to 1024: the second 512-row RPA chunk holds only
-    # padding rows, so its per-chunk distribution is `[0, 0, 0]`.
-    self._run_case(((1500, 299), (3000, 1)), kv_dtype, 1, num_tokens=1024)
+  def test_empty_trailing_chunk(self, kv_dtype, prefill_group_size):
+    # 300 real rows padded to 1024 leave trailing RPA chunks with only padding
+    # rows, whose per-chunk distribution is `[0, 0, 0]`: the second 512-row
+    # chunk on the per-token path, and the second group chunk when grouped.
+    self._run_case(
+        ((1500, 299), (3000, 1)),
+        kv_dtype,
+        1,
+        num_tokens=1024,
+        prefill_group_size=prefill_group_size,
+    )
+
+  @parameterized.named_parameters(
+      dict(
+          testcase_name="verify_bq4_bf16",
+          requests=((2051, 4), (3000, 4), (100, 4), (2049, 4)),
+          kv_dtype=jnp.bfloat16,
+          num_kv_heads=1,
+          prefill_group_size=4,
+      ),
+      dict(
+          testcase_name="verify_bq4_fp8",
+          requests=((2051, 4), (3000, 4), (100, 4), (2049, 4)),
+          kv_dtype=jnp.float8_e4m3fn,
+          num_kv_heads=2,
+          prefill_group_size=4,
+      ),
+      dict(
+          testcase_name="verify_in_decode_distribution",
+          requests=((2051, 1), (3000, 4), (4095, 4)),
+          kv_dtype=jnp.bfloat16,
+          num_kv_heads=1,
+          num_decode=3,
+          prefill_group_size=4,
+      ),
+      dict(
+          testcase_name="mixed_multi_chunk_grouped",
+          requests=((100, 1), (2999, 1), (2040, 35), (3000, 20)),
+          kv_dtype=jnp.bfloat16,
+          num_kv_heads=1,
+          num_tokens=64,
+          num_decode=2,
+          prefill_group_size=16,
+          prefill_chunk_groups=2,
+      ),
+      dict(
+          testcase_name="ungrouped_bq1_multi_chunk",
+          requests=((1500, 1000), (3000, 1)),
+          kv_dtype=jnp.bfloat16,
+          num_kv_heads=1,
+          prefill_group_size=1,
+      ),
+  )
+  def test_grouped_prefill_and_verify(
+      self,
+      requests,
+      kv_dtype,
+      num_kv_heads,
+      prefill_group_size,
+      num_tokens=None,
+      num_decode=None,
+      prefill_chunk_groups=None,
+  ):
+    self._run_case(
+        requests,
+        kv_dtype,
+        num_kv_heads,
+        num_tokens=num_tokens,
+        num_decode=num_decode,
+        prefill_group_size=prefill_group_size,
+        prefill_chunk_groups=prefill_chunk_groups,
+    )
 
   def _run_case(
       self,
@@ -476,6 +546,8 @@ class QsaLayerTest(parameterized.TestCase):
       index_blocks_per_page: int | None = None,
       permute_ring: bool = False,
       warm: tuple[int, ...] | None = None,
+      prefill_group_size: int = 16,
+      prefill_chunk_groups: int | None = None,
   ):
     """Runs one `qsa_attention` step and checks it against the reference.
 
@@ -496,6 +568,8 @@ class QsaLayerTest(parameterized.TestCase):
       permute_ring: Whether to use shuffled ring slots.
       warm: Per request, how many of the last history tokens are written by a
         preceding `qsa_attention` step instead of being seeded directly.
+      prefill_group_size: Grouped prefill width (`1` disables grouping).
+      prefill_chunk_groups: Optional override for groups per RPA chunk.
     """
     config = config_lib.QsaConfig(
         num_q_heads=4 * num_kv_heads,
@@ -506,6 +580,8 @@ class QsaLayerTest(parameterized.TestCase):
         rope_dim=64,
         compress_ratio=4,
         topk_blocks=512,
+        prefill_group_size=prefill_group_size,
+        prefill_chunk_groups=prefill_chunk_groups,
     )
     is_8bit = jnp.dtype(kv_dtype).itemsize == 1
     scales = _SCALES if is_8bit else immutabledict.immutabledict()
@@ -581,6 +657,8 @@ class QsaLayerTest(parameterized.TestCase):
     if q_scale is not None:
       # The kernel quantizes queries to the KV dtype as `clip(q / q_scale)`.
       q_ref = _dequantize(case.q, q_scale, kv_dtype)
+    # Match `select_blocks` casting rotated `index_q` to its input dtype
+    # before `lightning_indexer` scores blocks.
     expected = reference.qsa_reference(
         q_ref,
         case.index_q,
@@ -593,6 +671,7 @@ class QsaLayerTest(parameterized.TestCase):
         index_weights=case.index_weights,
         index_norm_weight=case.index_norm_weight,
         config=config,
+        index_q_dtype=case.index_q.dtype,
     )
 
     num_real = case.num_real_tokens
@@ -619,7 +698,9 @@ class QsaLayerTest(parameterized.TestCase):
         for t in worst
     ]
     self.assertLess(
-        rel_l2, rel_l2_bound, msg=f"{rel_l2=}; worst rows: {detail}"
+        rel_l2,
+        rel_l2_bound,
+        msg=f"{rel_l2=}; worst rows: {detail}",
     )
     np.testing.assert_allclose(got, want, atol=abs_tol, rtol=abs_tol)
 

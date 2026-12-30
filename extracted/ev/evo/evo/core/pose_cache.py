@@ -18,15 +18,30 @@ You should have received a copy of the GNU General Public License
 along with evo.  If not, see <http://www.gnu.org/licenses/>.
 """
 
-import typing
+from __future__ import annotations
+
 from functools import cached_property
+from typing import TYPE_CHECKING
 
 import numpy as np
 
-from evo import EvoException
-import evo.core.transformations as tr
 import evo.core.geometry as geometry
+import evo.core.transformations as tr
+from evo import EvoException
 from evo.core import lie_algebra as lie
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from evo.type_aliases import (
+        SE3,
+        FloatArray1D,
+        IndexArray,
+        PositionsXYZ,
+        PositionsXYZLike,
+        QuaternionsWXYZ,
+        QuaternionsWXYZLike,
+    )
 
 
 class PoseCacheException(EvoException):
@@ -47,9 +62,9 @@ class PoseCache:
     def __init__(
         self,
         *,
-        positions_xyz: np.ndarray | None = None,
-        orientations_quat_wxyz: np.ndarray | None = None,
-        poses_se3: typing.Sequence[np.ndarray] | None = None,
+        positions_xyz: PositionsXYZLike | None = None,
+        orientations_quat_wxyz: QuaternionsWXYZLike | None = None,
+        poses_se3: Sequence[SE3] | None = None,
     ):
         if (
             positions_xyz is None or orientations_quat_wxyz is None
@@ -67,22 +82,24 @@ class PoseCache:
             self.poses_se3 = list(poses_se3)
 
     @cached_property
-    def positions_xyz(self) -> np.ndarray:
+    def positions_xyz(self) -> PositionsXYZ:
         return np.array([p[:3, 3] for p in self.poses_se3])
 
     @cached_property
-    def orientations_quat_wxyz(self) -> np.ndarray:
+    def orientations_quat_wxyz(self) -> QuaternionsWXYZ:
         return np.array([tr.quaternion_from_matrix(p) for p in self.poses_se3])
 
     @cached_property
-    def poses_se3(self) -> list[np.ndarray]:
+    def poses_se3(self) -> list[SE3]:
         return [
             lie.se3(lie.so3_from_se3(tr.quaternion_matrix(q)), p)
-            for q, p in zip(self.orientations_quat_wxyz, self.positions_xyz)
+            for q, p in zip(
+                self.orientations_quat_wxyz, self.positions_xyz, strict=True
+            )
         ]
 
     @cached_property
-    def distances(self) -> np.ndarray:
+    def distances(self) -> FloatArray1D:
         self._register_derived("distances")
         return geometry.accumulated_distances(self.positions_xyz)
 
@@ -120,7 +137,7 @@ class PoseCache:
     def _drop_derived(self) -> None:
         self._drop(*self._DERIVED_CACHES)
 
-    def replace_poses_se3(self, poses: list[np.ndarray]) -> None:
+    def replace_poses_se3(self, poses: list[SE3]) -> None:
         """
         Replace SE(3) pose representation values. Resets the cache.
         :param poses: new pose matrices
@@ -150,7 +167,7 @@ class PoseCache:
             self.positions_xyz = s * self.positions_xyz
         self._drop_derived()
 
-    def reduce_to_ids(self, ids: typing.Sequence[int] | np.ndarray) -> None:
+    def reduce_to_ids(self, ids: Sequence[int] | IndexArray) -> None:
         """
         Keep only values at the specified indices. Resets the cache.
         :param ids: indices to keep

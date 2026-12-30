@@ -11,7 +11,6 @@ from pycarlo.features.agent_adaptor.encoding import (
     to_unix_nanos,
 )
 from pycarlo.features.agent_adaptor.errors import TraceOutputError
-from pycarlo.features.agent_adaptor.ids import is_scoped_id
 
 
 @dataclass(frozen=True)
@@ -116,17 +115,19 @@ def timestamp(value: Timestamp, name: str) -> int:
     return nanos
 
 
-def validate_conversation_id(value: Any) -> str:
-    if not is_scoped_id(value):
-        raise TraceOutputError(
-            "conversation_id must look like <platform>:<tenant>:<source conversation id>"
-        )
-    return check_utf8(value, "conversation_id")
+def conversation_attribute(value: Any) -> Optional[str]:
+    """The ``gen_ai.conversation.id`` value, or ``None`` when the turn is in no conversation."""
+    if value is None:
+        return None
+    result = text(value, "conversation_id")
+    if not result.strip():
+        raise TraceOutputError("conversation_id must not be only whitespace")
+    return result
 
 
 def common_attributes(
     *,
-    conversation_id: str,
+    conversation_id: Optional[str],
     source_agent_id: str,
     user_id: Optional[str],
     agent_version: Optional[str],
@@ -136,7 +137,7 @@ def common_attributes(
 ) -> Dict[str, Any]:
     """Validate and return the per-span attributes every span carries."""
     return {
-        c.CONVERSATION_ID: validate_conversation_id(conversation_id),
+        c.CONVERSATION_ID: conversation_attribute(conversation_id),
         c.SOURCE_AGENT_ID: text(source_agent_id, "source_agent_id"),
         c.USER_ID: optional_text(user_id, "user_id"),
         c.AGENT_VERSION: optional_text(agent_version, "agent_version"),

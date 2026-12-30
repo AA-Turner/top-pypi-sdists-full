@@ -42,7 +42,7 @@ class TuningConfig:
 
   Attributes:
     max_q_chunk_qk_vregs: Max VREGs in one query chunk's `qk` tile, sized to fit
-      the MXU accumulators.
+      the MXU accumulators and keep per-chunk softmax working set bounded.
     vmem_bw_bytes_per_second: Modeled VMEM <-> VREG bandwidth.
     batch_sizes: Candidate `batch_size` values.
     prefill_bq_sizes: Candidate prefill `bq_sz` values.
@@ -73,7 +73,13 @@ class TuningConfig:
     # Pre-v7 `TpuInfo` leaves `num_accumulators` unset (0); default to 128/MXU.
     accum_per_mxu = tpu_info.num_accumulators or 128
     vregs_per_accum = max(1, tpu_info.mxu_column_size // tpu_info.num_lanes)
-    max_q_chunk_qk_vregs = tpu_info.num_mxus * accum_per_mxu * vregs_per_accum
+    # Normalize by `num_sublanes / 8` so wider VREGs (e.g., 16x128) keep the
+    # same per-chunk score/probability footprint and leave accumulator headroom.
+    sublane_scale = max(1, tpu_info.num_sublanes // 8)
+    max_q_chunk_qk_vregs = max(
+        1,
+        (tpu_info.num_mxus * accum_per_mxu * vregs_per_accum) // sublane_scale,
+    )
 
     # `TpuInfo` omits VMEM bandwidth; approximate it at 5x HBM bandwidth.
     vmem_bw = 5.0 * tpu_info.mem_bw_bytes_per_second
@@ -282,6 +288,15 @@ def _select_block_sizes(
   )
 
 
+def _min_bq_c_sz(layout: configs.LayoutConfig) -> int:
+  """Returns min power-of-2 query chunk (>= min(8, sublanes)) filling Q tile."""
+  tile_rows = layout.num_sublanes * layout.packing_q
+  row_aligned_bqc = tile_rows // math.gcd(
+      tile_rows, layout.aligned_num_q_heads_per_kv_head
+  )
+  return max(min(8, layout.num_sublanes), row_aligned_bqc)
+
+
 def _make_candidate(
     layout: configs.LayoutConfig,
     serve_cfgs: configs.ServingConfigs,
@@ -294,7 +309,7 @@ def _make_candidate(
     cfg: TuningConfig,
 ) -> configs.BlockSizes:
   """Splits `bq_sz` into >= 2 query chunks fitting MXU accumulators and VMEM."""
-  min_bqc = layout.num_sublanes
+  min_bqc = _min_bq_c_sz(layout)
   if is_decode or bq_sz <= min_bqc:
     return configs.BlockSizes(
         bq_sz=bq_sz, bq_c_sz=bq_sz, bkv_sz=bkv_sz, batch_size=batch_size
@@ -334,7 +349,8 @@ def estimate_vmem_bytes(
   Returns:
     Estimated peak VMEM usage in bytes.
   """
-  sm_bits = utils.get_dtype_bits(layout.softmax_dtype)
+  sm_bits = utils.get_dtype_bits(layout.softmax_acc_dtype)
+  score_bits = utils.get_dtype_bits(layout.score_dtype)
   k_bits, v_bits = _kv_matmul_bits(layout, serve_cfgs)
   num_chunks = block.bq_sz // block.bq_c_sz
   q_chunk_rows = utils.align_to(
@@ -352,7 +368,7 @@ def estimate_vmem_bytes(
       * live_qk_chunks
       * q_chunk_rows
       * aligned_bkv
-      * sm_bits
+      * score_bits
   ) // 8
   acc_out_bytes = (
       layout.num_kv_heads * q_rows * layout.aligned_q_head_dim * sm_bits
@@ -403,7 +419,7 @@ def _persistent_vmem_bytes(
       layout.lm_scratch_shape(block.bq_sz)
   ) + math.prod(layout.acc_scratch_shape(block.bq_sz))
   softmax_scratch = (
-      softmax_scratch_elems * utils.get_dtype_bits(layout.softmax_dtype)
+      softmax_scratch_elems * utils.get_dtype_bits(layout.softmax_acc_dtype)
   ) // 8
   return softmax_scratch + block.batch_size * buffers_per_lane
 
@@ -567,9 +583,9 @@ def _kv_matmul_bits(
       utils.get_dtype_bits(layout.dtype_kv) * layout.physical_kv_head_dim
   ) // layout.head_dim
   q_bits = utils.get_dtype_bits(layout.dtype_q)
-  sm_bits = utils.get_dtype_bits(layout.softmax_dtype)
+  score_bits = utils.get_dtype_bits(layout.score_dtype)
   # `qk_softmax_step` casts `q` to `k.dtype` when `scale_q` is set; else `k`
   # upcasts to `max(kv_bits, q_bits)` (likewise `pv_step` for `p` and `v`).
   k_bits = kv_bits if serve_cfgs.scale_q is not None else max(kv_bits, q_bits)
-  v_bits = kv_bits if serve_cfgs.quantize_p else max(kv_bits, sm_bits)
+  v_bits = kv_bits if serve_cfgs.quantize_p else max(kv_bits, score_bits)
   return k_bits, v_bits

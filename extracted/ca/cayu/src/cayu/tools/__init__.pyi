@@ -152,6 +152,7 @@ from cayu.tools.files import ReadFileTool as ReadFileTool
 from cayu.tools.files import TextArtifactReader as TextArtifactReader
 from cayu.tools.files import WriteFileTool as WriteFileTool
 from cayu.tools.files import default_artifact_readers as default_artifact_readers
+from cayu.tools.functions import tool as tool
 from cayu.tools.git import GitChangesTool as GitChangesTool
 from cayu.tools.git_command_policy import GitCommandPolicy as GitCommandPolicy
 from cayu.tools.grants import (
@@ -382,6 +383,7 @@ from cayu.tools.terminal_publication import (
 from cayu.tools.terminal_publication import (
     ToolTerminalPublicationMetricsSnapshot as ToolTerminalPublicationMetricsSnapshot,
 )
+from cayu.tools.tool_runs import PlannedToolRun as PlannedToolRun
 from cayu.tools.tool_runs import ToolPlace as ToolPlace
 from cayu.tools.tool_runs import ToolPlaceUnsettledError as ToolPlaceUnsettledError
 from cayu.tools.tool_runs import ToolRuns as ToolRuns
@@ -395,10 +397,12 @@ from cayu.tools.web import WebFetchHttpResponse as WebFetchHttpResponse
 from cayu.tools.web import WebFetchHttpTransport as WebFetchHttpTransport
 from cayu.tools.web import WebFetchResolver as WebFetchResolver
 from cayu.tools.web import WebFetchTool as WebFetchTool
+from cayu.tools.web import WebPageText as WebPageText
 from cayu.tools.web import WebSearchAdapter as WebSearchAdapter
 from cayu.tools.web import WebSearchAdapterRequest as WebSearchAdapterRequest
 from cayu.tools.web import WebSearchRestrictions as WebSearchRestrictions
 from cayu.tools.web import WebSearchTool as WebSearchTool
+from cayu.tools.web import web_page_text as web_page_text
 from cayu.tools.web_access import WebAccessCircuitPolicy as WebAccessCircuitPolicy
 from cayu.tools.web_access import WebAccessEvidence as WebAccessEvidence
 from cayu.tools.web_access import WebAccessEvidenceSource as WebAccessEvidenceSource

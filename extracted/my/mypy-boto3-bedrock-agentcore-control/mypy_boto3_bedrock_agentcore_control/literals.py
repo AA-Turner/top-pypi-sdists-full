@@ -173,6 +173,7 @@ __all__ = (
     "PolicyValidationModeType",
     "PrincipalMatchOperatorType",
     "PrivilegeModeType",
+    "PropagatedHeadersEncodingType",
     "ProviderType",
     "RecordExpiryActionType",
     "RegistryAuthorizerTypeType",
@@ -469,6 +470,7 @@ PolicyStatusType = Literal[
 PolicyValidationModeType = Literal["FAIL_ON_ANY_FINDINGS", "IGNORE_ALL_FINDINGS"]
 PrincipalMatchOperatorType = Literal["StringEquals", "StringLike"]
 PrivilegeModeType = Literal["PRIVILEGED", "STANDARD"]
+PropagatedHeadersEncodingType = Literal["JSON_NESTED", "JSON_STRING"]
 ProviderType = Literal["AWS", "AutoEval", "Custom", "DeepEval"]
 RecordExpiryActionType = Literal["REMOVE"]
 RegistryAuthorizerTypeType = Literal["AWS_IAM", "CUSTOM_JWT"]
@@ -770,6 +772,7 @@ ServiceName = Literal[
     "kinesisanalytics",
     "kinesisanalyticsv2",
     "kinesisvideo",
+    "kiro-admin",
     "kms",
     "lakeformation",
     "lambda",
@@ -787,7 +790,6 @@ ServiceName = Literal[
     "lightsail",
     "location",
     "logs",
-    "lookoutequipment",
     "m2",
     "machinelearning",
     "macie2",
@@ -870,7 +872,6 @@ ServiceName = Literal[
     "polly",
     "pricing",
     "pricing-plan-manager",
-    "proton",
     "qapps",
     "qbusiness",
     "qconnect",

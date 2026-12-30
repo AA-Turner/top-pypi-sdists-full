@@ -49,7 +49,7 @@ def _send_interrupt(experiment_id: str, send_interrupt: Callable[[], bool]) -> b
         return send_interrupt()
     except Exception:
         logger.debug(
-            "Bitfab: could not mark replay experiment %s interrupted",
+            "Bitfab: could not mark experiment %s interrupted",
             experiment_id,
             exc_info=True,
         )
@@ -88,7 +88,7 @@ def _interrupter(
                 )
             )
         except Exception:
-            logger.error("Bitfab: replay on_interrupt callback raised", exc_info=True)
+            logger.error("Bitfab: on_interrupt callback raised", exc_info=True)
 
     def interrupted() -> bool:
         return sent

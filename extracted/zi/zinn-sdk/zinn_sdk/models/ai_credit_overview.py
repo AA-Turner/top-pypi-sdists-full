@@ -31,7 +31,9 @@ class AiCreditOverview:
 
              Two of the fields he asked for already existed here and the screen never sent them, which is why it looked like
             a bare toggle while the model looked finished.
-        history (list[AiCreditHistoryLine]): The 25 most recent movements, newest first.
+        history (list[AiCreditHistoryLine]): The 25 most recent movements, newest first, plus up to 10 `refund` rows of
+            the last 30 days for AI answers in the customer's own apps that were not delivered. An app writes one row per
+            answer, so these would otherwise leave the list within minutes.
         funding_routes (list[AiProviderFunding]): Who pays for the next call, per provider. Read on the SAME request as
             the balance, so a screen cannot render a funding claim from one moment beside a balance from another.
         spends (list[AiCreditSpend]): Everything this credit buys — the metered surfaces derived from the engine's own

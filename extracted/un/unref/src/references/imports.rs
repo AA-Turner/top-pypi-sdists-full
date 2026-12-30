@@ -10,6 +10,16 @@ use super::{Binding, Import, Read, Walker};
 impl Walker<'_, '_> {
     /// Bind the names that an `import` statement imports.
     pub(super) fn visit_import(&mut self, import: &ast::StmtImport) {
+        for alias in &import.names {
+            if alias.asname.is_none() && alias.name.contains('.') {
+                let binding = Binding {
+                    module: Some(alias.name.id.clone()),
+                    level: 0,
+                    name: None,
+                };
+                self.references.dotted_imports.insert((self.owner, binding));
+            }
+        }
         let bindings = import.names.iter().map(|alias| match &alias.asname {
             // `import package.module` binds `package`.
             None => {
@@ -47,6 +57,11 @@ impl Walker<'_, '_> {
                 level: import.level,
                 name: alias.name.id.clone(),
             });
+            if let Some(asname) = &alias.asname
+                && matches!(alias.name.as_str(), "import_module" | "run_module")
+            {
+                self.loader_aliases.insert(asname.id.clone());
+            }
             let bound = alias.asname.as_ref().unwrap_or(&alias.name).to_string();
             // `from module import name as name` at the top level re-exports the name, as `__all__`
             // does, which is the convention of type checkers. An import in a class body binds an

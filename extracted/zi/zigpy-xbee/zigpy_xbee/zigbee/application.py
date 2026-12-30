@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from datetime import UTC, datetime
 import logging
 import math
@@ -24,7 +25,6 @@ import zigpy.zdo.types as zdo_t
 
 import zigpy_xbee
 import zigpy_xbee.api
-import zigpy_xbee.config
 from zigpy_xbee.exceptions import InvalidCommand
 from zigpy_xbee.types import EUI64, UNKNOWN_IEEE, UNKNOWN_NWK, TXOptions, TXStatus
 
@@ -33,8 +33,7 @@ CONF_CYCLIC_SLEEP_PERIOD = 0x0300
 # end device poll timeout = 3 * SN * SP * 10ms
 CONF_POLL_TIMEOUT = 0x029B
 TIMEOUT_TX_STATUS = 120
-TIMEOUT_REPLY = 5
-TIMEOUT_REPLY_EXTENDED = 28
+ASSOCIATION_STATE_POLL_INTERVAL = 0.2
 
 LOGGER = logging.getLogger(__name__)
 
@@ -43,8 +42,6 @@ XBEE_ENDPOINT_ID = 0xE6
 
 class ControllerApplication(zigpy.application.ControllerApplication):
     """Implementation of Zigpy ControllerApplication for XBee devices."""
-
-    CONFIG_SCHEMA = zigpy_xbee.config.CONFIG_SCHEMA
 
     def __init__(self, config: dict[str, Any]):
         """Initialize instance."""
@@ -100,7 +97,6 @@ class ControllerApplication(zigpy.application.ControllerApplication):
             self, self.state.node_info.ieee, self.state.node_info.nwk
         )
         xbee_dev.status = zigpy.device.Status.ENDPOINTS_INIT
-        self.listener_event("raw_device_initialized", xbee_dev)
         self.devices[xbee_dev.ieee] = xbee_dev
 
         await self.register_endpoints()
@@ -166,10 +162,8 @@ class ControllerApplication(zigpy.application.ControllerApplication):
         await self._api._queued_at("SP", CONF_CYCLIC_SLEEP_PERIOD)
         await self._api._queued_at("SN", CONF_POLL_TIMEOUT)
 
-        try:
+        with contextlib.suppress(InvalidCommand):
             await self._api._queued_at("CE", 1)
-        except InvalidCommand:
-            pass
 
         await self._api._at_command("WR")
 
@@ -197,10 +191,11 @@ class ControllerApplication(zigpy.application.ControllerApplication):
                 results = await self._api._at_command("ED", bytes([duration_exp]))
             except InvalidCommand:
                 LOGGER.warning("Coordinator does not support energy scanning")
-                return {c: 0 for c in channels}
+                return dict.fromkeys(channels, 0)
 
             results = {
-                channel: -int(rssi) for channel, rssi in zip(range(11, 27), results)
+                channel: -int(rssi)
+                for channel, rssi in zip(range(11, 27), results, strict=False)
             }
 
             for channel, rssi in results.items():
@@ -247,7 +242,7 @@ class ControllerApplication(zigpy.application.ControllerApplication):
         state = await self._api._at_command("AI")
         while state == 0xFF:
             LOGGER.debug("Waiting for radio startup...")
-            await asyncio.sleep(0.2)
+            await asyncio.sleep(ASSOCIATION_STATE_POLL_INTERVAL)
             state = await self._api._at_command("AI")
         return state
 
@@ -305,10 +300,10 @@ class ControllerApplication(zigpy.application.ControllerApplication):
 
         try:
             v = await asyncio.wait_for(send_req, timeout=TIMEOUT_TX_STATUS)
-        except TimeoutError:
+        except TimeoutError as exc:
             raise zigpy.exceptions.DeliveryError(
                 "Timeout waiting for ACK", status=TXStatus.NETWORK_ACK_FAILURE
-            )
+            ) from exc
 
         if v != TXStatus.SUCCESS:
             raise zigpy.exceptions.DeliveryError(
@@ -366,10 +361,8 @@ class ControllerApplication(zigpy.application.ControllerApplication):
         if src == dst:
             LOGGER.info("handle_rx self addressed")
 
-        try:
+        with contextlib.suppress(KeyError):
             self._device.last_seen = datetime.now(UTC)
-        except KeyError:
-            pass
 
         self.packet_received(
             zigpy.types.ZigbeePacket(
@@ -391,12 +384,12 @@ class ControllerApplication(zigpy.application.ControllerApplication):
         for neighbor in neighbors:
             if neighbor.relationship == zdo_t.Neighbor.Relationship.Parent:
                 device = self.get_device(ieee=ieee)
-                device.radio_details(lqi=neighbor.lqi)
+                device.lqi = neighbor.lqi
 
             elif neighbor.relationship == zdo_t.Neighbor.Relationship.Child:
                 try:
                     child_device = self.get_device(ieee=neighbor.ieee)
-                    child_device.radio_details(lqi=neighbor.lqi)
+                    child_device.lqi = neighbor.lqi
                 except KeyError:
                     LOGGER.warning("Unknown device %r", neighbor.ieee)
 
@@ -420,7 +413,7 @@ class ControllerApplication(zigpy.application.ControllerApplication):
             ):
                 device = self.get_device(ieee=ieee)
                 rssi = await self._api._at_command("DB")
-                device.radio_details(rssi=-rssi)
+                device.rssi = -rssi
                 break
 
 

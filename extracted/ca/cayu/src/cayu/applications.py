@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import mimetypes
 from collections.abc import (
     AsyncGenerator,
     AsyncIterator,
@@ -23,7 +22,7 @@ from hashlib import sha256
 from math import isfinite
 from pathlib import Path
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, Self, TypeVar, cast
+from typing import TYPE_CHECKING, Any, Literal, Self, TypeVar, cast
 from uuid import uuid4
 
 from cayu import _application_accounting as accounting
@@ -33,6 +32,7 @@ from cayu import _application_event_batches as event_batches
 from cayu import _application_task_creation as task_creation
 from cayu import external_wait_tasks as _external_wait_tasks
 from cayu._application_agent_registry import ApplicationAgentRegistry
+from cayu._application_budget_amounts import BudgetAmountEntrances, validate_budget_application
 from cayu._application_collaboration_peer_content import PeerContentEntrances
 from cayu._application_connection_slots import ConnectionSlotEntrances
 from cayu._application_egress_parking import (
@@ -48,13 +48,14 @@ from cayu._application_environment_maintenance import (
 )
 from cayu._application_environment_registry import ApplicationEnvironmentRegistry
 from cayu._application_execution_snapshots import ExecutionSnapshotEntrances
+from cayu._application_file_attachments import FileAttachmentEntrances
 from cayu._application_fork_workspaces import ForkWorkspaceEntrances
 from cayu._application_human_review import HumanReviewEntrances
 from cayu._application_managed_settings import ManagedSettingsEntrances
 from cayu._application_model_slots import ModelSlotEntrances
 from cayu._application_notices import NoticeEntrances
 from cayu._application_provider_registry import ApplicationProviderRegistry
-from cayu._application_registration import _registration_site, _validate_runtime_hooks
+from cayu._application_registration import _validate_runtime_hooks
 from cayu._application_registration_entrances import RegistrationEntrances
 from cayu._application_session_abandonment import SessionAbandonmentEntrances
 from cayu._application_session_deletion import (
@@ -71,6 +72,7 @@ from cayu._policy_prices import PolicyPrices
 from cayu._store_notices import resolve_notice_store
 from cayu._store_task_progress import resolve_task_progress_store
 from cayu._store_task_steps import resolve_task_step_store
+from cayu._store_work_contexts import resolve_work_context_store
 from cayu._task_wait import collect_failures, combine_drain_results, wait_until_idle
 from cayu._validation import (
     canonical_bounded_durable_json_bytes,
@@ -115,12 +117,7 @@ from cayu.artifacts._images import ImageDecodePolicy
 from cayu.artifacts._settlement import late_artifact_writes
 from cayu.artifacts.attachments import (
     FileAttachment,
-    FileAttachmentKind,
-    file_attachment,
-    validate_file_attachment_bytes,
-    validate_file_attachment_content_type,
 )
-from cayu.artifacts.base import ArtifactScope, ArtifactStore
 from cayu.artifacts.resources import (
     LocalArtifactResourceOwner,
     ResourceOwnerUnavailable,
@@ -307,7 +304,6 @@ from cayu.deadlines import (
     resumed_execution_deadline,
 )
 from cayu.egress.transitions import EgressAuthorityAdoptionHandler
-from cayu.environments.base import Environment, EnvironmentSpec
 from cayu.environments.factory import EnvironmentFactory
 from cayu.environments.rebuild import EnvironmentRebuilder
 from cayu.events import (
@@ -339,13 +335,12 @@ from cayu.knowledge.scopes import (
     copy_knowledge_access_scope,
 )
 from cayu.knowledge.similarity import KnowledgeSimilarity, LexicalKnowledgeSimilarity
-from cayu.managed_settings import ManagedSetting, ManagedSettings
+from cayu.managed_settings import ManagedSettings
 from cayu.mcp.tools import (
     McpToolset,
     McpToolsetRefreshResult,
 )
 from cayu.messages import (
-    FilePart,
     Message,
     PeerContentPart,
 )
@@ -371,7 +366,7 @@ from cayu.resource_access import (
     ResourceSessionStream,
     runtime_stream_entrance,
 )
-from cayu.runtime import _hook_actions
+from cayu.runtime import _hook_actions, _sandbox_discard
 from cayu.runtime import _inline_dispatch as inline_dispatch
 from cayu.runtime import _runtime_records as runtime_records
 from cayu.runtime import _session_request_boundary as session_request_boundary
@@ -385,7 +380,6 @@ from cayu.runtime._assistant_model_publication import AssistantModelPublication
 from cayu.runtime._auxiliary_inference import AuxiliaryInferenceOwner
 from cayu.runtime._browser_control_runtime import BrowserControlRuntime
 from cayu.runtime._checkpoint_store import (
-    load_runtime_session_checkpoint_snapshot,
     runtime_checkpoint_session_store,
 )
 from cayu.runtime._closed_refusals import says_closed
@@ -412,6 +406,7 @@ from cayu.runtime._durable_subagents import (
     DurableSubagentSubmissionIntent,
 )
 from cayu.runtime._durable_tool_round import DeferredInteractionInput
+from cayu.runtime._early_decision import says_early
 from cayu.runtime._environment_lifecycle import (
     EnvironmentLifecycle,
     render_initial_system_prompt,
@@ -438,13 +433,14 @@ from cayu.runtime._execution_profile_identity_validation import (
 )
 from cayu.runtime._execution_to_wait import _ExecutionToWait
 from cayu.runtime._external_execution_to_wait import _ExternalExecutionToWait
+from cayu.runtime._failure_ownership import recovering_now
 from cayu.runtime._foreground_child_delivery import ForegroundChildDeliveryOwner
 from cayu.runtime._foreground_gate_continuation import ForegroundGatePolicyOwner
 from cayu.runtime._fork_source_capture import (
     _detached_fork_source_snapshot_failure,
-    _fork_source_snapshot_from_material,
 )
 from cayu.runtime._fork_workspaces import scoped_event_stream
+from cayu.runtime._held_tool_calls import HeldToolCalls
 from cayu.runtime._incomplete_session_recovery import IncompleteSessionRecovery
 from cayu.runtime._interruption_coordinator import (
     BackgroundInterruptionCoordinator,
@@ -486,9 +482,9 @@ from cayu.runtime._session_closure_projection import (
 from cayu.runtime._session_control import (
     SessionControl,
 )
+from cayu.runtime._session_drives import decision_under_way
 from cayu.runtime._session_engine import (
     SessionEngine,
-    _environment_name,
 )
 from cayu.runtime._session_execution_presence import process_owner_id
 from cayu.runtime._session_finalization import SessionFinalization
@@ -540,7 +536,10 @@ from cayu.runtime.application_lifecycle import (
     SupportsAsyncAclose,
     SupportsAsyncClose,
     _admitted_entrance,
+    _settlement_entrance,
     _tracked_entrance,
+    _worker_cleanup_entrance,
+    _worker_entrance,
 )
 from cayu.runtime.build_provenance import current_runtime_build_provenance
 from cayu.runtime.config_inspection import CandidateExecutionProfile, EffectiveRunConfiguration
@@ -580,6 +579,7 @@ from cayu.runtime.public_authority import (
     parse_public_authority_alias,
     public_authority_alias_is_reserved,
 )
+from cayu.runtime.release_admission import ReleaseAdmission
 from cayu.runtime.session_closure import (
     BudgetSessionClosureStore,
     SessionClosureChildPolicy,
@@ -614,7 +614,6 @@ from cayu.sessions._terminal_evidence import (
     QueuedDispatchTerminalReceipt,
     QueuedDispatchTerminalReceiptQuery,
 )
-from cayu.sessions.authority import SessionRunFenced
 from cayu.sessions.cleanup import (
     RecoveryCleanupOwner,
     RecoveryCleanupSessionSnapshot,
@@ -715,7 +714,6 @@ from cayu.sessions.requests import (
 )
 from cayu.sessions.store import SessionStore
 from cayu.sessions.transcript_input import system_prompt_messages_sha256
-from cayu.sessions.transcript_queries import TranscriptSnapshot
 from cayu.tasks import session_wakes as _session_wakes
 from cayu.tasks.admission import (
     WorkAttemptAdmission,
@@ -818,6 +816,7 @@ from cayu.verification.completion_verifiers import (
     DeterministicCompletionVerifier,
 )
 from cayu.verification.provider_completion_verifiers import ProviderCompletionVerifier
+from cayu.work_context import AgentWorkContextStore
 from cayu.workspaces.observation_recovery import abandoned_workspace_observation_reads
 from cayu.workspaces.sources import WorkspaceSource
 
@@ -997,6 +996,7 @@ class CayuApp(
     ExecutionSnapshotEntrances,
     PeerContentEntrances,
     ManagedSettingsEntrances,
+    BudgetAmountEntrances,
     ModelSlotEntrances,
     ConnectionSlotEntrances,
     RegistrationEntrances,
@@ -1006,6 +1006,7 @@ class CayuApp(
     SessionRolloverEntrances,
     NoticeEntrances,
     ForkWorkspaceEntrances,
+    FileAttachmentEntrances,
 ):
     """Application runtime for registered specialists, providers, and session state."""
 
@@ -1013,12 +1014,14 @@ class CayuApp(
         self,
         *,
         config: CayuConfig | None = None,
+        release_admission: ReleaseAdmission | None = None,
         session_store: SessionStore | None = None,
         resource_access_policy: ResourceAccessPolicy | None = None,
         task_store: TaskStore | None = None,
         task_progress_store: TaskProgressStore | None = None,
         task_step_store: TaskStepStore | None = None,
         notice_store: NoticeStore | None = None,
+        work_context_store: AgentWorkContextStore | None = None,
         show_knowledge_flags: bool = True,
         knowledge_checks: KnowledgeChecks | None = None,
         knowledge_outcome_signals: KnowledgeOutcomeSignals | None = None,
@@ -1029,6 +1032,7 @@ class CayuApp(
         knowledge_similarity: KnowledgeSimilarity | None = None,
         dispatcher: Dispatcher | None = None,
         budget_policy: BudgetPolicy | None = None,
+        budget_application: str | None = None,
         budget_store: BudgetStore | None = None,
         budget_ledger: BudgetLedger | None = None,
         budget_binding_receiver: BudgetBindingReceiver | None = None,
@@ -1068,7 +1072,7 @@ class CayuApp(
         managed_settings: ManagedSettings | None = None,
         model_slots: ModelSlots | None = None,
     ) -> None:
-        self._admission = ApplicationAdmission()
+        self._admission = ApplicationAdmission(release_admission)
         owned_resources = tuple(owned_resources)
         # Caller-supplied stores and providers are never closed by the app. A
         # caller may hand ownership over explicitly; those are closed, in reverse
@@ -1231,6 +1235,7 @@ class CayuApp(
         # registration. A new app may carry different behavior behind the same
         # component type and slot, even when it lives in the same OS process.
         self._execution_profile_process_identity = uuid4().hex
+        self._warned_undeclared_execution_identities: set[tuple[str, ...]] = set()
         # Wall-clock seam for time-based approval expiry (tests inject a fake).
         self._clock = _clock_or_utc_now(clock)
         manifest_policy = copy_mcp_manifest_policy(mcp_manifest_policy)
@@ -1355,6 +1360,7 @@ class CayuApp(
         self._task_progress_store = task_progress_store
         self._task_step_store = task_step_store
         self._notice_store = notice_store
+        self._work_context_store = resolve_work_context_store(work_context_store, session_store)
         # Set when an agent registers a wake tool; task workers then reconcile wakes.
         self._uses_session_wakes = False
         self._running_task_queries: list[TaskQuery | None] = []
@@ -1406,6 +1412,7 @@ class CayuApp(
         )
         self.dispatcher = dispatcher if dispatcher is not None else InlineDispatcher()
         self._policy_prices = PolicyPrices(self)
+        self._budget_application = validate_budget_application(budget_application)
         self.budget_policy = budget_policy
         self.budget_store = (
             budget_store if budget_store is not None else SessionBudgetStore(self.session_store)
@@ -1416,7 +1423,7 @@ class CayuApp(
         #: Whether EXTERNAL tools run under common-root binding, although what they spend
         #: downstream is not counted against the root budget.
         self.allow_unaccounted_external_tools = allow_unaccounted_external_tools
-        self._event_watcher_supervisor = EventWatcherSupervisor()
+        self._event_watcher_supervisor = EventWatcherSupervisor(self._admission)
         self.event_watcher_store = resolve_event_watcher_store(
             event_watcher_store, self.session_store
         )
@@ -1515,6 +1522,12 @@ class CayuApp(
             fork_tool_call_limits=lambda: self._agent_registry.fork_tool_call_limits,
             policy_prices=self._policy_prices,
             managed_amount=self._managed_budget_amount,
+            ceilings=lambda: self._managed_ceilings,
+            provider=lambda name: (
+                registered.provider
+                if (registered := self._provider_registry.registrations.get(name)) is not None
+                else None
+            ),
         )
         self._agent_registry = ApplicationAgentRegistry(
             session_store=self.session_store,
@@ -1580,6 +1593,7 @@ class CayuApp(
             event_writer=self._event_writer,
             secret_redactor=self._secret_redactor,
             clock=self._clock,
+            tool_timeout_seconds=self._tool_timeout_seconds,
         )
 
         tool_hooks = ToolInvocationHooks(
@@ -1661,6 +1675,7 @@ class CayuApp(
             resources=tool_resources,
             secret_redactor=self._secret_redactor,
             tool_timeout_seconds=self._tool_timeout_seconds,
+            held_calls=HeldToolCalls(self),
             strict_common_budget_admission=(
                 self.enable_common_root_budget_binding and not self.allow_unaccounted_external_tools
             ),
@@ -1670,6 +1685,7 @@ class CayuApp(
             trusted_stand_ins=self._trusted_stand_ins,
             fork_tool_call_limit=self._run_limit_controller.fork_tool_call_limit,
             approved_call_check=partial(check_approved_call, self),
+            workspace_claims=self._environment_lifecycle.workspace_claims,
         )
 
         self._terminal_finalization = TerminalEvidenceFinalization(
@@ -1699,6 +1715,7 @@ class CayuApp(
         )
 
         self._session_finalization = SessionFinalization(
+            held_calls=self._tool_invocation.held_calls,
             session_store=self._runtime_session_store,
             task_store=self.task_store,
             event_writer=self._event_writer,
@@ -1834,6 +1851,7 @@ class CayuApp(
             get_registered_provider=self._get_registered_provider,
             get_registered_environment_for_session=self._get_registered_environment_for_session,
             execution_profile_process_identity=self._execution_profile_process_identity,
+            background_interruption_coordinator=self._background_interruption_coordinator,
         )
 
         self._execution_profile_classifier = ExecutionProfileClassifier(
@@ -1866,6 +1884,7 @@ class CayuApp(
             effective_retry_policy=self._effective_retry_policy,
             application_run_defaults=resolved_config.run,
             execution_profile_process_identity=self._execution_profile_process_identity,
+            background_interruption_coordinator=self._background_interruption_coordinator,
         )
 
         self._session_preparation = SessionPreparation(
@@ -1936,6 +1955,7 @@ class CayuApp(
         )
 
         self._session_interruption = SessionInterruption(
+            held_calls=self._tool_invocation.held_calls,
             session_store=self._runtime_session_store,
             event_writer=self._event_writer,
             environment_lifecycle=self._environment_lifecycle,
@@ -1953,6 +1973,7 @@ class CayuApp(
             get_registered_environment_for_session=self._get_registered_environment_for_session,
             model_completion_recovery=self._model_completion_recovery,
             user_input_evidence=self._user_input_evidence,
+            interruption_cleanup=self._interruption_cleanup,
             stop_parked_waits=self._stop_parked_waits,
         )
 
@@ -2036,6 +2057,8 @@ class CayuApp(
         )
 
         self._incomplete_recovery = IncompleteSessionRecovery(
+            held_calls=self._tool_invocation.held_calls,
+            run_limit_controller=self._run_limit_controller,
             structured_output_checks=self._structured_output_checks,
             unregistered_fork_refusal=self._agent_registry.unregistered_fork_refusal,
             session_tasks=self._session_tasks,
@@ -2126,6 +2149,7 @@ class CayuApp(
             background_interruption_coordinator=self._background_interruption_coordinator,
             environment_lifecycle=self._environment_lifecycle,
             foreground_gate_policy_owner=self._foreground_gate_policy_owner,
+            resolve_registered_environment=self._get_registered_environment_for_session,
             get_registered_agent=self._get_registered_agent,
             recovery_cleanup_supervisor=self._recovery_cleanup_supervisor,
             require_participant_execution=self._require_participant_execution,
@@ -2135,6 +2159,7 @@ class CayuApp(
             terminal_evidence=self._terminal_evidence,
         )
         self._session_abandonment = SessionAbandonment(
+            held_calls=self._tool_invocation.held_calls,
             session_store=self._runtime_session_store,
             task_store=self.task_store,
             session_recovery=self._session_recovery,
@@ -2143,6 +2168,8 @@ class CayuApp(
             incomplete_recovery=self._incomplete_recovery,
             agent_registered=lambda name: name in self._agent_registry.registrations,
             resolve_action_linkage=self._resolve_public_action_linkage,
+            expose_session_id=self.project_session_id_for_exposure,
+            external_waits=_external_wait_tasks.ClosingWaits(self),
         )
 
         self._work_attempt_execution = WorkAttemptExecution(
@@ -2235,6 +2262,7 @@ class CayuApp(
             load_model_completion=self._model_completion_recovery.load_model_completion_boundary,
             run=self._run_private,
             dispatch=self._dispatch_inline_private,
+            project_session_id=self.project_session_id_for_exposure,
         )
 
         self._session_message_coordinator = SessionMessageCoordinator(
@@ -4864,8 +4892,11 @@ class CayuApp(
     ) -> SessionClosureReport | None:
         """Delete a session through dependent-first closure.
 
-        By default only completed or failed sessions qualify. Running sessions or
-        incomplete cleanup raise ValueError. Missing sessions return None.
+        By default only completed or failed sessions qualify; ``finished_only=False`` adds
+        ``pending`` and ``interrupted``. ``running`` and ``interrupting`` sessions always raise
+        ``ValueError`` (stop a live run with ``interrupt_session``, or end one whose worker is
+        gone with ``close_session`` or ``reconcile_orphaned_sessions``), as does incomplete
+        cleanup. Missing sessions return None.
         With an egress adoption handler, each call first retries a failed cleanup of the
         sessions it would delete once, and discards their parked sandboxes. If a discard
         fails, nothing is erased, but the deletion keeps its claim: repeat the same call
@@ -4876,6 +4907,9 @@ class CayuApp(
         Deleting a session asleep in ``sleep_until`` cancels its wake task; one
         whose owning task still runs is refused until that task is cancelled, as is
         one that waits on an external event inside a running task.
+        Deleting an external-agent session does not remove worker-local ``keep_in``
+        directories on disk; inspect and drop them with ``list_kept_runs`` /
+        ``drop_kept_run`` or ``cayu kept-runs``.
         See ``cayu guide anatomy#process-scoped-application-graph``.
         """
         await _session_wakes._require_deletable(self, session_id)
@@ -5541,7 +5575,14 @@ class CayuApp(
         if not outcome.settled:
             logger.warning("CayuApp %s; see app.shutdown_outcome.", outcome.summary())
 
-    @_tracked_entrance
+    @_worker_cleanup_entrance
+    async def _run_worker_cleanup(
+        self, step: Callable[[], Awaitable[_WorkerStepResult]]
+    ) -> _WorkerStepResult:
+        """Allow terminal receipt and lease cleanup even after a release drain."""
+        return await step()
+
+    @_worker_entrance
     async def _run_worker_step(
         self, step: Callable[[], Awaitable[_WorkerStepResult]]
     ) -> _WorkerStepResult:
@@ -6008,7 +6049,7 @@ class CayuApp(
 
         return await discard_session_parked_egress(self, session_id, timeout_s=timeout_s)
 
-    @_admitted_entrance
+    @_settlement_entrance
     async def resume_pending_interruption_cascades(
         self,
         *,
@@ -6422,38 +6463,6 @@ class CayuApp(
             return self._workspace_sources[name]
         except KeyError:
             raise KeyError(f"Workspace source not registered: {name}") from None
-
-    def register_environment(
-        self,
-        environment: Environment,
-        *,
-        default: bool = False,
-    ) -> Environment:
-        return self._environment_registry.register(
-            environment, default=default, registration_site=_registration_site()
-        )
-
-    def register_environment_factory(
-        self,
-        spec: EnvironmentSpec,
-        factory: EnvironmentFactory,
-        *,
-        artifact_store: ArtifactStore | None = None,
-        default: bool = False,
-        settings: Iterable[ManagedSetting] | None = None,
-        allocation_scope: str = "session",
-    ) -> EnvironmentFactory:
-        declared = self._part_managed_settings(settings, part="environment", name=spec.name)
-        registered = self._environment_registry.register_factory(
-            spec,
-            factory,
-            artifact_store=artifact_store,
-            default=default,
-            registration_site=_registration_site(),
-            allocation_scope=allocation_scope,
-        )
-        self._add_managed_settings(declared)
-        return registered
 
     def get_agent(self, name: str) -> runtime_records.RegisteredAgent:
         return self._agent_registry.get_agent(name)
@@ -6937,97 +6946,6 @@ class CayuApp(
 
     def get_environment_factory(self, name: str | None = None) -> EnvironmentFactory:
         return self._environment_registry.get_factory(name)
-
-    @_tracked_entrance
-    async def attach_file(
-        self,
-        content: bytes,
-        *,
-        filename: str,
-        kind: FileAttachmentKind | str,
-        content_type: str | None = None,
-        environment_name: str | None = None,
-        scope: ArtifactScope = ArtifactScope.SESSION,
-        session_id: str | None = None,
-        agent_name: str | None = None,
-        metadata: dict[str, Any] | None = None,
-    ) -> FilePart:
-        """Save a file to the artifact store and return a user-prompt `FilePart` referencing it.
-
-        Attach the returned part to a user `Message` alongside text; the runtime inlines the file
-        into the provider request on the turn it is attached (and re-enforces the per-file/per-request
-        limits). `kind` is `"image"` (jpeg/png/gif/webp) or `"document"` (pdf). For a session-scoped
-        attachment, pass the same `session_id` you will use in the `RunRequest`.
-
-        The bytes are parsed to confirm they are a valid image/PDF whose detected format matches the
-        declared/inferred content type before being stored, which requires the optional file
-        dependencies (`cayu[files]`); without them this raises. The
-        (default or named) environment registration must expose an artifact store. For a
-        factory-backed environment, pass the durable store to
-        `register_environment_factory(..., artifact_store=...)`; `attach_file` uses that stable
-        handle without materializing a session environment.
-        """
-        if type(content) is not bytes:
-            raise TypeError("attach_file content must be bytes.")
-        if not content:
-            raise ValueError("attach_file content cannot be empty.")
-        if len(content) > self._max_file_attachment_bytes:
-            raise ValueError(
-                "File exceeds the prompt attachment byte limit: "
-                f"{len(content)} > {self._max_file_attachment_bytes}"
-            )
-        resolved_kind = FileAttachmentKind(kind)
-        if content_type is None:
-            guessed_type, guessed_encoding = mimetypes.guess_type(filename)
-            if guessed_encoding is not None:
-                raise ValueError(
-                    f"Cannot infer a content type for {filename!r} (encoding {guessed_encoding!r}); "
-                    "pass content_type explicitly."
-                )
-            content_type = guessed_type
-        if content_type is None:
-            raise ValueError(
-                f"Could not infer a content type for {filename!r}; pass content_type explicitly."
-            )
-        resolved_content_type = require_clean_nonblank(content_type, "content_type")
-        validate_file_attachment_content_type(
-            kind=resolved_kind,
-            content_type=resolved_content_type,
-        )
-        await asyncio.to_thread(
-            validate_file_attachment_bytes,
-            kind=resolved_kind,
-            content=content,
-            content_type=resolved_content_type,
-            image_decode_limits=self._image_decode_policy.as_dict(),
-        )
-        registered_environment = self._get_registered_environment(environment_name)
-        artifact_store = _artifact_store(registered_environment)
-        if artifact_store is None:
-            raise RuntimeError(
-                "attach_file requires an environment registration with an artifact store; "
-                "pass artifact_store when registering a factory-backed environment."
-            )
-        artifact = await artifact_store.put_bytes(
-            content,
-            filename=filename,
-            content_type=resolved_content_type,
-            scope=scope,
-            session_id=session_id,
-            agent_name=agent_name,
-            environment_name=_environment_name(registered_environment),
-            metadata=metadata,
-        )
-        return FilePart(
-            attachment=file_attachment(
-                artifact_id=artifact.id,
-                kind=resolved_kind,
-                filename=artifact.filename,
-                content_type=artifact.content_type,
-                size_bytes=artifact.size_bytes,
-                metadata=artifact.metadata,
-            )
-        )
 
     def _get_registered_provider(
         self, name: str | None = None
@@ -7749,8 +7667,11 @@ class CayuApp(
             # callback checks again immediately before any native continuation.
             await self._require_participant_execution(session, context)
         recovery = self._recover_incomplete_session_private(request, participant_context=context)
+        session_id, inactive_for_seconds = request.session_id, request.inactive_for_seconds
         del request
-        result = await recovery
+        with recovering_now(session_id, inactive_for_seconds):
+            result = await recovery
+        result = await _sandbox_discard.with_left_behind(self._environment_lifecycle, result)
         return await self._project_incomplete_recovery_result_for_public_api(result)
 
     @_tracked_entrance
@@ -7917,15 +7838,19 @@ class CayuApp(
         """Inspect bounded, sanitized delivery records without acquiring ownership."""
         return await self._runtime_session_store.query_persisted_event_side_effect_deliveries(query)
 
-    @_admitted_entrance
+    @_settlement_entrance
     async def recover_persisted_event_side_effects(self, *, limit: int = 1000) -> list[Event]:
         """Retry committed event fan-out that was not acknowledged before a crash.
 
         Delivery is at-least-once and returns only events whose configured
         budget and sink side effects completed during this sweep. Failed and
         dead-lettered deliveries remain inspectable through ``session_store``.
+        An event whose claim is slow is claimed again after the others, so an
+        empty result doesn't hide it; if the store still can't, its error is raised.
         """
-        return await self._event_writer.recover_persisted_side_effects(limit=limit)
+        return await self._event_writer.recover_persisted_side_effects(
+            limit=limit, finish_slow_claims=True
+        )
 
     @_admitted_entrance
     @execution_owned_by("recovery")
@@ -8716,54 +8641,17 @@ class CayuApp(
         """Return exact public authority for one currently safe fork source."""
 
         private_session_id = ""
-        source: Session | None = None
-        checkpoint: dict[str, Any] | None = None
-        transcript: TranscriptSnapshot | None = None
         snapshot: ForkSourceSnapshot | None = None
-        current_source: Session | None = None
-        current_checkpoint: dict[str, Any] | None = None
-        current_transcript: TranscriptSnapshot | None = None
-        current: ForkSourceSnapshot | None = None
         result: ForkSourceSnapshot | None = None
         public_source_session_id = ""
         public_causal_budget_id = ""
         failure: BaseException | None = None
         try:
             private_session_id, _ = await self._resolve_public_session_authority(source_session_id)
-            await self._session_fork.preflight_source(private_session_id)
-            source, checkpoint = await load_runtime_session_checkpoint_snapshot(
-                self._runtime_session_store,
+            snapshot = await self._session_fork.capture_fork_source_snapshot(
                 private_session_id,
+                transcript_store=self.session_store,
             )
-            await self._session_fork.preflight_fork_source_checkpoint_state(source, checkpoint)
-            transcript = await self.session_store.load_transcript_snapshot(private_session_id)
-            snapshot = _fork_source_snapshot_from_material(
-                source,
-                checkpoint,
-                transcript,
-                redactor=self._secret_redactor,
-            )
-            # A terminal source may be resumed concurrently with inspection. Re-read all
-            # asserted material and fail closed instead of returning a mixed snapshot.
-            current_source, current_checkpoint = await load_runtime_session_checkpoint_snapshot(
-                self._runtime_session_store,
-                private_session_id,
-            )
-            await self._session_fork.preflight_fork_source_checkpoint_state(
-                current_source,
-                current_checkpoint,
-            )
-            current_transcript = await self.session_store.load_transcript_snapshot(
-                private_session_id
-            )
-            current = _fork_source_snapshot_from_material(
-                current_source,
-                current_checkpoint,
-                current_transcript,
-                redactor=self._secret_redactor,
-            )
-            if current != snapshot:
-                raise SessionRunFenced("Fork source changed while its exact snapshot was captured.")
             (
                 public_source_session_id,
                 public_causal_budget_id,
@@ -8785,15 +8673,7 @@ class CayuApp(
             )
         finally:
             source_session_id = private_session_id = ""
-            source = current_source = None
-            if type(checkpoint) is dict:
-                checkpoint.clear()
-            checkpoint = None
-            if type(current_checkpoint) is dict:
-                current_checkpoint.clear()
-            current_checkpoint = None
-            transcript = current_transcript = None
-            snapshot = current = None
+            snapshot = None
             public_source_session_id = public_causal_budget_id = ""
         if failure is not None:
             raise failure from None
@@ -9030,6 +8910,7 @@ class CayuApp(
                 yield await self._project_emitted_event_for_public_api(event)
 
     @says_closed
+    @says_early
     async def _resolve_user_input_private(
         self,
         response: UserInputResponse,
@@ -9248,7 +9129,9 @@ class CayuApp(
         application need not store, and when to keep the request, is under ``ToolApprovalRequest``.
         """
         request = copy_public_tool_approval_request(request)
+        decision_under_way(request.session_id)
         session_id = await self._resolve_public_session_id(request.session_id)
+        decision_under_way(session_id)
         await self._recovery_coordinator.require_human_review_resolution_authority(
             session_id,
             request.review_reference,
@@ -9324,13 +9207,16 @@ class CayuApp(
         # returns the recorded resolution without continuing the session, so
         # it must not wait for (or take over) the execution that disposition
         # started.
-        if (
-            session is not None
-            and task_id is None
-            and not await self._is_provider_resolution_replay(request)
-        ):
-            for event in await self._session_recovery.recover_abandoned_execution(
-                session, participant_context=context
+        if session is not None and not await self._is_provider_resolution_replay(request):
+            recovery = self._session_recovery
+            # Files of the ended turn are saved for a task's continuation as well.
+            recover = (
+                recovery.recover_abandoned_execution
+                if task_id is None
+                else recovery.save_owed_files
+            )
+            for event in await recover(
+                session, participant_context=context, goes_on=not allow_terminal_failure_replay
             ):
                 yield await self._project_emitted_event_for_public_api(event)
         session_id = request.session_id
@@ -9385,6 +9271,7 @@ class CayuApp(
         )
 
     @says_closed
+    @says_early
     async def _resolve_tool_approval_private(
         self,
         request: ToolApprovalRequest,
@@ -9422,10 +9309,15 @@ class CayuApp(
         # As for provider resolution, an elected task continuation keeps its own
         # recovery and approval-failure replay authority (approval-close and
         # task-failure receipts); generic recovery must not fence it first.
-        if session is not None and task_id is None:
-            for event in await self._session_recovery.recover_abandoned_execution(
-                session, participant_context=participant_context
-            ):
+        if session is not None:
+            recovery = self._session_recovery
+            # Files of the ended turn are saved for a task's continuation as well.
+            recover = (
+                recovery.recover_abandoned_execution
+                if task_id is None
+                else recovery.save_owed_files
+            )
+            for event in await recover(session, participant_context=participant_context):
                 yield event
         await stored_approvals.require_continuable(self, request, stored)
         try:
@@ -9829,6 +9721,11 @@ class CayuApp(
             for event in replay_events:
                 yield event
             return
+        if session is not None:
+            for event in await self._session_recovery.save_owed_files(
+                session, participant_context=participant_context
+            ):
+                yield event
         session_id = request.session_id
         task_worker_id = request.task_worker_id
         task_handoff_id = request.task_handoff_id
@@ -9950,8 +9847,26 @@ class CayuApp(
         emitted = await self._event_writer.emit_many(session_id, events)
         return [await self._project_emitted_event_for_public_api(event) for event in emitted]
 
+    def _session_execution_profile_differs(self, session: Any) -> bool:
+        """Whether ``session``'s execution profile differs from this process (zero store reads)."""
 
-def _artifact_store(registered_environment: runtime_records.RegisteredEnvironment | None) -> Any:
-    if registered_environment is None:
-        return None
-    return registered_environment.environment.artifact_store
+        return self._recovery_coordinator.session_execution_profile_differs(session)
+
+    async def _revalidated_pending_calls(
+        self,
+        session: Session,
+        *,
+        expected_kind: Literal["approval", "question"],
+        expected_action_id: str | None,
+    ) -> Any:
+        """Read-only revalidation for a profile-changed pending approval or question."""
+
+        if not self._session_execution_profile_differs(session):
+            return None
+        checkpoint = await self.session_store.load_checkpoint(session.id)
+        return await self._recovery_coordinator.inspect_paused_call_adoption(
+            session,
+            checkpoint,
+            expected_kind=expected_kind,
+            expected_action_id=expected_action_id,
+        )

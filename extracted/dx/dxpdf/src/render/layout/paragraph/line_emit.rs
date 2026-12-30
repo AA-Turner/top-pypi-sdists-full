@@ -25,6 +25,14 @@ pub(super) fn compute_line_placements(
     let drop_cap_indent = params.drop_cap_indent;
     let drop_cap_lines = params.drop_cap_lines;
     let default_line_height = params.default_line_height;
+    // §17.3.1.37 under `w:bidi`: emission mirrors a tab-bearing RTL line and
+    // swaps which physical side each float narrows before resolving a
+    // `<w:ptab>` (`Fragment::PTab`'s emission arm) — fitting's own ptab
+    // resolution has to swap the same way, or the two can reach different
+    // Placed/AdvancesToNextLine verdicts for the same tab. See
+    // `fit_lines_with_first`'s `bidi_rtl` doc for why the paragraph's base
+    // direction alone is the right test here.
+    let bidi_rtl = style.base_direction == crate::i18n::bidi::BaseDirection::Rtl;
     let ptab_geometry = PTabGeometry {
         max_width: params.max_width,
         indent_left: style.indent_left,
@@ -46,6 +54,7 @@ pub(super) fn compute_line_placements(
             first_line_width,
             remaining_width,
             ptab_geometry,
+            bidi_rtl,
         )
         .into_iter()
         .map(|line| LinePlacement {
@@ -104,6 +113,7 @@ pub(super) fn compute_line_placements(
             line_width,
             line_width,
             line_geometry,
+            bidi_rtl,
         );
         let fitted_line = if let Some(first) = fitted.into_iter().next() {
             super::super::line::FittedLine {
@@ -242,7 +252,7 @@ impl VisualOrder {
     }
 }
 
-/// Resolve a line's fragments into the order they are painted in.
+/// Resolve a line's fragments into the order the emission pen walks them in.
 ///
 /// Reordering happens here, per line, and not earlier, because UAX #9 says so:
 /// levels are resolved over a paragraph in logical order and reordered per line
@@ -250,16 +260,24 @@ impl VisualOrder {
 /// first half and split every fragment a level boundary fell inside, so this is
 /// a permutation and nothing here has to look at a character.
 ///
-/// **A tab segments the line, and the segments keep their logical order.** That
-/// is the deliberate boundary of §17.3.1.37 support under `w:bidi` — see
-/// [`emit_line_commands`]'s note on it. UAX #9 rule L1 resets a class-S
-/// character (which is what a tab is) to the paragraph level, so a tab is never
-/// *inside* a reordered run in the algorithm either; what this does not do is
-/// mirror the stop positions the pen then jumps to.
+/// **A tab segments the line, and the segments keep their logical order** —
+/// UAX #9 rule L1 resets a class-S character (which is what a tab is) to the
+/// paragraph level, so a tab is never *inside* a reordered run either. Which
+/// physical direction that logical order runs in is the base direction's call:
+///
+/// - Not `mirrored` (every left-to-right paragraph): the pen walks left to
+///   right, so the order is the visual one — each segment's rule-L2
+///   permutation, leftmost first.
+/// - `mirrored` (§17.3.1.37 under `w:bidi` — a right-to-left paragraph whose
+///   line carries tabs): the pen walks **right to left**, jumping stops
+///   measured from the right margin, so segments come in logical order with
+///   each segment's permutation *reversed* — the pen meets its rightmost
+///   fragment first. See [`emit_line_commands`]'s mirror note.
 fn visual_order(
     fragments: &[Fragment],
     line: &super::super::line::FittedLine,
     base: crate::i18n::bidi::BaseDirection,
+    mirrored: bool,
 ) -> VisualOrder {
     let logical = VisualOrder::Logical {
         start: line.start,
@@ -272,7 +290,14 @@ fn visual_order(
         .collect();
     // Rule L2 reverses from the highest level down to the lowest *odd* one, so
     // a line with no odd level anywhere reorders to itself — including one
-    // holding an even-level run such as Western digits inside Arabic.
+    // holding an even-level run such as Western digits inside Arabic. No
+    // `!mirrored` guard is needed on this check: `mirrored` requires
+    // `base_direction == Rtl` and a tab-like fragment on the line
+    // (`line_has_tab_placement`), and a non-`Text` fragment's own
+    // `bidi_level` falls back to `base` — odd whenever the paragraph is RTL —
+    // so a mirrored line's tab always fails `is_ltr()` on its own and this
+    // check is already false before `mirrored` could matter (mutation-verified
+    // — removing a `!mirrored &&` prefix here changed no test's outcome).
     if levels.iter().all(|l| l.is_ltr()) {
         return logical;
     }
@@ -280,10 +305,34 @@ fn visual_order(
     let mut order = Vec::with_capacity(levels.len());
     let mut segment_start = 0;
     let flush = |order: &mut Vec<usize>, from: usize, to: usize| {
-        if from < to {
-            let permutation = crate::i18n::bidi::reorder(&levels[from..to]);
-            order.extend(permutation.into_iter().map(|p| line.start + from + p));
+        if from >= to {
+            return;
         }
+        // A segment carrying one exact level throughout needs no bidi-library
+        // call at all: rule L2's passes from the highest level down to the
+        // lowest odd one all act on that one run, which collapses to a flat
+        // reversal (odd — right-to-left) or none (even) — then `mirrored`
+        // reverses again on top, so the net answer is "reversed iff exactly
+        // one of the two is true". This is the common case (a tab-delimited
+        // column of plain text) that a mirrored line forces through this
+        // function at all: `reorder` costs two heap allocations regardless of
+        // its own input — converting to `unicode_bidi::Level` and its own
+        // returned `Vec<usize>` — worth skipping when nothing about the call
+        // was needed.
+        if levels[from..to].iter().all(|&l| l == levels[from]) {
+            let indices = from..to;
+            if levels[from].is_rtl() != mirrored {
+                order.extend(indices.rev().map(|p| line.start + p));
+            } else {
+                order.extend(indices.map(|p| line.start + p));
+            }
+            return;
+        }
+        let mut permutation = crate::i18n::bidi::reorder(&levels[from..to]);
+        if mirrored {
+            permutation.reverse();
+        }
+        order.extend(permutation.into_iter().map(|p| line.start + from + p));
     };
     for (offset, fragment) in fragments[line.start..line.end].iter().enumerate() {
         if is_tab_like(fragment) {
@@ -294,6 +343,78 @@ fn visual_order(
     }
     flush(&mut order, segment_start, levels.len());
     VisualOrder::Reordered(order)
+}
+
+/// Mirrors `x` about `mirror_edge`'s right side when mirroring is active
+/// (§17.3.1.37 under `w:bidi`), or leaves it physical when not.
+///
+/// The one arithmetic primitive behind every mirrored position this file
+/// computes — a mirrored [`LinePen`]'s own position and a mirrored bar
+/// rule's column both reduce to this, rather than each reimplementing it
+/// independently.
+fn mirror_x(mirror_edge: Option<Pt>, x: Pt) -> Pt {
+    match mirror_edge {
+        None => x,
+        Some(right) => right - x,
+    }
+}
+
+/// The running pen of one line's emission.
+///
+/// A left-to-right line walks a physical left cursor rightward. A *mirrored*
+/// line — §17.3.1.37 under `w:bidi` — walks a start-relative cursor measured
+/// in from the right column edge, which is the frame tab-stop positions are
+/// defined in there, so [`find_next_tab_stop`] serves both directions with
+/// the same numbers. Fragments always hand `place` their full advance and
+/// draw at the returned physical **left** x, whichever way the pen walks.
+struct LinePen {
+    /// `None`: `cursor` is the physical left x. `Some(right_edge)`: `cursor`
+    /// is the distance in from that edge (the mirrored frame).
+    mirror_edge: Option<Pt>,
+    cursor: Pt,
+}
+
+impl LinePen {
+    /// Reserves `total_advance` of line space and returns the physical left x
+    /// at which a fragment of `content_width` should be drawn — `total_advance`
+    /// may exceed `content_width` when justification (§17.3.1.13 `both`) or
+    /// distribution has baked trailing padding into the fragment's advance.
+    ///
+    /// An unmirrored pen enters a block at its own left edge, so content sits
+    /// flush there and the padding trails to the right, ahead of the pen — ordinary
+    /// reading order. A mirrored pen enters a block from its *right* edge (see
+    /// the struct doc), so content must sit flush there instead: using
+    /// `total_advance` in place of `content_width` here (as a single-parameter
+    /// `place` once did) flushes the content against the block's far edge and
+    /// strands the padding on the wrong side, between the glyph and whatever
+    /// was placed immediately before it, rather than ahead of the pen where a
+    /// stretched gap belongs. When `content_width == total_advance` (no
+    /// padding) the two formulations agree.
+    fn place(&mut self, content_width: Pt, total_advance: Pt) -> Pt {
+        let x = match self.mirror_edge {
+            None => self.cursor,
+            Some(right) => right - self.cursor - content_width,
+        };
+        self.cursor += total_advance;
+        x
+    }
+
+    /// The pen's physical position, for zero-width marks and leader spans.
+    fn position(&self) -> Pt {
+        mirror_x(self.mirror_edge, self.cursor)
+    }
+
+    /// Jumps the cursor to `new_cursor` (as a `Fragment::Tab`/`Fragment::PTab`
+    /// stop resolution does) and returns the physical span the pen crossed,
+    /// normalized so a leader can be drawn across it without caring which way
+    /// the pen walks. Shared by both fragment kinds' emission arms, which
+    /// otherwise duplicated this exact three-line sequence.
+    fn advance_to(&mut self, new_cursor: Pt) -> (Pt, Pt) {
+        let from = self.position();
+        self.cursor = new_cursor;
+        let to = self.position();
+        (from.min(to), from.max(to))
+    }
 }
 
 /// §17.3.1.13: whether the gap after the fragment at visual position `pos`
@@ -548,11 +669,22 @@ pub(super) fn emit_line_commands(
         } else {
             align_offset(style, remaining)
         };
+        // §17.3.1.37 under `w:bidi` (issue #156): a right-to-left paragraph
+        // measures its tab stops from the *right* margin — §17.3.1.38's `pos`
+        // is "from the leading margin", and the leading margin of an RTL
+        // paragraph is the right one. Such a line is emitted **mirrored**: the
+        // pen starts at the line's right content edge and walks leftward,
+        // segments in logical order, jumping to stops measured in from
+        // `params.max_width`. Only lines that *have* tab placement mirror —
+        // a tabless RTL line is already placed by `align_offset` above, and
+        // §17.3.1.37 suppresses that exactly when a tab is present.
+        let mirrored =
+            style.base_direction == crate::i18n::bidi::BaseDirection::Rtl && line_has_tab_placement;
         // UAX #9 rule L2, per line — see [`visual_order`]. Everything below
         // that walks the line walks it in this order, which is what makes the
         // reorder carry run shading, run borders, underlines and hyperlink
         // rects with it: each is positioned from the same running pen.
-        let order = visual_order(fragments, line, style.base_direction);
+        let order = visual_order(fragments, line, style.base_direction, mirrored);
         let extra_per_gap = justification_extra_after(
             fragments,
             &order,
@@ -569,11 +701,20 @@ pub(super) fn emit_line_commands(
             remaining,
         );
 
-        let x_start = indent + align_offset;
-
         // Before the content, so text wins wherever a rule and a glyph overlap.
+        // A `bar` names a fixed column of the paragraph, so it mirrors with the
+        // paragraph's direction — not with any one line's tab placement.
         if has_bar_stop {
-            emit_bar_rules(commands, &style.tabs, bar_color, *cursor_y, line_height);
+            let bar_mirror_edge = (style.base_direction == crate::i18n::bidi::BaseDirection::Rtl)
+                .then_some(params.max_width);
+            emit_bar_rules(
+                commands,
+                &style.tabs,
+                bar_color,
+                *cursor_y,
+                line_height,
+                bar_mirror_edge,
+            );
         }
 
         // §17.3.2.32: this line's run shading, held back until the whole line
@@ -595,13 +736,43 @@ pub(super) fn emit_line_commands(
         // content, then borders) and is independently the safer order — a run's
         // background can no longer be painted over its neighbour's glyphs.
         //
-        // It is spliced *after* the bar rules above rather than at the head of
-        // the line, so the existing bar-versus-shading order is unchanged.
+        // `line_stripes` is the same split `table::emit` makes for a patterned
+        // cell (`shading::emit_shading_background`'s doc): every run's
+        // background first, in `line_backgrounds`, then every run's stripes —
+        // a patterned run's stripe `Line`s would otherwise sit between two
+        // flat-shaded neighbours' `Rect`s and block their fusion the same way.
+        //
+        // Both are spliced *after* the bar rules above rather than at the head
+        // of the line, so the existing bar-versus-shading order is unchanged.
         let line_content_start = commands.len();
         let mut line_backgrounds: Vec<DrawCommand> = Vec::new();
+        let mut line_stripes: Vec<DrawCommand> = Vec::new();
 
-        // Emit text commands for this line
-        let mut x = x_start;
+        // Emit text commands for this line.
+        let mut pen = if mirrored {
+            LinePen {
+                mirror_edge: Some(params.max_width),
+                // The line's right content edge, in the mirrored frame: its
+                // physical box is [indent, indent + line_available], so the
+                // start (right) edge sits this far in from the column edge.
+                // The first-line indent is already inside `line_available` —
+                // §17.3.1.12 applies it at the start edge, which is why
+                // `physical_left_inset` does not add it under Rtl.
+                //
+                // Unclamped, matching the unmirrored branch below: a negative
+                // `indent` (§17.3.1.12 outdent) legitimately pushes this past
+                // the margin, and `indent + align_offset` two lines down has
+                // no floor either. Flooring only here silently ate the outdent
+                // under `w:bidi` instead of mirroring it
+                // (`a_negative_start_indent_outdents_a_mirrored_line_past_the_margin`).
+                cursor: params.max_width - indent - line_available,
+            }
+        } else {
+            LinePen {
+                mirror_edge: None,
+                cursor: indent + align_offset,
+            }
+        };
         for pos in 0..order.len() {
             let frag_idx = order.at(pos);
             let frag = &fragments[frag_idx];
@@ -628,29 +799,49 @@ pub(super) fn emit_line_commands(
                     let distributed_width = distribution_extra
                         * distribution_gap_count_after(fragments, &order, pos) as f32;
                     let rendered_width = *width + extra_after + distributed_width;
+                    let x = pen.place(*width, rendered_width);
+                    // The padded box's own left edge, for the decorations
+                    // below that span the padding along with the glyph
+                    // (shading, run border, underline, link rect) — distinct
+                    // from `x` only when mirrored, where the glyph sits flush
+                    // at the box's *right* edge and the padding trails left.
+                    let box_left = if mirrored {
+                        x - (rendered_width - *width)
+                    } else {
+                        x
+                    };
 
-                    // §17.3.2.32: render run-level shading behind text.
-                    // Uses text bounds (ascent+descent), not full line height.
-                    // Held in `line_backgrounds` and spliced ahead of the
-                    // line's glyphs — see where that buffer is declared.
-                    if let Some(bg_color) = shading {
+                    // §17.3.2.32: render run-level shading behind text — a
+                    // flat colour or a §17.18.78 pattern. Uses text bounds
+                    // (ascent+descent), not full line height. Held in
+                    // `line_backgrounds`/`line_stripes` and spliced ahead of
+                    // the line's glyphs — see where those buffers are
+                    // declared.
+                    if let Some(shading) = shading {
                         let text_top = *cursor_y + line.ascent - metrics.ascent;
-                        line_backgrounds.push(DrawCommand::Rect {
-                            rect: crate::render::geometry::PtRect::from_xywh(
-                                x,
-                                text_top,
-                                rendered_width,
-                                metrics.height(),
-                            ),
-                            color: *bg_color,
-                        });
+                        let rect = crate::render::geometry::PtRect::from_xywh(
+                            box_left,
+                            text_top,
+                            rendered_width,
+                            metrics.height(),
+                        );
+                        crate::render::layout::shading::emit_shading_background(
+                            &mut line_backgrounds,
+                            rect,
+                            shading,
+                        );
+                        crate::render::layout::shading::emit_shading_stripes(
+                            &mut line_stripes,
+                            rect,
+                            shading,
+                        );
                     }
 
                     // §17.3.2.4: render run-level border (box around text).
                     // Uses text bounds, not full line height.
                     if let Some(bdr) = border {
                         let text_top = *cursor_y + line.ascent - metrics.ascent;
-                        let bx = x - bdr.space;
+                        let bx = box_left - bdr.space;
                         let by = text_top;
                         let bw = rendered_width + bdr.space * 2.0;
                         let bh = metrics.height();
@@ -694,6 +885,62 @@ pub(super) fn emit_line_commands(
                     }
 
                     let y = *cursor_y + line.ascent + *baseline_offset;
+
+                    // §17.3.2.13/.18/.31 (issue #148): shadow and relief are
+                    // extra `Text` commands laid *under* the main glyphs —
+                    // same font, offset diagonally, in the effect colour —
+                    // so the painter needs nothing for them and a test can
+                    // read the whole effect off the command stream. Relief
+                    // also substitutes the main colour (black lifts to
+                    // white); the substituted colour is what the underline
+                    // below inherits, since an underline is drawn in the
+                    // text's colour. Outline is the one painter-side flag.
+                    let effects = font.effects;
+                    let mut paint_color = *color;
+                    let effect_copy = if let Some(relief) = effects.relief {
+                        let (copy_color, main_color) =
+                            crate::render::layout::fragment::TextEffects::relief_colors(*color);
+                        paint_color = main_color;
+                        let off =
+                            match relief {
+                                crate::render::layout::fragment::Relief::Emboss => {
+                                    crate::render::layout::fragment::TextEffects::RELIEF_OFFSET
+                                }
+                                crate::render::layout::fragment::Relief::Imprint => Pt::ZERO
+                                    - crate::render::layout::fragment::TextEffects::RELIEF_OFFSET,
+                            };
+                        Some((off, copy_color))
+                    } else if effects.shadow {
+                        Some((
+                            effects.shadow_offset(metrics.line_height()),
+                            crate::render::layout::fragment::TextEffects::shadow_color(*color),
+                        ))
+                    } else {
+                        None
+                    };
+                    if let Some((off, copy_color)) = effect_copy {
+                        commands.push(DrawCommand::Text {
+                            position: PtOffset::new(x + *text_offset + off, y + off),
+                            text: text.clone(),
+                            font_family: font.family.clone(),
+                            char_spacing: font.char_spacing + distribution_extra,
+                            font_size: font.size,
+                            bold: font.bold,
+                            italic: font.italic,
+                            color: copy_color,
+                            text_scale: font.text_scale,
+                            shaped: *shaped,
+                            // LibreOffice VCL's `ImplDrawSpecialText` (the
+                            // reference this module follows) always draws
+                            // the shadow/relief copy as a solid filled
+                            // glyph and applies the outline stroke only to
+                            // the main text afterward — never to the copy,
+                            // even when shadow+outline (§17.3.2.31's one
+                            // permitted combination) are both set.
+                            outline: false,
+                        });
+                    }
+
                     commands.push(DrawCommand::Text {
                         position: PtOffset::new(x + *text_offset, y),
                         text: text.clone(),
@@ -702,14 +949,15 @@ pub(super) fn emit_line_commands(
                         font_size: font.size,
                         bold: font.bold,
                         italic: font.italic,
-                        color: *color,
+                        color: paint_color,
                         text_scale: font.text_scale,
                         shaped: *shaped,
+                        outline: effects.outline,
                     });
 
                     if let Some(link) = hyperlink_url {
                         let rect = crate::render::geometry::PtRect::from_xywh(
-                            x,
+                            box_left,
                             *cursor_y,
                             rendered_width,
                             line_height,
@@ -740,15 +988,15 @@ pub(super) fn emit_line_commands(
                         let stroke_width = font.underline_thickness;
                         commands.push(DrawCommand::Underline {
                             line: crate::render::geometry::PtLineSegment::new(
-                                PtOffset::new(x, underline_y),
-                                PtOffset::new(x + rendered_width, underline_y),
+                                PtOffset::new(box_left, underline_y),
+                                PtOffset::new(box_left + rendered_width, underline_y),
                             ),
-                            color: *color,
+                            // The relief-substituted colour: a white glyph
+                            // with a black underline would undo the lift.
+                            color: paint_color,
                             width: stroke_width,
                         });
                     }
-
-                    x += rendered_width;
                 }
                 Fragment::Image {
                     size,
@@ -756,6 +1004,10 @@ pub(super) fn emit_line_commands(
                     src_rect,
                     ..
                 } => {
+                    let advance = size.width
+                        + distribution_extra
+                            * distribution_gap_count_after(fragments, &order, pos) as f32;
+                    let x = pen.place(size.width, advance);
                     if let Some(data) = image_data {
                         commands.push(DrawCommand::Image {
                             rect: crate::render::geometry::PtRect::from_xywh(
@@ -768,9 +1020,6 @@ pub(super) fn emit_line_commands(
                             src_rect: *src_rect,
                         });
                     }
-                    x += size.width
-                        + distribution_extra
-                            * distribution_gap_count_after(fragments, &order, pos) as f32;
                 }
                 // §22.1 m:f — numerator and denominator centered over each
                 // other around the fraction rule, whose center sits on the
@@ -799,6 +1048,12 @@ pub(super) fn emit_line_commands(
                         den.width,
                         den.metrics,
                     );
+                    let x = pen.place(
+                        *width,
+                        *width
+                            + distribution_extra
+                                * distribution_gap_count_after(fragments, &order, pos) as f32,
+                    );
                     let baseline = *cursor_y + line.ascent + *baseline_offset;
                     let rule = geometry.rule;
                     let gap = geometry.gap;
@@ -819,6 +1074,9 @@ pub(super) fn emit_line_commands(
                             color: *color,
                             text_scale: row.font.text_scale,
                             shaped: None,
+                            // §17.3.2.23: an equation's rows are not a run, so
+                            // no legacy outline effect applies to them.
+                            outline: false,
                         });
                     }
                     commands.push(DrawCommand::Line {
@@ -855,10 +1113,6 @@ pub(super) fn emit_line_commands(
                             }
                         }
                     }
-
-                    x += *width
-                        + distribution_extra
-                            * distribution_gap_count_after(fragments, &order, pos) as f32;
                 }
                 Fragment::Emoji {
                     text,
@@ -871,6 +1125,10 @@ pub(super) fn emit_line_commands(
                     line_metrics: _,
                     baseline_offset,
                 } => {
+                    let pen_advance = *advance
+                        + distribution_extra
+                            * distribution_gap_count_after(fragments, &order, pos) as f32;
+                    let x = pen.place(*advance, pen_advance);
                     // Place the cluster's box so its top sits at the line
                     // baseline minus the typeface ascent, matching where text
                     // glyphs at the same baseline would sit.
@@ -889,44 +1147,52 @@ pub(super) fn emit_line_commands(
                         presentation: *presentation,
                         structure: *structure,
                     });
-                    x += *advance
-                        + distribution_extra
-                            * distribution_gap_count_after(fragments, &order, pos) as f32;
                 }
                 Fragment::Tab {
                     font: tab_font,
                     color: tab_color,
                     ..
                 } => {
-                    // §17.3.1.37: resolve to the next tab stop.
-                    // Tab stop positions are absolute from the paragraph's
-                    // left edge, not relative to the text indent.
-                    let (tab_pos, tab_stop) =
-                        find_next_tab_stop(x, &style.tabs, line_available, style.default_tab_stop);
+                    // §17.3.1.37: resolve to the next tab stop. Stop positions
+                    // are absolute from the paragraph's *leading* margin, not
+                    // relative to the text indent — which is the left column
+                    // edge on an ordinary line and the right one on a mirrored
+                    // line, and exactly what the pen's cursor frame measures,
+                    // so the same lookup serves both directions.
+                    let (tab_pos, tab_stop) = find_next_tab_stop(
+                        pen.cursor,
+                        &style.tabs,
+                        line_available,
+                        style.default_tab_stop,
+                    );
 
-                    let new_x = if let Some(ts) = tab_stop {
+                    let new_cursor = if let Some(ts) = tab_stop {
                         // §17.3.1.37: this tab's *zone* is the content from
                         // here to the next tab (regular or position) or the
                         // line end, whichever comes first. §17.18.85 decides
                         // which point of that zone lands on the stop.
                         let end = zone_end(fragments, frag_idx, line.end);
                         let zone = &fragments[frag_idx + 1..end];
-                        let offset = resolve_zone_anchor(
+                        let anchor = resolve_zone_anchor(
                             ts.alignment,
                             zone,
                             measure_text,
                             style.decimal_separator,
-                        )
-                        .offset(|| zone_width(fragments, frag_idx + 1, end));
+                            style.base_direction,
+                        );
+                        let offset =
+                            anchor.offset(mirrored, || zone_width(fragments, frag_idx + 1, end));
                         // Never move the pen backwards: a zone wider than the
-                        // space before its stop overflows to the right rather
+                        // space before its stop overflows past the stop rather
                         // than overprinting what precedes it.
-                        (tab_pos - offset).max(x)
+                        (tab_pos - offset).max(pen.cursor)
                     } else {
                         tab_pos
                     };
 
-                    // Emit leader characters between tab start and tab position.
+                    // Emit leader characters over the span the tab jumped —
+                    // physical, left of right, whichever way the pen walks.
+                    let (from, to) = pen.advance_to(new_cursor);
                     if let Some(ts) = tab_stop {
                         emit_tab_leader(
                             commands,
@@ -935,14 +1201,12 @@ pub(super) fn emit_line_commands(
                                 font: tab_font,
                                 color: *tab_color,
                             },
-                            x,
-                            new_x,
+                            from,
+                            to,
                             *cursor_y + line.ascent,
                             measure_text,
                         );
                     }
-
-                    x = new_x;
                 }
                 Fragment::PTab {
                     align,
@@ -956,41 +1220,57 @@ pub(super) fn emit_line_commands(
                     // stop; its anchor is derived from `relative_to` and the
                     // width of the zone it positions (this tab to the next tab
                     // or the line end).
+                    //
+                    // On a mirrored line the same resolution runs in the
+                    // start-relative frame: `indent_left` is already the
+                    // *logical* start inset, so a `Left` anchor lands at the
+                    // start (right) edge — the logical reading this engine
+                    // gives every left/right pair under `w:bidi` — and the
+                    // float insets swap sides to stay physical. Word's own
+                    // ptab placement in an RTL paragraph is unverified; a
+                    // **Word reference render** of one would settle it.
                     let end = zone_end(fragments, frag_idx, line.end);
+                    let (geo_float_left, geo_float_right) = if mirrored {
+                        (lp.float_right, lp.float_left)
+                    } else {
+                        (lp.float_left, lp.float_right)
+                    };
                     let geometry = PTabGeometry {
                         max_width: params.max_width,
                         indent_left: style.indent_left,
                         indent_first_line: style.indent_first_line,
                         content_width,
-                        float_left: lp.float_left,
-                        float_right: lp.float_right,
+                        float_left: geo_float_left,
+                        float_right: geo_float_right,
                     };
-                    let new_x = match resolve_ptab(*align, *relative_to, geometry, x, || {
-                        zone_width(fragments, frag_idx + 1, end)
-                    }) {
-                        PTabPlacement::Placed(at) => at,
-                        PTabPlacement::AdvancesToNextLine { anchor_x } => {
-                            if frag_idx == line.start {
-                                // Fitting breaks the line before any tab whose
-                                // anchor is behind the pen, so reaching here
-                                // means the tab is already first on its line.
-                                // Nothing has been drawn yet, so honouring the
-                                // anchor cannot overprint — including when it
-                                // sits left of `indent_left`, which is exactly
-                                // what `relativeTo="margin"` asks for. The
-                                // floor is the line's own left edge: a zone
-                                // wider than its anchor has nowhere better to
-                                // go, and advancing again would not move it.
-                                anchor_x.max(Pt::ZERO)
-                            } else {
-                                // Defensive: fitting should have broken before
-                                // this tab. If it did not, refusing to move
-                                // backwards is the only safe answer.
-                                anchor_x.max(x)
+                    let new_cursor =
+                        match resolve_ptab(*align, *relative_to, geometry, pen.cursor, || {
+                            zone_width(fragments, frag_idx + 1, end)
+                        }) {
+                            PTabPlacement::Placed(at) => at,
+                            PTabPlacement::AdvancesToNextLine { anchor_x } => {
+                                if frag_idx == line.start {
+                                    // Fitting breaks the line before any tab whose
+                                    // anchor is behind the pen, so reaching here
+                                    // means the tab is already first on its line.
+                                    // Nothing has been drawn yet, so honouring the
+                                    // anchor cannot overprint — including when it
+                                    // sits before `indent_left`, which is exactly
+                                    // what `relativeTo="margin"` asks for. The
+                                    // floor is the line's own leading edge: a zone
+                                    // wider than its anchor has nowhere better to
+                                    // go, and advancing again would not move it.
+                                    anchor_x.max(Pt::ZERO)
+                                } else {
+                                    // Defensive: fitting should have broken before
+                                    // this tab. If it did not, refusing to move
+                                    // backwards is the only safe answer.
+                                    anchor_x.max(pen.cursor)
+                                }
                             }
-                        }
-                    };
+                        };
 
+                    let (from, to) = pen.advance_to(new_cursor);
                     emit_tab_leader(
                         commands,
                         LeaderStyle {
@@ -998,27 +1278,30 @@ pub(super) fn emit_line_commands(
                             font: tab_font,
                             color: *tab_color,
                         },
-                        x,
-                        new_x,
+                        from,
+                        to,
                         *cursor_y + line.ascent,
                         measure_text,
                     );
-
-                    x = new_x;
                 }
                 Fragment::LineBreak { .. } | Fragment::ColumnBreak | Fragment::PageBreak { .. } => {
                 }
                 Fragment::Bookmark { name } => {
                     commands.push(DrawCommand::NamedDestination {
-                        position: PtOffset::new(x, *cursor_y),
+                        position: PtOffset::new(pen.position(), *cursor_y),
                         name: name.clone(),
                     });
                 }
             }
         }
 
-        // The line is walked; put its backgrounds under it.
-        if !line_backgrounds.is_empty() {
+        // The line is walked; put its backgrounds — and only then its
+        // stripes — under it. Appending onto `line_backgrounds` keeps every
+        // `Rect` ahead of every `Line` in one splice, so a run's background
+        // stays adjacent to a same-coloured neighbour's regardless of which
+        // runs between them are patterned.
+        if !line_backgrounds.is_empty() || !line_stripes.is_empty() {
+            line_backgrounds.append(&mut line_stripes);
             commands.splice(
                 line_content_start..line_content_start,
                 line_backgrounds.drain(..),
@@ -1208,14 +1491,25 @@ enum ZoneAnchor {
 }
 
 impl ZoneAnchor {
-    /// Distance from the zone's start to its anchor point. `zone_width` is a
-    /// thunk so a `Start` anchor — the overwhelmingly common case — never pays
-    /// for the O(zone) width sum.
-    fn offset(self, zone_width: impl FnOnce() -> Pt) -> Pt {
+    /// Distance from the zone's start to its anchor point — the zone's own
+    /// left edge when `mirrored` is false, or its start-relative start (its
+    /// *right* edge) when true, per §17.3.1.37 under `w:bidi`. `zone_width`
+    /// is a thunk so a `Start` anchor — the overwhelmingly common case —
+    /// never pays for the O(zone) width sum, in either frame.
+    ///
+    /// `Start`, `End` and `Middle` are logical, so they read identically in
+    /// either frame: a `start` stop anchors the zone's first-read edge and a
+    /// mirrored zone is read from the right. `At` is the one physical case —
+    /// [`decimal_anchor`] measures to the separator from the zone's *left*
+    /// edge, and the separator does not move when the zone is walked from
+    /// the other end, hence the complement — the one arm that used to make
+    /// this two separate methods rather than one taking `mirrored`.
+    fn offset(self, mirrored: bool, zone_width: impl FnOnce() -> Pt) -> Pt {
         match self {
             ZoneAnchor::Start => Pt::ZERO,
             ZoneAnchor::End => zone_width(),
             ZoneAnchor::Middle => zone_width() * 0.5,
+            ZoneAnchor::At(offset) if mirrored => zone_width() - offset,
             ZoneAnchor::At(offset) => offset,
         }
     }
@@ -1297,21 +1591,28 @@ fn paragraph_bar_color(fragments: &[Fragment]) -> crate::render::resolve::color:
 /// content, its alignment offset, or its float indent — because a bar names a
 /// fixed column of the paragraph. Successive lines' bands abut, so the
 /// per-line segments read as one continuous rule.
+///
+/// `mirror_edge`: like every §17.3.1.38 position, a bar's is measured from
+/// the leading margin, so a `w:bidi` paragraph's rules draw that far in from
+/// the *right* column edge — on every line, tabs present or not, since a bar
+/// is a paragraph decoration.
 fn emit_bar_rules(
     commands: &mut Vec<DrawCommand>,
     tabs: &[TabStopDef],
     color: crate::render::resolve::color::RgbColor,
     line_top: Pt,
     line_height: Pt,
+    mirror_edge: Option<Pt>,
 ) {
     for ts in tabs
         .iter()
         .filter(|ts| TabStopRole::of(ts.alignment) == TabStopRole::DrawsRule)
     {
+        let x = mirror_x(mirror_edge, ts.position);
         commands.push(DrawCommand::Line {
             line: crate::render::geometry::PtLineSegment::new(
-                PtOffset::new(ts.position, line_top),
-                PtOffset::new(ts.position, line_top + line_height),
+                PtOffset::new(x, line_top),
+                PtOffset::new(x, line_top + line_height),
             ),
             color,
             width: BAR_RULE_WIDTH,
@@ -1328,6 +1629,7 @@ fn resolve_zone_anchor(
     zone: &[Fragment],
     measure_text: MeasureTextFn<'_>,
     separator: char,
+    base_direction: crate::i18n::bidi::BaseDirection,
 ) -> ZoneAnchor {
     use crate::model::TabAlignment;
     match alignment {
@@ -1336,7 +1638,7 @@ fn resolve_zone_anchor(
         TabAlignment::Left | TabAlignment::Clear => ZoneAnchor::Start,
         TabAlignment::Right => ZoneAnchor::End,
         TabAlignment::Center => ZoneAnchor::Middle,
-        TabAlignment::Decimal => decimal_anchor(zone, measure_text, separator),
+        TabAlignment::Decimal => decimal_anchor(zone, measure_text, separator, base_direction),
         // Unreachable in practice: `find_next_tab_stop` never hands back a
         // rule stop, so no zone is ever anchored against one. Kept so the
         // match stays total, and answering `Start` is the harmless reading if
@@ -1345,8 +1647,19 @@ fn resolve_zone_anchor(
     }
 }
 
-/// Offset of the first `separator` in `zone` — the paragraph's decimal
-/// character, per §17.3.2.20 `w:lang`, not a constant.
+/// Offset of the first `separator` in `zone`'s own **visual** order — the
+/// paragraph's decimal character, per §17.3.2.20 `w:lang`, not a constant.
+///
+/// A zone is exactly the segment [`visual_order`] reorders between two tabs
+/// (`zone_end`'s doc), so summing widths in *document* order — as if a zone's
+/// layout were always its own read order — puts the separator at the wrong
+/// physical offset the moment the zone isn't uniformly left-to-right. That
+/// includes a zone that is uniformly right-to-left, not only one that mixes
+/// levels: rule L2 reverses a uniform right-to-left run whole, the same way
+/// `visual_order` reverses a uniformly right-to-left line. Reordering here
+/// mirrors `visual_order`'s own per-segment reorder, minus its mirrored-pen
+/// reversal: that reversal exists for `LinePen`'s walk direction, not for
+/// where content visually sits, and this function answers the latter.
 ///
 /// Falls back to [`ZoneAnchor::End`] when the zone contains none: Word
 /// right-aligns a separator-less decimal zone, which is what keeps a column of
@@ -1356,9 +1669,21 @@ fn decimal_anchor(
     zone: &[Fragment],
     measure_text: MeasureTextFn<'_>,
     separator: char,
+    base_direction: crate::i18n::bidi::BaseDirection,
 ) -> ZoneAnchor {
+    let base = base_direction.level();
+    let levels: Vec<_> = zone.iter().map(|f| f.bidi_level(base)).collect();
+    // The common case — no right-to-left content in the zone at all — never
+    // pays for the reorder: its document order already is its visual order.
+    let visual: Vec<usize> = if levels.iter().all(|l| l.is_ltr()) {
+        (0..zone.len()).collect()
+    } else {
+        crate::i18n::bidi::reorder(&levels)
+    };
+
     let mut before = Pt::ZERO;
-    for fragment in zone {
+    for &idx in &visual {
+        let fragment = &zone[idx];
         if let Fragment::Text {
             text, font, width, ..
         } = fragment
@@ -1437,6 +1762,7 @@ pub(super) fn emit_tab_leader(
     // scaling are run-level effects on *text*, not on a fill pattern, so the
     // measurement font drops them while keeping family/size/style.
     let leader_font = super::super::fragment::FontProps {
+        effects: Default::default(),
         char_spacing: Pt::ZERO,
         text_scale: 1.0,
         ..font.clone()
@@ -1474,6 +1800,9 @@ pub(super) fn emit_tab_leader(
         italic: leader_font.italic,
         color,
         text_scale: 1.0,
+        // §17.3.2.23: a leader is a decoration; the run's effects cover its
+        // glyphs, not the dots the tab fills with.
+        outline: false,
     });
 }
 
@@ -1514,13 +1843,166 @@ pub(super) fn resolve_line_height(
 #[cfg(test)]
 mod tests {
     use super::{
-        find_next_tab_stop, resolve_ptab, resolve_zone_anchor, Fragment, PTabGeometry,
-        PTabPlacement, ZoneAnchor,
+        compute_line_placements, emit_line_commands, find_next_tab_stop, resolve_ptab,
+        resolve_zone_anchor, DrawCommand, Fragment, LineLayoutParams, LinePen, PTabGeometry,
+        PTabPlacement, ParagraphStyle, ZoneAnchor,
     };
     use crate::model;
     use crate::render::dimension::Pt;
     use crate::render::fonts::Toggle;
     use crate::render::layout::paragraph::TabStopDef;
+
+    // ── LinePen ───────────────────────────────────────────────────────────────
+
+    #[test]
+    fn mirrored_pen_flushes_padded_content_at_its_entry_edge() {
+        // A 50pt mirrored line: a 10pt glyph carrying 5pt of trailing
+        // justification/distribution padding, then a plain 10pt glyph.
+        let mut pen = LinePen {
+            mirror_edge: Some(Pt::new(50.0)),
+            cursor: Pt::ZERO,
+        };
+        let x1 = pen.place(Pt::new(10.0), Pt::new(15.0));
+        // Flush at the pen's entry edge (right(50) - cursor(0)), not the far
+        // edge of the padded block (which would be 50 - 15 = 35).
+        assert_eq!(
+            x1.raw(),
+            40.0,
+            "glyph must sit flush at the near/entry edge, not the far one"
+        );
+        let x2 = pen.place(Pt::new(10.0), Pt::new(10.0));
+        assert_eq!(x2.raw(), 25.0);
+        // The 5pt of padding now sits at [35, 40], between the two glyphs —
+        // i.e. after the first glyph in the pen's own direction of travel —
+        // rather than at [45, 50], stranded before it, off the line's edge.
+    }
+
+    #[test]
+    fn mirrored_and_unmirrored_pens_place_padded_content_as_true_mirror_images() {
+        // Two 10pt fragments on a 50pt line, the first carrying 5pt of
+        // padding. The mirrored pen's layout must be the exact physical
+        // mirror image of the unmirrored pen's, about the line's own right
+        // edge — not merely a layout with the fragments' visit order swapped.
+        let mut ltr = LinePen {
+            mirror_edge: None,
+            cursor: Pt::ZERO,
+        };
+        let x1 = ltr.place(Pt::new(10.0), Pt::new(15.0));
+        let x2 = ltr.place(Pt::new(10.0), Pt::new(10.0));
+
+        let mut rtl = LinePen {
+            mirror_edge: Some(Pt::new(50.0)),
+            cursor: Pt::ZERO,
+        };
+        let mx1 = rtl.place(Pt::new(10.0), Pt::new(15.0));
+        let mx2 = rtl.place(Pt::new(10.0), Pt::new(10.0));
+
+        // A box [l, l+10] on the LTR line reflects to [50-(l+10), 50-l].
+        assert_eq!(mx1.raw(), 50.0 - (x1.raw() + 10.0));
+        assert_eq!(mx2.raw(), 50.0 - (x2.raw() + 10.0));
+    }
+
+    #[test]
+    fn mirrored_pen_with_no_padding_is_unaffected() {
+        // content_width == total_advance is the common case (no justification
+        // or distribution slack on the line): the two-argument formula must
+        // agree with the single-argument one it replaced.
+        let mut pen = LinePen {
+            mirror_edge: Some(Pt::new(50.0)),
+            cursor: Pt::ZERO,
+        };
+        let x = pen.place(Pt::new(10.0), Pt::new(10.0));
+        assert_eq!(x.raw(), 40.0);
+    }
+
+    // ── mirrored initial cursor ───────────────────────────────────────────────
+
+    /// A tab-like fragment, just to make a line "tab-bearing" so a `w:bidi`
+    /// paragraph mirrors it (§17.3.1.37) — its own placement is irrelevant to
+    /// the tests below, which only check where the pen *starts*.
+    fn plain_tab() -> Fragment {
+        Fragment::Tab {
+            line_height: Pt::new(12.0),
+            font: match &text_fragment("x", 1.0) {
+                Fragment::Text { font, .. } => font.clone(),
+                _ => unreachable!(),
+            },
+            color: crate::render::resolve::color::RgbColor::BLACK,
+            fitting_width: None,
+        }
+    }
+
+    /// Renders one tab-bearing paragraph and returns the x of its first
+    /// fragment's `DrawCommand::Text`.
+    fn first_glyph_x(style: &ParagraphStyle) -> f32 {
+        let fragments = vec![
+            text_fragment("A", 10.0),
+            plain_tab(),
+            text_fragment("B", 10.0),
+        ];
+        let params = LineLayoutParams {
+            content_width: Pt::new(118.0), // max_width(100) - indent_left(-18) - indent_right(0)
+            max_width: Pt::new(100.0),
+            first_line_adjustment: Pt::ZERO,
+            drop_cap_indent: Pt::ZERO,
+            drop_cap_lines: 0,
+            default_line_height: Pt::new(14.0),
+        };
+        let placements = compute_line_placements(&fragments, style, &params);
+        let mut commands = Vec::new();
+        let mut cursor_y = Pt::ZERO;
+        emit_line_commands(
+            &mut commands,
+            &mut cursor_y,
+            &placements,
+            0..placements.len(),
+            &fragments,
+            style,
+            &params,
+            None,
+            true,
+        );
+        commands
+            .iter()
+            .find_map(|c| match c {
+                DrawCommand::Text { text, position, .. } if text.as_ref() == "A" => {
+                    Some(position.x.raw())
+                }
+                _ => None,
+            })
+            .expect("the 'A' fragment should have drawn a Text command")
+    }
+
+    #[test]
+    fn a_negative_start_indent_outdents_an_unmirrored_line_past_the_margin() {
+        // The LTR control: `indent_left` (§17.3.1.12 `w:ind/@start`) is
+        // unclamped, so an 18pt outdent moves the pen 18pt past the margin.
+        let style = ParagraphStyle {
+            base_direction: crate::i18n::bidi::BaseDirection::Ltr,
+            indent_left: Pt::new(-18.0),
+            ..ParagraphStyle::default()
+        };
+        assert_eq!(first_glyph_x(&style), -18.0);
+    }
+
+    #[test]
+    fn a_negative_start_indent_outdents_a_mirrored_line_past_the_margin() {
+        // The same paragraph configuration under `w:bidi`: `indent_left`
+        // holds the same *logical* start value regardless of direction (see
+        // its own doc comment). Mirroring the unmirrored case above about the
+        // line's own right edge (max_width=100): the LTR glyph's box
+        // [-18, -8] reflects to [108, 118], so the glyph — drawn at a box's
+        // *left* edge either way — must land at x=108, 18pt past the right
+        // margin. A pen that clamps its start at the margin instead draws it
+        // flush against x=100 with no protrusion at all (90, checked in the
+        // mutation test below).
+        let style = ParagraphStyle {
+            base_direction: crate::i18n::bidi::BaseDirection::Rtl,
+            indent_left: Pt::new(-18.0),
+            ..ParagraphStyle::default()
+        };
+        assert_eq!(first_glyph_x(&style), 108.0);
+    }
 
     // ── find_next_tab_stop ────────────────────────────────────────────────────
 
@@ -1589,6 +2071,7 @@ mod tests {
             text: text.into(),
             break_after: crate::render::layout::fragment::fixture_break_after(text),
             font: Rc::new(FontProps {
+                effects: Default::default(),
                 rtl: crate::render::fonts::Toggle::Absent,
                 family: Rc::from("Test"),
                 size: Pt::new(12.0),
@@ -1631,7 +2114,13 @@ mod tests {
             (Center, ZoneAnchor::Middle),
         ] {
             assert_eq!(
-                resolve_zone_anchor(alignment, &[], None, '.'),
+                resolve_zone_anchor(
+                    alignment,
+                    &[],
+                    None,
+                    '.',
+                    crate::i18n::bidi::BaseDirection::Ltr
+                ),
                 expected,
                 "{alignment:?}"
             );
@@ -1641,24 +2130,54 @@ mod tests {
     #[test]
     fn a_start_anchor_never_sums_the_zone_width() {
         // The thunk exists so the common case skips an O(zone) walk; if it is
-        // ever called for `Start` this panics.
-        let offset = ZoneAnchor::Start.offset(|| panic!("zone width computed for a Start anchor"));
-        assert_eq!(offset, Pt::ZERO);
+        // ever called for `Start` this panics. Checked in both frames — the
+        // guard applies before `mirrored` is even consulted.
+        for mirrored in [false, true] {
+            let offset =
+                ZoneAnchor::Start.offset(mirrored, || panic!("zone width computed for Start"));
+            assert_eq!(offset, Pt::ZERO, "mirrored={mirrored}");
+        }
     }
 
     #[test]
     fn zone_anchor_offsets_are_measured_from_the_zone_start() {
         let width = || Pt::new(80.0);
-        assert_eq!(ZoneAnchor::End.offset(width).raw(), 80.0);
-        assert_eq!(ZoneAnchor::Middle.offset(width).raw(), 40.0);
-        assert_eq!(ZoneAnchor::At(Pt::new(12.5)).offset(width).raw(), 12.5);
+        assert_eq!(ZoneAnchor::End.offset(false, width).raw(), 80.0);
+        assert_eq!(ZoneAnchor::Middle.offset(false, width).raw(), 40.0);
+        assert_eq!(
+            ZoneAnchor::At(Pt::new(12.5)).offset(false, width).raw(),
+            12.5
+        );
+    }
+
+    /// §17.3.1.37 under `w:bidi`: the mirrored offsets. `Start`, `End` and
+    /// `Middle` are logical and read identically in either frame; only
+    /// `At` — the decimal separator — complements, because it names a
+    /// physical point of the zone that stays put when the zone is walked
+    /// from the other end.
+    #[test]
+    fn mirrored_zone_anchor_offsets_complement_only_the_decimal() {
+        let width = || Pt::new(80.0);
+        assert_eq!(ZoneAnchor::Start.offset(true, width), Pt::ZERO);
+        assert_eq!(ZoneAnchor::End.offset(true, width).raw(), 80.0);
+        assert_eq!(ZoneAnchor::Middle.offset(true, width).raw(), 40.0);
+        assert_eq!(
+            ZoneAnchor::At(Pt::new(12.5)).offset(true, width).raw(),
+            67.5
+        );
     }
 
     #[test]
     fn a_decimal_zone_with_no_separator_anchors_at_its_end() {
         let zone = [text_fragment("1234", 40.0)];
         assert_eq!(
-            resolve_zone_anchor(model::TabAlignment::Decimal, &zone, None, '.'),
+            resolve_zone_anchor(
+                model::TabAlignment::Decimal,
+                &zone,
+                None,
+                '.',
+                crate::i18n::bidi::BaseDirection::Ltr
+            ),
             ZoneAnchor::End,
             "right-align rather than left-align, so a whole number stays flush"
         );
@@ -1669,7 +2188,13 @@ mod tests {
         // "12.5" is 4 chars, 40pt wide; the 2-char prefix is half of it.
         let zone = [text_fragment("12.5", 40.0)];
         assert_eq!(
-            resolve_zone_anchor(model::TabAlignment::Decimal, &zone, None, '.'),
+            resolve_zone_anchor(
+                model::TabAlignment::Decimal,
+                &zone,
+                None,
+                '.',
+                crate::i18n::bidi::BaseDirection::Ltr
+            ),
             ZoneAnchor::At(Pt::new(20.0))
         );
     }
@@ -1680,9 +2205,50 @@ mod tests {
         // still counts toward the offset.
         let zone = [text_fragment("12", 20.0), text_fragment(".5", 20.0)];
         assert_eq!(
-            resolve_zone_anchor(model::TabAlignment::Decimal, &zone, None, '.'),
+            resolve_zone_anchor(
+                model::TabAlignment::Decimal,
+                &zone,
+                None,
+                '.',
+                crate::i18n::bidi::BaseDirection::Ltr
+            ),
             ZoneAnchor::At(Pt::new(20.0)),
             "20pt of leading fragment + 0pt before the separator in the second"
+        );
+    }
+
+    /// The finding this fixes: a decimal zone whose fragments carry
+    /// right-to-left levels must be walked in *visual* order, not document
+    /// order — including when the zone is uniformly right-to-left, which
+    /// rule L2 reverses whole (`i18n::bidi::reorder`), not just when levels
+    /// mix. Two 20pt right-to-left fragments, document order [no separator,
+    /// separator] — visual order reverses that to [separator, no separator],
+    /// so the separator's own fragment is visually *first*, at the zone's
+    /// own left edge, not preceded by the other fragment's 20pt.
+    #[test]
+    fn a_decimal_anchor_walks_a_right_to_left_zone_in_visual_not_document_order() {
+        let mut no_separator = text_fragment("AB", 20.0);
+        // "1.23" is 4 chars/20pt; the 1-char prefix "1" is a quarter of it —
+        // an exact binary fraction, so the assertion below needs no tolerance.
+        let mut with_separator = text_fragment("1.23", 20.0);
+        for frag in [&mut no_separator, &mut with_separator] {
+            if let Fragment::Text { level, .. } = frag {
+                *level = crate::i18n::bidi::BidiLevel::RTL;
+            }
+        }
+        let zone = [no_separator, with_separator];
+        assert_eq!(
+            resolve_zone_anchor(
+                model::TabAlignment::Decimal,
+                &zone,
+                None,
+                '.',
+                crate::i18n::bidi::BaseDirection::Rtl
+            ),
+            ZoneAnchor::At(Pt::new(5.0)),
+            "the separator's fragment is visually first in a right-to-left \
+             zone, so nothing precedes it — document order would wrongly add \
+             the full 20pt of the other fragment first"
         );
     }
 
@@ -1775,7 +2341,12 @@ mod tests {
         }
 
         fn order(frags: &[Fragment], base: BaseDirection) -> Vec<usize> {
-            let o = visual_order(frags, &line(frags.len()), base);
+            let o = visual_order(frags, &line(frags.len()), base, false);
+            (0..o.len()).map(|p| o.at(p)).collect()
+        }
+
+        fn mirrored_order(frags: &[Fragment], base: BaseDirection) -> Vec<usize> {
+            let o = visual_order(frags, &line(frags.len()), base, true);
             (0..o.len()).map(|p| o.at(p)).collect()
         }
 
@@ -1784,7 +2355,7 @@ mod tests {
         #[test]
         fn a_line_with_no_rtl_level_is_not_reordered_and_allocates_nothing() {
             let frags = [at(0, "one "), at(0, "two "), at(0, "three")];
-            let resolved = visual_order(&frags, &line(3), BaseDirection::Ltr);
+            let resolved = visual_order(&frags, &line(3), BaseDirection::Ltr, false);
             assert!(
                 matches!(resolved, VisualOrder::Logical { .. }),
                 "an all-LTR line must take the no-allocation path",
@@ -1798,7 +2369,7 @@ mod tests {
         fn an_even_level_line_is_not_reordered_either() {
             let frags = [at(0, "a "), at(2, "12"), at(0, " b")];
             assert!(matches!(
-                visual_order(&frags, &line(3), BaseDirection::Ltr),
+                visual_order(&frags, &line(3), BaseDirection::Ltr, false),
                 VisualOrder::Logical { .. }
             ));
         }
@@ -1818,13 +2389,8 @@ mod tests {
             assert_eq!(order(&frags, BaseDirection::Rtl), [4, 2, 3, 1, 0]);
         }
 
-        /// §17.3.1.37 under `w:bidi`, decided in the plan and enforced here:
-        /// a tab splits the line into segments that each reorder on their own,
-        /// and the segments themselves stay in logical order because the tab
-        /// geometry they land in has not been mirrored.
-        #[test]
-        fn a_tab_segments_the_line_and_the_segments_keep_their_order() {
-            let tab = Fragment::Tab {
+        fn tab() -> Fragment {
+            Fragment::Tab {
                 line_height: Pt::new(12.0),
                 font: match &text_fragment("x", 1.0) {
                     Fragment::Text { font, .. } => font.clone(),
@@ -1832,12 +2398,57 @@ mod tests {
                 },
                 color: crate::render::resolve::color::RgbColor::BLACK,
                 fitting_width: None,
-            };
-            let frags = [at(1, "א"), at(1, "ב"), tab, at(1, "ג"), at(1, "ד")];
+            }
+        }
+
+        /// A tab splits the line into segments that each reorder on their
+        /// own, and the segments keep their logical order — UAX #9 rule L1
+        /// resets a tab to the paragraph level, so it is never inside a run.
+        /// Unmirrored, this is the left-to-right pen's walk.
+        #[test]
+        fn a_tab_segments_the_line_and_the_segments_keep_their_order() {
+            let frags = [at(1, "א"), at(1, "ב"), tab(), at(1, "ג"), at(1, "ד")];
             assert_eq!(
                 order(&frags, BaseDirection::Rtl),
                 [1, 0, 2, 4, 3],
                 "each side of the tab reverses; the tab and the sides' order do not",
+            );
+        }
+
+        /// §17.3.1.37 under `w:bidi` (issue #156): the mirrored walk meets
+        /// each segment's *rightmost* fragment first, so a pure right-to-left
+        /// segment comes back in logical order — its first word is its
+        /// rightmost — while an embedded LTR island inside it is reached from
+        /// its right end.
+        #[test]
+        fn a_mirrored_line_walks_each_segment_from_its_right() {
+            // Segment [א(1), up(2)]: left-to-right paint order is [up, א],
+            // so the right-to-left pen meets א then up.
+            let frags = [at(1, "א"), at(2, "up"), tab(), at(1, "ג"), at(1, "ד")];
+            assert_eq!(
+                mirrored_order(&frags, BaseDirection::Rtl),
+                [0, 1, 2, 3, 4],
+                "rightmost-first within each segment, segments in logical order",
+            );
+        }
+
+        /// A mirrored line's left-to-right *content* still needs its
+        /// segment reversed for the right-to-left pen — despite the
+        /// fragments themselves all being level 0, this is not the
+        /// no-allocation fast path above: `mirrored` requires
+        /// `base_direction == Rtl`, and the tab's own level then falls back
+        /// to that (odd) base regardless of what the text around it is, so
+        /// `levels.iter().all(is_ltr)` is already false on the tab alone.
+        /// What this actually pins is that the reorder-and-reverse path
+        /// handles all-LTR content correctly, not that it was ever at risk
+        /// of being skipped.
+        #[test]
+        fn a_mirrored_line_reverses_all_ltr_segments_too() {
+            let frags = [at(0, "a"), at(0, "b"), tab(), at(0, "c")];
+            assert_eq!(
+                mirrored_order(&frags, BaseDirection::Rtl),
+                [1, 0, 2, 3],
+                "the pen meets b (rightmost of its segment) before a",
             );
         }
 

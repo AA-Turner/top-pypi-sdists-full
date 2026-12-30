@@ -71,7 +71,7 @@ from methodology_framework.jira_sync import (
     sweep_epic_done_moves,
 )
 from methodology_framework.post_exec_gate import POST_EXEC_HEADING, TEMPLATE_DEFAULTS
-from methodology_framework.story_model import DONE_TIER
+from methodology_framework.story_model import DONE_TIER, RegressionTest
 from methodology_framework.story_parser import human_sections
 from methodology_framework.sync_stories_to_jira import (
     ALREADY_IN_TARGET,
@@ -386,6 +386,42 @@ class TestParseFrontmatter:
         assert story.estimate == "8h"
         assert story.jira_key is None
         assert not story.is_canceled
+        assert story.regression_test is None
+
+    @pytest.mark.parametrize(
+        ("kind", "test_path", "name"),
+        [
+            ("unit", "src/test_login.py", "test_locked_account"),
+            ("scenario", "tests/login.feature", "Reject a locked account"),
+        ],
+    )
+    def test_parse_regression_test(
+        self, tmp_path: Path, kind: str, test_path: str, name: str
+    ) -> None:
+        frontmatter = f"regression_test:\n  kind: {kind}\n  path: {test_path}\n  name: {name}\n"
+        path = _write_story(
+            tmp_path, "regression.md", SAMPLE_STORY.replace("---\n", "---\n" + frontmatter, 1)
+        )
+
+        assert parse_story_file(path).regression_test == RegressionTest(kind, test_path, name)
+
+    @pytest.mark.parametrize(
+        ("declaration", "diagnostic"),
+        [
+            ("[unit, test.py, test_login]", "regression_test must be a mapping"),
+            ("{kind: suite, path: test.py, name: test_login}", r"regression_test\.kind"),
+            ("{kind: unit, path: ../test.py, name: test_login}", r"regression_test\.path"),
+            ("{kind: unit, path: test.py}", r"regression_test\.name"),
+        ],
+    )
+    def test_invalid_regression_test(
+        self, tmp_path: Path, declaration: str, diagnostic: str
+    ) -> None:
+        content = SAMPLE_STORY.replace("---\n", f"---\nregression_test: {declaration}\n", 1)
+        path = _write_story(tmp_path, "regression.md", content)
+
+        with pytest.raises(ValueError, match=diagnostic):
+            parse_story_file(path)
 
     def test_parse_story_with_jira_key(self, tmp_path: Path) -> None:
         path = _write_story(tmp_path, "story-with-key.md", SAMPLE_STORY_WITH_COMMENTS)
@@ -3759,6 +3795,7 @@ def _run_reconcile_main(
     monkeypatch: pytest.MonkeyPatch,
     *,
     changed_files: list[Path] | None = None,
+    renames: dict[str, str] | None = None,
     terminal_divergences: bool = False,
 ) -> tuple[int, list[SyncAction]]:
     """Drive the real ``main()`` orchestration path with a mocked Jira client.
@@ -3797,7 +3834,7 @@ def _run_reconcile_main(
         patch(f"{_MOD}.execute_writeback"),
         patch(f"{_MOD}._resolve_repo_url", return_value=_RECONCILE_REPO_URL),
         patch(f"{_MOD}.print_actions", side_effect=_capture),
-        patch(f"{_MOD}.get_renamed_files", return_value={}),
+        patch(f"{_MOD}.get_renamed_files", return_value=renames or {}),
         divergence_patch,
         patch(
             f"{_MOD}.get_changed_story_files",
@@ -3811,6 +3848,54 @@ def _run_reconcile_main(
 
 def _find_actions(actions: list[SyncAction], name: str) -> list[SyncAction]:
     return [a for a in actions if a.action == name]
+
+
+def test_main_skips_outline_added_only_by_rename(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    stories_root = tmp_path / "docs" / "stories"
+    finished = _write_reconcile_story(stories_root, "finished", jira_key=None)
+    outline = _write_reconcile_story(stories_root, "_draft", jira_key="CTWR-42")
+    original = outline.read_text(encoding="utf-8")
+    outline.write_text(
+        original.replace("---\n", "---\nauthoring_stage: outline\n", 1), encoding="utf-8"
+    )
+    destination = outline.relative_to(tmp_path).as_posix()
+    client = _make_reconcile_client({"CTWR-42": _TEST_SHAPE.status_to_do}, [])
+
+    result, actions = _run_reconcile_main(
+        ["--project-key", "CTWR", "--since-ref", "HEAD~1"],
+        tmp_path,
+        client,
+        monkeypatch,
+        changed_files=[finished],
+        renames={destination.replace("_draft.md", "draft.md"): destination},
+    )
+
+    assert result == 1
+    assert destination in caplog.text
+    client.create_issue.assert_called_once()
+    client.update_issue.assert_not_called()
+    assert all(action.jira_key != "CTWR-42" for action in actions)
+
+
+def test_main_reports_outline_even_when_since_ref_target_set_is_empty(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    outline = _write_reconcile_story(tmp_path / "docs" / "stories", "draft", jira_key=None)
+    outline.write_text(
+        outline.read_text(encoding="utf-8").replace("---\n", "---\nauthoring_stage: outline\n", 1),
+        encoding="utf-8",
+    )
+    client = _make_reconcile_client({}, [])
+
+    result, _ = _run_reconcile_main(
+        ["--project-key", "CTWR", "--since-ref", "HEAD~1"], tmp_path, client, monkeypatch
+    )
+
+    assert result == 1
+    assert outline.relative_to(tmp_path).as_posix() in caplog.text
+    client.create_issue.assert_not_called()
 
 
 def test_main_reports_all_divergences_after_normal_work(
@@ -5733,6 +5818,23 @@ class TestLoadAllStoriesEpicTagging:
         assert by_slug["active"].status == "open"
         assert by_slug["shipped"].status == "closed"
 
+    def test_keyed_outline_is_not_available_to_dependency_lookup(self, tmp_path: Path) -> None:
+        stories_root = tmp_path / "docs" / "stories"
+        outline = _write_reconcile_story(stories_root, "draft", jira_key="CTWR-42")
+        outline.write_text(
+            outline.read_text(encoding="utf-8").replace(
+                "---\n", "---\nauthoring_stage: null\n", 1
+            ),
+            encoding="utf-8",
+        )
+        _write_reconcile_story(stories_root, "finished", jira_key="CTWR-43")
+
+        stories = load_all_stories(stories_root)
+
+        assert "draft" not in stories
+        assert resolve_slug_to_key("draft", stories) is None
+        assert resolve_slug_to_key("finished", stories) == "CTWR-43"
+
 
 class TestSelectOpenEpicTargets:
     """AC3 / AC5 — closed-epic stories excluded from the target set."""
@@ -7176,6 +7278,33 @@ class TestCreateTimeResurrectionGuard:
         assert "docs/stories/stories/helm-chart.md" in caplog.text
         assert f"docs/stories/{DONE_TIER}/stories/helm-chart.md" in caplog.text
         assert "CTWR-28" in caplog.text
+
+    def test_keyed_outline_twin_does_not_block_finished_story(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        stories_root = tmp_path / "docs" / "stories"
+        outline = _write_reconcile_story(
+            stories_root, "helm-chart", jira_key="CTWR-28", subdir=f"{DONE_TIER}/stories"
+        )
+        outline.write_text(
+            outline.read_text(encoding="utf-8").replace(
+                "---\n", "---\nauthoring_stage: outline\n", 1
+            ),
+            encoding="utf-8",
+        )
+        finished = _write_reconcile_story(
+            stories_root, "helm-chart", jira_key=None, subdir="stories"
+        )
+        client = self._client()
+
+        result, _ = _run_reconcile_main(
+            ["--project-key", "CTWR", "--all"], tmp_path, client, monkeypatch
+        )
+
+        assert result == 1
+        client.create_issue.assert_called_once()
+        assert parse_story_file(finished).jira_key == "CTWR-NEW"
+        assert parse_story_file(outline).jira_key == "CTWR-28"
 
     def test_every_blocked_resurrection_listed_after_other_work_completes(
         self,

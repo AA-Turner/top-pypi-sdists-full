@@ -29,7 +29,13 @@ from pathlib import Path
 from typing import Any, Protocol, cast
 from urllib.parse import quote
 
-from cayu.cli._output import add_output_options, output_destination, print_table, terminal_safe
+from cayu.cli._output import (
+    OutputRefused,
+    add_output_options,
+    output_destination,
+    print_table,
+    terminal_safe,
+)
 from cayu.cli._read_targets import ReadTarget, add_read_target_options, run_read_command
 from cayu.cli.knowledge import _bounded_int
 from cayu.cli.store_targets import SessionStoreTarget
@@ -648,6 +654,7 @@ def _print_detail(args: argparse.Namespace, source: dict[str, Any], body: dict[s
             ("confirmed_at", flag.get("confirmed_at")),
             ("confirmed_reason", flag.get("confirmed_reason")),
             ("resolved_at", flag.get("resolved_at")),
+            ("inbox_item", flag.get("inbox_item")),
         ]
         print_table(
             ("field", "value"),
@@ -958,7 +965,7 @@ def _run_mutation(args: argparse.Namespace) -> int:
         if _output_aliases_input(args):
             print("error: output must not refer to an input file.", file=sys.stderr)
             return 1
-        with output_destination(args.output):
+        with output_destination(args.output, database=getattr(args, "sqlite", None)):
             try:
                 if args.knowledge_command == "confirm":
                     action, body = "confirm", _confirm_body(args)
@@ -1064,6 +1071,9 @@ def _run_mutation(args: argparse.Namespace) -> int:
                 else:
                     print(f"error: {terminal_safe(message)}", file=sys.stderr)
                 return 1
+    except OutputRefused as exc:
+        print(f"error: could not write output: {exc}", file=sys.stderr)
+        return 1
     except OSError:
         print(
             "error: could not write command output; inspect the entry before retrying.",

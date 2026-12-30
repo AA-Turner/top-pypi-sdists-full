@@ -77,7 +77,9 @@ def sync_detailed(
      Accepts an invitation whose email matches the **caller's verified email**, joining the organization
     with the invited role. The email match is the authorization — there is no secret token. Refuses an
     expired, revoked, already-accepted, or wrong-email invitation (422). Idempotent on the resulting
-    membership.
+    membership. With a sign-in from a reseller's panel, only that panel's own invitations can be
+    accepted, and a person who is not a member there yet needs a sign-in from the last 15 minutes (`403
+    STEP_UP_REQUIRED` otherwise).
 
     Args:
         invitation_id (UUID):
@@ -111,7 +113,9 @@ def sync(
      Accepts an invitation whose email matches the **caller's verified email**, joining the organization
     with the invited role. The email match is the authorization — there is no secret token. Refuses an
     expired, revoked, already-accepted, or wrong-email invitation (422). Idempotent on the resulting
-    membership.
+    membership. With a sign-in from a reseller's panel, only that panel's own invitations can be
+    accepted, and a person who is not a member there yet needs a sign-in from the last 15 minutes (`403
+    STEP_UP_REQUIRED` otherwise).
 
     Args:
         invitation_id (UUID):
@@ -140,7 +144,9 @@ async def asyncio_detailed(
      Accepts an invitation whose email matches the **caller's verified email**, joining the organization
     with the invited role. The email match is the authorization — there is no secret token. Refuses an
     expired, revoked, already-accepted, or wrong-email invitation (422). Idempotent on the resulting
-    membership.
+    membership. With a sign-in from a reseller's panel, only that panel's own invitations can be
+    accepted, and a person who is not a member there yet needs a sign-in from the last 15 minutes (`403
+    STEP_UP_REQUIRED` otherwise).
 
     Args:
         invitation_id (UUID):
@@ -172,7 +178,9 @@ async def asyncio(
      Accepts an invitation whose email matches the **caller's verified email**, joining the organization
     with the invited role. The email match is the authorization — there is no secret token. Refuses an
     expired, revoked, already-accepted, or wrong-email invitation (422). Idempotent on the resulting
-    membership.
+    membership. With a sign-in from a reseller's panel, only that panel's own invitations can be
+    accepted, and a person who is not a member there yet needs a sign-in from the last 15 minutes (`403
+    STEP_UP_REQUIRED` otherwise).
 
     Args:
         invitation_id (UUID):

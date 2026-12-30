@@ -291,7 +291,7 @@ impl Builtin for Stat {
             ));
         }
         let dereference = matches.get_flag("dereference");
-        let _ = matches.get_flag("terse");
+        let terse = matches.get_flag("terse");
 
         let format = matches
             .get_one::<String>("format")
@@ -340,6 +340,8 @@ impl Builtin for Stat {
                 };
                 output.push_str(&format_stat(file, &metadata, fmt, target.as_deref()));
                 output.push('\n');
+            } else if terse {
+                output.push_str(&terse_stat_format(file, &metadata));
             } else {
                 output.push_str(&default_stat_format(file, &metadata));
             }
@@ -374,7 +376,7 @@ fn format_stat(
                         }
                     }
                     's' => result.push_str(&metadata.size.to_string()),
-                    'a' => result.push_str(&format!("{:o}", metadata.mode & 0o777)),
+                    'a' => result.push_str(&format!("{:o}", metadata.mode & 0o7777)),
                     'A' => result.push_str(&format_permissions(metadata)),
                     'F' => result.push_str(&format_file_type(metadata.file_type)),
                     // Modification time, seconds since the epoch.
@@ -437,19 +439,35 @@ fn format_permissions(metadata: &crate::fs::Metadata) -> String {
         FileType::File => '-',
     };
 
-    let mode = metadata.mode;
     format!(
-        "{}{}{}{}{}{}{}{}{}{}",
-        file_type,
-        if mode & 0o400 != 0 { 'r' } else { '-' },
-        if mode & 0o200 != 0 { 'w' } else { '-' },
-        if mode & 0o100 != 0 { 'x' } else { '-' },
-        if mode & 0o040 != 0 { 'r' } else { '-' },
-        if mode & 0o020 != 0 { 'w' } else { '-' },
-        if mode & 0o010 != 0 { 'x' } else { '-' },
-        if mode & 0o004 != 0 { 'r' } else { '-' },
-        if mode & 0o002 != 0 { 'w' } else { '-' },
-        if mode & 0o001 != 0 { 'x' } else { '-' },
+        "{file_type}{}",
+        super::chmod::permission_text(metadata.mode)
+    )
+}
+
+// GNU stat -t field order. The VFS has no device or inode numbers,
+// atime or ctime. Use the same modification time fallback as find.
+fn terse_stat_format(name: &str, m: &crate::fs::Metadata) -> String {
+    let kind = match m.file_type {
+        FileType::File => 0o100000,
+        FileType::Directory => 0o040000,
+        FileType::Symlink => 0o120000,
+        FileType::Fifo => 0o010000,
+    };
+    let seconds = |time: crate::time_compat::SystemTime| {
+        time.duration_since(crate::time_compat::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs()
+    };
+    let modified = seconds(m.modified);
+    format!(
+        "{name} {} {} {:x} {} {} 0 0 1 0 0 {modified} {modified} {modified} {} 4096\n",
+        m.size,
+        m.size.div_ceil(512),
+        kind | (m.mode & 0o7777),
+        m.uid,
+        m.gid,
+        seconds(m.created)
     )
 }
 
@@ -463,7 +481,7 @@ fn default_stat_format(name: &str, metadata: &crate::fs::Metadata) -> String {
 
     let access_str = format!(
         "{:04o}/{}",
-        metadata.mode & 0o777,
+        metadata.mode & 0o7777,
         format_permissions(metadata)
     );
 

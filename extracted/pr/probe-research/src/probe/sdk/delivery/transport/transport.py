@@ -38,6 +38,7 @@ from ....foundation.keep_secrets import KEEP_SECRETS_HEADER, format_keep_reason
 from .metrics_post import GZIP_REFUSED, MetricsPosts, add_async_ack
 from .notices import NOTICE_WATCHER
 from .team_key import warn_if_team_default
+from ...settings.ca_bundle import describe_untrusted
 from ...settings.settings import Settings, stamp_token_device
 from ... import routes
 from ...values import unstorable
@@ -53,6 +54,9 @@ LEASES_HEADER = "X-Probe-Leases"
 #: 429 rides along: sixteen PUTs in flight make throttling ordinary; a throttled upload
 #: is a retry, not a verdict.
 _RETRYABLE = {429, 502, 503, 504}
+#: Of those, the answers that say the request was not run. A 502 or 504 is a gateway's that lost an answer the server
+#: may have worked for: a request that costs money each time it runs (`is_costly`) is not sent again after one.
+_NOT_RUN = {429, 503}
 
 #: How far this clock may be off the server's before the SDK says so. HTTP `Date` has 1 s
 #: resolution and a response takes time to arrive: the threshold is generous.
@@ -297,6 +301,7 @@ class Transport(_TransportParts):
         params: dict[str, Any] | None = None,
         idempotent: bool | None = None,
         timeout: float | None = None,
+        is_costly: bool = False,
         content: bytes | None = None,
         content_headers: Mapping[str, str] | None = None,
         extra_headers: Mapping[str, str] | None = None,
@@ -305,7 +310,8 @@ class Transport(_TransportParts):
         """One request to the API. ``content`` sends raw bytes instead of a JSON body (a
         gzip catalog manifest, `Client.put_manifest`), described by ``content_headers``
         (`Content-Type`, `Content-Encoding`); signed and sent as given, never scrubbed or
-        re-encoded. A 3xx raises `InvalidEndpointError` unless ``is_redirect_expected`` (a route
+        re-encoded. ``is_costly``: each run costs money (an AI search), so it is sent again only
+        when it never ran: not connected, 429 or 503. A 3xx raises `InvalidEndpointError` unless ``is_redirect_expected`` (a route
         that answers with a link, C3)."""
         if content is not None and json_body is not None:
             raise ValueError("pass json_body or content, not both")
@@ -338,7 +344,7 @@ class Transport(_TransportParts):
         )
         retry = idempotent if idempotent is not None else method.upper() in {"GET", "PUT"}
         try:
-            send = dict(params=params, timeout=timeout, retry=retry)
+            send = dict(params=params, timeout=timeout, retry=retry, is_costly=is_costly)
             resp, attempt, started = self._send_with_retries(
                 method, path, **send,
                 headers=headers if packed is None else {**headers, "Content-Encoding": "gzip"},
@@ -530,6 +536,7 @@ class Transport(_TransportParts):
         params: dict[str, Any] | None,
         timeout: float | None,
         retry: bool,
+        is_costly: bool,
         content: bytes | None,
     ) -> tuple[httpx.Response, int, float]:
         """Send until an answer the caller gets (retrying what may be retried); returns it with the
@@ -587,7 +594,7 @@ class Transport(_TransportParts):
                 # A connect-class failure never reached the server, so it is replayable
                 # whatever the method: one blip on a metrics POST is no hard error. Anything
                 # else is gated on `retry` (the request may have landed).
-                replayable = retry or isinstance(exc, _CONNECT_ERRORS)
+                replayable = (retry and not is_costly) or isinstance(exc, _CONNECT_ERRORS)
                 if replayable and self._may_retry(attempt, is_answered=False) and self._retry_pause(attempt):
                     was_sent_before = was_sent_before or not isinstance(exc, _CONNECT_ERRORS)
                     continue
@@ -597,7 +604,7 @@ class Transport(_TransportParts):
             was_sent_before = True
             _check_clock_skew(resp)
             if (
-                resp.status_code in _RETRYABLE
+                resp.status_code in (_NOT_RUN if is_costly else _RETRYABLE)
                 and retry
                 and self._may_retry(attempt)
                 and self._retry_pause(attempt, resp)
@@ -605,6 +612,7 @@ class Transport(_TransportParts):
                 continue
             if (
                 retry
+                and not is_costly
                 and should_resend_web_page(resp, web_page_resends)
                 and self._may_retry(attempt)
                 and self._retry_pause(attempt, can_wait_out=False)
@@ -631,7 +639,9 @@ class Transport(_TransportParts):
             deadline_error = self._deadline_error(f"{method} {path}", exc)
             deadline_error.sent = deadline_error.sent or was_sent_before
             raise deadline_error from exc
-        failure = errors.TransportError(f"{method} {path}: {exc}")
+        untrusted = describe_untrusted(self.settings.base_url, exc)
+        failure = errors.TransportError(f"{method} {path}: {untrusted or exc}")
+        failure.is_untrusted = untrusted is not None
         # Server never reached: nobody's op can land, so the outbox drain ends the
         # pass for every run (plan 1.6). A timeout AFTER sending may be this op's own,
         # and so may any earlier attempt that got past connect (E17).
@@ -704,10 +714,13 @@ class Transport(_TransportParts):
         json_body: Any | None = None,
         *,
         idempotent: bool = False,
+        timeout: float | None = None,
+        is_costly: bool = False,
         extra_headers: Mapping[str, str] | None = None,
     ) -> Any:
         resp = self.request(
-            "POST", path, json_body=json_body, idempotent=idempotent, extra_headers=extra_headers
+            "POST", path, json_body=json_body, idempotent=idempotent, timeout=timeout, is_costly=is_costly,
+            extra_headers=extra_headers,
         )
         return resp.json() if resp.content else None
 

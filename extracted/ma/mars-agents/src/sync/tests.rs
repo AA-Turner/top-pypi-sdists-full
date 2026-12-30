@@ -198,6 +198,7 @@ fn build_target_prunes_unmanaged_collision_before_rewriting_refs() {
     let sync_lock =
         crate::fs::FileLock::acquire(&fixture.project_root().join(".mars/sync.lock")).unwrap();
     let resolved = ResolvedState {
+        versions: Default::default(),
         dependency_moves: Vec::new(),
         loaded: LoadedConfig {
             store_gitignore_missing: None,
@@ -205,13 +206,16 @@ fn build_target_prunes_unmanaged_collision_before_rewriting_refs() {
             local: LocalConfig::default(),
             local_changed: false,
             effective,
-            old_lock: LockFile::empty(),
-            carried: crate::lock::LockFile::empty(),
-            dropped: crate::lock::LockFile::empty(),
+            old_lock: LockFile::default(),
+            carried: Default::default(),
+            dropped: Default::default(),
+            shared: shared::Shared::Records(Default::default()),
             hosts: BTreeMap::new(),
             host_skills: Default::default(),
             extra_layers: Vec::new(),
             dependency_changes: Vec::new(),
+            links_added: Vec::new(),
+            links_found: false,
             ignore_rules: Default::default(),
             sync_lock: Some(sync_lock),
         },
@@ -263,6 +267,7 @@ fn build_target_warns_when_skill_overlay_references_explicitly_renamed_skill() {
     let sync_lock =
         crate::fs::FileLock::acquire(&fixture.project_root().join(".mars/sync.lock")).unwrap();
     let resolved = ResolvedState {
+        versions: Default::default(),
         dependency_moves: Vec::new(),
         loaded: LoadedConfig {
             store_gitignore_missing: None,
@@ -270,13 +275,16 @@ fn build_target_warns_when_skill_overlay_references_explicitly_renamed_skill() {
             local: LocalConfig::default(),
             local_changed: false,
             effective,
-            old_lock: LockFile::empty(),
-            carried: crate::lock::LockFile::empty(),
-            dropped: crate::lock::LockFile::empty(),
+            old_lock: LockFile::default(),
+            carried: Default::default(),
+            dropped: Default::default(),
+            shared: shared::Shared::Records(Default::default()),
             hosts: BTreeMap::new(),
             host_skills: Default::default(),
             extra_layers: Vec::new(),
             dependency_changes: Vec::new(),
+            links_added: Vec::new(),
+            links_found: false,
             ignore_rules: Default::default(),
             sync_lock: Some(sync_lock),
         },
@@ -415,11 +423,21 @@ fn planned_bump_entries_preserve_filters_and_renames() {
         targets: HashSet::new(),
         bump: true,
     };
-    let entries = planned_bump_entries(&config, &graph, &mode);
+    let entries = planned_bump_entries(
+        &config,
+        &crate::lock::dependency_rows(&graph, &Default::default()),
+        &mode,
+    );
     let mut mutated = config.clone();
-    let changes =
-        mutation::apply_mutation(&mut mutated, &ConfigMutation::UpsertDependencies(entries))
-            .unwrap();
+    let changes = mutation::apply_mutation(
+        &mut mutated,
+        &ConfigMutation::UpsertDependencies {
+            entries,
+            link: LinkOnAdd::None,
+        },
+        &[],
+    )
+    .unwrap();
 
     assert_eq!(changes.len(), 1);
     assert_eq!(changes[0].old_version.as_deref(), Some("v1.0.0"));
@@ -453,10 +471,10 @@ fn execute_dry_run_with_mutation_does_not_write_config() {
 
     let request = SyncRequest {
         resolution: ResolutionMode::Normal,
-        mutation: Some(ConfigMutation::UpsertDependencies(vec![(
-            "base".into(),
-            path_dependency_entry(source.path()),
-        )])),
+        mutation: Some(ConfigMutation::UpsertDependencies {
+            entries: vec![("base".into(), path_dependency_entry(source.path()))],
+            link: LinkOnAdd::None,
+        }),
         options: SyncOptions {
             dry_run: true,
             ..SyncOptions::default()
@@ -490,7 +508,7 @@ fn local_modification_preserved() {
         |_, _| Ok(Vec::new()),
     )
     .unwrap();
-    let lock = LockFile::empty();
+    let lock = crate::lock::InstalledRecords::default();
     let sync_diff = diff::compute(fixture.mars_dir(), &lock, &target, &Default::default()).unwrap();
     let options = SyncOptions::default();
     let sync_plan = plan::create(&sync_diff, &options);

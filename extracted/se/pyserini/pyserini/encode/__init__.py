@@ -23,6 +23,7 @@ from ._base import QueryEncoder, DocumentEncoder, JsonlCollectionIterator, Jsonl
 from ._aggretriever import AggretrieverDocumentEncoder, AggretrieverQueryEncoder
 from ._ance import AnceEncoder, AnceDocumentEncoder, AnceQueryEncoder
 from ._arctic import ArcticDocumentEncoder, ArcticQueryEncoder
+from ._atomic import AtomicQueryEncoder
 from ._auto import AutoQueryEncoder, AutoDocumentEncoder
 from ._bpr import BprQueryEncoder
 from ._cached_data import CachedDataQueryEncoder
@@ -35,6 +36,7 @@ from ._dpr import DprDocumentEncoder, DprQueryEncoder
 from ._openai import OpenAiDocumentEncoder, OpenAiQueryEncoder, OPENAI_API_RETRY_DELAY
 from ._slideon import SlideOnDocumentEncoder, SlideOnQueryEncoder
 from ._slim import SlimQueryEncoder
+from ._sparseup import SparseUpDocumentEncoder, SparseUpQueryEncoder
 from ._splade import SpladeDocumentEncoder, SpladeQueryEncoder
 from ._tct_colbert import TctColBertDocumentEncoder, TctColBertQueryEncoder
 from ._tok_freq import TokFreqQueryEncoder
@@ -68,6 +70,7 @@ document_encoder_class_map = {
     "arctic": ArcticDocumentEncoder,
     "uniir": UniIRCorpusEncoder,
     "splade": SpladeDocumentEncoder,
+    "sparseup": SparseUpDocumentEncoder,
     "slideon": SlideOnDocumentEncoder,
     "qwen3": Qwen3DocumentEncoder,
     "dse": DseDocumentEncoder,
@@ -75,6 +78,7 @@ document_encoder_class_map = {
 }
 
 query_encoder_class_map = {
+    "atomic": AtomicQueryEncoder,
     "dkrr": DkrrDprQueryEncoder,
     "cosdpr": CosDprQueryEncoder,
     "dpr": DprQueryEncoder,

@@ -1,3 +1,4 @@
+import warnings
 from ctypes import c_bool, c_double, c_int
 
 from .baseconfig import CAMBValueError, F2003Class, fortran_class, optional_fortran_class
@@ -90,13 +91,16 @@ class Recfast(RecombinationModel):
         ("wGauss1", c_double),
         ("wGauss2", c_double),
         ("Nz", c_int),
-        ("use_rosenbrock", c_bool),
-        ("rosenbrock_handoff_xH", c_double),
-        ("rosenbrock_tol", c_double),
     )
 
     _fortran_class_module_ = "Recombination"
     _fortran_class_name_ = "TRecfast"
+
+    def __init__(self, **kwargs):
+        for name in _removed_recfast_settings.keys() & kwargs.keys():
+            del kwargs[name]
+            _warn_removed_recfast_setting(name)
+        super().__init__(**kwargs)
 
     def set_params(self, recfast_approx_model=None):
         """
@@ -140,17 +144,34 @@ class Recfast(RecombinationModel):
                 "wGauss1",
                 "wGauss2",
                 "Nz",
-                "use_rosenbrock",
-                "rosenbrock_handoff_xH",
-                "rosenbrock_tol",
             ),
-            rename={
-                "Nz": "RECFAST_nz",
-                "use_rosenbrock": "RECFAST_use_rosenbrock",
-                "rosenbrock_handoff_xH": "RECFAST_rosenbrock_handoff_xH",
-                "rosenbrock_tol": "RECFAST_rosenbrock_tol",
-            },
+            rename={"Nz": "RECFAST_nz"},
         )
+
+
+def _warn_removed_recfast_setting(name: str):
+    warnings.warn(
+        f"Recfast.{name} is obsolete and ignored: RECFAST now always uses the explicit Runge-Kutta "
+        "integrator with analytic near-equilibrium solutions.",
+        DeprecationWarning,
+        stacklevel=3,
+    )
+
+
+def _removed_recfast_setting(name: str, legacy_value):
+    def getter(self):
+        return legacy_value
+
+    def setter(self, value):
+        _warn_removed_recfast_setting(name)
+
+    return property(getter, setter, doc="Obsolete (CAMB 2.0.0-2.0.5 Rosenbrock setting); ignored.")
+
+
+_removed_recfast_settings = {"use_rosenbrock": False, "rosenbrock_handoff_xH": 0.976, "rosenbrock_tol": 3e-4}
+for _name, _legacy in _removed_recfast_settings.items():
+    setattr(Recfast, _name, _removed_recfast_setting(_name, _legacy))
+del _name, _legacy
 
 
 @optional_fortran_class

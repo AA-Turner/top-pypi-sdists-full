@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import ssl
+import urllib.error
 import urllib.request
 
 log = logging.getLogger(__name__)
@@ -24,6 +25,19 @@ def _log_refusal(code: int) -> None:
     _has_logged_refusal = _has_logged_refusal or is_first
     level = logging.WARNING if is_first else logging.DEBUG
     log.log(level, "a keyed request answered HTTP %d (a redirect): not followed", code)
+
+
+class RefuseForeignKey(urllib.request.BaseHandler):
+    """A self-hosted server's key never leaves for one of our addresses: a URLError, before any connection."""
+
+    def _check(self, request: urllib.request.Request) -> urllib.request.Request:
+        from probe.foundation.machine_slot import can_send_key
+
+        if not can_send_key((request.get_header("Authorization") or "").removeprefix("Bearer "), request.full_url):
+            raise urllib.error.URLError("this key is a self-hosted Probe server's: not sent to Probe's own server")
+        return request
+
+    http_request = https_request = _check
 
 
 class RefuseRedirect(urllib.request.HTTPRedirectHandler):
@@ -53,7 +67,7 @@ def build_opener(context: ssl.SSLContext | None = None, *handlers,
     from the environment now."""
     if context is not None:
         handlers = (*handlers, urllib.request.HTTPSHandler(context=context))
-    return urllib.request.build_opener(RefuseRedirect(is_quiet=is_quiet), *handlers)
+    return urllib.request.build_opener(RefuseRedirect(is_quiet=is_quiet), RefuseForeignKey(), *handlers)
 
 
 def open_request(request: urllib.request.Request, *, timeout: float, context: ssl.SSLContext | None = None):

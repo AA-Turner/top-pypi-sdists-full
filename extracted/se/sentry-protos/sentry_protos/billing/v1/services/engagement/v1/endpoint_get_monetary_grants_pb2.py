@@ -22,23 +22,24 @@ _runtime_version.ValidateProtobufRuntimeVersion(
 _sym_db = _symbol_database.Default()
 
 
+from sentry_protos.billing.v1 import date_pb2 as sentry__protos_dot_billing_dot_v1_dot_date__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\nRsentry_protos/billing/v1/services/engagement/v1/endpoint_get_monetary_grants.proto\x12/sentry_protos.billing.v1.services.engagement.v1\"\xd8\x01\n\x16\x45\x66\x66\x65\x63tiveMonetaryGrant\x12\x0e\n\x06\x61mount\x18\x01 \x01(\x04\x12T\n\x04type\x18\x02 \x01(\x0e\x32\x46.sentry_protos.billing.v1.services.engagement.v1.EffectiveMonetaryType\x12X\n\x06source\x18\x03 \x01(\x0e\x32H.sentry_protos.billing.v1.services.engagement.v1.EffectiveMonetarySource\"/\n\x18GetMonetaryGrantsRequest\x12\x13\n\x0b\x63ontract_id\x18\x01 \x01(\x04\"}\n\x19GetMonetaryGrantsResponse\x12`\n\x0fmonetary_grants\x18\x01 \x03(\x0b\x32G.sentry_protos.billing.v1.services.engagement.v1.EffectiveMonetaryGrant*\x88\x01\n\x15\x45\x66\x66\x65\x63tiveMonetaryType\x12\'\n#EFFECTIVE_MONETARY_TYPE_UNSPECIFIED\x10\x00\x12!\n\x1d\x45\x46\x46\x45\x43TIVE_MONETARY_TYPE_CENTS\x10\x01\x12#\n\x1f\x45\x46\x46\x45\x43TIVE_MONETARY_TYPE_PERCENT\x10\x02*\x9b\x01\n\x17\x45\x66\x66\x65\x63tiveMonetarySource\x12)\n%EFFECTIVE_MONETARY_SOURCE_UNSPECIFIED\x10\x00\x12%\n!EFFECTIVE_MONETARY_SOURCE_BALANCE\x10\x01\x12.\n*EFFECTIVE_MONETARY_SOURCE_RECURRING_CREDIT\x10\x02\x62\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\nRsentry_protos/billing/v1/services/engagement/v1/endpoint_get_monetary_grants.proto\x12/sentry_protos.billing.v1.services.engagement.v1\x1a#sentry_protos/billing/v1/date.proto\"\xd8\x01\n\x16\x45\x66\x66\x65\x63tiveMonetaryGrant\x12\x0e\n\x06\x61mount\x18\x01 \x01(\x04\x12T\n\x04type\x18\x02 \x01(\x0e\x32\x46.sentry_protos.billing.v1.services.engagement.v1.EffectiveMonetaryType\x12X\n\x06source\x18\x03 \x01(\x0e\x32H.sentry_protos.billing.v1.services.engagement.v1.EffectiveMonetarySource\"g\n\x18GetMonetaryGrantsRequest\x12\x13\n\x0b\x63ontract_id\x18\x01 \x01(\x04\x12\x36\n\x0e\x65\x66\x66\x65\x63tive_date\x18\x02 \x01(\x0b\x32\x1e.sentry_protos.billing.v1.Date\"}\n\x19GetMonetaryGrantsResponse\x12`\n\x0fmonetary_grants\x18\x01 \x03(\x0b\x32G.sentry_protos.billing.v1.services.engagement.v1.EffectiveMonetaryGrant*\x88\x01\n\x15\x45\x66\x66\x65\x63tiveMonetaryType\x12\'\n#EFFECTIVE_MONETARY_TYPE_UNSPECIFIED\x10\x00\x12!\n\x1d\x45\x46\x46\x45\x43TIVE_MONETARY_TYPE_CENTS\x10\x01\x12#\n\x1f\x45\x46\x46\x45\x43TIVE_MONETARY_TYPE_PERCENT\x10\x02*\x9b\x01\n\x17\x45\x66\x66\x65\x63tiveMonetarySource\x12)\n%EFFECTIVE_MONETARY_SOURCE_UNSPECIFIED\x10\x00\x12%\n!EFFECTIVE_MONETARY_SOURCE_BALANCE\x10\x01\x12.\n*EFFECTIVE_MONETARY_SOURCE_RECURRING_CREDIT\x10\x02\x62\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
 _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'sentry_protos.billing.v1.services.engagement.v1.endpoint_get_monetary_grants_pb2', _globals)
 if not _descriptor._USE_C_DESCRIPTORS:
   DESCRIPTOR._loaded_options = None
-  _globals['_EFFECTIVEMONETARYTYPE']._serialized_start=531
-  _globals['_EFFECTIVEMONETARYTYPE']._serialized_end=667
-  _globals['_EFFECTIVEMONETARYSOURCE']._serialized_start=670
-  _globals['_EFFECTIVEMONETARYSOURCE']._serialized_end=825
-  _globals['_EFFECTIVEMONETARYGRANT']._serialized_start=136
-  _globals['_EFFECTIVEMONETARYGRANT']._serialized_end=352
-  _globals['_GETMONETARYGRANTSREQUEST']._serialized_start=354
-  _globals['_GETMONETARYGRANTSREQUEST']._serialized_end=401
-  _globals['_GETMONETARYGRANTSRESPONSE']._serialized_start=403
-  _globals['_GETMONETARYGRANTSRESPONSE']._serialized_end=528
+  _globals['_EFFECTIVEMONETARYTYPE']._serialized_start=624
+  _globals['_EFFECTIVEMONETARYTYPE']._serialized_end=760
+  _globals['_EFFECTIVEMONETARYSOURCE']._serialized_start=763
+  _globals['_EFFECTIVEMONETARYSOURCE']._serialized_end=918
+  _globals['_EFFECTIVEMONETARYGRANT']._serialized_start=173
+  _globals['_EFFECTIVEMONETARYGRANT']._serialized_end=389
+  _globals['_GETMONETARYGRANTSREQUEST']._serialized_start=391
+  _globals['_GETMONETARYGRANTSREQUEST']._serialized_end=494
+  _globals['_GETMONETARYGRANTSRESPONSE']._serialized_start=496
+  _globals['_GETMONETARYGRANTSRESPONSE']._serialized_end=621
 # @@protoc_insertion_point(module_scope)

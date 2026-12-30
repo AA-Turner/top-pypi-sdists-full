@@ -489,26 +489,40 @@ def _apply_act_fn(acc: jax.Array, fuse_act: str | None) -> jax.Array:
 
 
 def _dequantize_block_scaled(
-    w: jax.Array, scale: jax.Array, dtype: jax.typing.DTypeLike
+    w: jax.Array,
+    scale: jax.Array,
+    dtype: jax.typing.DTypeLike,
+    *,
+    decontiguize: bool = False,
 ) -> jax.Array:
   """Dequantizes block-scaled `w` with `float8_e8m0fnu` `scale`."""
-  del w, scale, dtype
+  del w, scale, dtype, decontiguize
   raise NotImplementedError(
       "Block-scaled matmul is not available in this build."
   )
 
 
 def _dequantize(
-    w: jax.Array, scale: jax.Array | None, dtype: jax.typing.DTypeLike
+    w: jax.Array,
+    scale: jax.Array | None,
+    dtype: jax.typing.DTypeLike,
+    global_scale: jax.Array | None = None,
+    *,
+    decontiguize: bool = False,
 ) -> jax.Array:
   """Dequantizes `w` with subchannel or block-scaled `scale` to `dtype`."""
   if scale is None:
     return w.astype(dtype)
   if scale.dtype == jnp.float8_e8m0fnu:
-    return _dequantize_block_scaled(w, scale, dtype)
+    return _dequantize_block_scaled(w, scale, dtype, decontiguize=decontiguize)
+  # [g, num_blocks // packing, packing, n] -> [g, num_blocks, 1, n].
+  scale = scale.reshape(scale.shape[0], -1, 1, scale.shape[-1])
   g, num_blocks, _, n = scale.shape
   w_f32 = w.astype(jnp.float32).reshape(g, num_blocks, -1, n)
-  return (w_f32 * scale.astype(jnp.float32)).reshape(g, -1, n).astype(dtype)
+  w_f32 = (w_f32 * scale.astype(jnp.float32)).reshape(g, -1, n)
+  if global_scale is not None:
+    w_f32 *= global_scale
+  return w_f32.astype(dtype)
 
 
 def _ragged_matmul(
@@ -517,9 +531,20 @@ def _ragged_matmul(
     group_sizes: jax.Array,
 ) -> jax.Array:
   """Computes grouped x @ w + bias in float32."""
+  weight = w.weight
+  if weight.dtype != w.spec.dtype:
+    weight = jax.lax.bitcast_convert_type(weight, w.spec.dtype)
+    if weight.ndim > w.weight.ndim:
+      weight = weight.swapaxes(-1, -2).reshape(w.spec.shape)
   acc = jax.lax.ragged_dot(
       x,
-      _dequantize(w.weight, w.scale, x.dtype),
+      _dequantize(
+          weight,
+          w.scale,
+          x.dtype,
+          w.global_scale,
+          decontiguize=w.spec.decontiguize,
+      ),
       group_sizes,
       preferred_element_type=jnp.float32,
   )

@@ -40,6 +40,7 @@ from .pool import WarmPool
 from .sources import SourcePool
 from .project import ACTION_DIR, VIEW_DIR, Project, clean_name, is_link
 from .store import Store, project_scope, stored_paths_at
+from .table_grants import refusal
 
 PROJECT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 SKIP_DIRS = {"__pycache__", "node_modules"}
@@ -134,6 +135,8 @@ class Hub:
         self.apps: Any = None
         # Scoped push publisher grants (publishers.py; set by create_hub_app).
         self.publishers: Any = None
+        # Who may fill in an editable table without editing its project (table_grants.py; set by create_hub_app).
+        self.table_grants: Any = None
         # App-scoped reader access grants and output approvals (app_access.py; set by create_hub_app).
         self.app_access: Any = None
         # Short-lived principal- and view-scoped render passes (app_access.RenderPassStore; set by create_hub_app).
@@ -637,6 +640,10 @@ class Hub:
                 if self.users is not None:
                     ws.user_lookup = self.users.get
                     ws.user_role = lambda user, pid=project_id: delegation.fresh_user_role(self, pid, user)
+                if self.sharing is not None:
+                    ws.caller_role = lambda pid=project_id: self.sharing.current_role(pid)
+                ws.table_refusal = lambda name, pid=project_id, _ws=ws: refusal(
+                    self.app_access, pid, _ws.graph, name, who="the people who edit the project, not by an agent")
                 ws.visibility_info = lambda uid=None, pid=project_id: delegation.hub_visibility(self, pid, uid)
                 ws.run_identity = self.run_identity
                 ws.active_attempts = self.active_attempts
@@ -1219,6 +1226,8 @@ class Hub:
                 self.apps.forget_project(project_id)
             if self.publishers is not None:
                 self.publishers.forget_project(project_id)
+            if self.table_grants is not None:
+                self.table_grants.forget_project(project_id)
             if self.app_access is not None:
                 self.app_access.forget_project(project_id)
             if self.render_passes is not None:

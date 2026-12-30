@@ -57,6 +57,8 @@ from aiohasupervisor.models.discovery import (
     DiscoveryConfig,
 )
 from aiohasupervisor.models.homeassistant import (
+    HomeAssistantAPIRole,
+    HomeAssistantAppSocket,
     HomeAssistantInfo,
     HomeAssistantOptions,
     HomeAssistantRebuildOptions,
@@ -154,6 +156,7 @@ from aiohasupervisor.models.root import (
     AvailableUpdate,
     HostFeature,
     LogLevel,
+    ReloadUpdatesOptions,
     RootInfo,
     SupervisorState,
     UpdateChannel,
@@ -224,6 +227,8 @@ __all__ = [
     "FullRestoreOptions",
     "GreenInfo",
     "GreenOptions",
+    "HomeAssistantAPIRole",
+    "HomeAssistantAppSocket",
     "HomeAssistantInfo",
     "HomeAssistantOptions",
     "HomeAssistantRebuildOptions",
@@ -281,6 +286,7 @@ __all__ = [
     "RebootOptions",
     "RemoveBackupOptions",
     "Repository",
+    "ReloadUpdatesOptions",
     "ResolutionInfo",
     "ResponseData",
     "RootInfo",

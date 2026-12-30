@@ -71,7 +71,21 @@ SESSION_CLOSURE_MAX_FIELD_CHARS = 4096
 SESSION_CLOSURE_DEFAULT_MAX_DESCENDANTS = 10_000
 _COMPLETED_PLAN_ID_LIMIT = 10_000
 _FINISHED_STATUSES = frozenset({"completed", "failed"})
+_ACTIVE_SESSION_STATUSES = frozenset({"running", "interrupting"})
 _logger = logging.getLogger(__name__)
+
+
+def _active_session_deletion_error(status: str) -> str:
+    """Build the refusal message shared by application deletion and closure admission."""
+
+    return (
+        f"Cannot delete a session while it is {status}. "
+        "For a live run, consume the app.interrupt_session(...) stream and wait for it to stop. "
+        "For a lost worker, use app.close_session(session_id, reason=...) or "
+        "app.reconcile_orphaned_sessions() for eligible orphaned sessions. "
+        "If the session is now interrupted, close it with "
+        "app.close_session(session_id, reason=...) before retrying default app.delete_session()."
+    )
 
 
 class SessionClosureDisposition(StrEnum):
@@ -1039,12 +1053,14 @@ class TaskSessionClosureStore:
         existing = await self._store.load_session_closure_claim(session_id)
         if existing is not None:
             claim = copy_task_session_closure_claim(existing)
-            from cayu.runtime._session_abandonment_fence import abandonment_task_plan_id
+            from cayu.tasks._session_retention_fence import is_abandonment_plan
 
-            if claim.session_id != session_id or claim.plan_id not in {
-                plan_id,
-                abandonment_task_plan_id(session_id),
-            }:
+            if claim.session_id != session_id or (
+                claim.plan_id != plan_id
+                and not (
+                    claim.purpose == "retention" and is_abandonment_plan(session_id, claim.plan_id)
+                )
+            ):
                 raise ValueError("Task closure claim conflicts with its retained authority.")
         else:
             tasks = await self._tasks(session_id, policy)
@@ -1495,8 +1511,8 @@ class SessionClosureCoordinator:
         session = await self._session_store.load(session_id)
         if session is None:
             raise ValueError("Closure target disappeared during admission.")
-        if session.status.value in {"running", "interrupting"}:
-            raise ValueError("Session closure requires terminal sessions.")
+        if session.status.value in _ACTIVE_SESSION_STATUSES:
+            raise ValueError(_active_session_deletion_error(session.status.value))
         admission = getattr(self._session_store, "validate_session_closure_admission", None)
         if admission is None:
             raise NotImplementedError("Session closure admission is unsupported.")

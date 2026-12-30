@@ -7,7 +7,7 @@ resolver = "2"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.25.0"
+version = "0.26.0"
 edition = "2024"
 license = "MIT"
 authors = ["Mykhailo Chalyi <mike@chaliy.name>", "Everruns"]
@@ -48,7 +48,13 @@ serde_norway = "0.9.42"
 
 # JSON processing (jq) - verified embeddable
 jaq-core = "3.1.1"
-jaq-std = "3.0.3"
+# Important decision: jaq-std's `time` feature bundles the IANA time zone
+# database into wasm builds and reads the host's natively, and its other features
+# only work together with it. builtins/jq/natives.rs has what bashkit needs.
+jaq-std = { version = "3.0.3", default-features = false, features = ["std"] }
+aho-corasick = "1"
+libm = "0.2"
+urlencoding = "2.1.3"
 
 # HTTP client (for curl and API calls)
 # IMPORTANT: rustls-no-provider leaves the backend choice to bashkit, whose
@@ -59,11 +65,13 @@ reqwest = { version = "0.13", default-features = false, features = ["json", "rus
 # No crypto backend selected here: bashkit picks one via its `ring` (default)
 # / `aws-lc-rs` features; other workspace members enable a backend explicitly.
 rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "logging"] }
+# Mozilla roots for Linux images without CA certificates. Data only.
+webpki-root-certs = "1.0.10"
 
 # Regex
 regex = "1"
-regex-automata = { version = "0.4", default-features = false, features = ["std", "syntax", "hybrid", "unicode", "perf"] }
-fancy-regex = "0.21"
+regex-automata = { version = "0.4", default-features = false, features = ["std", "syntax", "hybrid", "unicode", "perf", "nfa-pikevm"] }
+fancy-regex = "0.22"
 
 # Date/Time
 # Important decision: `default-features = false` drops chrono's `wasmbind`,
@@ -72,7 +80,11 @@ fancy-regex = "0.21"
 # binding is dead weight for JS hosts and an unresolvable import for non-JS wasm
 # embedders. Re-enabled by the bashkit `wasm_js` feature for the JS packages.
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
-chrono-tz = "0.10"
+# Named time zones only (bashkit's `tzdata`). jiff-tzdb is the IANA database as
+# plain data and jiff reads it, so new zone rules are a jiff-tzdb update alone.
+# jiff stays on 0.2, the version of monty-types, to link it once.
+jiff = { version = "0.2", default-features = false, features = ["std"] }
+jiff-tzdb = "1"
 encoding_rs = "0.8"
 # In-process terminal screen model (terminal feature)
 vt100 = "0.18"
@@ -144,7 +156,7 @@ tracing = "0.1"
 tower = { version = "0.5", features = ["util"] }
 
 # SSH client (for ssh/scp/sftp builtins)
-russh = "0.66"
+russh = "0.67"
 # Embedded SQLite engine (Turso, pure Rust). Upstream is BETA — gated behind
 # the `sqlite` feature and disabled by default; see knowledge/runtimes/sqlite-builtin.md.
 # Stable requirement on purpose. A prerelease requirement (it was "0.8.0-pre.1"
@@ -154,6 +166,9 @@ russh = "0.66"
 # "/" update job on every run since 2026-10-19. A deliberate prerelease bump
 # edits this line by hand.
 turso_core = "0.8.3"
+# The AST that a `turso_core` dialect reads and returns. Must be the version that
+# `turso_core` uses.
+turso_parser = "0.8.3"
 # Not used by any bashkit code. Present only to turn ON `branches/std` for the
 # whole graph: `turso_core` depends on `branches` with `default-features = false`,
 # and the resulting no_std path compiles `core::intrinsics::abort()`, which rustc

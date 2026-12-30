@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: NeuralFoil
-Version: 0.4.9
+Version: 0.4.10
 Summary: NeuralFoil is an airfoil aerodynamics analysis tool using physics-informed machine learning, in pure Python/NumPy.
 Project-URL: Documentation, https://peterdsharpe.github.io/NeuralFoil/
 Project-URL: Source, https://github.com/peterdsharpe/NeuralFoil

@@ -11,7 +11,7 @@ class CancelSqlPatternCompareReportRequest(DaraModel):
         region_id: str = None,
         report_id: int = None,
     ):
-        # The ID of the AnalyticDB for MySQL cluster.
+        # The ID of the AnalyticDB for MySQL instance.
         # 
         # This parameter is required.
         self.dbcluster_id = dbcluster_id

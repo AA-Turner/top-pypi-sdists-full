@@ -10,7 +10,7 @@ from pinecone_plugins.assistant.control.core.client.model.inline_object import I
 from pinecone_plugins.assistant.control.core.client import ApiClient
 from pinecone_plugins.assistant.control.core.client.model.inline_object1 import InlineObject1 as UpdateModelRequest
 from pinecone_plugins.assistant.models import AssistantModel
-from pinecone_plugins.assistant.models.assistant_model import API_VERSION, HOST_SUFFIX
+from pinecone_plugins.assistant.models.assistant_model import API_VERSION, HOST_SUFFIX, is_redirect_error
 from pinecone_plugins.assistant.models.evaluation_responses import AlignmentResponse
 from pinecone_plugins.assistant.evaluation.core.client.api.metrics_api import MetricsApi
 from pinecone_plugins.assistant.evaluation.core.client.model.alignment_request import AlignmentRequest
@@ -274,7 +274,9 @@ class Assistant(PineconePlugin):
                 time.sleep(5)
                 try:
                     assistant = self.describe_assistant(assistant_name)
-                except Exception:
+                except Exception as e:
+                    if is_redirect_error(e):
+                        raise
                     assistant = None
         else:
             assistant = self.describe_assistant(assistant_name)
@@ -283,7 +285,9 @@ class Assistant(PineconePlugin):
                 timeout -= 5
                 try:
                     assistant = self.describe_assistant(assistant_name)
-                except Exception:
+                except Exception as e:
+                    if is_redirect_error(e):
+                        raise
                     assistant = None
 
         if timeout and timeout < 0:

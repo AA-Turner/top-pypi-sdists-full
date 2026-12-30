@@ -49,6 +49,7 @@ class Circuit(BaseCircuit):
         tensors: Optional[Sequence[Tensor]] = None,
         split: Optional[Dict[str, Any]] = None,
         dim: Optional[int] = None,
+        leakage: bool = False,
     ) -> None:
         r"""
         Circuit object based on state simulator.
@@ -69,8 +70,20 @@ class Circuit(BaseCircuit):
         :param split: dict if two qubit gate is ready for split, including parameters for at least one of
             ``max_singular_values`` and ``max_truncation_err``.
         :type split: Optional[Dict[str, Any]]
+        :param leakage: If True, each qubit has an additional leaked level
+            :math:`\vert 2 \rangle`. The gates and channels are still those of qubits and act
+            trivially on leaked qubits, see also :py:func:`tensorcircuit.channels.leakagechannel`,
+            :py:func:`tensorcircuit.channels.pairleakagechannel` and
+            :py:func:`tensorcircuit.channels.leakedphasechannel`. ``multicontrol``,
+            ``mpo``, ``rzm`` and ``cmz`` are contracted into a single tensor. A qubit
+            observable is zero on leaked qubits, so that expectations only count the qubit
+            levels. Input states have dimension 3 for each qubit. Defaults to False.
+        :type leakage: bool
         """
-        self._d = 2 if dim is None else dim
+        if leakage and dim is not None:
+            raise ValueError("`leakage` is for qubits and cannot be used with `dim`.")
+        self._leakage = leakage
+        self._d = 3 if leakage else (2 if dim is None else dim)
         self.inputs = inputs
         self.mps_inputs = mps_inputs
         self.split = split
@@ -83,6 +96,7 @@ class Circuit(BaseCircuit):
             "tensors": tensors,
             "split": split,
             "dim": dim,
+            "leakage": leakage,
         }
         if (inputs is None) and (mps_inputs is None) and (tensors is None):
             nodes = self.all_zero_nodes(nqubits, dim=self._d)
@@ -283,8 +297,10 @@ class Circuit(BaseCircuit):
             (``self._qir``). It is therefore silently dropped by ``copy``, ``to_qir``,
             ``inverse``, ``from_qir``, ``gate_count``, ``to_json`` and
             ``to_openqasm``. A copied/inverted circuit will NOT preserve the
-            post-selection.
+            post-selection. Detector and measurement sampling that needs the QIR
+            raises an error.
         """
+        self._recorded = False
         # normalization not guaranteed
         gate = np.array(
             [[0.0] if _idx != keep else [1.0] for _idx in range(self._d)],
@@ -527,6 +543,7 @@ class Circuit(BaseCircuit):
         name: Optional[str] = None,
     ) -> Tensor:  # DRY
         sites = len(index)
+        kraus = self._embed_kraus(kraus, is_unitary=True)
         kraus = [k.tensor if isinstance(k, tn.Node) else k for k in kraus]
         kraus = [gates.array_to_tensor(k) for k in kraus]
         kraus = [backend.reshapem(k) for k in kraus]
@@ -685,6 +702,7 @@ class Circuit(BaseCircuit):
             when the random number will be generated automatically
         :type status: Optional[float], optional
         """
+        kraus = self._embed_kraus(kraus)
         return self._general_kraus_2(
             kraus,
             *index,
@@ -706,7 +724,6 @@ class Circuit(BaseCircuit):
             name: Optional[str] = None,
             **vars: float,
         ) -> None:
-            channel_parameters = dict(vars)
             kraus = krausf(**vars)
             if name is None:
                 name = getattr(kraus, "name", None)
@@ -716,12 +733,15 @@ class Circuit(BaseCircuit):
                 self.apply_general_kraus(kraus, *index, status=status, name=name)
             else:
                 self.unitary_kraus(kraus, *index, status=status, name=name)
-            if len(self._qir) > 0:
-                self._qir[-1]["name"] = name
-                self._qir[-1]["is_channel"] = True
-                self._qir[-1]["channel_f"] = krausf
-                self._qir[-1]["channel_parameters"] = channel_parameters
-                self._qir[-1]["channel_unitary"] = is_unitary
+            # the qir has the channel instead of the gate drawn from it
+            self._qir[-1] = {
+                "index": index,
+                "name": name,
+                "is_channel": True,
+                "channel_f": krausf,
+                "channel_parameters": vars,
+                "channel_unitary": is_unitary,
+            }
 
         return apply
 

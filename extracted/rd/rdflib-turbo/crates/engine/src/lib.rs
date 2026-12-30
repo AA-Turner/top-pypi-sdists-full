@@ -9,6 +9,7 @@ mod compile;
 mod components;
 mod conditional_shapes;
 mod constraints;
+mod declaration;
 mod display;
 mod execute;
 mod expression;
@@ -16,6 +17,10 @@ mod extensions;
 #[cfg(test)]
 mod extensions_tests;
 pub use extensions::{ExtensionGraph, ExtensionHost, ExtensionResult, Extensions};
+mod registered;
+#[cfg(test)]
+mod registered_tests;
+pub use registered::{FunctionHost, RegisteredFunctions};
 mod functions;
 mod graph;
 #[cfg(test)]
@@ -28,6 +33,8 @@ mod graph_write;
 mod html_fragment;
 #[cfg(feature = "shacl12-inference")]
 mod inference_rules;
+mod known_shapes;
+mod literal_facts;
 mod logical_order;
 mod python_values;
 #[cfg(feature = "shacl12-inference")]
@@ -56,6 +63,7 @@ mod vocabulary;
 mod structural_tests;
 
 pub use compile::{CompileOptions, CompiledShapes, IgnoredConstraint, MissingPropertyShape};
+pub use declaration::DeclarationKind;
 pub use execute::{Options, RuleExpansion, ValidationOutcome, ValidationReport};
 pub use functions::evaluate_query;
 pub use graph::{
@@ -64,6 +72,7 @@ pub use graph::{
 };
 pub use graph_read::GraphRead;
 pub use graph_views::{OverlayGraph, ScopedGraph, UnionGraph};
+pub use literal_facts::LeftOutFacts;
 pub use logical_order::{LogicalOrder, LogicalOrderBuilder};
 pub use ontology::{inoculate, inoculate_into};
 pub use oxigraph;
@@ -102,10 +111,25 @@ pub enum Error {
     Unsupported(String),
     #[error("{0}")]
     Invalid(String),
+    /// A declaration in the shapes graph that cannot be used.
+    #[error("{message}")]
+    Malformed {
+        kind: DeclarationKind,
+        message: String,
+    },
+    /// A list in the shapes graph that refers to itself.
+    #[error("List contains a recursive rdf:rest reference")]
+    RecursiveList,
     #[error("{0}")]
     Runtime(String),
     #[error("{0}")]
     RuleCardinality(String),
+    /// A rule that cannot be applied, found when its turn came.
+    #[error("{message}\nFor reference, see {link}")]
+    RuleLoad {
+        message: &'static str,
+        link: &'static str,
+    },
     /// A host extension callback failed; the host retains its own error.
     #[error("SHACL extension callback failed")]
     Extension,

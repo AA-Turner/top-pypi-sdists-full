@@ -18,10 +18,65 @@
 
 use super::*;
 use crate::limits::BudgetedVec;
+use crate::shared_sort::SharedSort as _;
 
 /// Marks the placeholder that stands for a compound argument (`a=(...)`).
-/// A private-use character, so ordinary text never contains it.
+/// A script's own operand may start with this character too: such a value is
+/// parked beside the compound ones (see [`ParkedOperand`]), so a value that
+/// looks like a placeholder always is one.
 pub(super) const COMPOUND_MARK: char = '\u{F8FF}';
+
+/// What a placeholder operand stands for.
+#[derive(Clone)]
+pub(super) enum ParkedOperand {
+    /// The element words of `a=(...)`.
+    Compound(Vec<Word>),
+    /// A plain value that starts with [`COMPOUND_MARK`] itself.
+    Plain(String),
+}
+
+/// The index a placeholder value (`<mark>N<mark>`) names.
+fn parked_index(value: &str) -> Option<usize> {
+    value
+        .strip_prefix(COMPOUND_MARK)?
+        .strip_suffix(COMPOUND_MARK)?
+        .parse()
+        .ok()
+}
+
+/// Replace a real value that starts with [`COMPOUND_MARK`] by a placeholder.
+pub(super) fn park_marked_values(args: &mut [String], parked: &mut Vec<ParkedOperand>) {
+    for arg in args {
+        if let Some(eq) = operand_eq_pos(arg)
+            && arg[eq + 1..].starts_with(COMPOUND_MARK)
+        {
+            let value = arg.split_off(eq + 1);
+            arg.push_str(&format!("{COMPOUND_MARK}{}{COMPOUND_MARK}", parked.len()));
+            parked.push(ParkedOperand::Plain(value));
+        }
+    }
+}
+
+/// The `name=` or `name+=` and the element words of a compound placeholder.
+pub(super) fn compound_operand<'a>(
+    arg: &'a str,
+    parked: &'a [ParkedOperand],
+) -> Option<(&'a str, &'a [Word])> {
+    let eq = operand_eq_pos(arg)?;
+    match parked.get(parked_index(&arg[eq + 1..])?)? {
+        ParkedOperand::Compound(words) => Some((&arg[..=eq], words)),
+        ParkedOperand::Plain(_) => None,
+    }
+}
+
+/// The operand as the script wrote it, when its value was parked as plain.
+pub(super) fn unpark_plain(arg: &str, parked: &[ParkedOperand]) -> Option<String> {
+    let eq = operand_eq_pos(arg)?;
+    match parked.get(parked_index(&arg[eq + 1..])?)? {
+        ParkedOperand::Plain(value) => Some(format!("{}{value}", &arg[..=eq])),
+        ParkedOperand::Compound(_) => None,
+    }
+}
 
 /// Which builtin is running the declaration engine.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -238,14 +293,45 @@ pub(super) fn assoc_keys_bash_order(arr: &HashMap<String, String>) -> Vec<&Strin
 }
 
 /// Format an indexed array body: `([0]="a" [1]="b")`.
-fn format_indexed_body(arr: &HashMap<usize, String>) -> String {
-    let mut idx: Vec<&usize> = arr.keys().collect();
-    idx.sort();
-    let items: Vec<String> = idx
-        .iter()
-        .map(|i| format!("[{}]={}", i, declare_quote(&arr[*i])))
+fn format_indexed_body(arr: &arrays::IndexedArray) -> String {
+    let pairs = indexed_pairs(arr, true);
+    let items: Vec<String> = pairs
+        .chunks(2)
+        .map(|pair| format!("[{}]={}", pair[0], pair[1]))
         .collect();
     format!("({})", items.join(" "))
+}
+
+/// Index and value of each element in turn, quoted as `declare -p` does if
+/// `quoted`.
+pub(super) fn indexed_pairs(arr: &arrays::IndexedArray, quoted: bool) -> Vec<String> {
+    let mut idx: Vec<&usize> = arr.keys().collect();
+    idx.sort();
+    let value = |v: &String| if quoted { declare_quote(v) } else { v.clone() };
+    idx.into_iter()
+        .flat_map(|i| [i.to_string(), value(&arr[i])])
+        .collect()
+}
+
+/// [`indexed_pairs`] for an associative array, in bash's order.
+pub(super) fn assoc_pairs(arr: &HashMap<String, String>, quoted: bool) -> Vec<String> {
+    let mut out = Vec::with_capacity(arr.len() * 2);
+    for k in assoc_keys_bash_order(arr) {
+        // A bare `@` would read as all elements.
+        let quotes_key = quoted && (contains_shell_metas(k) || k.is_empty() || k == "@");
+        out.push(if quotes_key {
+            double_quote(k)
+        } else {
+            k.clone()
+        });
+        let value = &arr[k];
+        out.push(if quoted {
+            declare_quote(value)
+        } else {
+            value.clone()
+        });
+    }
+    out
 }
 
 /// Format an associative array body: `([k]="v" )` (bash keeps a trailing space).
@@ -254,13 +340,8 @@ fn format_assoc_body(arr: &HashMap<String, String>) -> String {
         return "()".to_string();
     }
     let mut out = String::from("(");
-    for k in assoc_keys_bash_order(arr) {
-        let key = if contains_shell_metas(k) || k.is_empty() {
-            double_quote(k)
-        } else {
-            k.clone()
-        };
-        out.push_str(&format!("[{}]={} ", key, declare_quote(&arr[k])));
+    for pair in assoc_pairs(arr, true).chunks(2) {
+        out.push_str(&format!("[{}]={} ", pair[0], pair[1]));
     }
     out.push(')');
     out
@@ -324,6 +405,12 @@ pub(super) fn split_keyed_word(word: &Word) -> Option<(Word, Word, bool)> {
                         for (i, p) in word.parts.iter().enumerate().skip(pi + 1) {
                             value_parts.push(p.clone());
                             value_quoted.push(quoted_at(i));
+                        }
+                        // Neither side globs, so quoted text drops the escapes
+                        // that keep it literal in a glob (`[1]='a,b'*`).
+                        if word.quoted && word.has_unquoted_glob {
+                            crate::parser::unescape_glob_parts(&mut key_parts);
+                            crate::parser::unescape_glob_parts(&mut value_parts);
                         }
                         let make = |parts: Vec<WordPart>, quoted: Vec<bool>| Word {
                             quoted: !quoted.is_empty() && quoted.iter().all(|q| *q),
@@ -569,7 +656,7 @@ impl Interpreter {
         cmd: &str,
         kind: DeclKind,
         args: &[String],
-        compounds: Vec<Vec<Word>>,
+        compounds: Vec<ParkedOperand>,
     ) -> Result<ExecResult> {
         // Options: only before the first operand.
         let mut opts = DeclOpts::default();
@@ -628,11 +715,8 @@ impl Interpreter {
             // `name=(...)` operands were already assigned as globals.
             for arg in names {
                 if let Some(eq) = operand_eq_pos(arg)
-                    && let Some(words) = arg[eq + 1..]
-                        .strip_prefix(COMPOUND_MARK)
-                        .and_then(|r| r.strip_suffix(COMPOUND_MARK))
-                        .and_then(|n| n.parse::<usize>().ok())
-                        .and_then(|n| compounds.get(n))
+                    && let Some(ParkedOperand::Compound(words)) =
+                        parked_index(&arg[eq + 1..]).and_then(|n| compounds.get(n))
                 {
                     let (lhs, append) = match arg[..eq].strip_suffix('+') {
                         Some(l) => (l, true),
@@ -701,7 +785,7 @@ impl Interpreter {
         if names.is_empty() {
             if matches!(kind, DeclKind::Declare | DeclKind::Local) {
                 let mut fnames: Vec<&String> = self.scoped.functions.keys().collect();
-                fnames.sort();
+                fnames.shared_sort();
                 for f in fnames {
                     out.push_str(&show(f, true));
                 }
@@ -758,7 +842,7 @@ impl Interpreter {
             DeclKind::Local => {
                 if let Some(idx) = self.local_frame_index() {
                     let mut locals: Vec<&String> = self.call_stack[idx].saved_vars.keys().collect();
-                    locals.sort();
+                    locals.shared_sort();
                     for name in locals {
                         if let Some(line) = self.format_declare_line(name) {
                             out.push_str(&line);
@@ -797,7 +881,7 @@ impl Interpreter {
         kind: DeclKind,
         opts: &DeclOpts,
         arg: &str,
-        compounds: &[Vec<Word>],
+        compounds: &[ParkedOperand],
     ) -> Result<Option<String>> {
         // Split NAME[=VALUE] / NAME+=VALUE.
         let (lhs, value, append) = match operand_eq_pos(arg) {
@@ -808,13 +892,9 @@ impl Interpreter {
                     None => (lhs, false),
                 };
                 let raw = &arg[eq + 1..];
-                let value = match raw
-                    .strip_prefix(COMPOUND_MARK)
-                    .and_then(|r| r.strip_suffix(COMPOUND_MARK))
-                    .and_then(|n| n.parse::<usize>().ok())
-                    .and_then(|n| compounds.get(n))
-                {
-                    Some(words) => DeclValue::Compound(words.clone()),
+                let value = match parked_index(raw).and_then(|n| compounds.get(n)) {
+                    Some(ParkedOperand::Compound(words)) => DeclValue::Compound(words.clone()),
+                    Some(ParkedOperand::Plain(value)) => DeclValue::Str(value.clone()),
                     None => DeclValue::Str(raw.to_string()),
                 };
                 (lhs, Some(value), append)
@@ -822,6 +902,9 @@ impl Interpreter {
             None => (arg, None, false),
         };
         let display_arg = || -> String {
+            if let Some(plain) = unpark_plain(arg, compounds) {
+                return plain;
+            }
             match operand_eq_pos(arg) {
                 Some(eq) if arg[eq + 1..].starts_with(COMPOUND_MARK) => {
                     format!("{}(...)", &arg[..=eq])
@@ -931,7 +1014,7 @@ impl Interpreter {
                 old_len,
                 &self.memory_limits,
             ) {
-                self.memory_limit_error.get_or_insert(error);
+                self.refuse(error);
                 return Ok(None);
             }
             self.memory_budget.record_variable_insert(
@@ -947,13 +1030,26 @@ impl Interpreter {
             return Ok(None);
         }
 
+        // A key, or a list in a string, is text from an expanded argument.
+        let is_list = |v: &str| {
+            (opts.on.indexed || opts.on.assoc)
+                && v.starts_with('(')
+                && v.ends_with(')')
+                && kind != DeclKind::Readonly
+        };
+        let argument_text = match (&value, &subscript) {
+            (Some(DeclValue::Str(_)), Some(key)) => Some(self.argument_text(key)),
+            (Some(DeclValue::Str(v)), None) if is_list(v) => Some(self.argument_text(v)),
+            _ => None,
+        };
+        let mut new_local = false;
         if make_local && !self.is_local_in_current_frame(name) {
             if self.is_var_readonly(name) {
                 return Ok(Some(
                     self.diag(format!("{cmd}: {name}: readonly variable\n")),
                 ));
             }
-            self.make_local(name);
+            new_local = self.make_local(name);
         }
 
         // THREAT[TM-INJ-019/020/021]: refuse to change readonly variables and
@@ -992,6 +1088,8 @@ impl Interpreter {
             }
             return Ok(Some(msg));
         }
+
+        self.argument_text = argument_text;
 
         // Shape: create or convert to the requested array type.
         if want_assoc && kind_now != VarKind::Assoc {
@@ -1037,22 +1135,33 @@ impl Interpreter {
                 self.assign_array_words(name, &words, append, assoc).await?;
             }
             Some(DeclValue::Str(v)) => {
-                if let Some(sub) = subscript {
-                    self.assign_element(name, &sub, v, append).await?;
-                } else if (opts.on.indexed || opts.on.assoc)
-                    && v.starts_with('(')
-                    && v.ends_with(')')
-                    && kind != DeclKind::Readonly
-                {
+                let assigned = if let Some(sub) = subscript {
+                    self.assign_element(name, &sub, v, append).await
+                } else if is_list(&v) {
                     // `declare -a x='(a b)'` re-parses the string as a list.
-                    let words = self.parse_compound_text(name, &v)?;
                     let assoc = self.var_kind(name) == VarKind::Assoc;
-                    self.assign_array_words(name, &words, append, assoc).await?;
-                } else if append {
-                    self.append_scalar(name, v);
+                    match self.parse_compound_text(name, &v) {
+                        Ok(words) => self.assign_array_words(name, &words, append, assoc).await,
+                        Err(e) => Err(e),
+                    }
                 } else {
-                    self.set_variable(name.to_string(), v);
+                    if append {
+                        self.append_scalar(name, v);
+                    } else {
+                        self.set_variable(name.to_string(), v);
+                    }
+                    Ok(())
+                };
+                if self.end_argument_text() {
+                    if new_local && let Some(frame) = self.call_stack.last_mut() {
+                        // The caller's binding is back; it is not shadowed.
+                        frame.saved_vars.remove(name);
+                        frame.local_arrays.remove(name);
+                        frame.local_assoc_arrays.remove(name);
+                    }
+                    return Ok(Some(self.argument_text_diag(cmd, arg)));
                 }
+                assigned?;
             }
         }
 
@@ -1231,6 +1340,7 @@ impl Interpreter {
         if self.var_kind(name) == VarKind::Assoc {
             // A quoted key arrives as source text (`a["k"]=v`).
             let key = self.expand_raw_assoc_key(sub).await?;
+            self.accept_argument_text();
             let old = if append {
                 self.scoped
                     .assoc_arrays
@@ -1247,15 +1357,17 @@ impl Interpreter {
             // `a[$(cmd)]=v`: run the substitutions first (boxed: keeps
             // this future small on the assignment path).
             let expanded;
-            let sub = if sub.contains("$(") || sub.contains('`') {
-                expanded = Box::pin(self.expand_command_subs_in_arithmetic(sub)).await?;
-                expanded.as_str()
-            } else {
-                sub
+            let sub = match self.arith_source_number(sub).await? {
+                Some(number) => {
+                    expanded = number;
+                    expanded.as_str()
+                }
+                None => sub,
             };
             let idx = self
                 .indexed_write_subscript(name, sub)
                 .map_err(crate::error::Error::LineAbort)?;
+            self.accept_argument_text();
             let old = if append {
                 Some(
                     self.scoped
@@ -1315,7 +1427,16 @@ impl Interpreter {
             self.limits.max_parser_operations,
         )
         .with_execution_budget(self.execution_budget.clone());
-        let script = parser.parse()?;
+        let script = parser.parse().map_err(|error| match error {
+            // The text is data, not part of the script: its error ends the
+            // line, as in bash, not the whole script.
+            crate::Error::Parse { message, line, .. } => crate::Error::LineAbort(format!(
+                "{}: array assign: line {}: {message}\n",
+                self.diag_name(),
+                line.max(1)
+            )),
+            error => error,
+        })?;
         for cmd in &script.commands {
             if let Command::Simple(simple) = cmd
                 && let Some(a) = simple.assignments.first()
@@ -1339,42 +1460,35 @@ impl Interpreter {
     ) -> Result<()> {
         let attrs = self.var_attrs_get(name);
         if assoc {
-            let mut map: HashMap<String, String> = if append {
-                self.scoped
-                    .assoc_arrays
-                    .get(name)
-                    .cloned()
-                    .unwrap_or_default()
-            } else {
-                HashMap::new()
-            };
-            let old_entries = self.scoped.assoc_arrays.get(name).map_or(0, |a| a.len());
-            let max_entries = old_entries.saturating_add(
-                self.memory_limits
-                    .max_array_entries
-                    .saturating_sub(self.memory_budget.array_entries),
-            );
+            // `A+=(...)` writes to the live array, `A=(...)` replaces it once
+            // built: `A=([d]=${A[a]})` reads the old value, as in bash.
+            let mut fresh = arrays::AssocArray::default();
+            if append {
+                self.remove_scalar_value(name);
+                self.arrays_mut().remove(name);
+            }
             let mut pending_key: Option<String> = None;
             // `A=([k]=v x)`: once the list starts with a subscript, a bare
             // element is an error (bash), not half of a key/value pair.
             let keyed_list = words.first().is_some_and(|w| split_keyed_word(w).is_some());
             for word in words {
-                if map.len() >= max_entries {
-                    break;
-                }
+                self.execution_budget.consume_work(1)?;
                 if let Some((kw, vw, kappend)) = split_keyed_word(word) {
                     let key = self.expand_word(&kw).await?;
                     // Assoc values get no tilde expansion (`[k]=~` is `~`).
                     let val = self.expand_word(&no_tilde_word(&vw)).await?;
                     // `A=([k]=1 [k]+=2)` appends to the value from before the
                     // assignment (none), as bash does; `A+=(...)` to the live one.
-                    let old = if kappend && append {
-                        Some(map.get(&key).cloned().unwrap_or_default())
-                    } else {
-                        None
-                    };
+                    let old = (kappend && append).then(|| {
+                        self.scoped
+                            .assoc_arrays
+                            .get(name)
+                            .and_then(|a| a.get(&key))
+                            .cloned()
+                            .unwrap_or_default()
+                    });
                     let v = self.transform_element(attrs, old.as_deref(), val);
-                    map.insert(key, v);
+                    self.put_assoc_element(name, append, &mut fresh, key, v)?;
                     continue;
                 }
                 if keyed_list {
@@ -1382,43 +1496,36 @@ impl Interpreter {
                     let msg = self.diag(format!(
                         "{name}: {text}: must use subscript when assigning associative array\n"
                     ));
-                    self.queue_subst_stderr(&crate::StreamData::from(msg));
+                    self.queue_shell_stderr(&crate::StreamData::from(msg));
                     continue;
                 }
-                let remaining = max_entries.saturating_sub(map.len()).saturating_mul(2);
-                let fields = self.expand_element_fields(word, remaining).await?;
+                let fields = self.expand_element_fields(word).await?;
                 let (fields, _fields_lease) = fields.into_parts();
                 for field in fields {
                     let field = field.into_inner();
                     match pending_key.take() {
                         Some(k) => {
                             let v = self.transform_element(attrs, None, field);
-                            map.insert(k, v);
+                            self.put_assoc_element(name, append, &mut fresh, k, v)?;
                         }
                         None => pending_key = Some(field),
                     }
                 }
             }
             if let Some(k) = pending_key {
-                map.insert(k, String::new());
+                self.put_assoc_element(name, append, &mut fresh, k, String::new())?;
             }
-            self.remove_scalar_value(name);
-            self.arrays_mut().remove(name);
-            self.insert_assoc_array_checked(name.to_string(), map);
-        } else {
-            let mut map: HashMap<usize, String> = if append {
-                self.promote_scalar_to_indexed(name);
-                self.scoped.arrays.get(name).cloned().unwrap_or_default()
+            // Everything has been expanded. Until here, `A+=(...)` can still be undone.
+            self.accept_argument_text();
+            if append {
+                // `A+=()` on an unset name still makes it an array.
+                self.assoc_arrays_mut().entry(name.to_string()).or_default();
             } else {
-                HashMap::new()
-            };
-            let old_entries = self.scoped.arrays.get(name).map_or(0, |a| a.len());
-            let max_entries = old_entries.saturating_add(
-                self.memory_limits
-                    .max_array_entries
-                    .saturating_sub(self.memory_budget.array_entries),
-            );
-            let mut next = map.keys().max().map_or(0, |k| k + 1);
+                self.remove_scalar_value(name);
+                self.arrays_mut().remove(name);
+                self.insert_assoc_array_checked(name.to_string(), fresh);
+            }
+        } else {
             // bash expands every element's value first, then evaluates the
             // subscripts in order against the array as it is being built:
             // `a=([0]=1+2 [a[0]]=x)` stores x at 3.
@@ -1429,7 +1536,7 @@ impl Interpreter {
             // THREAT[TM-DOS-114]: duplicate indices still retain every expanded
             // value until subscripts run; lease both payloads and containers.
             let mut items = BudgetedVec::new(Some(&self.execution_budget))?;
-            let mut budget = max_entries.saturating_sub(map.len());
+            let mut field_count = 0usize;
             for word in words {
                 self.execution_budget.consume_work(1)?;
                 // Bash brace-expands indexed elements before spotting
@@ -1439,29 +1546,32 @@ impl Interpreter {
                 if let Some((kw, vw, kappend)) = split_keyed_word(word).filter(|_| !braces) {
                     let key_text = self.expand_array_word(&kw).await?;
                     // `[k]=~:~` tilde-expands like an assignment value.
-                    // `[k]=~:~` tilde-expands like an assignment value.
                     let (vw, _tilde_leases) = self.tilde_assignment_value(&vw)?;
                     let val = self.expand_array_word(&vw).await?;
                     items.try_push(Item::Keyed(key_text, val, kappend))?;
                     continue;
                 }
-                if budget == 0 {
-                    break;
-                }
-                let fields = self.expand_element_fields(word, budget).await?;
-                budget = budget.saturating_sub(fields.len());
+                let fields = self.expand_element_fields(word).await?;
+                // More elements than any array may hold: stop expanding.
+                field_count = field_count.saturating_add(fields.len());
+                self.check_array_literal_len(field_count)?;
                 items.try_push(Item::Fields(fields))?;
             }
             let (items, _items_lease) = items.into_parts();
-            // Only a subscript that names the array needs it live (keeps
-            // the common case free of per-element copies).
-            let mentions_self = items
-                .iter()
-                .any(|i| matches!(i, Item::Keyed(k, ..) if k.contains(name)));
-            if mentions_self && !append {
-                self.insert_array_checked(name.to_string(), HashMap::new());
+            self.accept_argument_text();
+            self.assoc_arrays_mut().remove(name);
+            if append {
+                self.promote_scalar_to_indexed(name);
+                self.arrays_mut().entry(name.to_string()).or_default();
+            } else {
+                self.remove_scalar_value(name);
+                self.insert_array_checked(name.to_string(), arrays::IndexedArray::default());
             }
-            'items: for item in items {
+            // Elements go straight into the live array: `a+=(x)` costs one
+            // write, whatever `a` holds (#3202), and a write past the limit
+            // is refused like `a[i]=x` (#3201).
+            let mut next = self.indexed_next(name);
+            for item in items {
                 match item {
                     Item::Keyed(key_text, val, kappend) => {
                         let raw = match self.try_evaluate_arithmetic_with_assign(&key_text) {
@@ -1473,79 +1583,95 @@ impl Interpreter {
                             }
                         };
                         let idx = if raw < 0 {
-                            let len = map.keys().max().map_or(0, |m| m + 1) as i64;
-                            let i = len + raw;
+                            let i = self.indexed_next(name) as i64 + raw;
                             if i < 0 {
-                                return Err(crate::error::Error::LineAbort(self.diag(format!(
-                                    "{name}[{}]: bad array subscript\n",
-                                    &*key_text
-                                ))));
+                                // Reported; the other elements are stored.
+                                let eq = if kappend { "+=" } else { "=" };
+                                let msg = self.diag(format!(
+                                    "[{}]{eq}{}: bad array subscript\n",
+                                    &*key_text, &*val
+                                ));
+                                self.queue_shell_stderr(&crate::StreamData::from(msg));
+                                continue;
                             }
                             i as usize
                         } else {
                             raw as usize
                         };
-                        let old = if kappend {
-                            Some(map.get(&idx).cloned().unwrap_or_default())
-                        } else {
-                            None
-                        };
+                        let old = kappend.then(|| {
+                            self.scoped
+                                .arrays
+                                .get(name)
+                                .and_then(|a| a.get(&idx))
+                                .cloned()
+                                .unwrap_or_default()
+                        });
                         let v = self.transform_element(attrs, old.as_deref(), val.into_inner());
-                        if map.len() >= max_entries && !map.contains_key(&idx) {
-                            break 'items;
-                        }
-                        if mentions_self {
-                            self.set_indexed_element_checked(name, idx, v.clone());
-                        }
-                        map.insert(idx, v);
-                        next = idx + 1;
+                        self.set_indexed_element_checked(name, idx, v);
+                        self.check_refused()?;
+                        next = idx.saturating_add(1);
                     }
                     Item::Fields(fields) => {
                         let (fields, _fields_lease) = fields.into_parts();
                         for field in fields {
-                            let field = field.into_inner();
-                            if map.len() >= max_entries {
-                                break 'items;
-                            }
-                            let v = self.transform_element(attrs, None, field);
-                            if mentions_self {
-                                self.set_indexed_element_checked(name, next, v.clone());
-                            }
-                            map.insert(next, v);
-                            next += 1;
+                            let v = self.transform_element(attrs, None, field.into_inner());
+                            self.set_indexed_element_checked(name, next, v);
+                            self.check_refused()?;
+                            next = next.saturating_add(1);
                         }
                     }
                 }
             }
-            self.remove_scalar_value(name);
-            self.assoc_arrays_mut().remove(name);
-            self.insert_array_checked(name.to_string(), map);
         }
         self.remove_var_attr(name, VarAttrs::NOVALUE);
         Ok(())
     }
 
-    /// Expand one unkeyed compound element into fields: word splitting for
-    /// unquoted expansions (bounded by `limit`), `"${a[@]}"` splats, brace
-    /// expansion and globbing for unquoted literals.
-    async fn expand_element_fields(
+    fn indexed_next(&self, name: &str) -> usize {
+        self.scoped
+            .arrays
+            .get(name)
+            .map_or(0, arrays::IndexedArray::next_index)
+    }
+
+    /// Fail once a compound assignment has more elements than an array may
+    /// hold, before the rest of it is expanded.
+    fn check_array_literal_len(&self, len: usize) -> Result<()> {
+        crate::limits::MemoryBudget::default()
+            .check_array_entries(len, &self.memory_limits)
+            .map_err(crate::error::Error::ResourceLimit)
+    }
+
+    /// One element of `A+=(...)` (stored) or `A=(...)` (collected in `fresh`).
+    fn put_assoc_element(
         &mut self,
-        word: &Word,
-        limit: usize,
-    ) -> Result<BudgetedVec<BudgetedString>> {
+        name: &str,
+        append: bool,
+        fresh: &mut arrays::AssocArray,
+        key: String,
+        value: String,
+    ) -> Result<()> {
+        if append {
+            self.set_assoc_element_checked(name.to_string(), key, value);
+            return self.check_refused();
+        }
+        fresh.insert(key, value);
+        self.check_array_literal_len(fresh.len())
+    }
+
+    /// Expand one unkeyed compound element into fields: word splitting for
+    /// unquoted expansions, `"${a[@]}"` splats, brace
+    /// expansion and globbing for unquoted literals.
+    async fn expand_element_fields(&mut self, word: &Word) -> Result<BudgetedVec<BudgetedString>> {
         // Brace expansion runs first on the unexpanded word, as for command
         // arguments: `a=("x"{1,2})` gives `x1 x2`, `a=('{a,b}')` stays literal.
         let Some(braced) = self.brace_expand_word(word) else {
-            let fields = self.expand_element_word(word, limit).await?;
+            let fields = self.expand_element_word(word).await?;
             return self.lease_array_fields(fields);
         };
         let mut fields = BudgetedVec::new(Some(&self.execution_budget))?;
         for w in &braced {
-            let left = limit.saturating_sub(fields.len());
-            if left == 0 {
-                break;
-            }
-            let expanded = self.expand_element_word(w, left).await?;
+            let expanded = self.expand_element_word(w).await?;
             let leased = self.lease_array_fields(expanded)?;
             let (expanded, _lease) = leased.into_parts();
             for field in expanded {
@@ -1568,18 +1694,13 @@ impl Interpreter {
 
     /// One brace-expanded compound element: splitting, splats, then globbing
     /// for words with unquoted literal text.
-    async fn expand_element_word(&mut self, word: &Word, limit: usize) -> Result<Vec<String>> {
-        let is_unquoted_expansion = !word.quoted
-            && word.parts.iter().any(|p| {
-                matches!(
-                    p,
-                    WordPart::Variable(_)
-                        | WordPart::CommandSubstitution(_)
-                        | WordPart::ArithmeticExpansion(_)
-                        | WordPart::ParameterExpansion { .. }
-                        | WordPart::ArrayAccess { .. }
-                )
-            });
+    async fn expand_element_word(&mut self, word: &Word) -> Result<Vec<String>> {
+        // `a=("x,"*$v ${w}"y")`: the unquoted part of a mixed word splits too.
+        let is_unquoted_expansion = word
+            .parts
+            .iter()
+            .enumerate()
+            .any(|(i, p)| !Self::part_is_quoted(word, i) && Self::is_field_split_expansion(p));
         let is_splat = word.quoted
             && word.parts.len() == 1
             && matches!(
@@ -1590,30 +1711,27 @@ impl Interpreter {
                 && word.parts.len() == 1
                 && matches!(&word.parts[0], WordPart::Variable(n) if n == "@");
         if is_unquoted_expansion {
-            // Split fields are pathname-expanded like command words:
+            // Split and pathname-expanded like command words:
             // `p='*.txt'; a=($p)` holds the matching files.
-            let expanded = self.expand_array_word(word).await?;
+            let (split, escaped) = self.expand_word_to_glob_fields(word).await?;
+            let split = self.lease_array_fields(split)?;
             let mut fields = Vec::new();
-            for field in self.ifs_split_limited(&expanded, limit)? {
-                match self.expand_glob_item(&field, false).await {
+            for field in split.iter() {
+                match self.expand_glob_item(field, escaped).await {
                     Ok(items) => fields.extend(items),
                     Err(pat) => return Err(self.failglob_abort(&pat)),
                 }
-                if fields.len() >= limit {
-                    break;
-                }
             }
-            fields.truncate(limit);
             return Ok(fields);
         }
         // `"${a[@]:1}"`, `"x${a[@]}y"`: a quoted word with an `@` splat
         // keeps one field per element.
         if is_splat || word.quoted && !word.has_unquoted_glob && word_has_at_splat(word) {
-            let mut fields = self.expand_word_to_fields(word).await?;
-            fields.truncate(limit);
-            return Ok(fields);
+            return self.expand_word_to_fields(word).await;
         }
-        let value = self.expand_array_word(word).await?;
+        // The glob escapes stay in until the glob ran: `a=('*'x*)` matches a
+        // literal star.
+        let value = Box::pin(self.expand_word_buffer(word, None, true)).await?;
         let literal_only = word.parts.iter().all(|p| matches!(p, WordPart::Literal(_)));
         let globbable = if word.quoted {
             word.has_unquoted_glob
@@ -1623,15 +1741,13 @@ impl Interpreter {
         if !globbable {
             return Ok(vec![value.into_inner()]);
         }
-        let mut fields = match self
+        match self
             .expand_glob_item(&value, word.quoted && word.has_unquoted_glob)
             .await
         {
-            Ok(items) => items,
-            Err(pat) => return Err(self.failglob_abort(&pat)),
-        };
-        fields.truncate(limit);
-        Ok(fields)
+            Ok(items) => Ok(items),
+            Err(pat) => Err(self.failglob_abort(&pat)),
+        }
     }
 
     /// `shopt -s failglob` with no match in an array literal: bash reports

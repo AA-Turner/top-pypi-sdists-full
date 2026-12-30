@@ -29,6 +29,7 @@ from cayu._validation import (
     copy_json_value,
     require_clean_nonblank,
 )
+from cayu.events import EventType
 from cayu.execution_profiles import (
     ExecutionProfileIdentity,
 )
@@ -36,6 +37,7 @@ from cayu.runtime._committed_save import save_reconciling_cancellation
 from cayu.runtime._environment_lifecycle import (
     EnvironmentLifecycle,
 )
+from cayu.runtime._failure_ownership import leaves_ending_runs_to_their_owner
 from cayu.runtime._interruption_coordinator import (
     _PENDING_SESSION_INTERRUPT_CHECKPOINT_KEY,
 )
@@ -68,12 +70,16 @@ from cayu.runtime._terminal_finalization_lifetime import _terminal_finalization_
 from cayu.sessions._checkpoint_preservation import (
     _invocation_lifecycle_authority_read_scope,
 )
+from cayu.sessions._ending_run import LeavesEndingRuns, leaving_ending_runs
 from cayu.sessions._execution_profile_checkpoint import (
     ActiveInvocationExecutionProfile,
     active_invocation_execution_profile_from_checkpoint,
     checkpoint_with_active_invocation_execution_profile,
 )
-from cayu.sessions._interaction_receipts import InteractionEndedAfterRelease
+from cayu.sessions._interaction_receipts import (
+    InteractionAdmissionMissing,
+    InteractionEndedAfterRelease,
+)
 from cayu.sessions._invocation_lifecycle import (
     InvocationLifecycleCommandConflict,
     InvocationMutationResult,
@@ -83,7 +89,9 @@ from cayu.sessions._invocation_lifecycle import (
 from cayu.sessions._invocation_scope import (
     _activate_owned_session_run_fence,
     _activate_session_run_fence,
+    _current_session_run_epoch,
     _deactivate_session_run_fence,
+    _observing_past_run_fence,
 )
 from cayu.sessions._invocation_terminal_decision import (
     InvocationTerminalOutcome,
@@ -122,14 +130,19 @@ from cayu.sessions.records import (
     StoreTimeCheckpointTransform,
 )
 from cayu.sessions.recovery import (
+    _CLAIMED_RUN_EPOCH_KEY,
     _INCOMPLETE_RECOVERY_CLAIM_CHECKPOINT_KEY,
+    _LOST_RUN_EPOCH_KEY,
+    SessionRunEnding,
     _incomplete_recovery_claim_from_checkpoint,
+    _recovery_of_run_is_lost,
 )
 from cayu.sessions.store import SessionStore
 
 if TYPE_CHECKING:
     from cayu.runtime._pending_profile_adoption import PendingProfileAdoption
 
+_RUNNING_STATUSES = frozenset({SessionStatus.RUNNING, SessionStatus.INTERRUPTING})
 _INCOMPLETE_RECOVERY_CLAIM_LEASE = timedelta(minutes=5)
 
 _INCOMPLETE_RECOVERY_CLAIM_HEARTBEAT_INTERVAL_SECONDS = 30.0
@@ -479,12 +492,24 @@ class RecoveryOwnership:
             raise failure
         return requested[0]
 
+    def leaves_ending_runs(self, session_id: str) -> LeavesEndingRuns | None:
+        """Whether an earlier run has let go of ``session_id``: what a take has to ask.
+
+        Every write that takes a session needs the answer. Ask in the control stream
+        itself and pass it to the task that writes.
+        """
+
+        return leaves_ending_runs_to_their_owner(
+            session_id, environment_lifecycle=self._environment_lifecycle
+        )
+
     async def fence_or_rebind_active_invocation(
         self,
         session_id: str,
         *,
         statuses: set[SessionStatus],
         checkpoint_transform: CheckpointTransform,
+        leaves: LeavesEndingRuns | None,
         target_status: SessionStatus | None = None,
         profile_adoption: PendingProfileAdoption | None = None,
         own_task: bool = False,
@@ -495,7 +520,8 @@ class RecoveryOwnership:
         protocol.  Its durable CAS rejects a stale preflight.  A session with
         no such authority remains an intentional pre-invocation recovery case.
         A ``profile_adoption`` admits the paused invocation again under its
-        adopted profile instead of rebinding the recorded one. ``own_task``
+        adopted profile instead of rebinding the recorded one. ``leaves`` is the
+        caller's answer from ``leaves_ending_runs``. ``own_task``
         says this call is the whole body of its own child task, so a command
         cancelled after it may have committed is re-read before it fails.
         """
@@ -506,18 +532,19 @@ class RecoveryOwnership:
         checkpoint = await self._session_store.load_checkpoint(session_id)
         active_profile = active_invocation_execution_profile_from_checkpoint(checkpoint)
         if active_profile is None:
-            if target_status is None:
-                return await self._session_store.fence_run_and_transform_checkpoint(
+            with leaving_ending_runs(leaves):
+                if target_status is None:
+                    return await self._session_store.fence_run_and_transform_checkpoint(
+                        session_id,
+                        statuses=statuses,
+                        checkpoint_transform=checkpoint_transform,
+                    )
+                return await self._session_store.transition_status_and_checkpoint(
                     session_id,
-                    statuses=statuses,
+                    from_statuses=statuses,
+                    to_status=target_status,
                     checkpoint_transform=checkpoint_transform,
                 )
-            return await self._session_store.transition_status_and_checkpoint(
-                session_id,
-                from_statuses=statuses,
-                to_status=target_status,
-                checkpoint_transform=checkpoint_transform,
-            )
         if profile_adoption is not None:
             from cayu.runtime._pending_profile_adoption import (
                 prepare_adopting_continuation_command,
@@ -546,14 +573,15 @@ class RecoveryOwnership:
                 target_status=target_status,
             )
         store = self._session_store
-        result = await (
-            save_reconciling_cancellation(
-                lambda: store.apply_invocation_lifecycle_command(command),
-                reconcile=lambda: _replay_invocation_lifecycle_command(store, command),
+        with leaving_ending_runs(leaves):
+            result = await (
+                save_reconciling_cancellation(
+                    lambda: store.apply_invocation_lifecycle_command(command),
+                    reconcile=lambda: _replay_invocation_lifecycle_command(store, command),
+                )
+                if own_task
+                else store.apply_invocation_lifecycle_command(command)
             )
-            if own_task
-            else store.apply_invocation_lifecycle_command(command)
-        )
         if type(result) is not InvocationMutationResult:
             raise RuntimeError("Invocation rebind returned an incompatible result.")
         return result.session
@@ -565,6 +593,7 @@ class RecoveryOwnership:
         statuses: set[SessionStatus],
         inactive_for_seconds: int | None,
         checkpoint_transform: StoreTimeCheckpointTransform,
+        leaves: LeavesEndingRuns | None,
         target_status: SessionStatus | None = None,
     ) -> Session:
         """Reserve by store time, then cross the typed invocation rebind seam."""
@@ -572,22 +601,35 @@ class RecoveryOwnership:
         desired_checkpoint: dict[str, Any] | None = None
         reserved_checkpoint: dict[str, Any] | None = None
         reserved_session: Session | None = None
+        # The claim that shows that the current run is lost, when nothing else does.
+        evidence: Any = None
 
         def reserve(
             current_session: Session,
             checkpoint: dict[str, Any] | None,
             store_now: datetime,
         ) -> dict[str, Any] | None:
-            nonlocal desired_checkpoint, reserved_checkpoint, reserved_session
+            nonlocal desired_checkpoint, evidence, reserved_checkpoint, reserved_session
             from cayu.runtime._abandoned_session_recovery import require_abandoned_execution_matches
+            from cayu.runtime._sandbox_discard import require_requested_run
 
             require_abandoned_execution_matches(current_session)
+            require_requested_run(current_session)
             desired = checkpoint_transform(current_session, checkpoint, store_now)
             if desired is None:
                 return None
             marker = desired.get(_INCOMPLETE_RECOVERY_CLAIM_CHECKPOINT_KEY)
             if type(marker) is not dict:
                 raise RuntimeError("Recovery reservation did not produce its claim marker.")
+            # Until the fenced run has an owner on record, this says whose loss ends it.
+            marker[_CLAIMED_RUN_EPOCH_KEY] = current_session.run_epoch + 1
+            claimed = (checkpoint or {}).get(_INCOMPLETE_RECOVERY_CLAIM_CHECKPOINT_KEY)
+            if _recovery_of_run_is_lost(
+                claimed, run_epoch=current_session.run_epoch, now=store_now
+            ):
+                # This one may die before its fence, and then the run is still that one.
+                evidence = copy_json_value(claimed, "incomplete_session_recovery_claim")
+                marker[_LOST_RUN_EPOCH_KEY] = current_session.run_epoch
             reserved = {} if checkpoint is None else copy_durable_record(checkpoint, "checkpoint")
             reserved[CHECKPOINT_SCHEMA_VERSION_KEY] = CURRENT_CHECKPOINT_SCHEMA_VERSION
             reserved[_INCOMPLETE_RECOVERY_CLAIM_CHECKPOINT_KEY] = copy_json_value(
@@ -617,16 +659,15 @@ class RecoveryOwnership:
                     checkpoint.get(_INCOMPLETE_RECOVERY_CLAIM_CHECKPOINT_KEY) != reserved_marker
                 ):
                     return None
-                if (
-                    current_session.run_epoch == reserved_session.run_epoch + 1
-                    and checkpoint == desired_checkpoint
-                ):
+                if current_session.run_epoch == reserved_session.run_epoch + 1:
                     # The fencing transition committed and only its
                     # acknowledgement was lost. Leave reconciliation authority
                     # intact for the caller.
                     return None
                 updated = copy_durable_record(checkpoint, "checkpoint")
                 updated.pop(_INCOMPLETE_RECOVERY_CLAIM_CHECKPOINT_KEY, None)
+                if evidence is not None:
+                    updated[_INCOMPLETE_RECOVERY_CLAIM_CHECKPOINT_KEY] = evidence
                 return updated
 
             await self._session_store.reserve_stalled_run_recovery(
@@ -637,7 +678,7 @@ class RecoveryOwnership:
             )
 
         try:
-            with _invocation_lifecycle_authority_read_scope():
+            with _invocation_lifecycle_authority_read_scope(), leaving_ending_runs(leaves):
                 reserved = await self._session_store.reserve_stalled_run_recovery(
                     session_id,
                     statuses=statuses,
@@ -686,6 +727,7 @@ class RecoveryOwnership:
                 session_id,
                 statuses=statuses,
                 checkpoint_transform=fence_reserved,
+                leaves=leaves,
                 target_status=target_status,
             )
         except BaseException as failure:
@@ -800,6 +842,7 @@ class RecoveryOwnership:
                 session.id,
                 statuses={SessionStatus.INTERRUPTING},
                 checkpoint_transform=claim_interruption,
+                leaves=self.leaves_ending_runs(session.id),
                 own_task=True,
             )
         )
@@ -995,6 +1038,8 @@ class RecoveryOwnership:
     ) -> bool:
         """Fence and clear one observed expired recovery owner.
 
+        Raises ``SessionRunEnding`` while the run that ended the session still finishes.
+
         The claim id makes the takeover conditional: a concurrent heartbeat or
         claimant that changes ownership causes this operation to leave the
         session untouched.
@@ -1006,6 +1051,7 @@ class RecoveryOwnership:
                 session=session,
                 inactive_for_seconds=None,
                 required_expired_claim_id=claim_id,
+                raises_while_ending=True,
             )
             return claim is not None
         except BaseException as exc:
@@ -1031,13 +1077,59 @@ class RecoveryOwnership:
         claim_has_not_dispatched_work: bool = False,
         recovery_work_quiescent: bool = False,
     ) -> None:
+        """Give up the claim.
+
+        One that made the session ``running``, as an external wait's recovery does, puts it
+        back to the status it took it from when the turn wasn't resumed. The session doesn't
+        stay ``running`` with nobody to run it.
+        """
+
         if not await authority.begin_finalization():
             return
         session_id = authority.session_id
         claim_id = authority.claim_id
         recovery_run_epoch = authority.run_epoch
 
+        async def turn_was_resumed() -> bool:
+            resumed = await self._session_store.query_events(
+                EventQuery(
+                    session_id=session_id,
+                    event_type=EventType.SESSION_RESUMED,
+                    order_by=EventOrder.SEQUENCE_DESC,
+                    limit=1,
+                )
+            )
+            if not resumed:
+                return False
+            run_epoch = resumed[0].event.payload.get("run_epoch")
+            if run_epoch is not None:
+                return run_epoch == authority.run_epoch
+            # One that doesn't say which run it began is this claim's unless a run ended since.
+            ended = await self._session_store.query_events(
+                EventQuery(
+                    session_id=session_id,
+                    event_types=tuple(_TERMINAL_EVENT_TYPE_BY_STATUS.values()),
+                    after_sequence=resumed[0].sequence,
+                    limit=1,
+                )
+            )
+            return not ended
+
+        def require_this_claim(
+            current_session: Session, checkpoint: dict[str, Any] | None
+        ) -> dict[str, Any] | None:
+            current_claim = _incomplete_recovery_claim_from_checkpoint(checkpoint)
+            if (
+                current_claim is None
+                or current_claim[0] != claim_id
+                or current_session.run_epoch != authority.run_epoch
+            ):
+                raise _IncompleteRecoveryClaimLost("Another owner has the recovery claim.")
+            return checkpoint
+
         async def release_owned_recovery_run_fence() -> None:
+            nonlocal claim_has_not_dispatched_work
+            returned = False
             checkpoint = await self._session_store.load_checkpoint(session_id)
             active_profile = active_invocation_execution_profile_from_checkpoint(checkpoint)
             session = await self.require_session(session_id)
@@ -1062,6 +1154,22 @@ class RecoveryOwnership:
                     )
                 authority.retire()
                 return
+            if (
+                authority.taken_from is not None
+                and session.status is SessionStatus.RUNNING
+                and not await turn_was_resumed()
+            ):
+                # Before the invocation is released, which this claim authorizes. A stop that
+                # came meanwhile has moved the session on, and settles it instead.
+                with contextlib.suppress(SessionStatusConflict, _IncompleteRecoveryClaimLost):
+                    await self._session_store.transition_status_and_checkpoint(
+                        session_id,
+                        from_statuses={SessionStatus.RUNNING},
+                        to_status=authority.taken_from,
+                        checkpoint_transform=require_this_claim,
+                    )
+                    returned = claim_has_not_dispatched_work = True
+                session = await self.require_session(session_id)
             if active_profile is not None:
                 if invocation_context is not None:
                     if invocation_context.binding.session_instance_id != session.instance_id:
@@ -1078,7 +1186,8 @@ class RecoveryOwnership:
                         raise RuntimeError(
                             "Recovery cleanup lost exact active invocation authority."
                         )
-                if retain_open_interaction_invocation:
+                # A claim that ran nothing owes the interaction no more than it did before.
+                if retain_open_interaction_invocation and not returned:
                     latest_interaction = await self._session_store.query_events(
                         EventQuery(
                             session_id=session_id,
@@ -1110,6 +1219,10 @@ class RecoveryOwnership:
                 except InteractionEndedAfterRelease:
                     # This claim took a run that was released already. Its own evidence
                     # below releases it again.
+                    settlement = None
+                except InteractionAdmissionMissing:
+                    # An invocation is admitted with this event, so pruning took it. This
+                    # claim's own evidence below decides.
                     settlement = None
                 if settlement is not None and not (
                     settlement.to_status is session.status
@@ -1220,9 +1333,38 @@ class RecoveryOwnership:
             persisted_claim = _incomplete_recovery_claim_from_checkpoint(checkpoint)
             return persisted_claim is not None and persisted_claim[0] == claim_id
 
+        async def run_has_an_owner() -> bool:
+            """Whether the claim can go without leaving a run that nothing shows to be lost.
+
+            A recovery that gives up before its owner was stored, or whose owner couldn't be,
+            stores one now that has let go. If that fails too, the claim has to expire.
+            """
+
+            presence = self._session_control.execution_presence
+            if (
+                recovery_run_epoch is None
+                or not self._session_store.supports_session_execution
+                or presence.holds(session_id, run_epoch=recovery_run_epoch)
+            ):
+                return True
+            session = await self._session_store.load(session_id)
+            if (
+                session is None
+                or session.run_epoch != recovery_run_epoch
+                or session.status not in _RUNNING_STATUSES
+                or not await exact_recovery_claim_is_still_persisted()
+            ):
+                return True
+            if authority.run_fence.retired:
+                return False
+            with authority.run_fence.activate():
+                return await presence.leave_on_record(session)
+
         async def release_recovery_claim() -> None:
             nonlocal claim_release_completed
             try:
+                if not await run_has_an_owner():
+                    return
                 await self.release_claim(session_id, claim_id)
             except BaseException as release_failure:
                 release_cancellation = (
@@ -1288,7 +1430,8 @@ class RecoveryOwnership:
                 claim_release_completed = True
 
         async def release_recovery_presence() -> None:
-            if claim_release_completed:
+            # A claim that ran nothing and can't be removed expires, if no heartbeat goes on.
+            if claim_release_completed or claim_has_not_dispatched_work:
                 # Worker quiescence and exact claim removal precede liveness
                 # release. Do not let a retired heartbeat fence an immediate
                 # retry or outlive the store that public recovery returns to.
@@ -1384,7 +1527,14 @@ class RecoveryOwnership:
         checkpoint_transform: CheckpointTransform | None = None,
         target_status: SessionStatus | None = None,
         required_run_epoch: int | None = None,
+        raises_while_ending: bool = False,
     ) -> _IncompleteRecoveryClaim | None:
+        """Take the session for a recovery, or return ``None`` when it isn't there to take.
+
+        A run that ended the session but hasn't let go of it counts as such, unless the
+        caller asks to be told with ``SessionRunEnding``.
+        """
+
         if required_expired_claim_id is not None:
             required_expired_claim_id = require_clean_nonblank(
                 required_expired_claim_id,
@@ -1507,6 +1657,7 @@ class RecoveryOwnership:
                     statuses={session.status},
                     inactive_for_seconds=inactive_for_seconds,
                     checkpoint_transform=claim_checkpoint,
+                    leaves=self.leaves_ending_runs(session.id),
                     target_status=target_status,
                 )
             )
@@ -1521,6 +1672,8 @@ class RecoveryOwnership:
                 if outcome.cancellation is not None:
                     outcome.cancellation.add_note(rejection_note)
                     raise outcome.cancellation from outcome.error
+                if raises_while_ending and isinstance(outcome.error, SessionRunEnding):
+                    raise outcome.error
                 return None
 
             authoritative_failure = outcome.cancellation or outcome.error
@@ -1578,6 +1731,11 @@ class RecoveryOwnership:
                 session_id=fenced.id,
                 claim_id=claim_id,
                 run_fence=run_fence,
+                taken_from=(
+                    None
+                    if session_before_fence is None or session_before_fence.status is fenced.status
+                    else session_before_fence.status
+                ),
             )
             if (
                 claim_expires_at is None
@@ -1654,6 +1812,8 @@ class RecoveryOwnership:
                             lambda: self.release_claim(
                                 session.id,
                                 claim_id,
+                                # The fence may have committed, and only its answer is lost.
+                                unless_run_epoch=claim_run_epoch,
                             ),
                         ),
                     ),
@@ -2035,7 +2195,11 @@ class RecoveryOwnership:
         self,
         session_id: str,
         claim_id: str,
+        *,
+        unless_run_epoch: int | None = None,
     ) -> None:
+        """Remove the claim, but not once its fence has started ``unless_run_epoch``."""
+
         worker_key = (session_id, claim_id)
         workers = self._recovery_claim_workers.get(worker_key)
         if workers is not None:
@@ -2046,13 +2210,13 @@ class RecoveryOwnership:
         no_owned_claim = _IncompleteRecoveryClaimLost("Recovery claim is no longer retained.")
 
         def release_claim(
-            _session: Session,
+            session: Session,
             checkpoint: dict[str, Any] | None,
         ) -> dict[str, Any] | None:
             if checkpoint is None:
                 raise no_owned_claim
             existing = _incomplete_recovery_claim_from_checkpoint(checkpoint)
-            if existing is None or existing[0] != claim_id:
+            if existing is None or existing[0] != claim_id or session.run_epoch == unless_run_epoch:
                 raise no_owned_claim
             updated = copy_durable_record(checkpoint, "checkpoint")
             updated.pop(_INCOMPLETE_RECOVERY_CLAIM_CHECKPOINT_KEY, None)
@@ -2067,6 +2231,26 @@ class RecoveryOwnership:
             # A stale owner must abort the transaction, not touch its successor.
         if self._recovery_claim_workers.get(worker_key) is workers:
             self._recovery_claim_workers.pop(worker_key, None)
+
+    async def release_stop_claim(self, session_id: str, claim_id: str) -> None:
+        """Release the claim of a stop that the stopped run itself may have started.
+
+        A stop from one of the run's tools or hooks carries the run's epoch, and the run can
+        release that epoch while the stop still waits to let go of its claim.
+        """
+
+        # Whoever shares this epoch can retire it while the refused write is rolled back.
+        own_epoch = _current_session_run_epoch(session_id)
+        try:
+            await self.release_claim(session_id, claim_id)
+        except SessionRunFenced:
+            with _observing_past_run_fence(session_id):
+                current = await self._session_store.load(session_id)
+                if own_epoch is None or current is None or current.run_epoch <= own_epoch:
+                    raise
+                # The run has moved on for good: epochs only go up. The claim goes by its own
+                # ID, and one that is already gone needs nothing.
+                await self.release_claim(session_id, claim_id)
 
     async def require_session(self, session_id: str) -> Session:
         loaded = await self._session_store.load(session_id)

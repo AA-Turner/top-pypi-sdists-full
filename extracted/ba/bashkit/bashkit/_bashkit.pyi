@@ -1,6 +1,6 @@
 """Type stubs for bashkit native module."""
 
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from typing import Any, ClassVar, Literal, Protocol, TypedDict
 
 class ExecutionProfile:
@@ -74,7 +74,12 @@ class McpServerConfig(TypedDict, total=False):
     ``url`` (scripts never see them). ``request``: synchronous
     ``(method, params) -> dict`` callable that answers JSON-RPC requests (for
     stdio servers or SDK sessions the host owns); raise an exception with an
-    integer ``code`` attribute to return a JSON-RPC error. ``resources``:
+    integer ``code`` attribute to return a JSON-RPC error. ``stream``:
+    optional ``(method, params)`` generator function that pushes MCP Events
+    (``events/stream``): yield each notification as ``(method, params)``, and
+    ``None`` now and then while there is none, so that a subscription whose
+    script has ended stops. It runs in its own thread. Without it events are
+    polled for through ``request``. ``resources``:
     extra concrete resource URIs to expose (mcpfs ``--resource``).
     """
 
@@ -83,6 +88,7 @@ class McpServerConfig(TypedDict, total=False):
     bearer: str
     headers: dict[str, str]
     request: Callable[[str, dict[str, Any]], dict[str, Any]]
+    stream: Callable[[str, dict[str, Any]], Iterable[tuple[str, dict[str, Any]] | None]]
     resources: list[str]
 
 class McpMountConfig(TypedDict, total=False):
@@ -257,12 +263,20 @@ class FileSystem:
         ...
 
     @staticmethod
-    def real(host_path: str, writable: bool = False) -> FileSystem:
+    def real(
+        host_path: str,
+        writable: bool = False,
+        max_file_size: int | None = None,
+    ) -> FileSystem:
         """Create a filesystem backed by a real host directory.
 
         Args:
             host_path: Absolute path on the host to expose.
             writable: Allow write operations (default read-only).
+            max_file_size: Largest file a read may return, in bytes
+                (default 10,000,000). Writes are not limited. Directories
+                mounted with ``Bash(mounts=...)`` use
+                ``fs_limits["max_file_size"]`` instead.
 
         Example::
 
@@ -589,6 +603,8 @@ class Bash:
         mcp: list[McpMountConfig] | None = None,
         python_imports: bool = False,
         fs_limits: FsLimits | None = None,
+        max_total_loop_iterations: int | None = None,
+        max_input_bytes: int | None = None,
     ) -> None:
         """Create a new Bash interpreter.
 
@@ -642,6 +658,11 @@ class Bash:
                 callbacks run on the caller's active asyncio loop for
                 ``await execute()`` and on a private loop for
                 ``execute_sync()``.
+            max_total_loop_iterations: Cap on iterations over all loops of
+                one ``execute()`` call; ``max_loop_iterations`` bounds each
+                loop on its own.
+            max_input_bytes: Largest script one ``execute()`` call accepts,
+                in UTF-8 bytes. A longer one fails before it is parsed.
             max_exec_calls: Session-wide cap on ``execute()`` calls (default
                 1,000). Counts across calls, so a tenant cannot dodge per-call
                 limits by splitting work; snapshots carry the count and
@@ -686,7 +707,11 @@ class Bash:
         ...
 
     def add_command(self, name: str, callback: CommandCallback) -> None:
-        """Register a live byte command; requires native async execute()."""
+        """Register a live byte command.
+
+        ``execute()`` runs it on the caller's event loop, ``execute_sync()`` on
+        a private one. The commands of one pipeline run at the same time on
+        either."""
         ...
 
     async def execute(
@@ -962,6 +987,8 @@ class Bash:
         max_session_commands: int | None = None,
         python_imports: bool = False,
         fs_limits: FsLimits | None = None,
+        max_total_loop_iterations: int | None = None,
+        max_input_bytes: int | None = None,
     ) -> Bash:
         """Create a new ``Bash`` from snapshot bytes and optional constructor kwargs."""
         ...
@@ -993,6 +1020,8 @@ class Bash:
         max_session_commands: int | None = None,
         python_imports: bool = False,
         fs_limits: FsLimits | None = None,
+        max_total_loop_iterations: int | None = None,
+        max_input_bytes: int | None = None,
     ) -> Bash:
         """Create a new ``Bash`` from HMAC-protected snapshot bytes."""
         ...
@@ -1310,6 +1339,8 @@ class BashTool:
         mcp: list[McpMountConfig] | None = None,
         python_imports: bool = False,
         fs_limits: FsLimits | None = None,
+        max_total_loop_iterations: int | None = None,
+        max_input_bytes: int | None = None,
     ) -> None:
         """Create a new BashTool.
 
@@ -1341,6 +1372,11 @@ class BashTool:
                 either. Async callbacks run on the caller's active asyncio
                 loop for ``await execute()`` and on a private loop for
                 ``execute_sync()``.
+            max_total_loop_iterations: Cap on iterations over all loops of
+                one ``execute()`` call; ``max_loop_iterations`` bounds each
+                loop on its own.
+            max_input_bytes: Largest script one ``execute()`` call accepts,
+                in UTF-8 bytes. A longer one fails before it is parsed.
             max_exec_calls: Session-wide cap on ``execute()`` calls (default
                 1,000). Counts across calls, so a tenant cannot dodge per-call
                 limits by splitting work; snapshots carry the count and
@@ -1399,7 +1435,11 @@ class BashTool:
         ...
 
     def add_command(self, name: str, callback: CommandCallback) -> None:
-        """Register a live byte command; requires native async execute()."""
+        """Register a live byte command.
+
+        ``execute()`` runs it on the caller's event loop, ``execute_sync()`` on
+        a private one. The commands of one pipeline run at the same time on
+        either."""
         ...
 
     async def execute(
@@ -1689,6 +1729,8 @@ class BashTool:
         max_session_commands: int | None = None,
         python_imports: bool = False,
         fs_limits: FsLimits | None = None,
+        max_total_loop_iterations: int | None = None,
+        max_input_bytes: int | None = None,
     ) -> BashTool:
         """Create a new ``BashTool`` from snapshot bytes and optional constructor kwargs."""
         ...
@@ -1722,6 +1764,8 @@ class BashTool:
         max_session_commands: int | None = None,
         python_imports: bool = False,
         fs_limits: FsLimits | None = None,
+        max_total_loop_iterations: int | None = None,
+        max_input_bytes: int | None = None,
     ) -> BashTool:
         """Create a new ``BashTool`` from HMAC-protected snapshot bytes."""
         ...

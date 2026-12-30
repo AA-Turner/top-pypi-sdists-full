@@ -6,9 +6,10 @@ A preview: the contract may change before it joins the public API.
 from __future__ import annotations
 
 # Python internals
+from collections.abc import Awaitable, Mapping
 from dataclasses import dataclass, fields
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, Awaitable, Literal, Mapping, overload
+from typing import TYPE_CHECKING, Any, Literal, overload
 
 # Current package
 from dlthub_sdk._glue.base import Collection
@@ -24,6 +25,11 @@ if TYPE_CHECKING:
 ExternalRunEnd = Literal[
     JobRunStatus.COMPLETED, JobRunStatus.FAILED, JobRunStatus.CANCELLED
 ]
+
+#: Why an external runner failed or cancelled a run: ``user`` and ``user_transient``
+#: for the job's own failure, ``system`` for the runner's own, ``timeout`` for a job
+#: that it stopped at its timeout.
+ExternalRunExitReason = Literal["user", "user_transient", "system", "timeout"]
 
 
 @dataclass(frozen=True, repr=False)
@@ -67,11 +73,12 @@ class ExternalJobRuns(Collection[M]):
         *,
         job_ref: str,
         external_id: str,
-        started_at: datetime,
         trigger: str,
         dlt_version: str,
+        started_at: datetime | None = None,
         refresh: bool = False,
         previous_job_run_id: str | None = None,
+        scheduled_at: datetime | None = None,
         details: ExternalRunDetails | None = None,
         runner_bootstrap_version: int | None = None,
     ) -> ExternalJobRun[Sync]: ...
@@ -82,11 +89,12 @@ class ExternalJobRuns(Collection[M]):
         *,
         job_ref: str,
         external_id: str,
-        started_at: datetime,
         trigger: str,
         dlt_version: str,
+        started_at: datetime | None = None,
         refresh: bool = False,
         previous_job_run_id: str | None = None,
+        scheduled_at: datetime | None = None,
         details: ExternalRunDetails | None = None,
         runner_bootstrap_version: int | None = None,
     ) -> Awaitable[ExternalJobRun[Async]]: ...
@@ -96,11 +104,12 @@ class ExternalJobRuns(Collection[M]):
         *,
         job_ref: str,
         external_id: str,
-        started_at: datetime,
         trigger: str,
         dlt_version: str,
+        started_at: datetime | None = None,
         refresh: bool = False,
         previous_job_run_id: str | None = None,
+        scheduled_at: datetime | None = None,
         details: ExternalRunDetails | None = None,
         runner_bootstrap_version: int | None = None,
     ) -> ExternalJobRun[Any] | Awaitable[ExternalJobRun[Any]]:
@@ -112,11 +121,17 @@ class ExternalJobRuns(Collection[M]):
         Args:
             job_ref: The job to run, by its ref.
             external_id: The run's id on the external runner, unique per workspace.
-            started_at: When the external runner started the run.
-            trigger: What fired the run, e.g. ``manual:<job_ref>``.
+            trigger: What fired the run: the job's own ``schedule:`` or ``every:``
+                trigger for a tick of its schedule, ``job.success:<job_ref>`` or
+                ``job.fail:<job_ref>`` for a follow-up, ``manual:<job_ref>`` for a
+                manual run.
             dlt_version: The dlt version installed where the job runs.
+            started_at: Deprecated. Ignored: give it to ``finish``.
             refresh: Whether to start the run as a refresh.
-            previous_job_run_id: For a follow-up, the run it follows.
+            previous_job_run_id: The upstream run this run follows. With a
+                ``schedule:`` or ``every:`` trigger it marks a freshness wake-up.
+            scheduled_at: For a tick, the time it was planned for; now when omitted.
+                The job's shown next run is counted from it.
             details: What the external runner reports about the run.
             runner_bootstrap_version: The newest bootstrap version the runner
                 reads, from ``dlt_runtime.external.runner_bootstrap_version()``.
@@ -131,8 +146,8 @@ class ExternalJobRuns(Collection[M]):
                 (``code`` is ``runner_too_old``).
             Conflict: The job would not take the run, e.g. it is paused or at its
                 concurrency limit; ``code`` says why, and no run is recorded.
-            NotAuthorized: Only the owner of the workspace's organization reports
-                external runs.
+            NotAuthorized: Only an owner of the workspace or of its organization
+                reports external runs.
             NotFound: No job with that ref.
             ServerError: The run could not be started on its data plane.
             ScopeMissing: Reached without a workspace in scope.
@@ -144,7 +159,7 @@ class ExternalJobRuns(Collection[M]):
                 workspace_id=workspace_id,
                 job_ref=job_ref,
                 external_id=external_id,
-                started_at=started_at,
+                scheduled_at=scheduled_at,
                 trigger=trigger,
                 dlt_version=dlt_version,
                 refresh=refresh,
@@ -190,7 +205,10 @@ class ExternalJobRuns(Collection[M]):
         id: str,
         status: ExternalRunEnd,
         finished_at: datetime,
+        started_at: datetime | None = None,
         details: ExternalRunDetails | None = None,
+        exit_code: int | None = None,
+        exit_reason: ExternalRunExitReason | None = None,
     ) -> ExternalJobRun[Sync]: ...
 
     @overload
@@ -200,7 +218,10 @@ class ExternalJobRuns(Collection[M]):
         id: str,
         status: ExternalRunEnd,
         finished_at: datetime,
+        started_at: datetime | None = None,
         details: ExternalRunDetails | None = None,
+        exit_code: int | None = None,
+        exit_reason: ExternalRunExitReason | None = None,
     ) -> Awaitable[ExternalJobRun[Async]]: ...
 
     def finish(
@@ -209,27 +230,37 @@ class ExternalJobRuns(Collection[M]):
         id: str,
         status: ExternalRunEnd,
         finished_at: datetime,
+        started_at: datetime | None = None,
         details: ExternalRunDetails | None = None,
+        exit_code: int | None = None,
+        exit_reason: ExternalRunExitReason | None = None,
     ) -> ExternalJobRun[Any] | Awaitable[ExternalJobRun[Any]]:
-        """Report how an external run ended.
+        """Report how an external run ended, and when it ran.
 
-        A run that already ended is answered as recorded.
+        A run that already ended keeps its status.
 
         Args:
             id: The run's uuid, as its start answered it.
             status: How the run ended.
-            finished_at: When the external runner ended the run.
+            finished_at: When the job's code ended.
+            started_at: When the external runner started the job's code; may be
+                before the start report. The run's duration is the time from it to
+                ``finished_at``. The time of the start report when omitted.
             details: Merged into the start's details; ``error`` says why a
                 failed run failed.
+            exit_code: The exit code of the job, when the runner has one.
+                Without ``exit_reason``, dltHub derives the reason from it.
+            exit_reason: Why a failed or cancelled run ended. Ignored for a
+                completed run.
 
         Returns:
             The ended run; awaitable in async mode.
 
         Raises:
-            BadRequest: The run is not external, or the details together pass
-                16 KB.
-            NotAuthorized: Only the owner of the workspace's organization reports
-                external runs.
+            BadRequest: The run is not external, ``finished_at`` is before
+                ``started_at`` or in the future, or the details together pass 16 KB.
+            NotAuthorized: Only an owner of the workspace or of its organization
+                reports external runs.
             NotFound: No such run in this workspace.
             ServerError: The run's end could not be applied.
             ScopeMissing: Reached without a workspace in scope.
@@ -241,8 +272,11 @@ class ExternalJobRuns(Collection[M]):
                 workspace_id=workspace_id,
                 run_id=id,
                 status=status.value,
+                started_at=started_at,
                 finished_at=finished_at,
                 external_details=wire_details,
+                exit_code=exit_code,
+                exit_reason=exit_reason,
             ),
             ExternalJobRun._from_external_payload,
         )

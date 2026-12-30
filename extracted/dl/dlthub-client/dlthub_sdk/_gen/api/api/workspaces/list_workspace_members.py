@@ -1,8 +1,10 @@
+# Python internals
 from http import HTTPStatus
 from typing import Any
 from urllib.parse import quote
 from uuid import UUID
 
+# Other libraries
 import httpx
 
 from ... import errors
@@ -31,6 +33,7 @@ def _get_kwargs(
     order: list[ListWorkspaceMembersOrderType0Item] | None | Unset = UNSET,
     cursor: None | str | Unset = UNSET,
 ) -> dict[str, Any]:
+
     params: dict[str, Any] = {}
 
     params["limit"] = limit
@@ -164,8 +167,6 @@ def sync_detailed(
     Organization owners and members who reach the workspace only through its default member
     role are not listed.
 
-    Requires the viewer role (or higher) in the workspace.
-
     Args:
         workspace_id (UUID):
         limit (int | Unset): Maximum number of items to return. At most 1000. Default: 100.
@@ -224,8 +225,6 @@ def sync(
     Organization owners and members who reach the workspace only through its default member
     role are not listed.
 
-    Requires the viewer role (or higher) in the workspace.
-
     Args:
         workspace_id (UUID):
         limit (int | Unset): Maximum number of items to return. At most 1000. Default: 100.
@@ -278,8 +277,6 @@ async def asyncio_detailed(
     listed too, with `kind=service_account`; pass one or more `kind` values to filter.
     Organization owners and members who reach the workspace only through its default member
     role are not listed.
-
-    Requires the viewer role (or higher) in the workspace.
 
     Args:
         workspace_id (UUID):
@@ -336,8 +333,6 @@ async def asyncio(
     listed too, with `kind=service_account`; pass one or more `kind` values to filter.
     Organization owners and members who reach the workspace only through its default member
     role are not listed.
-
-    Requires the viewer role (or higher) in the workspace.
 
     Args:
         workspace_id (UUID):

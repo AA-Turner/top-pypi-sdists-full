@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 from collections.abc import Awaitable, Callable
 from contextlib import aclosing
@@ -21,13 +22,19 @@ from cayu._validation import (
 from cayu.budgets._run_limit_accounting import has_run_limit_accounting_authority
 from cayu.budgets.base import (
     BudgetLimit,
+    BudgetReservation,
     BudgetReservationRecoveryContext,
+    _is_ceiling,
     budget_reservation_authority_sha256,
 )
 from cayu.budgets.billing import BillingIdentity, copy_billing_identity, resolved_billing_identity
 from cayu.budgets.binding import BudgetBinding, copy_budget_binding
-from cayu.budgets.request_charges import REQUEST_CHARGE_KEY, request_charge_from_payload
-from cayu.budgets.usage import normalize_usage_metrics, usage_metrics_payload
+from cayu.budgets.request_charges import (
+    REQUEST_CHARGE_KEY,
+    pending_request_charge,
+    request_charge_from_payload,
+)
+from cayu.budgets.usage import usage_metrics_payload
 from cayu.deadlines import ExecutionDeadline, execution_deadline_scope, expired_execution_deadline
 from cayu.events import (
     Event,
@@ -69,12 +76,13 @@ from cayu.runtime._auxiliary_invocation import (
     AuxiliaryInferenceScope,
     AuxiliaryInvocationPolicy,
 )
-from cayu.runtime._auxiliary_response import AuxiliaryResponseCollector
+from cayu.runtime._auxiliary_response import AuxiliaryResponseCollector, terminal_usage
 from cayu.runtime._event_writer import RuntimeEventWriter
 from cayu.runtime._execution_profile_admission import resolve_provider_adapter_component
 from cayu.runtime._invocation_lifecycle import InvocationContext
 from cayu.runtime._model_errors import (
     model_provider_error_from_payload,
+    resolve_completion_billing_identity,
     resolve_request_billing_identity,
 )
 from cayu.runtime._provider_stream import (
@@ -108,6 +116,8 @@ from cayu.sessions.store import SessionStore
 from cayu.tasks.handler_cancellation import refuse_model_call_after_task_cancellation
 from cayu.tools.inference import InferenceLimits, copy_inference_limits, validate_inference_purpose
 from cayu.vaults.redaction import SecretRedactor
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -540,7 +550,7 @@ class AuxiliaryInferenceOwner:
             request_budget_limits=budget_limits,
         )
         for limit in budget_limits:
-            if limit.action != "interrupt":
+            if limit.action != "interrupt" or _is_ceiling(limit):
                 continue
             reservation = limit.reservation
             if reservation is None:
@@ -553,6 +563,13 @@ class AuxiliaryInferenceOwner:
             ):
                 raise ValueError("Auxiliary request exceeds its hard-budget reservation envelope.")
         provider = invocation.registered_provider.provider
+
+        async def size() -> BudgetReservation:
+            return BudgetReservation(
+                max_input_tokens=request_limits.max_input_tokens,
+                max_output_tokens=request_limits.max_output_tokens,
+            )
+
         return await self._run_limit_controller.reserve_operation_budgets(
             budget_limits=budget_limits,
             session_id=session.id,
@@ -567,6 +584,8 @@ class AuxiliaryInferenceOwner:
             billing_identity=billing_identity,
             may_repeat_requests=provider.may_repeat_requests,
             reports_request_charge=provider.reports_request_charge,
+            size=size,
+            registered_provider=binding.provider_name,
             binding=budget_binding,
             rejection_release_reason="Auxiliary inference admission was rejected before dispatch.",
             accepted_record_error="Auxiliary inference reservation lost its durable identity.",
@@ -827,6 +846,7 @@ class AuxiliaryInferenceOwner:
             collector = AuxiliaryResponseCollector(max_bytes=limits.max_response_bytes)
             terminal_seen = False
             terminal_completed = False
+            answered_by = binding.model
             metrics = None
             charge = None
             usage_status = "missing"
@@ -941,21 +961,31 @@ class AuxiliaryInferenceOwner:
                             ):
                                 terminal_seen = True
                                 payload = event.payload if type(event.payload) is dict else {}
-                                raw_usage = payload.get("usage")
-                                charge = request_charge_from_payload(payload)
-                                metrics = normalize_usage_metrics(
+                                charge = request_charge_from_payload(
+                                    payload
+                                ) or pending_request_charge(payload)
+                                if event.type is ModelStreamEventType.COMPLETED:
+                                    try:
+                                        billing_identity = resolve_completion_billing_identity(
+                                            provider,
+                                            billing_identity,
+                                            payload,
+                                            provider_name=binding.provider_name,
+                                        )
+                                    except ModelProviderError as exc:
+                                        # The answer is paid for, so the tool gets it.
+                                        logger.warning(
+                                            "What a tool's model call is billed as could not be "
+                                            "read from its answer (%s); it counts as it was "
+                                            "requested.",
+                                            exc.error_code,
+                                        )
+                                answered_by, metrics, usage_status = terminal_usage(
+                                    payload,
                                     provider_name=provider.billing_provider_name
                                     or binding.provider_name,
-                                    model=binding.model,
                                     requested_model=binding.model,
-                                    raw_usage=raw_usage,
                                     usage_dialect=invocation.registered_provider.usage_dialect,
-                                    billing_identity=billing_identity,
-                                )
-                                usage_status = (
-                                    "observed"
-                                    if metrics is not None
-                                    else ("missing" if raw_usage is None else "malformed")
                                 )
                             if (
                                 type(event) is ModelStreamEvent
@@ -1084,11 +1114,16 @@ class AuxiliaryInferenceOwner:
                         )
                     },
                     "provider": provider.billing_provider_name or binding.provider_name,
-                    "model": binding.model,
+                    "model": answered_by,
                     "auxiliary_outcome": outcome,
                     "attempt": stage.dispatch_ordinal + 1,
                     "usage_status": usage_status,
                     "usage_metrics": usage_metrics_payload(metrics),
+                    **(
+                        {}
+                        if billing_identity is None
+                        else {"billing_identity": billing_identity.model_dump(mode="json")}
+                    ),
                     **({} if charge is None else {REQUEST_CHARGE_KEY: charge.payload()}),
                     **(
                         {"retry_decision": decision.model_dump(mode="json")}
@@ -1115,6 +1150,7 @@ class AuxiliaryInferenceOwner:
                 event = event_with_runtime_nested_payload_authority(
                     event, *AUXILIARY_ATTRIBUTION_AUTHORITY_PATHS
                 )
+                await self._run_limit_controller.keep_pending_charges(reservations, (event,))
                 publication = self.prepare_terminal(
                     stage=stage, event=event, reservations=reservations
                 )

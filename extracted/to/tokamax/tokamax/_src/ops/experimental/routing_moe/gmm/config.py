@@ -71,6 +71,25 @@ class MatmulMode(enum.StrEnum):
   WEIGHT_ONLY_SCALE_BEFORE = enum.auto()
 
 
+class K2DispatchMode(enum.StrEnum):
+  """Dispatch mode for selecting a K2Step branch at runtime."""
+
+  SINGLE = enum.auto()
+  BINARY = enum.auto()
+  SWITCH = enum.auto()
+
+
+@dataclass_util.require_no_default
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class K2Step:
+  """Compile-time flags for one distinct k2-slice branch of the core kernel."""
+
+  name: str
+  is_first: bool
+  is_last: bool
+  copy_out: bool
+
+
 @dataclass_util.require_no_default
 @dataclasses.dataclass(frozen=True)
 class IndexWindow:
@@ -95,6 +114,16 @@ def _check_lhs_not_narrower(lhs_dtype: jnp.dtype, w_dtype: jnp.dtype) -> None:
     raise ValueError(
         f"matmul_dtype ({lhs_dtype}) must not be narrower than w dtype"
         f" ({w_dtype})."
+    )
+
+
+def _check_acc_not_narrower(
+    acc_dtype: jnp.dtype, dst_dtype: jnp.dtype, dst_name: str
+) -> None:
+  if not extended_tpu_info.fits_in(dst_dtype, acc_dtype):
+    raise ValueError(
+        f"acc_dtype ({acc_dtype}) must not be narrower than {dst_name}"
+        f" ({dst_dtype})."
     )
 
 
@@ -144,6 +173,20 @@ class ComputeConfig:
     if self.dynamic_quant is not None:
       return self.dynamic_quant
     return self.static_quant
+
+  @property
+  def needs_w_cast(self) -> bool:
+    """Whether weights must be cast to `matmul_dtype` before the matmul."""
+    return not self.tpu_info.is_matmul_supported(
+        self.matmul_dtype, self.w_dtype
+    )
+
+  @property
+  def preferred_element_type(self) -> jnp.dtype:
+    """The MXU accumulation dtype for `matmul_dtype`."""
+    if jnp.issubdtype(self.matmul_dtype, jnp.floating):
+      return jnp.float32.dtype
+    return jnp.int32.dtype
 
   def _validate_static_quant(self) -> None:
     """Validates pre-quantized LHS and weight quantization invariants."""
@@ -255,7 +298,9 @@ def _make_compute_config(
           )
         matmul_mode = MatmulMode.QUANTIZED
         dynamic_quant = tensor_spec.SubchannelQuantSpec(
-            block_size=block_size, is_replicated_scale=False
+            block_size=block_size,
+            is_replicated_scale=False,
+            scale_dtype=jnp.dtype(jnp.float32),
         )
 
   return ComputeConfig(
@@ -275,7 +320,9 @@ def _validate_block_scaled_weight(
 ) -> None:
   """Validates contracting size and scale_rows for a block-scaled weight."""
   assert isinstance(w_spec.quant, tensor_spec.BlockScaledQuantSpec)
-  block_scaled.check_contracting_size(w_spec.in_size, lhs_dtype)
+  block_scaled.check_contracting_size(
+      w_spec.in_size, lhs_dtype, decontiguize=w_spec.quant.decontiguize
+  )
   compact_rows = block_scaled.scale_rows(w_spec.in_size, dtype=lhs_dtype)
   padded_rows = block_scaled.kernel_scale_rows(w_spec.in_size, dtype=lhs_dtype)
   if w_spec.quant.scale_rows not in (compact_rows, padded_rows):
@@ -356,6 +403,12 @@ class RoutingGmmConfig:
     self._validate_out()
     self._validate_tiling()
     self._validate_buffers()
+    # Metadata helper and main kernel have separate SMEM lifetimes and budgets.
+    plan_lib.check_smem(
+        plan_lib.metadata_smem_estimate(self.spec, self.plan),
+        self.tpu_info,
+        kernel_name="Routing gmm metadata",
+    )
     plan_lib.check_smem(
         plan_lib.smem_estimate(self.spec, self.plan), self.tpu_info
     )
@@ -496,18 +549,12 @@ class RoutingGmmConfig:
           "Block-scaled dynamic quantization requires bfloat16 x. Got"
           f" {self.x.spec.dtype}."
       )
-    if self.plan.matmul_dtype not in block_scaled.FP8_DTYPES:
-      raise ValueError(
-          f"Block-scaled matmul_dtype must be in {block_scaled.FP8_DTYPES}."
-          f" Got {self.plan.matmul_dtype}."
-      )
-    if (
-        self.plan.w2_matmul_dtype is not None
-        and self.plan.w2_matmul_dtype not in block_scaled.FP8_DTYPES
-    ):
-      raise ValueError(
-          "Block-scaled w2_matmul_dtype must be in"
-          f" {block_scaled.FP8_DTYPES}. Got {self.plan.w2_matmul_dtype}."
+    plan_lib.check_block_scaled_matmul_dtype(
+        self.plan.matmul_dtype, "matmul_dtype"
+    )
+    if self.plan.w2_matmul_dtype is not None:
+      plan_lib.check_block_scaled_matmul_dtype(
+          self.plan.w2_matmul_dtype, "w2_matmul_dtype"
       )
     _validate_block_scaled_weight(self.spec.w, self.plan.matmul_dtype)
     if self.spec.w2 is not None:
@@ -521,6 +568,11 @@ class RoutingGmmConfig:
     if out_spec.dtype != self.inter_dtype:
       raise NotImplementedError(
           "Unquantized output dtype conversion is not supported yet."
+      )
+    if out_spec.dtype not in (jnp.bfloat16.dtype, jnp.float32.dtype):
+      raise NotImplementedError(
+          "Unquantized output dtype must be bfloat16 or float32. Got"
+          f" {out_spec.dtype}."
       )
     if self.plan.num_stash_buffers is not None:
       raise ValueError(
@@ -536,8 +588,15 @@ class RoutingGmmConfig:
     out_spec = self.out.spec
     if out_spec.quant is None:
       self._validate_unquantized_out(out_spec)
+      _check_acc_not_narrower(
+          self.plan.acc_dtype, out_spec.dtype, "output dtype"
+      )
     else:
       self._validate_quantized_out(out_spec)
+      assert self.plan.stash_dtype is not None
+      _check_acc_not_narrower(
+          self.plan.acc_dtype, self.plan.stash_dtype, "stash_dtype"
+      )
 
     if self.out.mode == RoutingMode.REMOTE:
       # Ensure a single positive integer (31-bits) can house both
@@ -619,28 +678,44 @@ class RoutingGmmConfig:
           f"tile_k2 ({self.plan.tile_k2}) must be a multiple of"
           f" {self.tpu_info.num_lanes}."
       )
-    w2_quant = self.spec.w2.quant
-    if w2_quant is not None:
-      if isinstance(w2_quant, tensor_spec.BlockScaledQuantSpec):
-        if self.num_k2 > 1:
-          raise NotImplementedError(
-              "k2 tiling is not supported with BlockScaledQuantSpec."
-          )
-      elif isinstance(w2_quant, tensor_spec.SubchannelQuantSpec):
-        sizes = (self.plan.tile_k2, w2_quant.block_size)
-        if max(sizes) % min(sizes) != 0:
-          raise ValueError(
-              f"tile_k2 ({self.plan.tile_k2}) and the w2 quantization block"
-              f" size ({w2_quant.block_size}) must divide one"
-              " another."
-          )
-      else:
-        raise NotImplementedError(
-            f"Fused w2 does not support {type(w2_quant).__name__}."
-        )
+    self._validate_w2_quant_tiling(size_k2)
     if self.plan.tile_n != self.spec.size_out_n:
       raise NotImplementedError(
           "N dim tiling is not supported when w2 is fused."
+      )
+
+  def _validate_w2_quant_tiling(self, size_k2: int) -> None:
+    """Validates the k2 tiling of the fused w2 against its quantization."""
+    assert self.spec.w2 is not None and self.plan.tile_k2 is not None
+    w2_quant = self.spec.w2.quant
+    if w2_quant is None:
+      return
+    if isinstance(w2_quant, tensor_spec.BlockScaledQuantSpec):
+      if self.num_k2 > 1:
+        raise NotImplementedError(
+            "k2 tiling is not supported with BlockScaledQuantSpec."
+        )
+    elif isinstance(w2_quant, tensor_spec.SubchannelQuantSpec):
+      sizes = (self.plan.tile_k2, w2_quant.block_size)
+      if max(sizes) % min(sizes) != 0:
+        raise ValueError(
+            f"tile_k2 ({self.plan.tile_k2}) and the w2 quantization block"
+            f" size ({w2_quant.block_size}) must divide one"
+            " another."
+        )
+      if not plan_lib.k2_slice_holds_whole_scale_words(
+          self.plan.tile_k2, size_k2, self.spec.w2
+      ):
+        num_blocks = max(1, self.plan.tile_k2 // w2_quant.block_size)
+        raise ValueError(
+            f"tile_k2 ({self.plan.tile_k2}) holds {num_blocks} scale"
+            " blocks per slice, which must be a multiple of"
+            f" {self.spec.w2.scale_packing} unless tile_k2 equals"
+            f" size_k2 ({size_k2})."
+        )
+    else:
+      raise NotImplementedError(
+          f"Fused w2 does not support {type(w2_quant).__name__}."
       )
 
   def _validate_n_tiling(self) -> None:
@@ -708,6 +783,12 @@ class RoutingGmmConfig:
           "prefetched_x=True requires LOCAL input routing in VMEM,"
           " smem_indices=True, and size_m > 0."
       )
+    if self.defer_out_to_stash:
+      if self.plan.num_stash_buffers is None or self.plan.num_stash_buffers < 2:
+        raise ValueError(
+            "num_stash_buffers must be larger than 2. Got"
+            f" {self.plan.num_stash_buffers}"
+        )
 
   @property
   def idx_window(self) -> IndexWindow:
@@ -730,8 +811,18 @@ class RoutingGmmConfig:
     return self.spec.size_local_groups + max_num_single_group
 
   @property
+  def sink_gm_id(self) -> int:
+    """Sentinel tile index storing zeroed metadata for out-of-range steps."""
+    return self.max_num_gm - 1
+
+  @property
   def num_n(self) -> int:
     return pl.cdiv(self.spec.size_out_n, self.plan.tile_n)
+
+  @property
+  def split_step_across_n(self) -> bool:
+    """Whether `MetadataRef.resolve` must split flat `step` into `(n, gm)`."""
+    return self.num_n > 1
 
   @property
   def num_k(self) -> int:
@@ -750,9 +841,96 @@ class RoutingGmmConfig:
     return pl.cdiv(size_k2, self.plan.tile_k2)
 
   @property
-  def contiguous_fused_w(self) -> bool:
+  def allocate_out_acc(self) -> bool:
+    """Whether to allocate a VMEM output accumulator across k2 slices."""
+    return self.num_k2 > 1
+
+  @property
+  def k2_steps(self) -> tuple[K2Step, ...]:
+    """The distinct k2-slice branches ordered from first to last."""
+    is_tiled = self.num_k2 > 1
+    delay = self.plan.delay_copy_out and is_tiled
+    first = K2Step(
+        name="first",
+        is_first=True,
+        is_last=not is_tiled,
+        copy_out=not delay,
+    )
+    second = K2Step(name="second", is_first=False, is_last=False, copy_out=True)
+    mid = K2Step(name="mid", is_first=False, is_last=False, copy_out=False)
+    last = K2Step(
+        name="last",
+        is_first=False,
+        is_last=True,
+        copy_out=delay and self.num_k2 == 2,
+    )
+    match self.num_k2:
+      case 1:
+        return (first,)
+      case 2:
+        return (first, last)
+      case 3 if delay:
+        return (first, second, last)
+      case _ if delay:
+        return (first, second, mid, last)
+      case _:
+        return (first, mid, last)
+
+  @property
+  def k2_dispatch(self) -> K2DispatchMode:
+    """The dispatch form for selecting a `k2_steps` branch at runtime."""
+    match self.num_k2:
+      case 1:
+        return K2DispatchMode.SINGLE
+      case 2:
+        return K2DispatchMode.BINARY
+      case _:
+        return K2DispatchMode.SWITCH
+
+  @property
+  def x_vmem_chunks(self) -> int:
+    """The bank-conflict-aware VMEM chunk stride for an input tile."""
+    tile_chunks = self.x.spec.num_physical_chunks // self.num_k
+    return layout_util.to_bank_conflict_aware_stride(
+        tile_chunks,
+        bank_size=self.tpu_info.num_vmem_banks,
+        num_steps=self.tpu_info.num_sublanes,
+    )
+
+  @property
+  def out_vmem_chunks(self) -> int:
+    """The bank-conflict-aware VMEM chunk stride for an output tile."""
+    tile_chunks = self.out.spec.num_physical_chunks // self.num_n
+    return layout_util.to_bank_conflict_aware_stride(
+        tile_chunks,
+        bank_size=self.tpu_info.num_vmem_banks,
+        num_steps=self.tpu_info.num_sublanes,
+    )
+
+  @property
+  def seek_group_start_row(self) -> bool:
+    """Whether metadata walks must locate the starting row of `group_start`."""
+    return self.spec.size_local_groups < self.spec.num_global_groups
+
+  @property
+  def fetch_contiguous_fused_w(self) -> bool:
     """Whether fused gate and up weights are fetched as one `[K, 2*N]` block."""
     return self.spec.is_fused_act and self.num_n == 1 and self.num_k2 == 1
+
+  @property
+  def defer_out_to_stash(self) -> bool:
+    """Whether output VMEM writes are deferred to `out_stash` until copy-out."""
+    return self.out.spec.quant is not None
+
+  @property
+  def metadata_kernel_name(self) -> str:
+    """Kernel name for the standalone tile-metadata helper kernel."""
+    walk = "live" if self.plan.live_group_walk else "sorted"
+    return (
+        f"routing_gmm_metadata-{walk}"
+        f"-g{self.spec.size_local_groups}-m{self.spec.size_out_m}"
+        f"-tm{self.plan.tile_m}"
+    )
 
   @property
   def kernel_name(self) -> str:
@@ -768,6 +946,13 @@ class RoutingGmmConfig:
       name += f"-tk2{self.plan.tile_k2}"
     name += f"-tn{self.plan.tile_n}"
     return name
+
+  @property
+  def collective_id(self) -> int | None:
+    """Barrier collective ID for remote output, or None otherwise."""
+    if self.out.mode == RoutingMode.REMOTE:
+      return 0
+    return None
 
   @property
   def remote_sem_shift(self) -> int:

@@ -52,7 +52,7 @@ def job_context(origin: object) -> TelemetryContext:
     stays off.
     """
     try:
-        base_url = core.effective_base_url(core.read_cli_config())
+        base_url = core.get_telemetry_base_url(core.read_cli_config())
     except Exception:
         base_url = None
     context = TelemetryContext.start(

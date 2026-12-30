@@ -90,7 +90,11 @@ fn compile_inner(
         request.options.no_refresh_models,
     )?;
     if !request.options.dry_run {
-        crate::provided::cleanup_legacy_provided(&ctx.layout, &ir.resolved.loaded.old_lock, diag)?;
+        crate::provided::cleanup_legacy_provided(
+            &ctx.layout,
+            &ir.resolved.loaded.old_lock.installed,
+            diag,
+        )?;
     }
     let adopted_target_paths = ir.adopted_target_paths;
     let native_agents_policy = native_agents_policy(
@@ -204,10 +208,10 @@ fn install(
         effective_project.clone(),
     );
     let loaded = &applied.planned.targeted.resolved.loaded;
-    let mut ownership_lock = loaded.old_lock.clone();
+    let mut ownership_lock = loaded.old_lock.installed.clone();
     crate::lock::apply_apply_outcomes_to_lock(
         &mut ownership_lock,
-        &loaded.old_lock,
+        &loaded.old_lock.installed,
         &applied.applied.outcomes,
     );
     let mars_agent_scan = native_agents::scan_mars_agents(
@@ -215,7 +219,7 @@ fn install(
         |path| ownership_lock.contains_output(crate::lock::CANONICAL_TARGET_ROOT, path),
         diag,
     )
-    .with_package_instructions(&applied.planned.targeted.target);
+    .with_installed(&applied.planned.targeted.target);
     // A harness whose one provider is disabled runs a disabled model whatever the file says.
     let mut configured_emit_harnesses =
         crate::config::targets::configured_emit_harnesses(effective_settings);
@@ -254,11 +258,13 @@ fn install(
 
     // Plan native agent emissions once before target sync: both `KeptLoadable` and the
     // post-sync lifecycle read this plan, so each Agent is routed once per sync.
+    let skill_graphs = skills::graph::SkillGraphs::new(&applied.planned.targeted.target);
     let planned_agents = native_agents::plan_agent_emissions(
         &mars_agent_scan,
         &native_agents_policy,
         &configured_emit_harnesses,
         effective_project,
+        &skill_graphs,
         &mut native_model_router,
     );
 
@@ -266,6 +272,7 @@ fn install(
     // that decide some of them.
     let kept_loadable = skills::kept_loadable::KeptLoadable::for_sync(
         &applied.planned.targeted.target,
+        &skill_graphs,
         adopted_target_paths,
         &configured_emit_harnesses,
         effective_project,
@@ -307,7 +314,14 @@ fn install(
         &saves,
         diag,
     );
-    let old_lock = &synced.applied.planned.targeted.resolved.loaded.old_lock;
+    let old_lock = &synced
+        .applied
+        .planned
+        .targeted
+        .resolved
+        .loaded
+        .old_lock
+        .installed;
     let outcomes = &synced.applied.applied.outcomes;
     crate::lock::apply_target_sync_outputs(&mut ownership_lock, &synced.target_outcomes);
 
@@ -319,6 +333,7 @@ fn install(
         &mut ownership_lock,
         &synced.target_outcomes,
         rendered_hooks,
+        &saves,
         request.options.dry_run,
         request.options.force,
         request.options.preview_warnings,
@@ -339,6 +354,7 @@ fn install(
     synced.rewritten_hook_files = config_entry_compilation.rewritten_outputs;
     synced.config_files_changed = config_entry_compilation.config_files_changed;
     synced.removed_config_entry_outputs = config_entry_compilation.removed_outputs;
+    synced.created_files = config_entry_compilation.created_files;
 
     let native_reconcile_ctx = native_agents::NativeAgentReconcileCtx {
         layout: &ctx.layout,
@@ -553,7 +569,7 @@ pub(crate) fn sync_targets_under_policy(
     targets: &[String],
     outcomes: &[ActionOutcome],
     policy: &NativeAgentsPolicy,
-    old_lock: &crate::lock::LockFile,
+    old_lock: &crate::lock::InstalledRecords,
     store: &crate::sync::apply::AppliedStore,
     ignore_rules: &crate::fs::ignore::InstalledIgnoreRules,
     force: bool,

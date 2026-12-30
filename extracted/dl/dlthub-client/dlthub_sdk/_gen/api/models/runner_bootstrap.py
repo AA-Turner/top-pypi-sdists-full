@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+# Python internals
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, TypeVar, cast
+from typing import TYPE_CHECKING, Any, Self, TypeVar, cast
 
-from attrs import define as _attrs_define
-from attrs import field as _attrs_field
+# Other libraries
+from attrs import define as _attrs_define, field as _attrs_field
 
 from ..types import UNSET, Unset
 
@@ -44,12 +45,8 @@ class RunnerBootstrap:
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
-        from ..models.run_package_entry_point import (
-            RunPackageEntryPoint,  # noqa: PLC0415
-        )
-        from ..models.runner_bootstrap_http_section import (
-            RunnerBootstrapHttpSection,  # noqa: PLC0415
-        )
+        from ..models.run_package_entry_point import RunPackageEntryPoint  # noqa: PLC0415
+        from ..models.runner_bootstrap_http_section import RunnerBootstrapHttpSection  # noqa: PLC0415
 
         run_id = self.run_id
 
@@ -110,13 +107,9 @@ class RunnerBootstrap:
         return field_dict
 
     @classmethod
-    def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.run_package_entry_point import (
-            RunPackageEntryPoint,  # noqa: PLC0415
-        )
-        from ..models.runner_bootstrap_http_section import (
-            RunnerBootstrapHttpSection,  # noqa: PLC0415
-        )
+    def from_dict(cls, src_dict: Mapping[str, Any]) -> Self:
+        from ..models.run_package_entry_point import RunPackageEntryPoint  # noqa: PLC0415
+        from ..models.runner_bootstrap_http_section import RunnerBootstrapHttpSection  # noqa: PLC0415
 
         d = dict(src_dict)
         run_id = d.pop("run_id")

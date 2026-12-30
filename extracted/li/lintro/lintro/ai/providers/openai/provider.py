@@ -31,6 +31,7 @@ from lintro.ai.exceptions import (
     AIAuthenticationError,
     AINotAvailableError,
     AIProviderError,
+    AIProviderTimeoutError,
     AIRateLimitError,
 )
 from lintro.ai.json_response import CliSchemaRequest
@@ -297,9 +298,11 @@ class _CodexCliTransport(CliTransport):
             input_tokens = decoded.input_tokens
             output_tokens = decoded.output_tokens
 
+        normalized, fragment = self.parsed_content(final_text)
         cost = estimate_cost(model, input_tokens, output_tokens)
         return AIResponse(
-            content=self.substitute_parsed_json(final_text),
+            content=normalized,
+            json_from_prose=fragment,
             model=model,
             input_tokens=input_tokens,
             output_tokens=output_tokens,
@@ -350,6 +353,9 @@ class OpenAIProvider(ApiStreamingProvider):
                 f"OpenAI rate limit exceeded: {e}",
                 retry_after=retry_after_from_exception(e),
             ) from e
+        except openai.APITimeoutError as e:
+            logger.debug(f"OpenAI API error: {e}")
+            raise AIProviderTimeoutError(f"OpenAI API error: {e}") from e
         except openai.OpenAIError as e:
             logger.debug(f"OpenAI API error: {e}")
             raise AIProviderError(

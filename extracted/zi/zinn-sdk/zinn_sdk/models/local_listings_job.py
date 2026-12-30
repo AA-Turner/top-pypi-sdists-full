@@ -40,6 +40,11 @@ class LocalListingsJob:
         created_at (datetime.datetime | None | Unset):
         org_id (UUID | Unset): Staff views only.
         hold_reason (str | Unset): Staff views only.
+        automatic_orders (bool | Unset): Staff views only. False: a person places the order.
+        started_by_hand (bool | Unset): Staff views only.
+        order_number (str | Unset): Staff views only.
+        may_order (bool | None | Unset): Staff views only. Whether the account is in good standing now; null when there
+            is nothing to order.
     """
 
     id: UUID
@@ -59,6 +64,10 @@ class LocalListingsJob:
     created_at: datetime.datetime | None | Unset = UNSET
     org_id: UUID | Unset = UNSET
     hold_reason: str | Unset = UNSET
+    automatic_orders: bool | Unset = UNSET
+    started_by_hand: bool | Unset = UNSET
+    order_number: str | Unset = UNSET
+    may_order: bool | None | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -127,6 +136,18 @@ class LocalListingsJob:
 
         hold_reason = self.hold_reason
 
+        automatic_orders = self.automatic_orders
+
+        started_by_hand = self.started_by_hand
+
+        order_number = self.order_number
+
+        may_order: bool | None | Unset
+        if isinstance(self.may_order, Unset):
+            may_order = UNSET
+        else:
+            may_order = self.may_order
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -156,6 +177,14 @@ class LocalListingsJob:
             field_dict["org_id"] = org_id
         if hold_reason is not UNSET:
             field_dict["hold_reason"] = hold_reason
+        if automatic_orders is not UNSET:
+            field_dict["automatic_orders"] = automatic_orders
+        if started_by_hand is not UNSET:
+            field_dict["started_by_hand"] = started_by_hand
+        if order_number is not UNSET:
+            field_dict["order_number"] = order_number
+        if may_order is not UNSET:
+            field_dict["may_order"] = may_order
 
         return field_dict
 
@@ -274,6 +303,21 @@ class LocalListingsJob:
 
         hold_reason = d.pop("hold_reason", UNSET)
 
+        automatic_orders = d.pop("automatic_orders", UNSET)
+
+        started_by_hand = d.pop("started_by_hand", UNSET)
+
+        order_number = d.pop("order_number", UNSET)
+
+        def _parse_may_order(data: object) -> bool | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(bool | None | Unset, data)
+
+        may_order = _parse_may_order(d.pop("may_order", UNSET))
+
         local_listings_job = cls(
             id=id,
             purchase_id=purchase_id,
@@ -292,6 +336,10 @@ class LocalListingsJob:
             created_at=created_at,
             org_id=org_id,
             hold_reason=hold_reason,
+            automatic_orders=automatic_orders,
+            started_by_hand=started_by_hand,
+            order_number=order_number,
+            may_order=may_order,
         )
 
         local_listings_job.additional_properties = d

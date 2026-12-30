@@ -186,8 +186,27 @@ int xp_name_eq(const lexer *lx, const char *kw);
    subtrees carry the real URI the tree builder tagged them with. */
 #define XP_SVG_NS_URI "http://www.w3.org/2000/svg"
 #define XP_MATHML_NS_URI "http://www.w3.org/1998/Math/MathML"
-/* The XHTML namespace, whose elements the XSLT html output method still writes by HTML rules. */
+/* The XHTML namespace: an HTML parse's HTML elements are in it, and the XSLT html output method writes its elements
+   by HTML rules. */
 #define XP_XHTML_NS_URI "http://www.w3.org/1999/xhtml"
+#define XP_XLINK_NS_URI "http://www.w3.org/1999/xlink"
+
+/* The namespace HTML's "adjust foreign attributes" puts an SVG or MathML element's attribute named `name` in, an HTML
+   tree storing it under that prefixed name, or NULL for one it leaves in no namespace. The table's xmlns and
+   xmlns:xlink entries are left out: an HTML tree has no attribute node for them (DOM Level 3 XPath). */
+static inline const char *xp_adjusted_attr_uri(const char *name, Py_ssize_t len) {
+    static const char *const XLINK[] = {"actuate", "arcrole", "href", "role", "show", "title", "type"};
+    if (len > 6 && memcmp(name, "xlink:", 6) == 0) {
+        for (size_t index = 0; index < sizeof(XLINK) / sizeof(XLINK[0]); index++) {
+            if ((Py_ssize_t)strlen(XLINK[index]) == len - 6 && memcmp(XLINK[index], name + 6, (size_t)len - 6) == 0) {
+                return XP_XLINK_NS_URI;
+            }
+        }
+        return NULL;
+    }
+    int xml_name = (len == 8 && memcmp(name, "xml:lang", 8) == 0) || (len == 9 && memcmp(name, "xml:space", 9) == 0);
+    return xml_name ? XP_XML_NS_URI : NULL;
+}
 
 /* An upper bound on parser nesting and evaluator recursion. A single group or
    operator level costs a bounded number of C stack frames, so this caps the stack a
@@ -254,15 +273,9 @@ typedef struct {
 
 /* How far a function that gathers the string-value of each member has read its node-set. */
 typedef struct {
-    xp_caches **caches;
     const xp_nodeset *set;
-    Py_ssize_t budget;      /* the steps comparing positions may still walk, as many as a sort of the set may */
     th_node *top;           /* the last member that no earlier member contains */
     th_node *at;            /* how far the walk of top's subtree has come: the last member met, NULL before the first */
-    Py_ssize_t last;        /* the index of the last member the walk met */
-    Py_ssize_t reach;       /* how far past top's subtree to look for the next member before comparing positions */
-    Py_ssize_t settled;     /* once the set is ranked, the index of its first member out of place; 0 before */
-    int unordered;          /* a member came before the one ahead of it, so the walk cannot tell what the rest repeat */
     Py_ssize_t next;        /* the index of the first member the walk has not read */
     const xp_nodeset *kept; /* the members whose text the caller kept, when it keeps only some */
     Py_ssize_t kept_at;     /* how many of the kept members the walk has read */
@@ -397,21 +410,8 @@ int xp_charge_built(xp_ctx *ctx, Py_ssize_t chars);
    public xpath.h because the marshaling boundary also builds node-sets through it. */
 struct th_node *document_next(struct th_node *node);
 
-/* The document order the evaluation's sort uses (eval.c), also for the functions that read a node-set member by
-   member. A caller shares xp_order_budget(len) steps across one set of len items; xp_node_order answers negative when
-   left precedes right and positive otherwise (the two are never the same node), and XP_ORDER_UNKNOWN once the walks
-   would spend more or the nodes lie in separate trees, which no link orders. A set whose order the links settle only
-   after long walks (a wide sibling list, a deep chain) is ranked once instead. xp_first_out_of_order ranks one: it
-   gives the first node item after start that does not follow the node item before it, ignoring repeats of that node,
-   else len, or -1 with MemoryError. */
-#define XP_ORDER_UNKNOWN 2
-
-static inline Py_ssize_t xp_order_budget(Py_ssize_t len) {
-    return 64 * len + 256;
-}
-
-int xp_node_order(xp_caches **caches, struct th_node *left, struct th_node *right, Py_ssize_t *budget);
-Py_ssize_t xp_first_out_of_order(xp_caches **caches, const xp_nodeset *set, Py_ssize_t start);
+/* Put a node-set in document order and drop its repeats, as every step and union leaves one; -1 out of memory. */
+int xp_sort_unique(xp_caches **caches, xp_nodeset *set);
 
 /* The root node XPath's `/` selects for the context node: the tree's document (or parsed
    fragment root) when the node sits under it, else the top of the node's own subtree, the

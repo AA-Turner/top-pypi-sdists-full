@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 # Python internals
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Mapping
 
 # Current package
 from dlthub_dlt_shim import Annotated

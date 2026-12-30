@@ -4,6 +4,7 @@ cannot store, NUL check, redact), into the sink the client's mode picks."""
 from __future__ import annotations
 
 import contextlib
+import errno
 import os
 import warnings
 from typing import Any
@@ -14,9 +15,11 @@ from ...foundation.idempotency import add_body_key, can_wait
 from ...foundation.safe_warn import safe_warn as _diagnostics
 from . import sink as _sink
 from .. import routes
+from ..settings.read_only_seat import SeatMemory, find_seat_memory
+from ..settings.settings import INGEST_TOKEN_ENV
 from .sink import HeldClient, Sink
 from .sender import Sender, resolve_policy
-from .notices import DropCause
+from .notices import READ_ONLY_SEAT_TEXT, DropCause
 from .sinks.fanout import FanOutSink
 from .sinks.rows import RowSink
 from .sinks.queued import QueuedSink, _usable_journal  # noqa: F401 -- Client picks its journal here
@@ -123,6 +126,12 @@ class Delivery:
         self._watched = _get_watched_folders()
         for folder in self._watched:
             removal.is_removed(folder)
+        #: The seat of the key this client sends (`refuse_read_only_seat`), read now: no `log()` reads the file.
+        self._seat_key: str = getattr(client, "_seat_key", "")
+        self._seat_memory: SeatMemory | None = find_seat_memory(self._seat_key)
+        if self._seat_memory is not None:
+            with contextlib.suppress(Exception):  # a config that cannot be read: no mark
+                self._seat_memory.load()
 
     def _is_uninstalled(self) -> bool:
         """Was Probe removed under this process (`foundation.durable.removal`): the service
@@ -135,6 +144,21 @@ class Delivery:
         is_removed = _sink.run_on_home(lambda: any(removal.is_removed(folder) for folder in self._watched), False,
                                        self._watched[0].parent.parent)  # service/<machine> in the state folder
         return is_removed or removal.was_removed()  # another writer's look may have seen it while this one waited
+
+    def refuse_read_only_seat(self, path: str | None) -> None:
+        """The journal's look before each new op (`Journal.refuse_new_op`): a read-only person's writes are not queued,
+        as Probe would refuse every one (team-seats D23). An OSError, as after an uninstall: callers drop and count
+        it. What was queued before the mark stays, and goes once their seat may write again. From memory: a job's
+        `log()` waits here, and a home that stopped answering must not hold it (`SeatMemory.get_seat`)."""
+        key = self._seat_key
+        with contextlib.suppress(ReferenceError):  # a queue kept after its client: the key it last sent with
+            key = self._client._seat_key
+        if key != self._seat_key:  # a sign-in while the job runs (`refresh_credentials`)
+            self._seat_key, self._seat_memory = key, find_seat_memory(key)
+        seat = self._seat_memory.get_seat() if self._seat_memory is not None else None
+        if seat is None or (routes.is_ingest(path) and os.environ.get(INGEST_TOKEN_ENV)):  # that door's own key
+            return
+        raise OSError(errno.EPERM, f"{READ_ONLY_SEAT_TEXT}: {seat.message}")
 
     @property
     def sink(self) -> Sink:

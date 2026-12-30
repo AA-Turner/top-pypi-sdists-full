@@ -51,12 +51,23 @@ import asyncio
 import contextlib
 import logging
 from collections import OrderedDict
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal
 
+import httpx
+
+from cayu._exception_groups import exception_cause, exception_group_children
+from cayu.egress.errors import (
+    DockerEgressReconnectError,
+    EgressReconnectNotFoundError,
+    InvalidEgressReconnectMetadataError,
+    UnsupportedEgressReconnectError,
+)
 from cayu.environments._cleanup_handoff import keep_cleanup_owners
+from cayu.environments._copy_back_guard import CopyBackGuard, CopyBackSettled, copy_back_guard
 from cayu.environments._finalization_disposal import finalization_disposal_checkpoint
+from cayu.environments._workspace_claiming import WorkspaceChangedSinceLoss, WorkspaceInUse
 from cayu.environments.base import Environment
 from cayu.environments.bindings import (
     BoundWorkspace,
@@ -82,9 +93,18 @@ from cayu.environments.shared_allocations import (
     AllocationSharingScope,
     allocation_sharing_scope,
 )
+from cayu.runners._sidecar_transport import (
+    SidecarEndpointTransientError,
+    SidecarEndpointUnauthorized,
+    SidecarLifecycleInProgress,
+    SidecarOwnershipUnverified,
+    SidecarProtocolError,
+)
+from cayu.runtime._copy_back_claim import start_apart_from_session
 from cayu.runtime._shared_allocation_intents import SharedAllocationIntentContext
 from cayu.runtime._shared_allocation_records import (
     MAX_COPIED_BACK_SESSIONS,
+    AllocationStanding,
     SharedAllocationClaimLost,
     SharedAllocationRecord,
     SharedAllocationRecords,
@@ -99,6 +119,7 @@ from cayu.runtime._shared_session_parts import (
     session_environment,
     session_parts,
 )
+from cayu.runtime._workspace_claims import WorkspaceClaims
 from cayu.sessions.event_queries import EventOrder, EventQuery
 from cayu.sessions.forks import session_fork_profile_relationship
 from cayu.sessions.records import Session, SessionStatus
@@ -195,6 +216,7 @@ class _SharedAllocation:
     factory: EnvironmentFactory
     result: EnvironmentFactoryResult
     bound: BoundWorkspace | None
+    allocation_session_id: str
     attachments: set[_Attachment] = field(default_factory=set)
     release_outcome: str | None = None
     release_task: asyncio.Task[None] | None = None
@@ -234,6 +256,21 @@ class _SharedAllocation:
         return self.environment.runner
 
 
+@dataclass(eq=False)
+class _CopyBackHold:
+    """What this process could still do with the allocation when its files were to be written."""
+
+    standing: AllocationStanding = "current"
+    post_settlement: list[Callable[[], Awaitable[None]]] = field(default_factory=list)
+
+
+def _taken_over(entry: _SharedAllocation) -> SharedAllocationClaimLost:
+    return SharedAllocationClaimLost(
+        "Another workflow attempt took over or replaced the shared allocation of environment "
+        f"{entry.key.environment_name!r}; this one can't copy it back."
+    )
+
+
 class SharedEnvironmentAllocations:
     """Hold the allocations shared by sessions of one scope in this process."""
 
@@ -244,6 +281,7 @@ class SharedEnvironmentAllocations:
         session_running_here: Callable[[str], bool] | None = None,
     ) -> None:
         self._session_store = session_store
+        self._workspace_claims = WorkspaceClaims(session_store)
         self._session_running_here = session_running_here
         self._default_scopes: dict[str, AllocationSharingScope] = {}
         # Scopes the workflow layer chose for its step sessions, by owner. Only
@@ -740,7 +778,7 @@ class SharedEnvironmentAllocations:
                 "Finalizing shared environment allocation of %r failed; discarding it.",
                 entry.key.environment_name,
             )
-            entry.discard_task = asyncio.ensure_future(self._discard(entry))
+            entry.discard_task = start_apart_from_session(self._discard(entry))
         # Discards are owned like releases: one still running at the deadline
         # is kept, and a later close waits for that same task. One that failed
         # is retried by the next close; the entry stays owned until then.
@@ -750,7 +788,7 @@ class SharedEnvironmentAllocations:
             if task is None:
                 continue
             if task.done() and not _discarded(task):
-                task = asyncio.ensure_future(self._discard(entry))
+                task = start_apart_from_session(self._discard(entry))
                 entry.discard_task = task
             discards.append((entry, task))
         if discards:
@@ -1011,6 +1049,28 @@ class SharedEnvironmentAllocations:
         result: EnvironmentFactoryResult,
         *,
         allocation_session_id: str,
+        recorded: bool = True,
+        **arguments: Any,
+    ) -> BoundWorkspace | None:
+        """Bind it as the scope's own, so that its workspaces outlast the session that asks."""
+
+        return await self._workspace_claims.for_allocation(
+            lambda: self._bind_and_check_claimed(
+                key, factory, result, allocation_session_id=allocation_session_id, **arguments
+            ),
+            owner_session_id=key.owner_session_id,
+            allocation_session_id=allocation_session_id,
+            environment_name=key.environment_name,
+            recorded=recorded,
+        )
+
+    async def _bind_and_check_claimed(
+        self,
+        key: SharedAllocationKey,
+        factory: EnvironmentFactory,
+        result: EnvironmentFactoryResult,
+        *,
+        allocation_session_id: str,
         agent_name: str,
         generation: int,
         recovery_state: dict[str, Any] | None = None,
@@ -1088,7 +1148,7 @@ class SharedEnvironmentAllocations:
         # The entry owns the allocation until a discard positively succeeds: a
         # failed one stays held, and a later end_owner or close retries it.
         entry.release_outcome = "failed"
-        entry.discard_task = asyncio.ensure_future(self._discard(entry))
+        entry.discard_task = start_apart_from_session(self._discard(entry))
         self._closing.add(entry)
         if await asyncio.shield(entry.discard_task):
             self._closing.discard(entry)
@@ -1121,16 +1181,17 @@ class SharedEnvironmentAllocations:
                 allocation_session_id=allocation_session_id,
                 agent_name=request.agent_name,
                 generation=generation,
+                recorded=False,
             )
         except BaseException:
             # A retried creation needs a fresh identity, since the failed
             # entry still owns the old one until its discard succeeds.
             self._allocation_ids.pop(key, None)
             await self._discard_failed_creation(
-                _SharedAllocation(key=key, factory=factory, result=result, bound=None)
+                _SharedAllocation(key, factory, result, None, allocation_session_id)
             )
             raise
-        entry = _SharedAllocation(key=key, factory=factory, result=result, bound=bound)
+        entry = _SharedAllocation(key, factory, result, bound, allocation_session_id)
         self._allocation_ids.pop(key, None)
         self._live[key] = entry
         return entry
@@ -1219,27 +1280,51 @@ class SharedEnvironmentAllocations:
                 operation=EnvironmentFactoryOperation.RECONNECT,
                 reconnect_metadata=record.reconnect_metadata,
             )
+            result: EnvironmentFactoryResult | None = None
+            bound: BoundWorkspace | None = None
             try:
-                result = await factory.create(reconnect)
-                _require_result(result)
+                created = await factory.create(reconnect)
+                _require_result(created)
+                result = created
                 # A deferred factory's RECONNECT only rebuilds a placeholder; it
                 # finds a missing resource when the binding recovers, here. So a
-                # failed adoption gets the same disposal check as a failed
-                # reconnect.
-                return await self._adopt_reconnected(
-                    key,
-                    factory,
-                    result,
-                    record,
-                    generation,
-                    attempt_id,
-                    bind=create,
-                    workflow_owner=claimant.workflow,
-                )
-            except (SharedAllocationClaimLost, SharedAllocationScopeClosedError):
-                raise
-            except Exception:
-                if record.kept_for_resume and not await _positively_disposed(factory, reconnect):
+                # failed bind for a deferred factory gets the same disposal and
+                # retryability check as a failed reconnect.
+                if record.state == "live" or create:
+                    bound = await self._bind_and_check(
+                        key,
+                        factory,
+                        result,
+                        allocation_session_id=record.allocation_session_id,
+                        agent_name=record.agent_name,
+                        generation=generation,
+                        recovery_state=record.binding_state if record.state == "live" else None,
+                        workflow_owner=claimant.workflow,
+                    )
+            except BaseException as failure:
+                binding = None if result is None else result.environment.binding
+                if result is None:
+                    reconnect_failed = True
+                elif isinstance(binding, DeferredWorkspaceBinding):
+                    reconnect_failed = not binding.materialization._materializer_succeeded
+                else:
+                    reconnect_failed = factory.deferred_materialization
+                if result is not None:
+                    await _preserve_resources(result, into=failure, background=self._background)
+                if not isinstance(failure, Exception) or isinstance(
+                    failure, (SharedAllocationClaimLost, SharedAllocationScopeClosedError)
+                ):
+                    raise
+                # Another session's claim says nothing about the allocation, which is still there.
+                if isinstance(failure, (WorkspaceInUse, WorkspaceChangedSinceLoss)):
+                    raise
+                disposed = await _positively_disposed(factory, reconnect)
+                if (
+                    record.kept_for_resume
+                    and reconnect_failed
+                    and not disposed
+                    and not _is_retryable_reconnect_error(factory, reconnect, failure)
+                ):
                     # An interrupted release left this for the resume, but it
                     # can't be reconnected (its binding may have disposed of it
                     # in a way the factory can't prove). Continue on a new
@@ -1253,10 +1338,14 @@ class SharedEnvironmentAllocations:
                         key.environment_name,
                         key.owner_session_id,
                     )
+                    # The interrupted release had finished its copy-back before it kept this.
                     if not create:
-                        await records.orphan(record_id, record)
+                        if await records.orphan(record_id, record):
+                            await self.forget_workspace_claim(record)
                         return None
+                    kept = record
                     record = await records.orphan_and_replace_with_fresh(record_id, record)
+                    await self.forget_workspace_claim(kept)
                     return await self._create_recorded(
                         key,
                         factory,
@@ -1266,9 +1355,9 @@ class SharedEnvironmentAllocations:
                         attempt_id,
                         workflow_owner=claimant.workflow,
                     )
-                if not await _positively_disposed(factory, reconnect):
-                    # The allocation may hold the run's only copy of its work;
-                    # keep the record for a retry.
+                if not disposed:
+                    # The allocation may hold the run's only copy of its work, or
+                    # the reconnect failure is temporary; keep the record for a retry.
                     raise
                 _LOGGER.warning(
                     "The shared allocation of environment %r that workflow run %s "
@@ -1283,6 +1372,15 @@ class SharedEnvironmentAllocations:
                     )
                     return None
                 record = await records.replace_with_fresh(record_id, record)
+            else:
+                return await self._finish_reconnected_adoption(
+                    key,
+                    factory,
+                    result,
+                    bound,
+                    record,
+                    attempt_id,
+                )
         if not create:
             return None
         previous = claim.previous
@@ -1305,38 +1403,20 @@ class SharedEnvironmentAllocations:
             ),
         )
 
-    async def _adopt_reconnected(
+    async def _finish_reconnected_adoption(
         self,
         key: SharedAllocationKey,
         factory: EnvironmentFactory,
         result: EnvironmentFactoryResult,
+        bound: BoundWorkspace | None,
         record: SharedAllocationRecord,
-        generation: int,
         attempt_id: str,
-        *,
-        bind: bool,
-        workflow_owner: bool,
     ) -> _SharedAllocation:
-        """Attach to a reconnected allocation without disposing of it on failure."""
+        """Persist a reconnected allocation's live state without disposing of it on failure."""
 
         records = self._records
         assert records is not None
         binding = result.environment.binding
-        bound: BoundWorkspace | None = None
-        if record.state == "live" or bind:
-            # A live allocation's bound workspace is rebuilt from its recorded
-            # state, so nothing is copied in again. One that was created but
-            # never bound has no work yet, so binding it now copies the source in.
-            bound = await self._bind_and_check(
-                key,
-                factory,
-                result,
-                allocation_session_id=record.allocation_session_id,
-                agent_name=record.agent_name,
-                generation=generation,
-                recovery_state=record.binding_state if record.state == "live" else None,
-                workflow_owner=workflow_owner,
-            )
         try:
             if record.state == "created" and bound is not None and binding is not None:
                 record = await records.update(
@@ -1351,16 +1431,18 @@ class SharedEnvironmentAllocations:
                 # failed reconnect may be all that stands between the run and
                 # newer work in it, so it is kept for a retry again.
                 record = await records.update(key.record_id, record, kept_for_resume=False)
-        except BaseException:
+        except BaseException as failure:
             if bound is not None and binding is not None:
                 with contextlib.suppress(Exception):
                     binding.abandon(bound)
+            await _preserve_resources(result, into=failure, background=self._background)
             raise
         return _SharedAllocation(
             key=key,
             factory=factory,
             result=result,
             bound=bound,
+            allocation_session_id=record.allocation_session_id,
             record=record,
             attempts={attempt_id},
         )
@@ -1386,7 +1468,12 @@ class SharedEnvironmentAllocations:
             key, factory, request, record, interrupted_plain_create=interrupted_plain_create
         )
         entry = _SharedAllocation(
-            key=key, factory=factory, result=result, bound=None, attempts={attempt_id}
+            key=key,
+            factory=factory,
+            result=result,
+            bound=None,
+            allocation_session_id=record.allocation_session_id,
+            attempts={attempt_id},
         )
         try:
             record = await records.update(
@@ -1435,7 +1522,8 @@ class SharedEnvironmentAllocations:
             # The discard checks the claim first, so it never disposes of an
             # allocation another attempt has taken over.
             with contextlib.suppress(Exception):
-                await records.orphan(record_id, record)
+                if await records.orphan(record_id, record):
+                    await self.forget_workspace_claim(record)
             await self._discard_failed_creation(entry)
             raise
         entry.record = record
@@ -1647,7 +1735,7 @@ class SharedEnvironmentAllocations:
         entry.detached.set()
         if entry.attachments or entry.release_outcome is None or entry not in self._closing:
             return
-        task = asyncio.get_running_loop().create_task(
+        task = start_apart_from_session(
             self._settle_in_background(entry),
             name="cayu-shared-environment-release",
         )
@@ -1671,7 +1759,7 @@ class SharedEnvironmentAllocations:
         task = entry.release_task
         if task is None or (task.done() and (task.cancelled() or task.exception() is not None)):
             outcome = entry.release_outcome or "interrupted"
-            task = asyncio.ensure_future(self._release(entry, outcome))
+            task = start_apart_from_session(self._release(entry, outcome))
             entry.release_task = task
         return task
 
@@ -1688,10 +1776,9 @@ class SharedEnvironmentAllocations:
             raise
 
     async def _release_once(self, entry: _SharedAllocation, outcome: str) -> None:
-        if entry.record is not None and not await self._still_holds(entry):
-            # A newer attempt of the run took the allocation over in another
-            # process; finalizing it here would dispose of that attempt's work.
-            self._forget(entry)
+        standing = await self._standing(entry)
+        if standing != "current":
+            await self._let_go(entry, standing)
             return
         binding = entry.environment.binding
         if (
@@ -1720,9 +1807,13 @@ class SharedEnvironmentAllocations:
 
             token = finalization_disposal_checkpoint.set(checkpoint_disposal)
             try:
-                await binding.finalize(entry.bound, outcome=outcome)
+                async with self._copying_back(entry) as claim:
+                    await binding.finalize(entry.bound, outcome=outcome)
             finally:
                 finalization_disposal_checkpoint.reset(token)
+            if claim.standing != "current":
+                await self._let_go(entry, claim.standing)
+                return
             if await self._keep_for_resume(entry, binding, outcome):
                 # The binding left the allocation in place for the owner to
                 # resume (Lambda MicroVM suspends an interrupted one), so its
@@ -1735,11 +1826,39 @@ class SharedEnvironmentAllocations:
                 # an orphan, starts a fresh allocation instead.
                 await self._orphan_record(entry)
                 return
+            post_settlement = claim.post_settlement
         elif entry.result.release is not None:
+            post_settlement = []
             await entry.result.release(EnvironmentFactoryReleaseAction.DISCARD)
         elif (runner := entry.environment.runner) is not None:
+            post_settlement = []
             await runner.close()
-        await self._forget_record(entry)
+        else:
+            post_settlement = []
+        if await self._forget_record(entry):
+            for cleanup in post_settlement:
+                with contextlib.suppress(Exception):
+                    await cleanup()
+
+    async def _let_go(self, entry: _SharedAllocation, standing: AllocationStanding) -> None:
+        """Release an allocation that isn't its scope's current one, without copying it back."""
+
+        if standing == "lost":
+            # A newer attempt of the run took the allocation over in another
+            # process; finalizing it here would dispose of that attempt's work.
+            self._forget(entry)
+            return
+        # A newer attempt has a sandbox of its own, and nobody else may be able to reach this one.
+        _LOGGER.warning(
+            "A newer attempt replaced the shared allocation of environment %r; it is disposed "
+            "of, and work that existed only in it is lost.",
+            entry.key.environment_name,
+        )
+        if not await self._discard(entry):
+            raise RuntimeError(
+                f"Discarding the shared allocation of environment {entry.key.environment_name!r} "
+                "failed; it is kept for a retry."
+            )
 
     async def _keep_for_resume(
         self, entry: _SharedAllocation, binding: WorkspaceBinding, outcome: str
@@ -1800,7 +1919,8 @@ class SharedEnvironmentAllocations:
         if record is None or self._records is None:
             return
         try:
-            await self._records.orphan(entry.key.record_id, record)
+            if await self._records.orphan(entry.key.record_id, record):
+                await self.forget_workspace_claim(record)
         except Exception as error:
             _LOGGER.warning(
                 "Keeping the record of environment %r's shared allocation, whose disposal "
@@ -1852,19 +1972,57 @@ class SharedEnvironmentAllocations:
             )
             return False
 
-    async def _still_holds(self, entry: _SharedAllocation) -> bool:
+    async def _standing(self, entry: _SharedAllocation) -> AllocationStanding:
         record = entry.record
-        assert record is not None and self._records is not None
-        return await self._records.holds(
+        if record is None:
+            return "current"
+        assert self._records is not None
+        return await self._records.standing(
             record.owner_session_id, record.allocation_session_id, entry.attempts
         )
 
-    async def _forget_record(self, entry: _SharedAllocation) -> None:
-        """Drop a disposed allocation's record; a record left behind is reaped later."""
+    @contextlib.asynccontextmanager
+    async def _copying_back(self, entry: _SharedAllocation) -> AsyncIterator[_CopyBackHold]:
+        """Copy ``entry`` back inside; the binding asks right before it changes the source.
 
+        Staging can take long. In that time a newer attempt of the run can take the allocation
+        over, or replace it with a fresh one if it can't reconnect, and copy its files back.
+        Ends quietly then, with ``standing`` set; the binding wrote nothing.
+        """
+
+        hold = _CopyBackHold()
+        if entry.record is None:
+            yield hold
+            return
+
+        async def require_current() -> None:
+            hold.standing = await self._standing(entry)
+            if hold.standing == "replaced":
+                # The binding still closes what it holds.
+                raise CopyBackSettled("A newer attempt of the run replaced this allocation.")
+            if hold.standing == "lost":
+                raise _taken_over(entry)
+
+        token = copy_back_guard.set(
+            CopyBackGuard(require_current, on_after_settlement=hold.post_settlement.append)
+        )
+        try:
+            yield hold
+        except Exception:
+            if hold.standing == "current":
+                raise
+        finally:
+            copy_back_guard.reset(token)
+
+    async def _forget_record(self, entry: _SharedAllocation) -> bool:
+        """Drop a disposed allocation's record; returns whether the record is durably gone."""
+
+        await self._workspace_claims.let_go(
+            entry.key.owner_session_id, allocation_session_id=entry.allocation_session_id
+        )
         record = entry.record
         if record is None or self._records is None:
-            return
+            return True
         try:
             await self._records.remove(
                 record.owner_session_id, record.allocation_session_id, entry.attempts
@@ -1876,6 +2034,8 @@ class SharedEnvironmentAllocations:
                 entry.key.environment_name,
                 type(error).__name__,
             )
+            return False
+        return True
 
     def _forget(self, entry: _SharedAllocation) -> None:
         """Drop this process's hold on an allocation without touching the allocation."""
@@ -1897,7 +2057,7 @@ class SharedEnvironmentAllocations:
 
         task = entry.discard_task
         if task is None or (task.done() and not _discarded(task)):
-            task = asyncio.ensure_future(self._discard(entry))
+            task = start_apart_from_session(self._discard(entry))
             entry.discard_task = task
         await asyncio.wait([task])
         if _discarded(task):
@@ -1918,7 +2078,7 @@ class SharedEnvironmentAllocations:
         binding = entry.environment.binding
         if entry.record is not None and not entry.resources_discarded:
             try:
-                held = await self._still_holds(entry)
+                standing = await self._standing(entry)
             except Exception as error:
                 _LOGGER.warning(
                     "Checking the claim on environment %r's shared allocation failed (%s); "
@@ -1927,7 +2087,7 @@ class SharedEnvironmentAllocations:
                     type(error).__name__,
                 )
                 return False
-            if not held:
+            if standing == "lost":
                 # Another attempt took it over: it isn't this process's to discard.
                 self._forget(entry)
                 return True
@@ -1941,9 +2101,13 @@ class SharedEnvironmentAllocations:
                     # binding's retained state, which a factory discard would
                     # move past (releasing immutable inputs the retry then
                     # can't mark closing).
-                    await binding.finalize(
-                        entry.bound, outcome=entry.release_outcome or "interrupted"
-                    )
+                    async with self._copying_back(entry) as claim:
+                        await binding.finalize(
+                            entry.bound, outcome=entry.release_outcome or "interrupted"
+                        )
+                    if claim.standing == "lost":
+                        self._forget(entry)
+                        return True
             except Exception as error:
                 keep_cleanup_owners(error, into=entry.cleanup_successors)
                 _LOGGER.warning(
@@ -2046,6 +2210,7 @@ class SharedEnvironmentAllocations:
                     record.allocation_session_id,
                 )
                 continue
+            await self.forget_workspace_claim(record)
             reaped += 1
         return reaped
 
@@ -2279,16 +2444,17 @@ class SharedEnvironmentAllocations:
             # Done before a crash that came ahead of the step's journaling.
             return False
         _require_copy_back_while_bound(entry)
-        if record is not None and not await self._still_holds(entry):
-            raise SharedAllocationClaimLost(
-                "Another workflow attempt took over the shared allocation of environment "
-                f"{entry.key.environment_name!r}; this one can't copy it back."
-            )
+        if await self._standing(entry) != "current":
+            raise _taken_over(entry)
         try:
-            await binding._copy_back_while_bound(bound, outcome="completed")
+            async with self._copying_back(entry) as claim:
+                await binding._copy_back_while_bound(bound, outcome="completed")
         except BaseException:
             await self._mark_copy_back_pending(entry, session_id)
             raise
+        if claim.standing != "current":
+            # The files are the newer attempt's to copy back now.
+            raise _taken_over(entry)
         # Everything in the allocation is published now, including the work of
         # steps whose copy-back failed earlier.
         published = (*sorted(_pending_copy_backs(entry) - {session_id}), session_id)
@@ -2358,6 +2524,25 @@ class SharedEnvironmentAllocations:
 
     def holds_allocation(self, allocation_session_id: str) -> bool:
         return allocation_session_id in self._held_allocation_ids()
+
+    async def recover_for_copy_back(
+        self, record: SharedAllocationRecord, recover: Callable[[], Awaitable[BoundWorkspace]]
+    ) -> BoundWorkspace:
+        """Run ``recover`` for a hand release, which claims the source again."""
+
+        return await self._workspace_claims.for_allocation(
+            recover,
+            owner_session_id=record.owner_session_id,
+            allocation_session_id=record.allocation_session_id,
+            environment_name=record.environment_name,
+            recorded=True,
+            deliberate=True,
+        )
+
+    async def forget_workspace_claim(self, record: SharedAllocationRecord) -> None:
+        await self._workspace_claims.allocation_is_gone(
+            record.owner_session_id, record.allocation_session_id
+        )
 
     async def owner_ended(self, owner: Session) -> bool:
         return await self._owner_ended(owner)
@@ -2557,6 +2742,169 @@ def _binding_recovery_state(
         return None
 
 
+_TRANSIENT_HTTP_STATUS_CODES = frozenset({408, 425, 429})
+_BOTOCORE_TRANSIENT_ERROR_CODES = frozenset(
+    {
+        "InternalServerException",
+        "ServiceUnavailableException",
+        "ThrottlingException",
+        "TooManyRequestsException",
+        "RequestTimeout",
+        "RequestTimeoutException",
+        "SlowDown",
+        "PriorRequestNotComplete",
+    }
+)
+_BOTOCORE_TRANSIENT_ERROR_TYPES = frozenset(
+    {
+        "ConnectTimeoutError",
+        "ConnectionClosedError",
+        "EndpointConnectionError",
+        "ReadTimeoutError",
+        "ProxyConnectionError",
+    }
+)
+_DOCKER_EGRESS_TRANSIENT_RECONNECT_CODES = frozenset(
+    {
+        "daemon_unavailable",
+        "state_unavailable",
+        "ownership_conflict",
+        "ownership_uncertain",
+        "control_server_unavailable",
+    }
+)
+
+
+def _is_transient_http_status(status: object) -> bool:
+    return type(status) is int and (status in _TRANSIENT_HTTP_STATUS_CODES or 500 <= status <= 599)
+
+
+def _is_transient_botocore_error(error: BaseException) -> bool | None:
+    if type(error).__name__ in _BOTOCORE_TRANSIENT_ERROR_TYPES:
+        return True
+    try:
+        response = getattr(error, "response", None)
+    except Exception:
+        return None
+    if not isinstance(response, Mapping):
+        return None
+    saw_botocore_shape = False
+    details = response.get("Error")
+    if isinstance(details, Mapping):
+        code = details.get("Code")
+        if type(code) is str:
+            saw_botocore_shape = True
+            if code in _BOTOCORE_TRANSIENT_ERROR_CODES:
+                return True
+    metadata = response.get("ResponseMetadata")
+    if isinstance(metadata, Mapping):
+        status = metadata.get("HTTPStatusCode")
+        if type(status) is int:
+            saw_botocore_shape = True
+            if _is_transient_http_status(status):
+                return True
+    return False if saw_botocore_shape else None
+
+
+def _is_default_retryable_reconnect_error(error: BaseException) -> bool | None:
+    if isinstance(
+        error,
+        (
+            TimeoutError,
+            ConnectionError,
+            SidecarEndpointTransientError,
+            SidecarLifecycleInProgress,
+            SidecarOwnershipUnverified,
+            SidecarEndpointUnauthorized,
+            httpx.TimeoutException,
+            httpx.NetworkError,
+            httpx.RemoteProtocolError,
+        ),
+    ):
+        return True
+    if isinstance(
+        error,
+        (
+            SidecarProtocolError,
+            EgressReconnectNotFoundError,
+            InvalidEgressReconnectMetadataError,
+            UnsupportedEgressReconnectError,
+        ),
+    ):
+        return False
+    if isinstance(error, httpx.HTTPStatusError):
+        try:
+            status = getattr(getattr(error, "response", None), "status_code", None)
+        except Exception:
+            return None
+        return _is_transient_http_status(status) if type(status) is int else None
+    if isinstance(error, DockerEgressReconnectError):
+        return error.code in _DOCKER_EGRESS_TRANSIENT_RECONNECT_CODES
+    return _is_transient_botocore_error(error)
+
+
+def _factory_reconnect_retryable(
+    factory: EnvironmentFactory,
+    request: EnvironmentFactoryRequest,
+    error: BaseException,
+) -> bool | None:
+    try:
+        decision = factory.is_reconnect_error_retryable(request, error)
+    except Exception:
+        _LOGGER.warning(
+            "Environment factory %r failed while classifying a reconnect error (%s); "
+            "falling back to built-in rules.",
+            request.environment_name,
+            type(error).__name__,
+            exc_info=True,
+        )
+        return None
+    return decision if type(decision) is bool else None
+
+
+def _is_retryable_reconnect_error(
+    factory: EnvironmentFactory,
+    request: EnvironmentFactoryRequest,
+    error: BaseException,
+) -> bool:
+    """Whether a failed RECONNECT on a kept allocation is temporary and should be retried."""
+
+    top_decision = _factory_reconnect_retryable(factory, request, error)
+    if top_decision is not None:
+        return top_decision
+    pending: list[BaseException] = [error]
+    visited: set[int] = set()
+    found_retryable = False
+    while pending:
+        node = pending.pop()
+        identity = id(node)
+        if identity in visited:
+            continue
+        visited.add(identity)
+        decision = None if node is error else _factory_reconnect_retryable(factory, request, node)
+        if decision is None:
+            try:
+                explicit = getattr(node, "retryable", None)
+            except Exception:
+                explicit = None
+            if type(explicit) is bool:
+                decision = explicit
+        if decision is None:
+            decision = _is_default_retryable_reconnect_error(node)
+        if decision is False:
+            return False
+        if decision is True:
+            found_retryable = True
+        cause = exception_cause(node)
+        if cause is not None:
+            pending.append(cause)
+        if isinstance(node, BaseExceptionGroup):
+            children = exception_group_children(node)
+            if children is not None:
+                pending.extend(reversed(children))
+    return found_retryable
+
+
 async def _positively_disposed(
     factory: EnvironmentFactory, request: EnvironmentFactoryRequest
 ) -> bool:
@@ -2566,6 +2914,45 @@ async def _positively_disposed(
         return await factory.is_allocation_disposed(request) is True
     except Exception:
         return False
+
+
+async def _preserve_resources(
+    result: EnvironmentFactoryResult,
+    *,
+    into: BaseException | None = None,
+    background: set[asyncio.Task[None]] | None = None,
+) -> None:
+    """Detach host-side handles of a reconnected result without disposing of the allocation."""
+
+    if result.release is None:
+        return
+    try:
+        await asyncio.wait_for(
+            result.release(EnvironmentFactoryReleaseAction.PRESERVE),
+            timeout=result.release_timeout_s,
+        )
+    except Exception as error:
+        handed_off: list[asyncio.Task[None]] = []
+        keep_cleanup_owners(error, into=handed_off)
+        if into is not None:
+            keep_cleanup_owners(handed_off, into=into)
+        if background is not None:
+            for task in handed_off:
+                if task.done():
+                    continue
+                background.add(task)
+
+                def _retire(completed: asyncio.Task[None]) -> None:
+                    background.discard(completed)
+                    if not completed.cancelled():
+                        completed.exception()
+
+                task.add_done_callback(_retire)
+        _LOGGER.warning(
+            "Preserving host handles of a reconnected shared allocation failed; "
+            "keeping the primary error.",
+            exc_info=True,
+        )
 
 
 async def _await_cleanup_successors(entry: _SharedAllocation) -> None:
@@ -2717,6 +3104,13 @@ class _SharedAllocationFactory(EnvironmentFactory):
         # The shared allocation has no per-session durable intent.
         del request
         return None
+
+    def is_reconnect_error_retryable(
+        self,
+        request: EnvironmentFactoryRequest,
+        error: BaseException,
+    ) -> bool | None:
+        return self._inner.is_reconnect_error_retryable(request, error)
 
     async def create(self, request: EnvironmentFactoryRequest) -> EnvironmentFactoryResult:
         if request.reconnect_metadata:

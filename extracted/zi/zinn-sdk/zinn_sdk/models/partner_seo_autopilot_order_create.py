@@ -13,6 +13,7 @@ from ..types import UNSET, Unset
 if TYPE_CHECKING:
     from ..models.partner_seo_autopilot_order_create_brand import PartnerSeoAutopilotOrderCreateBrand
     from ..models.partner_seo_autopilot_order_create_target import PartnerSeoAutopilotOrderCreateTarget
+    from ..models.partner_seo_listings_business import PartnerSeoListingsBusiness
 
 
 T = TypeVar("T", bound="PartnerSeoAutopilotOrderCreate")
@@ -31,6 +32,8 @@ class PartnerSeoAutopilotOrderCreate:
             PartnerSeoAutopilotOrderCreateSettlement.PARTNER.
         target (PartnerSeoAutopilotOrderCreateTarget | Unset): Required for a link placement; the page on the brand's
             site it points at.
+        business (PartnerSeoListingsBusiness | Unset): The business to list (Local Listings packs `seo_addon_local_25`
+            and `seo_addon_local_50`). Any other name is refused.
         locale (str | Unset):  Default: 'en'.
         buyer_ref (str | Unset): Your own reference for this sale, echoed back.
         notes (str | Unset):
@@ -48,6 +51,7 @@ class PartnerSeoAutopilotOrderCreate:
     brand: PartnerSeoAutopilotOrderCreateBrand
     settlement: PartnerSeoAutopilotOrderCreateSettlement | Unset = PartnerSeoAutopilotOrderCreateSettlement.PARTNER
     target: PartnerSeoAutopilotOrderCreateTarget | Unset = UNSET
+    business: PartnerSeoListingsBusiness | Unset = UNSET
     locale: str | Unset = "en"
     buyer_ref: str | Unset = UNSET
     notes: str | Unset = UNSET
@@ -71,6 +75,10 @@ class PartnerSeoAutopilotOrderCreate:
         target: dict[str, Any] | Unset = UNSET
         if not isinstance(self.target, Unset):
             target = self.target.to_dict()
+
+        business: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.business, Unset):
+            business = self.business.to_dict()
 
         locale = self.locale
 
@@ -101,6 +109,8 @@ class PartnerSeoAutopilotOrderCreate:
             field_dict["settlement"] = settlement
         if target is not UNSET:
             field_dict["target"] = target
+        if business is not UNSET:
+            field_dict["business"] = business
         if locale is not UNSET:
             field_dict["locale"] = locale
         if buyer_ref is not UNSET:
@@ -122,6 +132,7 @@ class PartnerSeoAutopilotOrderCreate:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.partner_seo_autopilot_order_create_brand import PartnerSeoAutopilotOrderCreateBrand  # noqa: PLC0415
         from ..models.partner_seo_autopilot_order_create_target import PartnerSeoAutopilotOrderCreateTarget  # noqa: PLC0415
+        from ..models.partner_seo_listings_business import PartnerSeoListingsBusiness  # noqa: PLC0415
 
         d = dict(src_dict)
         offer_code = d.pop("offer_code")
@@ -143,6 +154,13 @@ class PartnerSeoAutopilotOrderCreate:
             target = UNSET
         else:
             target = PartnerSeoAutopilotOrderCreateTarget.from_dict(_target)
+
+        _business = d.pop("business", UNSET)
+        business: PartnerSeoListingsBusiness | Unset
+        if isinstance(_business, Unset):
+            business = UNSET
+        else:
+            business = PartnerSeoListingsBusiness.from_dict(_business)
 
         locale = d.pop("locale", UNSET)
 
@@ -169,6 +187,7 @@ class PartnerSeoAutopilotOrderCreate:
             brand=brand,
             settlement=settlement,
             target=target,
+            business=business,
             locale=locale,
             buyer_ref=buyer_ref,
             notes=notes,

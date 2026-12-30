@@ -13,12 +13,15 @@
 #
 #    You should have received a copy of the GNU Lesser General Public License
 #    along with this program.  If not, see <http://www.gnu.org/licenses/>.
-from pydifact.exceptions import EDISyntaxError
-from pydifact.parser import Parser, TokenIterator
-from pydifact.segments import Segment
-from pydifact.control.characters import Characters
-from pydifact.token import Token
 import pytest
+
+from pydifact.control.characters import Characters
+from pydifact.exceptions import EDISyntaxError, NonConformantEDIWarning, ValidationError
+from pydifact.parser import Parser, TokenIterator
+from pydifact.segmentcollection import Interchange
+from pydifact.segments import Segment
+from pydifact.syntax import v1, v3, v4
+from pydifact.token import Token
 
 # @pytest.fixture
 # def mocked_tokenizer(mocker):
@@ -107,9 +110,9 @@ def test_compare_equal_segments(parser, default_una_segment):
     a = Segment("RFF", ["PD", "50515"])
     b = Segment("RFF", ["PD", "50515"])
     assert a == b
-    assert (
-        a is not b
-    ), "Two separatedly, but visually identically created Segment objects may not be the same object."
+    assert a is not b, (
+        "Two separatedly, but visually identically created Segment objects may not be the same object."
+    )
 
 
 def test_una_parser1(parser):
@@ -272,7 +275,7 @@ def test_message_end_without_control_char():
 
 
 def test_edifact_text_with_newlines():
-    example_text = """UNB+IBMA:1+FACHARZT A+PRAKTIKER X+950402+1200+1'
+    example_text = """UNB+IBMA:1+FACHARZT A+PRAKTIKER X+950402:1200+1'
 UNH+000001+MEDRPT:1:901:UN'
 BGM+080+++19950402++123401011967+19670101'
 FTX+BFD++Keine Wachstumsstörungen.:'
@@ -340,10 +343,97 @@ class TestTokenIterator:
 
 
 def test_edifact_text_with_newline_at_end():
-    example_text = """UNB+IBMA:1+FACHARZT A+PRAKTIKER X+950402+1200+1'
+    example_text = """UNB+IBMA:1+FACHARZT A+PRAKTIKER X+950402:1200+1'
 UNH+000001+MEDRPT:1:901:UN'
 UNT+7+000001'
 UNZ+2+1'
 """
     segments = list(Parser().parse(example_text))
     assert len(segments) == 4
+
+
+# UNH message reference number (0062) is limited to an..14; segments are only
+# validated after UNB has set the syntax version
+INVALID_EDI = (
+    "UNA:+,? 'UNB+UNOC:1+1234+3333+200102:2212+42'UNH+123456789012345+PAORES:93:1:IA'"
+)
+
+
+def test_parser_validates_segments_by_default():
+    with pytest.raises(ValidationError):
+        list(Parser().parse(INVALID_EDI))
+
+
+def test_parser_without_validation():
+    segments = list(Parser(validate=False).parse(INVALID_EDI))
+    assert [s.tag for s in segments] == ["UNA", "UNB", "UNH"]
+    assert segments[2].elements[0] == "123456789012345"
+
+
+def test_parser_with_explicit_directory_validates_service_segments():
+    """Service segments must be validated against the service directory, not `directory`."""
+    edi = (
+        "UNB+UNOA:4+SENDER+RECIPIENT+20240101:1200+REF1'"
+        "UNH+1+INVOIC:D:24A:UN'"
+        "BGM+380+1'"
+        "UNT+3+1'"
+        "UNZ+1+REF1'"
+    )
+    interchange = Interchange.from_str(edi, parser=Parser(directory="d24a"))
+    assert [s.tag for s in interchange.segments] == ["UNH", "BGM", "UNT"]
+
+
+def test_escaped_terminator_before_una_is_no_service_string_advice():
+    """An escaped segment terminator followed by "UNA" is free text, not a UNA segment."""
+    edi = (
+        "UNB+UNOA:4+SENDER+RECIPIENT+20240101:1200+REF1'"
+        "UNH+1+ORDERS:D:96A:UN'"
+        "FTX+AAI+++Don?'UNAble to ship'"
+        "UNT+3+1'"
+        "UNZ+1+REF1'"
+    )
+    segments = list(Parser(validate=False).parse(edi))
+    assert [s.tag for s in segments] == ["UNB", "UNH", "FTX", "UNT", "UNZ"]
+    assert segments[2].elements[3] == "Don'UNAble to ship"
+
+
+def test_una_with_leading_whitespace():
+    """Whitespace (or a BOM) before a leading UNA must not hide the UNA segment."""
+    with pytest.warns(NonConformantEDIWarning, match="Leading whitespace"):
+        segments = list(Parser().parse("\nUNA:+.? 'FOO+TEST'"))
+    assert segments == [Segment("UNA", ":+.? '"), Segment("FOO", "TEST")]
+
+
+def test_parser_reuse_resets_version():
+    """Regression: a reused Parser must not leak the UNB version of the
+    previous interchange into the next parse."""
+    parser = Parser()
+    list(parser.parse("UNB+UNOC:3+1+2+200102:2212+42'UNZ+1+42'"))
+    assert parser.version == "3"
+    list(parser.parse("BGM+220+1'"))
+    assert parser.version == ""
+    assert parser.syntax_identifier == ""
+
+
+@pytest.mark.parametrize(
+    "unb, expected_cls",
+    [
+        ("UNB+UNOA:1+1+2+200102:2212+42'", v1.UNBSegment),
+        ("UNB+UNOC:3+1+2+200102:2212+42'", v3.UNBSegment),
+        ("UNB+UNOC:4+1+2+20200102:2212+42'", v4.UNBSegment),
+    ],
+)
+def test_interchange_yields_typed_unb(unb, expected_cls):
+    """The parser picks the typed UNB class matching the syntax version in the
+    UNB header, without the user importing the syntax modules."""
+    interchange = Interchange.from_str(f"{unb}UNZ+0+42'")
+    header = interchange.get_header_segment()
+    assert type(header) is expected_cls
+    assert header == Segment("UNB", *header.elements)
+    assert Segment("UNB", *header.elements) == header
+
+
+def test_unknown_syntax_version_yields_generic_unb():
+    """No typed UNB for syntax version 2 - the generic Segment is used."""
+    interchange = Interchange.from_str("UNB+UNOA:2+1+2+200102:2212+42'UNZ+0+42'")
+    assert type(interchange.get_header_segment()) is Segment

@@ -25,8 +25,9 @@ import tensornetwork as tn
 from . import gates
 from .cons import backend, dtypestr
 from .quantum import QuOperator
+from .channels import embed_diagonal, embed_kraus
 from .interfaces.tensortrans import tensor_to_numpy
-from .utils import is_sequence
+from .utils import is_number, is_sequence
 from .vis import qir2tex
 
 logger = logging.getLogger(__name__)
@@ -84,6 +85,8 @@ defined_gates = (
 class AbstractCircuit:
     _nqubits: int
     _d: int = 2
+    _leakage: bool = False
+    _recorded: bool = True  # whether the qir has all operations
     _qir: List[Dict[str, Any]]
     _extra_qir: List[Dict[str, Any]]
     inputs: Tensor
@@ -124,6 +127,35 @@ class AbstractCircuit:
         raise NotImplementedError
 
     @staticmethod
+    def _is_qubit_gate(gate: Any) -> bool:
+        edges = gate.edges if isinstance(gate, tn.Node) else gate.out_edges
+        return all(e.dimension == 2 for e in edges)
+
+    def _embed_gate(self, gate: Any, diagonal: bool = False) -> Any:
+        # a qubit gate acts trivially when any of its qubits is leaked
+        if not self._is_qubit_gate(gate):
+            return gate
+        is_node = isinstance(gate, tn.Node)
+        # gates in the form of a network are contracted first
+        tensor = gate.tensor if is_node else gate.copy().eval()
+        if diagonal:
+            return gates.Gate(embed_diagonal(tensor))
+        embedded = embed_kraus([tensor], is_unitary=True)[0]
+        if is_node:
+            return embedded
+        n = len(gate.out_edges)
+        return QuOperator.from_tensor(embedded.tensor, range(n), range(n, 2 * n))
+
+    def _gate_dim(self, elements: Any, legs: int) -> int:
+        # a leakage circuit takes the elements on qubits or on all three levels
+        if self._leakage:
+            if isinstance(elements, tn.Node):
+                elements = elements.tensor
+            if backend.sizen(gates.array_to_tensor(elements)) == 2**legs:
+                return 2
+        return self._d
+
+    @staticmethod
     def apply_general_variable_gate_delayed(
         gatef: Callable[..., Any],
         name: Optional[str] = None,
@@ -146,13 +178,18 @@ class AbstractCircuit:
 
             if name in diaggates or localname in diaggates:
                 if "dim" not in vars:
-                    vars["dim"] = self._d
+                    if name == "diagonal":
+                        vars["dim"] = self._gate_dim(vars["diag"], len(index))
+                    else:
+                        vars["dim"] = 2 if self._leakage else self._d
                 if name in ["rzm", "cmz"] and "n" not in vars:
                     vars["n"] = len(index)
             if name == "any" and self._d != 2 and vars.get("dim") is None:
-                vars["dim"] = self._d
+                vars["dim"] = self._gate_dim(vars["unitary"], 2 * len(index))
 
             gate = gatef(**vars)
+            if self._leakage:
+                gate = self._embed_gate(gate, diagonal)
 
             self.apply_general_gate(
                 gate,
@@ -227,6 +264,8 @@ class AbstractCircuit:
 
             # split = None
             gate = gatef()
+            if self._leakage:
+                gate = self._embed_gate(gate)
             gate_dict = {"gatef": gatef}
 
             self.apply_general_gate(
@@ -468,7 +507,8 @@ class AbstractCircuit:
         :param circuit_params: Extra circuit parameters.
         :type circuit_params: Optional[Dict[str, Any]]
         :param allow_channel: Whether to replay noise channels. If False, channel
-            entries are omitted, defaults to False.
+            entries are omitted, defaults to False. A state circuit draws the
+            outcome of each channel again.
         :type allow_channel: bool, optional
         :return: The circuit have same gates and instructions in the qir.
         :rtype: Circuit
@@ -492,6 +532,21 @@ class AbstractCircuit:
         c.append_from_qir(qir, allow_channel=allow_channel)
         return c
 
+    def _apply_channel(
+        self, d: Dict[str, Any], status: Optional[Tensor] = None
+    ) -> None:
+        if d.get("channel_f", None) is None:
+            raise ValueError("QIR channel entry is missing `channel_f`.")
+        self.apply_general_kraus_delayed(  # type: ignore
+            d["channel_f"], is_unitary=d.get("channel_unitary", False)
+        )(
+            self,
+            *d["index"],
+            **d.get("channel_parameters", {}),
+            name=d.get("name", None),
+            status=status,
+        )
+
     @staticmethod
     def _apply_qir(
         c: "AbstractCircuit", qir: List[Dict[str, Any]], allow_channel: bool = False
@@ -499,17 +554,7 @@ class AbstractCircuit:
         for d in qir:
             if d.get("is_channel", False):
                 if allow_channel:
-                    channel_f = d.get("channel_f", None)
-                    if channel_f is None:
-                        raise ValueError("QIR channel entry is missing `channel_f`.")
-                    channel_parameters = d.get("channel_parameters", {})
-                    kwargs = dict(channel_parameters)
-                    if "name" in d:
-                        kwargs["name"] = d["name"]
-                    channel_unitary = d.get("channel_unitary", False)
-                    c.apply_general_kraus_delayed(channel_f, is_unitary=channel_unitary)(  # type: ignore
-                        c, *d["index"], **kwargs
-                    )
+                    c._apply_channel(d)
                 continue
             if "parameters" not in d:
                 c.apply_general_gate_delayed(d["gatef"], d["name"], mpo=d["mpo"])(
@@ -711,6 +756,8 @@ class AbstractCircuit:
         """
         if circuit_params is None:
             circuit_params = {}
+        if self._leakage:
+            circuit_params = {"leakage": True, **circuit_params}
         if "nqubits" not in circuit_params:
             if n is not None:
                 circuit_params["nqubits"] = n
@@ -940,15 +987,24 @@ class AbstractCircuit:
             summary[d["name"]] = summary.get(d["name"], 0) + 1
         return summary
 
-    def measure_instruction(self, *index: int, p: float = 0.0) -> None:
+    def measure_instruction(
+        self,
+        *index: int,
+        p: Union[float, Sequence[float]] = 0.0,
+        leaked: float = 1.0,
+    ) -> None:
         """
         add a measurement instruction flag, no effect on numerical simulation
 
         :param index: the corresponding qubits
         :type index: int
         :param p: the probability to flip the recorded outcome in detector and measurement
-            sampling, i.e. the readout error, the measured qubit is not affected, defaults to 0.0
-        :type p: float, optional
+            sampling, i.e. the readout error, the measured qubit is not affected. Two numbers
+            are the probabilities to flip the outcomes 0 and 1, defaults to 0.0
+        :type p: Union[float, Sequence[float]], optional
+        :param leaked: the probability to record 1 for a leaked qubit in a circuit with
+            ``leakage=True``, defaults to 1.0
+        :type leaked: float, optional
         """
         l = len(self._qir)
         if not hasattr(self, "_measure_counter"):
@@ -962,8 +1018,14 @@ class AbstractCircuit:
                 "pos": l,
                 "record_index": self._measure_counter,
             }
-            if p:
-                d["parameters"] = {"p": p}
+            parameters = {}
+            # never compare tensors, which may be traced
+            if not (is_number(p) and p == 0):
+                parameters["p"] = p
+            if not (is_number(leaked) and leaked == 1):
+                parameters["leaked"] = leaked
+            if parameters:
+                d["parameters"] = parameters
             self._measure_counter += 1
             self._extra_qir.append(d)
 
@@ -997,12 +1059,16 @@ class AbstractCircuit:
         """
         raise NotImplementedError("sample_detector is not implemented for this circuit")
 
-    def reset_instruction(self, *index: int) -> None:
+    def reset_instruction(self, *index: int, leaked: float = 0.0) -> None:
         """
         add a reset instruction flag, no effect on numerical simulation
 
         :param index: the corresponding qubits
         :type index: int
+        :param leaked: the probability that a leaked qubit remains leaked in a circuit with
+            ``leakage=True``, defaults to 0.0. A nonzero value connects the qubit before and
+            after the reset, which can make exact detector probabilities much more expensive.
+        :type leaked: float, optional
         """
         l = len(self._qir)
         for ind in index:
@@ -1013,17 +1079,23 @@ class AbstractCircuit:
                 "instruction": True,
                 "pos": l,
             }
+            if not (is_number(leaked) and leaked == 0):
+                d["parameters"] = {"leaked": leaked}
             self._extra_qir.append(d)
 
-    def mr_instruction(self, q: int, p: float = 0.0, **kws: Any) -> None:
+    def mr_instruction(
+        self, q: int, p: Union[float, Sequence[float]] = 0.0, **kws: Any
+    ) -> None:
         """
-        add a measure-reset instruction flag, no effect on numerical simulation
+        add a measure-reset instruction flag, no effect on numerical simulation, it is
+        :py:meth:`measure_instruction` followed by :py:meth:`reset_instruction`, which have
+        the options for leaked qubits
 
         :param q: the corresponding qubit
         :type q: int
         :param p: the probability to flip the recorded outcome, see :py:meth:`measure_instruction`,
             defaults to 0.0
-        :type p: float, optional
+        :type p: Union[float, Sequence[float]], optional
         """
         self.measure_instruction(q, p=p)
         self.reset_instruction(q)
@@ -1439,13 +1511,16 @@ class AbstractCircuit:
         tcqasm = {
             "nqubits": self._nqubits,
             "dim": getattr(self, "_d", 2),
+            "leakage": self._leakage,
             "qir": qir2json(self.to_qir(), simplified=simplified),
             "extra_qir": [dict(inst) for inst in self._extra_qir],
         }
+        # the parameters of instructions may be tensors
+        result = json.dumps(tcqasm, default=lambda t: tensor_to_numpy(t).tolist())
         if file is not None:
             with open(file, "w") as f:
-                json.dump(tcqasm, f)
-        return json.dumps(tcqasm)
+                f.write(result)
+        return result
 
     @classmethod
     def from_qsim_file(
@@ -1556,16 +1631,15 @@ class AbstractCircuit:
         params: Dict[str, Any] = {}
         if "nqubits" in jsonstr:
             params["nqubits"] = jsonstr["nqubits"]  # type: ignore
-        if jsonstr.get("dim", 2) != 2:  # type: ignore
+        if jsonstr.get("leakage", False):  # type: ignore
+            params["leakage"] = True
+        elif jsonstr.get("dim", 2) != 2:  # type: ignore
             params["dim"] = jsonstr["dim"]  # type: ignore
         params.update(circuit_params or {})
-        c = cls.from_qir(
-            cls._merge_extra_qir(
-                json2qir(jsonstr["qir"]), jsonstr.get("extra_qir", [])  # type: ignore
-            ),
-            params,
-            allow_channel=getattr(cls, "is_dm", False),
+        qir = cls._merge_extra_qir(
+            json2qir(jsonstr["qir"]), jsonstr.get("extra_qir", [])  # type: ignore
         )
+        c = cls.from_qir(qir, params, allow_channel=True)
         return c
 
     @classmethod
@@ -1643,7 +1717,8 @@ class AbstractCircuit:
 
     def prepend(self, c: "AbstractCircuit") -> "AbstractCircuit":
         """
-        Prepend circuit ``c`` in place, preserving channels for density-matrix circuits.
+        Prepend circuit ``c`` in place, preserving noise channels, which are drawn again in
+        a state circuit.
         The measurements of this circuit are recorded after the classical bits of ``c``,
         and its detectors keep referring to its own measurements.
 
@@ -1656,7 +1731,7 @@ class AbstractCircuit:
             c.to_qir(enable_instruction=True)
             + c._shift_records(self.to_qir(enable_instruction=True)),
             self.circuit_param,
-            allow_channel=getattr(self, "is_dm", False),
+            allow_channel=True,
         )
         self.__dict__.update(newc.__dict__)
         return self
@@ -1667,9 +1742,9 @@ class AbstractCircuit:
         """
         Append circuit ``c`` after this circuit in place.
 
-        Noise channels are preserved for density-matrix circuits. The measurements
-        of ``c`` are recorded after the classical bits of this circuit, and its
-        detectors keep referring to its own measurements.
+        Noise channels are preserved, and drawn again in a state circuit. The
+        measurements of ``c`` are recorded after the classical bits of this circuit, and
+        its detectors keep referring to its own measurements.
 
         :example:
 
@@ -1701,20 +1776,22 @@ class AbstractCircuit:
         newc = self.from_qir(
             self.to_qir(enable_instruction=True) + later,
             self.circuit_param,
-            allow_channel=getattr(self, "is_dm", False),
+            allow_channel=True,
         )
         self.__dict__.update(newc.__dict__)
         return self
 
     def copy(self) -> "AbstractCircuit":
         """
-        Copy the circuit with its instructions, preserving noise channels for
-        density-matrix circuits.
+        Copy the circuit with its instructions and noise channels, which are drawn again
+        in a state circuit. The outcomes returned by ``cond_measurement`` and
+        ``general_kraus`` are kept instead, and may be impossible after another draw of a
+        channel before them.
         """
         return self.from_qir(
             self.to_qir(enable_instruction=True),
             self.circuit_param,
-            allow_channel=getattr(self, "is_dm", False),
+            allow_channel=True,
         )
 
     def expectation(

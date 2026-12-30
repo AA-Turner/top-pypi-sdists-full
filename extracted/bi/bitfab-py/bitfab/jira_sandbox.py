@@ -373,7 +373,7 @@ def _not_in_store(call: RestCall) -> dict[str, Any]:
     return _jira_error(
         404,
         f"{call.method} {call.path} found nothing: the Jira sandbox store holds no "
-        f'copy of it, and in mode="{READ_WHOLE_OBJECT}" a replay never reads from '
+        f'copy of it, and in mode="{READ_WHOLE_OBJECT}" a scenario run never reads from '
         "Jira.",
     )
 
@@ -405,7 +405,7 @@ def _answer_when_empty(call: RestCall) -> dict[str, Any]:
     return _jira_error(
         404,
         f"{call.method} {call.path} found nothing: the original trace has no "
-        "Jira recording, and this replay starts from an empty one.",
+        "Jira recording, and this run starts from an empty one.",
     )
 
 

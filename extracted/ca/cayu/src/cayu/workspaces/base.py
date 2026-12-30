@@ -586,7 +586,8 @@ def _segment_regex(segment: str) -> str:
                     if inner.startswith("!")
                     else _literal_regex_class(inner)
                 )
-                parts.append(f"[{inner}]")
+                # Negated classes and ranges can include a path separator.
+                parts.append(f"(?!/)[{inner}]")
                 index = closing
         else:
             parts.append(re.escape(char))
@@ -600,6 +601,49 @@ def _literal_regex_class(value: str) -> str:
     if escaped.startswith("^"):
         escaped = "\\" + escaped
     return escaped
+
+
+_SYNC_BIND_SEAL_FILENAME = ".cayu-bind-seal"
+_SYNC_BIND_SEAL_KEY = _SYNC_BIND_SEAL_FILENAME.casefold()
+_SYNC_BIND_SEAL_PREFIX = "cayu-bind-seal:v1:"
+_SYNC_BIND_SEAL_MAX_BYTES = 256
+
+
+def _is_sync_bind_seal_path(relative_path: str) -> bool:
+    """Whether ``relative_path`` addresses or descends through the root-level internal bind seal."""
+
+    for part in relative_path.replace("\\", "/").split("/"):
+        if part in ("", "."):
+            continue
+        return part.rstrip(" .").casefold() == _SYNC_BIND_SEAL_KEY
+    return False
+
+
+def _format_sync_bind_seal(token: str) -> bytes:
+    """Serialize one bind-seal token into its on-disk file bytes."""
+
+    cleaned = require_clean_nonblank(token, "sync bind seal token")
+    encoded = f"{_SYNC_BIND_SEAL_PREFIX}{cleaned}\n".encode("ascii")
+    if len(encoded) > _SYNC_BIND_SEAL_MAX_BYTES:
+        raise ValueError("Sync bind seal token exceeds its maximum size.")
+    return encoded
+
+
+def _parse_sync_bind_seal(content: bytes) -> str | None:
+    """Parse on-disk bind-seal bytes into their token, or None when invalid."""
+
+    if len(content) > _SYNC_BIND_SEAL_MAX_BYTES:
+        return None
+    try:
+        text = content.decode("ascii")
+    except UnicodeDecodeError:
+        return None
+    if not text.startswith(_SYNC_BIND_SEAL_PREFIX):
+        return None
+    token = text[len(_SYNC_BIND_SEAL_PREFIX) :].rstrip("\r\n")
+    if not token or any(ch.isspace() for ch in token):
+        return None
+    return token
 
 
 class Workspace(ABC):
@@ -703,20 +747,33 @@ class Workspace(ABC):
         )
 
     async def find_write_obstacle(
-        self, paths: tuple[str, ...], *, removed: Collection[str] = ()
+        self,
+        paths: tuple[str, ...],
+        *,
+        removed: Collection[str] = (),
+        absent: Collection[str] = (),
+        conditional_writes: bool = False,
+        conditional_deletes: bool = True,
+        git_modes: bool = False,
     ) -> tuple[str | None, tuple[str, ...]]:
         """What would keep files from being written at ``paths``, once ``removed`` are gone.
 
         Returns the first obstacle, or ``None``, and the ``paths`` that are now directories.
         A file above a path, any file below it, a link, a special file and an excluded path
-        are obstacles; a regular file at the path and empty directories aren't. So is
-        whatever else this workspace's own writes and deletes refuse: permissions, and where
-        it writes in place, a file with several hard links. Both kinds of path are read as
-        those methods read them, and one that is in both is deleted first. Nothing is followed or changed.
-        An optional capability, as :meth:`require_absent` is.
+        are obstacles; a regular file at the path and empty directories aren't. At a path in
+        ``absent``, a regular file is an obstacle too. So is whatever else this
+        workspace's own writes and deletes refuse: permissions, and where it writes in place,
+        a file with several hard links, or whose mode isn't its to set. Every path is read as
+        those methods read it, and one to write that is also ``removed`` is deleted first.
+        ``conditional_writes`` and ``conditional_deletes`` say whether they will name a
+        revision, as :meth:`replace_bytes` and :meth:`delete_if_revision` do, and
+        ``git_modes`` whether the writes set the files' Git modes. With ``conditional_writes``
+        a ``removed`` path that isn't a file any more is an obstacle, unless it's gone, or is
+        a directory above one of ``paths``; without them it is left alone. Nothing is followed
+        or changed. An optional capability, as :meth:`require_absent` is.
         """
 
-        del paths, removed
+        del paths, removed, absent, conditional_writes, conditional_deletes, git_modes
         raise WorkspacePreconditionUnsupportedError(
             f"{type(self).__name__} does not support looking for write obstacles."
         )
@@ -782,6 +839,27 @@ class Workspace(ABC):
         """What this workspace reads and writes, for telling two workspaces apart."""
 
         return areas_of_key(self.resource_key, self)
+
+    def _supports_sync_bind_seal(self) -> bool:
+        """Whether this workspace can store an internal bind-proof seal invisible to tools."""
+
+        return False
+
+    async def _write_sync_bind_seal(self, token: str) -> None:
+        """Store an internal bind-proof seal inside this workspace's backing storage."""
+
+        del token
+        raise NotImplementedError(f"{type(self).__name__} does not support sync bind seals.")
+
+    async def _read_sync_bind_seal(self) -> str | None:
+        """Read the current internal bind-proof seal, or None if missing or invalid."""
+
+        return None
+
+    async def _clear_sync_bind_seal(self, expected_token: str) -> None:
+        """Remove the internal bind-proof seal only if it still matches ``expected_token``."""
+
+        del expected_token
 
     def tar_copy_policy_identity(self) -> tuple[object, ...] | None:
         """Return an exact, content-free identity for tar copy security policy.

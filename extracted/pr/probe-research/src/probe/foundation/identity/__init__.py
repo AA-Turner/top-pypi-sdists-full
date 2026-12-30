@@ -15,6 +15,7 @@ from probe.foundation.identity.machine import (
     is_usable_machine_id,
     read_linux_machine_id,
 )
+from probe.foundation.identity.pod import Pod, find_cgroup_pod_uid, read_head, read_pod
 from probe.foundation.identity.process import (
     Liveness,
     ProcessIdentity,
@@ -30,8 +31,10 @@ __all__ = [
     "Identity",
     "Liveness",
     "MachineIdentity",
+    "Pod",
     "ProcessIdentity",
     "Scheduler",
+    "find_cgroup_pod_uid",
     "get_environment",
     "get_host_name",
     "get_identity",
@@ -40,5 +43,7 @@ __all__ = [
     "get_pid_namespace",
     "is_usable_machine_id",
     "read_environment",
+    "read_head",
     "read_linux_machine_id",
+    "read_pod",
 ]

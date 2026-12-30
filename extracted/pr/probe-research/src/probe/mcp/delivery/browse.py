@@ -38,6 +38,7 @@ _FIELDS = (
     "code_source_count",
     "repo",
     "status",
+    "status_label",
     "alive",
 )
 _EXCERPTS = {"name": 120, "description": 180, "workspace_name": 80, "repo": 120}

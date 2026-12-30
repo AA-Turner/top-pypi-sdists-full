@@ -12,8 +12,10 @@ from cayu.sessions.pending_action_contracts import (
 )
 from cayu.sessions.transcript_queries import TRANSCRIPT_SEARCH_TOKENIZER_VERSION
 from cayu.storage._accounting_schema import (
+    INTERRUPTED_ACCOUNTING_REVISION,
     POSTGRES_ACCOUNTING_DDL,
     POSTGRES_AUXILIARY_ACCOUNTING_DDL,
+    POSTGRES_INTERRUPTED_ACCOUNTING_DDL,
 )
 from cayu.storage._agent_snapshot_schema import POSTGRES_AGENT_SNAPSHOT_DDL
 from cayu.storage._artifact_index_schema import (
@@ -24,6 +26,10 @@ from cayu.storage._authorization_grant_schema import POSTGRES_TOOL_AUTHORIZATION
 from cayu.storage._budget_amount_schema import (
     BUDGET_AMOUNT_REVISION,
     POSTGRES_BUDGET_AMOUNT_DDL,
+)
+from cayu.storage._budget_set_amount_schema import (
+    POSTGRES_SET_BUDGET_AMOUNT_DDL,
+    SET_BUDGET_AMOUNT_REVISION,
 )
 from cayu.storage._collaboration_schema import (
     POSTGRES_COLLABORATION_CLARIFICATION_DDL,
@@ -36,6 +42,10 @@ from cayu.storage._collaboration_wait_schema import POSTGRES_COLLABORATION_WAIT_
 from cayu.storage._completion_evaluation_schema import POSTGRES_COMPLETION_EVALUATION_DDL
 from cayu.storage._completion_verifier_dispatch_schema import (
     POSTGRES_COMPLETION_VERIFIER_DISPATCH_DDL,
+)
+from cayu.storage._cost_checkpoint_schema import (
+    COST_CHECKPOINT_REVISION,
+    POSTGRES_COST_CHECKPOINT_DDL,
 )
 from cayu.storage._dispatch_order_schema import (
     DISPATCH_ORDER_INDEX,
@@ -57,6 +67,26 @@ from cayu.storage._external_content_schema import (
     POSTGRES_EXTERNAL_CONTENT_DDL,
 )
 from cayu.storage._external_wait_schema import POSTGRES_EXTERNAL_WAIT_DDL
+from cayu.storage._failed_session_look_schema import (
+    FAILED_SESSION_LOOK_INDEX,
+    FAILED_SESSION_LOOK_REVISION,
+    FAILED_STATUS_SQL,
+    POSTGRES_FAILED_SESSION_LOOK_DDL,
+    POSTGRES_FAILED_SESSION_LOOK_INDEX_DDL,
+)
+from cayu.storage._interrupted_session_work_schema import (
+    INTERRUPTED_SESSION_PENDING_WORK_INDEX,
+    INTERRUPTED_SESSION_WORK_REVISION,
+    POSTGRES_INTERRUPTED_PENDING_WORK_INDEX_DDL,
+    POSTGRES_INTERRUPTED_PENDING_WORK_PREDICATE,
+    POSTGRES_UNRESOLVED_TOOL_EFFECT_INDEX_DDL,
+    POSTGRES_UNRESOLVED_TOOL_EFFECT_PREDICATE,
+    UNRESOLVED_TOOL_EFFECT_INDEX,
+)
+from cayu.storage._kept_external_run_schema import (
+    KEPT_EXTERNAL_RUNS_REVISION,
+    POSTGRES_KEPT_EXTERNAL_RUNS_DDL,
+)
 from cayu.storage._knowledge_erasure_schema import (
     KNOWLEDGE_ERASURE_REVISION,
     POSTGRES_KNOWLEDGE_ERASURE_DDL,
@@ -74,6 +104,13 @@ from cayu.storage._knowledge_maintenance_erasure_schema import (
     POSTGRES_KNOWLEDGE_MAINTENANCE_ERASURE_DDL,
 )
 from cayu.storage._knowledge_order_schema import POSTGRES_KNOWLEDGE_ORDER_DDL
+from cayu.storage._knowledge_session_index_schema import (
+    KNOWLEDGE_SESSION_INDEX_REVISION,
+    MAINTENANCE_SESSIONS_INDEX,
+    POSTGRES_MAINTENANCE_SESSIONS_DDL,
+    POSTGRES_RECHECK_SESSIONS_DDL,
+    RECHECK_SESSIONS_INDEX,
+)
 from cayu.storage._knowledge_validity_schema import (
     KNOWLEDGE_CHECK_RENEWALS_REVISION,
     KNOWLEDGE_CONFIRMER_REVISION,
@@ -96,9 +133,21 @@ from cayu.storage._notice_schema import (
 )
 from cayu.storage._participant_bindings_schema import POSTGRES_PARTICIPANT_BINDINGS_DDL
 from cayu.storage._product_operation_schema import POSTGRES_PRODUCT_OPERATION_DDL
+from cayu.storage._recall_delivery_entry_schema import (
+    DELIVERY_ENTRIES_INDEX,
+    POSTGRES_DELIVERY_ENTRIES_DDL,
+    RECALL_DELIVERY_ENTRY_REVISION,
+    RECALL_DELIVERY_REFERENCES,
+)
 from cayu.storage._redundant_index_schema import (
     POSTGRES_REDUNDANT_INDEX_DDL,
     REDUNDANT_INDEX_REVISION,
+)
+from cayu.storage._request_charge_schema import (
+    CHARGE_BY_HAND_REVISION,
+    POSTGRES_CHARGE_BY_HAND_DDL,
+    POSTGRES_REQUEST_CHARGE_DDL,
+    REQUEST_CHARGE_REVISION,
 )
 from cayu.storage._retention_schema import POSTGRES_RETENTION_AUDIT_DDL
 from cayu.storage._session_closure_sql import POSTGRES_TASK_CLOSURE_GUARD_DDL
@@ -150,6 +199,7 @@ from cayu.storage._usage_projection_schema import (
     POSTGRES_USAGE_PROJECTION_DDL,
     USAGE_PROJECTION_REVISION,
 )
+from cayu.storage._workspace_claims import POSTGRES_WORKSPACE_CLAIMS_DDL, WORKSPACE_CLAIMS_REVISION
 
 # Postgres schema mirrors the SQLite store (both at baseline revision 1)
 # but uses Postgres-native types: TEXT ids, JSONB payloads, TIMESTAMPTZ times,
@@ -1179,15 +1229,34 @@ _MIGRATION_STEPS: dict[int, tuple[str, ...]] = {
     EVENT_WATCHER_QUERY_REVISION: POSTGRES_EVENT_WATCHER_QUERY_DDL,
     # Each occurrence of a notice that a later one replaced.
     EARLIER_NOTICES_REVISION: POSTGRES_EARLIER_NOTICES_DDL,
+    INTERRUPTED_ACCOUNTING_REVISION: POSTGRES_INTERRUPTED_ACCOUNTING_DDL,
+    # The calls whose charge a provider settles after its answer.
+    REQUEST_CHARGE_REVISION: POSTGRES_REQUEST_CHARGE_DDL,
+    CHARGE_BY_HAND_REVISION: POSTGRES_CHARGE_BY_HAND_DDL,
+    # Which session has a workspace, for every process that shares the store.
+    WORKSPACE_CLAIMS_REVISION: POSTGRES_WORKSPACE_CLAIMS_DDL,
+    # Which failed sessions owe nothing. The index is built concurrently, below.
+    FAILED_SESSION_LOOK_REVISION: POSTGRES_FAILED_SESSION_LOOK_DDL,
+    # Partial indexes for interrupted-session sweep work are built concurrently, below.
+    INTERRUPTED_SESSION_WORK_REVISION: (),
+    # Durable aggregate cost checkpoints per scope, price book, and budget window.
+    COST_CHECKPOINT_REVISION: POSTGRES_COST_CHECKPOINT_DDL,
+    # Durable sandbox-kept external-agent run records for cross-container rejoin.
+    KEPT_EXTERNAL_RUNS_REVISION: POSTGRES_KEPT_EXTERNAL_RUNS_DDL,
     # Who erased a knowledge entry for good, and why, and the highest occurrence of any
     # erased notice.
     KNOWLEDGE_ERASURE_REVISION: (*POSTGRES_KNOWLEDGE_ERASURE_DDL, NOTICE_ERASURE_DDL),
     # The latest amount Cayu Cloud gave a limit that reserves.
     BUDGET_AMOUNT_REVISION: POSTGRES_BUDGET_AMOUNT_DDL,
+    # The amount a self-hosted application set for a limit that reserves.
+    SET_BUDGET_AMOUNT_REVISION: POSTGRES_SET_BUDGET_AMOUNT_DDL,
     # The index is built concurrently, below.
     DISPATCH_ORDER_REVISION: (),
     # What stays of a maintenance proposal erased with its replacement.
     KNOWLEDGE_MAINTENANCE_ERASURE_REVISION: POSTGRES_KNOWLEDGE_MAINTENANCE_ERASURE_DDL,
+    # The indexes are built concurrently, below.
+    KNOWLEDGE_SESSION_INDEX_REVISION: (),
+    RECALL_DELIVERY_ENTRY_REVISION: (),
     128: (
         """CREATE TABLE IF NOT EXISTS cayu_task_retry_keys (
         retry_key TEXT COLLATE "C" PRIMARY KEY,
@@ -5106,6 +5175,90 @@ _CONCURRENT_INDEX_MIGRATIONS: dict[int, tuple[_ConcurrentIndexMigration, ...]] =
             ),
             create_statement=POSTGRES_DISPATCH_ORDER_DDL,
             drop_statement=f"DROP INDEX CONCURRENTLY IF EXISTS {DISPATCH_ORDER_INDEX}",
+        ),
+    ),
+    # An erasure's preview finds the sessions of rechecks and proposed merges on these.
+    KNOWLEDGE_SESSION_INDEX_REVISION: (
+        _ConcurrentIndexMigration(
+            index_name=RECHECK_SESSIONS_INDEX,
+            table_name="cayu_sessions",
+            key_definitions=("md5((metadata #>> '{knowledge_recheck,entry_id}'::text[]))", "id"),
+            predicate_definition="(metadata #>> '{knowledge_recheck,entry_id}'::text[]) IS NOT NULL",
+            create_statement=POSTGRES_RECHECK_SESSIONS_DDL,
+            drop_statement=f"DROP INDEX CONCURRENTLY IF EXISTS {RECHECK_SESSIONS_INDEX}",
+            required_key_collations=(None, "C"),
+        ),
+        _ConcurrentIndexMigration(
+            index_name=MAINTENANCE_SESSIONS_INDEX,
+            table_name="cayu_sessions",
+            key_definitions=("(metadata #> '{cayu:knowledge_maintenance_run,sources}'::text[])",),
+            predicate_definition=(
+                "(metadata #> '{cayu:knowledge_maintenance_run,sources}'::text[]) IS NOT NULL"
+            ),
+            create_statement=POSTGRES_MAINTENANCE_SESSIONS_DDL,
+            drop_statement=f"DROP INDEX CONCURRENTLY IF EXISTS {MAINTENANCE_SESSIONS_INDEX}",
+            access_method="gin",
+        ),
+    ),
+    # An erasure finds the staged recall deliveries that repeat an entry on the first, and
+    # deletes them without reading whole tables for their foreign keys on the others.
+    RECALL_DELIVERY_ENTRY_REVISION: (
+        _ConcurrentIndexMigration(
+            index_name=DELIVERY_ENTRIES_INDEX,
+            table_name="cayu_agent_recall_deliveries",
+            key_definitions=(
+                "jsonb_path_query_array(delivery_json, "
+                '\'$."processing_result"."recall"."candidates"[*]."record"."locator"'
+                '."entry_id"\'::jsonpath)',
+            ),
+            predicate_definition=None,
+            create_statement=POSTGRES_DELIVERY_ENTRIES_DDL,
+            drop_statement=f"DROP INDEX CONCURRENTLY IF EXISTS {DELIVERY_ENTRIES_INDEX}",
+            access_method="gin",
+        ),
+        *(
+            _ConcurrentIndexMigration(
+                index_name=name,
+                table_name=table,
+                key_definitions=columns,
+                predicate_definition=None,
+                create_statement=f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {name} ON {table}({', '.join(columns)})",
+                drop_statement=f"DROP INDEX CONCURRENTLY IF EXISTS {name}",
+            )
+            for name, (table, columns) in RECALL_DELIVERY_REFERENCES.items()
+        ),
+    ),
+    # The sweeps list the failed sessions that they still have to look at from this index.
+    FAILED_SESSION_LOOK_REVISION: (
+        _ConcurrentIndexMigration(
+            index_name=FAILED_SESSION_LOOK_INDEX,
+            table_name="cayu_sessions",
+            key_definitions=("failure_look", "updated_at", "id"),
+            predicate_definition=FAILED_STATUS_SQL,
+            create_statement=POSTGRES_FAILED_SESSION_LOOK_INDEX_DDL,
+            drop_statement=f"DROP INDEX CONCURRENTLY IF EXISTS {FAILED_SESSION_LOOK_INDEX}",
+        ),
+    ),
+    # The sweeps list interrupted sessions with pending checkpoint work or unresolved tool
+    # effects from these partial indexes instead of reading ordinary paused checkpoints.
+    INTERRUPTED_SESSION_WORK_REVISION: (
+        _ConcurrentIndexMigration(
+            index_name=INTERRUPTED_SESSION_PENDING_WORK_INDEX,
+            table_name="cayu_checkpoints",
+            key_definitions=("session_id",),
+            predicate_definition=POSTGRES_INTERRUPTED_PENDING_WORK_PREDICATE,
+            create_statement=POSTGRES_INTERRUPTED_PENDING_WORK_INDEX_DDL,
+            drop_statement=(
+                f"DROP INDEX CONCURRENTLY IF EXISTS {INTERRUPTED_SESSION_PENDING_WORK_INDEX}"
+            ),
+        ),
+        _ConcurrentIndexMigration(
+            index_name=UNRESOLVED_TOOL_EFFECT_INDEX,
+            table_name="cayu_session_operations",
+            key_definitions=("session_id",),
+            predicate_definition=POSTGRES_UNRESOLVED_TOOL_EFFECT_PREDICATE,
+            create_statement=POSTGRES_UNRESOLVED_TOOL_EFFECT_INDEX_DDL,
+            drop_statement=f"DROP INDEX CONCURRENTLY IF EXISTS {UNRESOLVED_TOOL_EFFECT_INDEX}",
         ),
     ),
     # Recovery lists the sessions whose checkpoint holds an unsettled invocation

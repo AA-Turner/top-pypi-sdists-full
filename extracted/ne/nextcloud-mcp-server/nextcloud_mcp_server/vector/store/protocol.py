@@ -66,13 +66,24 @@ class VectorStore(Protocol):
         """
         ...
 
-    async def count(self, filter: Filter | None = None) -> int: ...
+    async def count(self, filter: Filter | None = None, *, exact: bool = True) -> int:
+        """Chunks matching ``filter``, marker points left out.
+
+        ``exact=False`` lets a store answer with an estimate where that is
+        cheaper (Qdrant); a store that always counts exactly ignores it.
+        """
+        ...
 
     async def delete_documents(self, doc_ids: Sequence[Any]) -> None:
         """Delete every chunk whose ``doc_id`` is in ``doc_ids``."""
         ...
 
     async def delete_where(self, filter: Filter) -> None: ...
+
+    async def delete_chunks(self, ids: Sequence[ChunkId]) -> None:
+        """Delete the chunks with these ids in one store call; ids that are
+        not present are ignored."""
+        ...
 
     async def update_payloads(self, updates: Sequence[PayloadUpdate]) -> None:
         """Apply a batch of payload changes in one store call."""

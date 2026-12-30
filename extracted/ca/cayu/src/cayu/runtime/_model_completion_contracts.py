@@ -326,6 +326,7 @@ def _copy_assistant_step_result(result: AssistantStepResult) -> AssistantStepRes
                     call.arguments,
                     "tool_call_arguments",
                 ),
+                arguments_state=call.arguments_state,
                 targeted_tool_grant_id=call.targeted_tool_grant_id,
                 model_tool_name=call.model_tool_name,
                 targeted_tool_invocation=call.targeted_tool_invocation,
@@ -663,6 +664,8 @@ class ModelCompletionBoundaryReconciliation:
     completed_stage: ModelCompletionStage | None = None
     closed_tool_receipt: RuntimePublicationReceipt | None = None
     structured_output_events: tuple[Event, ...] = ()
+    checkpoint: dict[str, Any] | None = None
+    checkpoint_loaded: bool = False
 
     @property
     def blocks_provider_dispatch(self) -> bool:

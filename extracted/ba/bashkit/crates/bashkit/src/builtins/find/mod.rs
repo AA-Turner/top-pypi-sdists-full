@@ -44,7 +44,6 @@ use async_trait::async_trait;
 
 use parse::{Cmp, Expr, Follow, Identity, NewerRef, Options, PermKind, TimeField};
 
-use super::limits::FIND_MAX_OUTPUT_BYTES;
 use super::walk_cache::WalkCache;
 use super::{
     Builtin, Context, Date, ExecutionPlan, PlanDriver, PlanStep, SubCommand, fnmatch,
@@ -54,6 +53,28 @@ use crate::StreamData;
 use crate::error::Result;
 use crate::fs::{DirEntry, FileSystem, Metadata, vfs_join};
 use crate::interpreter::ExecResult;
+
+/// The commands `find ARGS` runs with `-exec` and `-execdir`, for static
+/// analysis (TM-ESC-032). Shares the parser with execution. `Err` when the
+/// arguments do not parse.
+pub(crate) fn exec_commands(args: &[String]) -> std::result::Result<Vec<Vec<String>>, ()> {
+    if super::check_help_version(args, HELP, Some("")).is_some() {
+        return Ok(Vec::new());
+    }
+    let ident = Identity {
+        username: None,
+        uid: 1000,
+        gid: 1000,
+    };
+    let parsed = parse::parse(args, &ident).map_err(|_| ())?;
+    let mut commands = Vec::new();
+    parsed.expr.walk(&mut |e| {
+        if let Expr::Exec { argv, .. } = e {
+            commands.push(argv.clone());
+        }
+    });
+    Ok(commands)
+}
 
 const HELP: &str = "Usage: find [-H] [-L] [-P] [PATH...] [EXPRESSION]\nSearch for files in a directory hierarchy.\n\nOperators: ( EXPR ), ! EXPR, -not EXPR, EXPR -a EXPR, EXPR -o EXPR, EXPR , EXPR\nOptions: -maxdepth N -mindepth N -depth -follow -daystart -regextype TYPE -xdev\nTests: -name -iname -path -ipath -lname -regex -iregex -type -xtype -size -empty\n       -mtime -mmin -atime -amin -ctime -cmin -newer -newerXY -perm -readable\n       -writable -executable -user -group -uid -gid -nouser -nogroup -true -false\nActions: -print -print0 -printf FMT -delete -prune -quit\n         -exec CMD {} ; -exec CMD {} + -execdir CMD {} ; -execdir CMD {} +\n      --help\tdisplay this help and exit\n      --version\toutput version information and exit\n";
 
@@ -86,7 +107,7 @@ impl Find {
 
     async fn build(&self, ctx: &Context<'_>) -> std::result::Result<FindRun, String> {
         let ident = Identity {
-            username: &self.username,
+            username: Some(&self.username),
             uid: VIRTUAL_UID,
             gid: VIRTUAL_GID,
         };
@@ -275,8 +296,8 @@ struct Cx<'a> {
     prune: bool,
 }
 
-type EvalFuture<'a> = std::pin::Pin<
-    Box<dyn std::future::Future<Output = std::result::Result<bool, Halt>> + Send + 'a>,
+type EvalFuture<'a> = crate::interpreter::GrowStack<
+    dyn std::future::Future<Output = std::result::Result<bool, Halt>> + Send + 'a,
 >;
 
 fn exec_path(entry: &Entry, dir: bool) -> String {
@@ -328,15 +349,32 @@ async fn delete_entry(fs: &dyn FileSystem, entry: &Entry) -> Cached {
 }
 
 fn eval<'a, 'b: 'a>(e: &'a Expr, cx: &'a mut Cx<'b>) -> EvalFuture<'a> {
-    Box::pin(async move {
+    EvalFuture::boxed(Box::pin(async move {
         let entry = cx.entry;
         let meta = entry.meta();
         Ok(match e {
-            Expr::And(a, b) => eval(a, cx).await? && eval(b, cx).await?,
-            Expr::Or(a, b) => eval(a, cx).await? || eval(b, cx).await?,
-            Expr::Comma(a, b) => {
-                eval(a, cx).await?;
-                eval(b, cx).await?
+            Expr::And(sides) => {
+                for side in sides {
+                    if !eval(side, cx).await? {
+                        return Ok(false);
+                    }
+                }
+                true
+            }
+            Expr::Or(sides) => {
+                for side in sides {
+                    if eval(side, cx).await? {
+                        return Ok(true);
+                    }
+                }
+                false
+            }
+            Expr::Comma(sides) => {
+                let mut last = false;
+                for side in sides {
+                    last = eval(side, cx).await?;
+                }
+                last
             }
             Expr::Not(a) => !eval(a, cx).await?,
             Expr::Const(v) => *v,
@@ -506,7 +544,7 @@ fn eval<'a, 'b: 'a>(e: &'a Expr, cx: &'a mut Cx<'b>) -> EvalFuture<'a> {
                 }
             }
         })
-    })
+    }))
 }
 
 /// Resumable find execution (see module docs).
@@ -664,7 +702,7 @@ impl FindRun {
             stderr: StreamData::new(),
             out_files,
             own_bytes: 0,
-            output_cap: FIND_MAX_OUTPUT_BYTES,
+            output_cap: ctx.render_limit(),
             failed: false,
         })
     }
@@ -1086,7 +1124,7 @@ impl Builtin for Find {
 
     async fn execution_plan(&self, ctx: &Context<'_>) -> Result<Option<ExecutionPlan>> {
         let ident = Identity {
-            username: &self.username,
+            username: Some(&self.username),
             uid: VIRTUAL_UID,
             gid: VIRTUAL_GID,
         };

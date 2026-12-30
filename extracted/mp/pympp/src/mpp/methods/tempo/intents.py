@@ -25,9 +25,10 @@ from pydantic import AliasPath, Field, ValidationError
 from mpp import Credential, Receipt, _payment_stage
 from mpp._defaults import DEFAULT_CONFIRMATION_TIMEOUT, DEFAULT_PAID_RETRY_TIMEOUT, DEFAULT_TIMEOUT
 from mpp._did import parse_pkh_source
-from mpp._replay_store import check_fallback_allowed
+from mpp._replay_store import require_explicit_store
 from mpp._typing import is_dict, is_list
 from mpp._validation import Validation
+from mpp.amount import Amount
 from mpp.errors import (
     CredentialReplayedError,
     InternalPaymentError,
@@ -60,17 +61,22 @@ from mpp.methods.tempo.schemas import (
     TransactionCredentialPayload,
     ZoneCredentialPayload,
 )
+from mpp.replay import (
+    TEMPO_CHARGE,
+    TEMPO_CHARGE_CLIENT,
+    TEMPO_CHARGE_COUNTED,
+    TEMPO_CHARGE_ZONE,
+    TEMPO_PROOF,
+    ReplayLedger,
+)
 from mpp.store import (
     _NEVER_EXPIRES_MS,
     AtomicStore,
     Change,
-    MemoryStore,
     Store,
-    _is_claimed,
     _require_atomic,
-    release_claim,
-    try_claim,
 )
+from mpp.store import _is_claimed as _is_claimed_value
 
 if TYPE_CHECKING:
     import httpx
@@ -78,8 +84,6 @@ if TYPE_CHECKING:
     from mpp.methods.tempo.account import TempoAccount
 
 logger = logging.getLogger(__name__)
-
-_warned_fallback_stores: set[str] = set()
 
 
 def _challenge_expired(expires: str) -> bool:
@@ -96,31 +100,6 @@ def _replay_expires_ms(expires: str | None, grace: float = 0.0) -> float:
     if expires is None:
         return float(_NEVER_EXPIRES_MS)
     return (datetime.fromisoformat(expires.replace("Z", "+00:00")).timestamp() + grace) * 1000
-
-
-def _fallback_store(method: str) -> MemoryStore:
-    """Create the in-memory replay store used when *method* has no store configured.
-
-    Replay protection backed by this store only covers the current process, so this
-    logs a warning once per *method* per process, and raises in production or on a
-    multi-instance platform.
-
-    Raises:
-        RuntimeError: If the runtime looks like production (see
-            :func:`mpp._replay_store.production_runtime`).
-    """
-    check_fallback_allowed(method, f"{method}(store=...) or Mpp(store=...)")
-    if method not in _warned_fallback_stores:
-        _warned_fallback_stores.add(method)
-        logger.warning(
-            "%s has no store configured and is using an in-memory store. Replay "
-            "protection is scoped to this process, so a credential accepted by one "
-            "worker or replica can be accepted again by another, or after a restart. "
-            "Pass a shared store (e.g. mpp.stores.RedisStore) via tempo.charge(store=...) "
-            "when running more than one instance.",
-            method,
-        )
-    return MemoryStore(max_entries=10_000)
 
 
 TRANSFER_SELECTOR = "a9059cbb"
@@ -450,7 +429,7 @@ class Transfer:
 
 
 def get_transfers(
-    total_amount: int,
+    total_amount: int | Amount,
     primary_recipient: str,
     primary_memo: str | None,
     splits: list[Split] | None,
@@ -460,6 +439,8 @@ def get_transfers(
     The primary transfer receives total_amount - sum(splits) and inherits
     the top-level memo. Split transfers follow in declaration order.
     """
+    if isinstance(total_amount, Amount):
+        total_amount = total_amount.atomic
     if not splits:
         return [
             Transfer(
@@ -476,7 +457,7 @@ def get_transfers(
     split_transfers: list[Transfer] = []
 
     for s in splits:
-        amt = int(s.amount)
+        amt = s.amount.atomic
         if amt <= 0:
             raise VerificationError("Split amount must be greater than zero")
         split_sum += amt
@@ -925,6 +906,18 @@ class _VerificationRequest(ChargeRequest):
     primary_memo: object = Field(
         default=None, validation_alias=AliasPath("methodDetails", "memo"), exclude=True
     )
+    wire_amount: object = Field(default=None, validation_alias="amount", exclude=True)
+
+
+def _wire_amount(request: ChargeRequest) -> str:
+    """The amount as the challenge spells it, which may keep leading zeros."""
+    if isinstance(request, _VerificationRequest) and isinstance(request.wire_amount, str):
+        try:
+            if Amount.parse(request.wire_amount) == request.amount:
+                return request.wire_amount
+        except ValueError:
+            pass
+    return str(request.amount)
 
 
 def _primary_memo(request: ChargeRequest) -> str | None:
@@ -943,37 +936,20 @@ def _match_machine_token_route(
     details = request.methodDetails
     if not details.machineTokenEnabled or details.splits:
         return None
-    try:
-        amount = int(request.amount)
-    except ValueError:
-        return None
     return _machine_token.match_route(
         calls,
         chain_id=details.chainId,
         currency=request.currency,
-        amount=amount,
+        amount=request.amount.atomic,
         recipient=request.recipient,
         memo=_primary_memo(request),
     )
 
 
-def _has_server_memo(request: Mapping[str, Any], credential: Credential) -> bool:
-    """Return whether the route's request or the Challenge's sets ``methodDetails.memo``.
-
-    The request the Challenge signed can differ from the route's current one.
-    """
-    from mpp._parsing import ParseError, _b64_decode
-
-    requests: list[Mapping[str, Any]] = [request]
-    try:
-        requests.append(_b64_decode(credential.challenge.request))
-    except ParseError:
-        pass
-    for candidate in requests:
-        details = candidate.get("methodDetails")
-        if is_dict(details) and details.get("memo") is not None:
-            return True
-    return False
+def _has_server_memo(request: Mapping[str, Any]) -> bool:
+    """Return whether the route's request sets a methodDetails memo."""
+    details = request.get("methodDetails")
+    return is_dict(details) and details.get("memo") is not None
 
 
 def _settlement_senders(request: ChargeRequest) -> tuple[str, ...]:
@@ -1004,13 +980,13 @@ def _validate_normalized_calls(
         # Call scope validation has already checked the canonical encoding.
         assert approve is not None and swap is not None
         token_in, token_out, amount_out, max_amount_in = swap
-        if token_out.lower() != request.currency.lower():
+        if request.currency != token_out:
             raise VerificationError(
                 "Invalid transaction: swap output token does not match currency"
             )
         if token_in.lower() == token_out.lower():
             raise VerificationError("Invalid transaction: swap input and output tokens must differ")
-        if not 0 < amount_out <= int(request.amount):
+        if not 0 < amount_out <= request.amount.atomic:
             raise VerificationError(
                 "Invalid transaction: swap output must be positive and not exceed payment"
             )
@@ -1021,7 +997,7 @@ def _validate_normalized_calls(
     payment_calls = calls[prefix_len:]
 
     expected = get_transfers(
-        int(request.amount),
+        request.amount,
         request.recipient,
         _primary_memo(request),
         request.methodDetails.splits,
@@ -1039,7 +1015,7 @@ def _validate_normalized_calls(
         for call_idx, (call_to, call_value, call_data) in enumerate(payment_calls):
             if call_idx in used_calls:
                 continue
-            if call_to.lower() != request.currency.lower():
+            if request.currency != call_to:
                 continue
             if call_value:
                 continue
@@ -1098,6 +1074,10 @@ class ChargeIntent:
     This class manages an HTTP client lifecycle. Use as an async context manager
     for automatic cleanup, or call `aclose()` explicitly when done.
 
+    Replay protection needs a store: pass `store=` (or `Mpp(store=...)`); without one, settling
+    a Credential raises. `mpp.stores.MemoryStore()` accepts replay protection scoped to this
+    process.
+
     Example:
         from mpp.methods.tempo import ChargeIntent
 
@@ -1109,6 +1089,7 @@ class ChargeIntent:
     """
 
     name = "charge"
+    _requires_store = True
 
     def __init__(
         self,
@@ -1138,11 +1119,11 @@ class ChargeIntent:
             timeout: Request timeout in seconds (default: 30).
             store: Key-value store for tx hash replay protection; zero-amount proof
                 credentials are also claimed in it, once per challenge, until the
-                challenge expires. Defaults to
-                an in-memory store capped at 10,000 entries on first settlement.
-                New payments fail at capacity without evicting used hashes. Use a shared persistent
-                store across server replicas and restarts. A warning is logged once per
-                process when the in-memory default is used.
+                challenge expires. Required:
+                without one (or ``Mpp(store=...)``), settling a Credential raises. Pass
+                ``MemoryStore()`` to accept replay protection scoped to this process; a capped
+                one fails new payments at capacity without evicting used hashes. Use a shared
+                persistent store across server replicas and restarts.
             validate_sender: Optional callback invoked when a hash-credential
                 transfer's sender differs from the expected sender; return
                 ``True`` to accept (e.g. smart-account / relayer flows).
@@ -1214,8 +1195,7 @@ class ChargeIntent:
         self._owns_client = http_client is None
         self._timeout = timeout
         self._store = store
-        # Proof replay protection needs an explicitly configured store, as in mppx.
-        self._fallback_store_used = False
+        self._ledger_cache: ReplayLedger | None = None
         self._validate_sender = validate_sender
         self._confirmation_timeout = confirmation_timeout
         self._sponsor_budget = (
@@ -1309,7 +1289,12 @@ class ChargeIntent:
         request: dict[str, Any],
     ) -> tuple[ChargeRequest, CredentialPayload]:
         """Parse the charge request and credential payload."""
-        req = _VerificationRequest.model_validate(request)
+        try:
+            req = _VerificationRequest.model_validate(request)
+        except ValidationError as error:
+            if any(issue["loc"][:1] == ("amount",) for issue in error.errors()):
+                raise VerificationError("Invalid charge amount") from None
+            raise
 
         # Expiry is conveyed via the challenge-level expires auth-param,
         # not inside the request body.  Fail closed: reject if missing.
@@ -1343,10 +1328,7 @@ class ChargeIntent:
         # As mppx tempo/server/Charge.ts: zero-amount charges are paid only with
         # proofs, and supportedModes limits hash and zone (push) and transaction (pull)
         # payloads.
-        try:
-            is_zero_amount = int(req.amount) == 0
-        except ValueError:
-            raise VerificationError("Invalid charge amount") from None
+        is_zero_amount = req.amount.is_zero
         is_proof = isinstance(payload, ProofCredentialPayload)
         if is_zero_amount and not is_proof:
             raise VerificationError("Zero-amount challenges require a proof credential.")
@@ -1378,13 +1360,13 @@ class ChargeIntent:
                 )
         # A server memo is shared by every payer of a route, so it can't bind a pushed
         # transfer to the client that claims it (mppx), whatever supportedModes says.
-        if isinstance(payload, HashCredentialPayload) and _has_server_memo(request, credential):
+        if isinstance(payload, HashCredentialPayload) and _has_server_memo(request):
             raise VerificationError(
                 "Hash credentials are not supported for a challenge with a memo."
             )
         # A Zone withdrawal carries the challenge-bound attribution memo, so it can't
         # carry the server memo either.
-        if isinstance(payload, ZoneCredentialPayload) and _has_server_memo(request, credential):
+        if isinstance(payload, ZoneCredentialPayload) and _has_server_memo(request):
             raise VerificationError(
                 "Zone credentials are not supported for a challenge with a memo."
             )
@@ -1555,10 +1537,9 @@ class ChargeIntent:
                 broadcast whose outcome is unknown (no receipt appeared) with
                 :class:`~mpp.errors.PaymentOutcomeUnknownError`.
         """
-        # Defer the default so Mpp can inject its configured shared store.
+        # Mpp can still inject its configured store before the first Credential arrives.
         if self._store is None:
-            self._store = _fallback_store("tempo.charge")
-            self._fallback_store_used = True
+            require_explicit_store("tempo.charge", "tempo.charge(store=...) or Mpp(store=...)")
 
         req, payload = self._prepare_credential(credential, request)
 
@@ -1573,9 +1554,10 @@ class ChargeIntent:
             # As a hash: claim the withdrawal first so concurrent duplicates fail fast. It is
             # held through the longest grace any server grants (mppx), so an instance with a
             # longer grace on the same store can't redeem it again.
-            store_key = self._zone_withdrawal_store_key(payload)
+            zone_key = self._zone_withdrawal_key(payload)
             owner = await self._claim_replay(
-                store_key,
+                TEMPO_CHARGE_ZONE,
+                zone_key,
                 _replay_expires_ms(credential.challenge.expires, REDEMPTION_GRACE),
                 replayed="Zone withdrawal has already been used",
             )
@@ -1588,14 +1570,16 @@ class ChargeIntent:
                     expires=credential.challenge.expires,
                 )
             except (Exception, asyncio.CancelledError):
-                await self._release_replay(store_key, owner)
+                await self._release_replay(TEMPO_CHARGE_ZONE, zone_key, owner)
                 raise
+            await self._commit_replay(TEMPO_CHARGE_ZONE, zone_key, owner)
             return Receipt.success(tx_hash)
 
         if isinstance(payload, HashCredentialPayload):
-            store_key = self._hash_store_key(payload.hash)
+            hash_key = payload.hash.lower()
             owner = await self._claim_replay(
-                store_key,
+                TEMPO_CHARGE,
+                hash_key,
                 self._hash_replay_expires_ms(credential),
                 replayed="Transaction hash already used",
             )
@@ -1609,8 +1593,14 @@ class ChargeIntent:
                     expires=credential.challenge.expires,
                 )
             except (Exception, asyncio.CancelledError):
-                await self._release_replay(store_key, owner)
+                await self._release_replay(TEMPO_CHARGE, hash_key, owner)
                 raise
+            await self._commit_replay(TEMPO_CHARGE, hash_key, owner)
+            await self._record_counted_hash(
+                payload.hash,
+                credential.challenge.id,
+                self._hash_replay_expires_ms(credential),
+            )
             # Only final hash receipts need this lookup; validation stays receipt-only.
             if sender is None:
                 return receipt
@@ -1626,7 +1616,7 @@ class ChargeIntent:
             source=credential.source,
             expires=credential.challenge.expires,
             digest=credential.challenge.digest,
-            replay_expires_ms=self._transaction_replay_expires_ms(credential),
+            replay_expires_ms=self._transaction_replay_expires_ms(credential, request),
         )
         funding_currency = _funding_currency(payload.signature, req)
         if funding_currency is None:
@@ -1672,34 +1662,103 @@ class ChargeIntent:
             return None
         return _calls_funding_currency(calls, request)
 
-    async def _claim_replay(self, key: str, expires_ms: float, *, replayed: str) -> str | None:
-        """Claim replay ``key`` until ``expires_ms`` (mppx ``Store.tryClaim``); return the
-        claim's owner, which :meth:`_release_replay` releases it with.
-
-        A value an earlier release stored at ``key`` still counts as claimed.
-
-        Raises:
-            CredentialReplayedError: With ``replayed``, when ``key`` is already claimed.
-        """
+    def _replay_ledger(self) -> ReplayLedger | None:
+        """The ledger over this intent's store, or ``None`` while it has none."""
         if self._store is None:
             return None
+        if self._ledger_cache is None or self._ledger_cache.store is not self._store:
+            self._ledger_cache = ReplayLedger(self._store, name="tempo.charge")
+        return self._ledger_cache
+
+    async def _claim_replay(
+        self,
+        namespace: str,
+        key: str,
+        expires_ms: float,
+        *,
+        replayed: str,
+    ) -> str | None:
+        """Claim replay ``key`` in ``namespace`` until ``expires_ms`` (mppx ``Store.tryClaim``);
+        return the claim's owner, which :meth:`_release_replay` releases it with.
+
+        A value an earlier release stored at the key still counts as claimed.
+
+        Raises:
+            CredentialReplayedError: With ``replayed``, when the key is already claimed.
+        """
+        ledger = self._replay_ledger()
+        if ledger is None:
+            return None
         owner = uuid.uuid4().hex
-        store = _require_atomic(self._store, "tempo.charge")
         with _payment_stage.run("tryClaim"):
-            claimed = await try_claim(store, key, expires_ms, owner)
-        if not claimed:
+            claimed = await ledger.claim(namespace, key, owner, expires_ms)
+        if claimed == "already":
             raise CredentialReplayedError(replayed)
         return owner
 
-    async def _release_replay(self, key: str, owner: str | None) -> None:
-        """Release a claim :meth:`_claim_replay` made, so a retry can claim ``key`` again."""
-        if owner is not None and self._store is not None:
-            await release_claim(_require_atomic(self._store, "tempo.charge"), key, owner)
+    async def _release_replay(self, namespace: str, key: str, owner: str | None) -> None:
+        """Release a claim :meth:`_claim_replay` made, so a retry can claim the key again."""
+        ledger = self._replay_ledger()
+        if owner is not None and ledger is not None:
+            await ledger.release(namespace, key, owner)
 
-    async def _is_claimed(self, key: str) -> bool:
+    async def _commit_replay(self, namespace: str, key: str, owner: str | None) -> None:
+        """Keep a settled payment's claim for good. Best effort: the claim already blocks a
+        replay until it expires, so a failed write only leaves it owned."""
+        ledger = self._replay_ledger()
+        if owner is not None and ledger is not None:
+            with contextlib.suppress(Exception):
+                await ledger.commit(namespace, key, owner)
+
+    async def _record_counted_hash(
+        self, tx_hash: str, challenge_id: str, expires_ms: float
+    ) -> None:
+        """Record that a verified hash payment counted ``tx_hash``, which this server broadcast
+        for ``challenge_id``, for as long as its claim. Nothing else needs the record, so an
+        ordinary hash payment takes no second entry in the store.
+
+        mppx tells a hash payment's claim from a transaction attempt's by its missing owner,
+        since it claims a hash only once verified. This server claims it first, with an owner,
+        so it records the verified payment apart. Best effort: without the record, a retry of the
+        transaction is answered as a replay.
+        """
+        ledger = self._replay_ledger()
+        if ledger is not None and await self._is_own_broadcast(tx_hash, challenge_id):
+            with contextlib.suppress(Exception):
+                await ledger.claim(TEMPO_CHARGE_COUNTED, tx_hash.lower(), None, expires_ms)
+
+    async def _transaction_replay_error(
+        self, client: Any, tx_hash: str, challenge_id: str
+    ) -> VerificationError:
+        """The error for a transaction Credential whose hash is already claimed (mppx
+        ``transactionReplayError``).
+
+        A retry of a transaction this server broadcast for this challenge, which is onchain but
+        whose transfer a hash payment already counted, fails verification. Anything else, a
+        failed lookup included, is a replay: a transaction attempt in flight or already settled
+        stays one even when its broadcast record could not be deleted.
+        """
+        reason = "Transaction hash already used"
+        with contextlib.suppress(Exception):
+            if await self._is_claimed(
+                TEMPO_CHARGE_COUNTED, tx_hash.lower()
+            ) and await self._is_own_broadcast(tx_hash, challenge_id):
+                receipt = await self._get_transaction_receipt(client, tx_hash)
+                if (
+                    receipt is not None
+                    and receipt.get("status") == "0x1"
+                    and str(receipt.get("transactionHash")).lower() == tx_hash.lower()
+                ):
+                    return VerificationError(reason)
+        return CredentialReplayedError(reason)
+
+    async def _is_claimed(self, namespace: str, key: str) -> bool:
         """Whether replay ``key`` holds a live claim, read without claiming it (mppx
         ``isHashUsed``)."""
-        return self._store is not None and _is_claimed(await self._store.get(key))
+        # A plain read, so a store without `update` still answers the advisory checks.
+        if self._store is None:
+            return False
+        return _is_claimed_value(await self._store.get(namespace + key))
 
     def _hash_replay_expires_ms(self, credential: Credential) -> float:
         """When a transaction's claim lapses: its challenge's expiry, plus the longest grace any
@@ -1711,39 +1770,39 @@ class ChargeIntent:
         grace = REDEMPTION_GRACE if has_hash_expiry_grace(credential.challenge) else 0.0
         return _replay_expires_ms(credential.challenge.expires, grace)
 
-    def _transaction_replay_expires_ms(self, credential: Credential) -> float:
-        """When a transaction Credential's hash claims lapse. A server ``methodDetails.memo`` is
+    def _transaction_replay_expires_ms(
+        self, credential: Credential, request: Mapping[str, Any]
+    ) -> float:
+        """When a transaction Credential's hash claims lapse. A server methodDetails.memo is
         shared by every Challenge of a route, so a transfer that paid this one would also satisfy
-        a later one: its claims never expire (mppx). Otherwise as :meth:`_hash_replay_expires_ms`.
+        a later one: its claims never expire (mppx). Otherwise as _hash_replay_expires_ms.
         """
-        from mpp._parsing import ParseError, _b64_decode
-
-        try:
-            details = _b64_decode(credential.challenge.request).get("methodDetails")
-        except ParseError:
-            details = None
-        if is_dict(details) and details.get("memo") is not None:
+        if _has_server_memo(request):
             return float(_NEVER_EXPIRES_MS)
         return self._hash_replay_expires_ms(credential)
 
     async def _ensure_hash_unused(self, tx_hash: str) -> None:
-        if await self._is_claimed(self._hash_store_key(tx_hash)):
+        if await self._is_claimed(TEMPO_CHARGE, tx_hash.lower()):
             raise CredentialReplayedError("Transaction hash already used")
 
     @staticmethod
     def _hash_store_key(tx_hash: str) -> str:
-        return f"mpp:charge:{tx_hash.lower()}"
+        return TEMPO_CHARGE + tx_hash.lower()
 
     @staticmethod
-    def _zone_withdrawal_store_key(payload: ZoneCredentialPayload) -> str:
+    def _zone_withdrawal_key(payload: ZoneCredentialPayload) -> str:
         """Key a Zone withdrawal by its portal and sender tag, which identify it on Tempo."""
         from mpp.methods.tempo._zone import portal_address
 
         portal = portal_address(payload.zoneId).lower()
-        return f"mpp:charge:zone:{portal}:{payload.senderTag.lower()}"
+        return f"{portal}:{payload.senderTag.lower()}"
+
+    @classmethod
+    def _zone_withdrawal_store_key(cls, payload: ZoneCredentialPayload) -> str:
+        return TEMPO_CHARGE_ZONE + cls._zone_withdrawal_key(payload)
 
     async def _ensure_zone_withdrawal_unused(self, payload: ZoneCredentialPayload) -> None:
-        if await self._is_claimed(self._zone_withdrawal_store_key(payload)):
+        if await self._is_claimed(TEMPO_CHARGE_ZONE, self._zone_withdrawal_key(payload)):
             raise CredentialReplayedError("Zone withdrawal has already been used")
 
     async def _validate_zone(
@@ -1806,10 +1865,10 @@ class ChargeIntent:
         if (
             withdrawal is None
             or withdrawal.gas_limit != 0
-            or withdrawal.to != request.recipient.lower()
-            or withdrawal.token != request.currency.lower()
+            or request.recipient != withdrawal.to
+            or request.currency != withdrawal.token
             # Numeric, as hash verification compares amounts: "01" pays 1.
-            or withdrawal.amount != int(request.amount)
+            or withdrawal.amount != request.amount.atomic
         ):
             raise VerificationError("Payment verification failed: Zone withdrawal not found.")
         # The sender tag doesn't commit to what was paid, so the settled event must
@@ -1854,40 +1913,23 @@ class ChargeIntent:
         if timestamp * 1000 >= expires_ms:
             raise PaymentExpiredError(expires)
 
-    def _proof_store(self) -> Store | None:
-        """The store proofs are claimed in: the configured store or the fallback one (as mppx).
-
-        A proof is single use per challenge. Before the first settlement assigns the
-        fallback store there is nothing to check a proof against yet.
-        """
-        return self._store
-
-    @staticmethod
-    def _proof_store_key(challenge_id: str) -> str:
-        from mpp.methods.tempo._proof import PROOF_CLAIM_PREFIX
-
-        return PROOF_CLAIM_PREFIX + challenge_id
-
     async def _ensure_proof_unused(self, challenge_id: str) -> None:
-        store = self._proof_store()
-        if store is not None and _is_claimed(await store.get(self._proof_store_key(challenge_id))):
+        if await self._is_claimed(TEMPO_PROOF, challenge_id):
             raise CredentialReplayedError("Proof credential has already been used")
 
     async def _claim_proof(self, challenge_id: str, expires: str | None) -> None:
         """Claim a challenge's proof once, keeping the claim until the challenge expires."""
-        store = self._proof_store()
-        if store is None:
+        ledger = self._replay_ledger()
+        if ledger is None:
             return
         if expires is not None and _challenge_expired(expires):
             raise VerificationError("Request has expired")
         # Keep the claim past expiry so a verifier whose clock runs behind cannot accept the
-        # proof again after the claim lapses.
-        claimed = await try_claim(
-            _require_atomic(store, "tempo.charge"),
-            self._proof_store_key(challenge_id),
-            _replay_expires_ms(expires, _PROOF_CLAIM_GRACE),
+        # proof again after the claim lapses. A proof is single use: no owner, never released.
+        claimed = await ledger.claim(
+            TEMPO_PROOF, challenge_id, None, _replay_expires_ms(expires, _PROOF_CLAIM_GRACE)
         )
-        if not claimed:
+        if claimed == "already":
             raise CredentialReplayedError("Proof credential has already been used")
 
     async def _validate_proof(
@@ -2514,7 +2556,7 @@ class ChargeIntent:
             for log in receipt_data.get("logs", []):
                 topics = log.get("topics", [])
                 if (
-                    log.get("address", "").lower() == request.currency.lower()
+                    request.currency == log.get("address", "")
                     and len(topics) == 4
                     and topics[0] == TRANSFER_WITH_MEMO_TOPIC
                     and is_mpp_memo(topics[3])
@@ -2647,7 +2689,7 @@ class ChargeIntent:
             return is_bound is not None and is_mpp_memo(memo) and not bound(memo)
 
         expected = get_transfers(
-            int(request.amount),
+            request.amount,
             request.recipient,
             _primary_memo(request),
             request.methodDetails.splits,
@@ -2748,7 +2790,7 @@ class ChargeIntent:
             for log_idx, log in indexed_logs:
                 if log_idx in used_logs:
                     continue
-                if log.get("address", "").lower() != request.currency.lower():
+                if request.currency != log.get("address", ""):
                     continue
 
                 topics = log.get("topics", [])
@@ -2966,8 +3008,8 @@ class ChargeIntent:
                 if self._store is not None:
                     client_hash = _raw_transaction_hash(raw_tx).lower()
                     broadcast_key = f"mpp:charge-broadcast:{client_hash}"
-                    client_store_key = f"mpp:charge-client:{client_hash}"
-                    if await self._is_claimed(client_store_key):
+                    client_store_key = client_hash
+                    if await self._is_claimed(TEMPO_CHARGE_CLIENT, client_hash):
                         raise CredentialReplayedError("Transaction hash already used")
                     prior_transaction = await self._store.get(broadcast_key)
                 if isinstance(prior_transaction, bytes):
@@ -3031,8 +3073,8 @@ class ChargeIntent:
                 if self._store is not None:
                     client_hash = _raw_transaction_hash(raw_tx).lower()
                     broadcast_key = f"mpp:charge-broadcast:{client_hash}"
-                    client_store_key = f"mpp:charge-client:{client_hash}"
-                    if await self._is_claimed(client_store_key):
+                    client_store_key = client_hash
+                    if await self._is_claimed(TEMPO_CHARGE_CLIENT, client_hash):
                         raise CredentialReplayedError("Transaction hash already used")
                     prior_hosted = await self._store.get(broadcast_key)
                 if isinstance(prior_hosted, bytes):
@@ -3074,16 +3116,15 @@ class ChargeIntent:
         rpc_url = self._get_rpc_url()
 
         reserved_tx_hash: str | None = None
-        store_keys: list[str] = []
+        store_keys: list[tuple[str, str]] = []
         # Owns this attempt's replay claims, so a failed attempt releases only its own.
         replay_owner = uuid.uuid4().hex
-        replay_store: AtomicStore | None = None
-        if self._store is not None:
-            replay_store = _require_atomic(self._store, "tempo.charge")
+        replay_ledger = self._replay_ledger()
+        if replay_ledger is not None:
             reserved_tx_hash = _raw_transaction_hash(raw_tx)
-            keys = [f"mpp:charge:{reserved_tx_hash.lower()}"]
+            keys = [(TEMPO_CHARGE, reserved_tx_hash.lower())]
             if client_store_key is not None:
-                keys.insert(0, client_store_key)
+                keys.insert(0, (TEMPO_CHARGE_CLIENT, client_store_key))
             claim_until = (
                 _replay_expires_ms(expires) if replay_expires_ms is None else replay_expires_ms
             )
@@ -3093,19 +3134,25 @@ class ChargeIntent:
             if tx_valid_before is not None:
                 claim_until = max(claim_until, (tx_valid_before + VALID_BEFORE_GRACE) * 1000)
             try:
-                for key in keys:
+                for namespace, key in keys:
                     with _payment_stage.run("tryClaim"):
-                        claimed = await try_claim(replay_store, key, claim_until, replay_owner)
-                    if not claimed:
+                        claimed = await replay_ledger.claim(
+                            namespace, key, replay_owner, claim_until
+                        )
+                    if claimed == "already":
                         if expires is not None and claim_until <= time.time() * 1000:
                             raise PaymentExpiredError(expires)
-                        raise CredentialReplayedError("Transaction hash already used")
-                    store_keys.append(key)
+                        if namespace == TEMPO_CHARGE_CLIENT:
+                            raise CredentialReplayedError("Transaction hash already used")
+                        raise await self._transaction_replay_error(
+                            client, reserved_tx_hash, challenge_id
+                        )
+                    store_keys.append((namespace, key))
             except (Exception, asyncio.CancelledError) as error:
-                for key in store_keys:
-                    await release_claim(replay_store, key, replay_owner)
+                for namespace, key in store_keys:
+                    await replay_ledger.release(namespace, key, replay_owner)
                 if isinstance(
-                    error, (CredentialReplayedError, PaymentExpiredError, asyncio.CancelledError)
+                    error, (VerificationError, PaymentExpiredError, asyncio.CancelledError)
                 ):
                     raise
                 raise InternalPaymentError() from error
@@ -3212,11 +3259,10 @@ class ChargeIntent:
                     own_record_hash = included_hash
                     return receipt
             if request.methodDetails.feePayer and self.fee_payer is not None:
-                # The implicit fallback store is per intent; admission must be
-                # process-wide so separate charge methods serialize one payer.
+                # Admission serializes a payer's sponsored charges on the shared store.
                 configured_admission_store = (
                     self._sponsor_budget.store if self._sponsor_budget is not None else None
-                ) or (_sponsor_budget.process_store() if self._fallback_store_used else self._store)
+                ) or self._store
                 if not isinstance(configured_admission_store, AtomicStore):
                     raise InternalPaymentError() from TypeError(
                         "Sponsored admission requires an atomic store"
@@ -3244,7 +3290,9 @@ class ChargeIntent:
                     transaction_hash=transaction_hash,
                     payer=sender,
                     currency=request.currency,
-                    amount=request.amount,
+                    # Bound as the challenge spells it, so a version that compares amounts
+                    # as strings still matches an identical retry.
+                    amount=_wire_amount(request),
                     expires_at=claim_expiry,
                 )
 
@@ -3586,9 +3634,11 @@ class ChargeIntent:
             if not verified and self._store is not None:
                 if marker_created and not outcome_unknown:
                     await self._clear_broadcast_marker(broadcast_key)
-                if replay_store is not None:
-                    for key in store_keys:
-                        await release_claim(replay_store, key, replay_owner)
+                if replay_ledger is not None:
+                    # Released even when the broadcast's outcome is unknown (mppx): a retry of
+                    # this Credential recovers through the broadcast record, which is kept.
+                    for namespace, key in store_keys:
+                        await replay_ledger.release(namespace, key, replay_owner)
             # Expiry may have removed an earlier attempt's recovery record
             # while this request was signing or simulating. Absence no longer
             # proves that asking for a new payment is safe.

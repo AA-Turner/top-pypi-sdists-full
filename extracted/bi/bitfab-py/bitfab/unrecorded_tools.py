@@ -19,7 +19,7 @@ NEXT_RECORDED: Literal["next-recorded"] = "next-recorded"
 
 
 class ToolPlaceholder(TypedDict):
-    """The result a mocked tool returns on replay when no recorded call has the
+    """The result a mocked tool returns in a scenario run when no recorded call has the
     same arguments. It must be JSON."""
 
     placeholder: Any

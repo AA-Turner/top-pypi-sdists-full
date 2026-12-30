@@ -76,6 +76,7 @@ from cayu.runners._lambda_microvm_allocation import (
 from cayu.runners.aws_lambda_microvm import (
     LambdaMicroVMEndpointTransport,
     _control_client,
+    _is_lambda_reconnect_error_retryable,
     lambda_microvm_run_options,
     read_microvm_state,
 )
@@ -171,6 +172,7 @@ class LambdaMicroVMEgressAdapter(SandboxEgressAdapter):
     allocation_adapter_generation = "virtual-egress-client-token-v1"
     supports_reconnect = True
     supports_allocation_fingerprint = True
+    supports_setup_files = True
 
     def execution_admission_evidence_for(self, requirements):
         return self._execution_admission_executable_declaration(requirements)
@@ -643,7 +645,8 @@ class LambdaMicroVMEgressAdapter(SandboxEgressAdapter):
             self._runner_environment_names[runner] = request.environment_name
         try:
             await _install_ca(runner, request)
-            await run_setup_commands(runner, request)
+            if owns_allocation or not request.setup_files:
+                await run_setup_commands(runner, request)
             preflight_observed_at = await run_enforcement_preflight(
                 runner,
                 request,
@@ -833,6 +836,9 @@ class LambdaMicroVMEgressAdapter(SandboxEgressAdapter):
         finally:
             await close_control_client(control_client, owns_client)
         return state in {"TERMINATED", None}
+
+    def is_reconnect_error_retryable(self, error: BaseException) -> bool | None:
+        return _is_lambda_reconnect_error_retryable(error)
 
     async def finalize_runner(
         self,

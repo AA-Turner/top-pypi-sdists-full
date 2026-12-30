@@ -209,6 +209,7 @@ class Repeat(Decorator):
             :data:`~py_trees.common.Status.SUCCESS` on nth success,
             :data:`~py_trees.common.Status.RUNNING` on running, or pre-nth success
             :data:`~py_trees.common.Status.FAILURE` failure.
+            :data:`~py_trees.common.Status.INVALID` if the child is invalid.
         """
         if self.decorated.status == common.Status.FAILURE:
             self.feedback_message = f"failed, aborting [status: {self.success} success from {self.num_success}]"
@@ -220,6 +221,9 @@ class Repeat(Decorator):
                 return common.Status.SUCCESS
             else:
                 return common.Status.RUNNING
+        elif self.decorated.status == common.Status.INVALID:
+            self.feedback_message = f"invalid child [status: {self.success} success from {self.num_success}]"
+            return common.Status.INVALID
         else:  # RUNNING
             self.feedback_message = f"running [status: {self.success} success from {self.num_success}]"
             return common.Status.RUNNING
@@ -256,6 +260,7 @@ class Retry(Decorator):
             :data:`~py_trees.common.Status.SUCCESS` on success,
             :data:`~py_trees.common.Status.RUNNING` on running, or pre-nth failure
             :data:`~py_trees.common.Status.FAILURE` only on the nth failure.
+            :data:`~py_trees.common.Status.INVALID` if the child is invalid.
         """
         if self.decorated.status == common.Status.FAILURE:
             self.failures += 1
@@ -268,6 +273,12 @@ class Retry(Decorator):
         elif self.decorated.status == common.Status.RUNNING:
             self.feedback_message = f"running [status: {self.failures} failure from {self.num_failures}]"
             return common.Status.RUNNING
+        elif self.decorated.status == common.Status.INVALID:
+            self.feedback_message = (
+                f"child invalid, aborting without counting it as an attempt "
+                f"[status: {self.failures} failure from {self.num_failures}]"
+            )
+            return common.Status.INVALID
         else:  # SUCCESS
             self.feedback_message = f"succeeded [status: {self.failures} failure from {self.num_failures}]"
             return common.Status.SUCCESS
@@ -554,7 +565,7 @@ class Count(Decorator):
     def terminate(self, new_status: common.Status) -> None:
         """Increment the completion / interruption counters."""
         self.logger.debug(f"{self.__class__.__name__}.terminate({self.status}->{new_status})")
-        if new_status == common.Status.INVALID:
+        if new_status == common.Status.INVALID and self.status == common.Status.RUNNING:
             self.interrupt_count += 1
         elif new_status == common.Status.SUCCESS:
             self.success_count += 1
@@ -876,6 +887,8 @@ class ForEach(Decorator):
     On initialization, the iterable is loaded from the blackboard and an
     iterator is created. Every time the child succeeds, we advance to
     the next item. We keep running until the iterable is exhausted.
+    If there are no items, the child is not ticked and the decorator
+    returns :data:`~py_trees.common.Status.SUCCESS`.
     """
 
     def __init__(self, name: str, child: behaviour.Behaviour, source_key: str, target_key: str):
@@ -891,11 +904,31 @@ class ForEach(Decorator):
         super().__init__(name=name, child=child)
         self.source_key = source_key
         self.target_key = target_key
-        self.blackboard = blackboard.Client(name=name)
+        self.blackboard = self.attach_blackboard_client(self.name)
         self.blackboard.register_key(key=self.source_key, access=common.Access.READ)
         self.blackboard.register_key(key=self.target_key, access=common.Access.WRITE)
         self._iterator: typing.Iterator | None = None
         self._current_item: typing.Any | None = None
+        # tracked separately, since None is a valid item
+        self._exhausted = True
+
+    def tick(self) -> typing.Iterator[behaviour.Behaviour]:
+        """
+        Tick the child, unless there is no item for it.
+
+        Yields:
+            a reference to itself or a behaviour in its child subtree
+        """
+        if self.status != common.Status.RUNNING:
+            self.initialise()
+            if self._exhausted:
+                # no items, ignore the child
+                self.stop(common.Status.SUCCESS)
+                yield self
+                return
+            # already initialised
+            self.status = common.Status.RUNNING
+        yield from super().tick()
 
     def initialise(self) -> None:
         """Reset iteration on first tick."""
@@ -911,12 +944,14 @@ class ForEach(Decorator):
             if self._iterator is not None:
                 self._current_item = next(self._iterator)
                 self.blackboard.set(self.target_key, self._current_item)
+                self._exhausted = False
         except StopIteration:
             self._current_item = None
+            self._exhausted = True
 
     def update(self) -> common.Status:
         """Execute the child for the current item and manage iteration state."""
-        if self._current_item is None:
+        if self._exhausted:
             # no more items left
             return common.Status.SUCCESS
 
@@ -925,7 +960,7 @@ class ForEach(Decorator):
         if child_status == common.Status.SUCCESS:
             # move to next item
             self._advance()
-            if self._current_item is not None:
+            if not self._exhausted:
                 return common.Status.RUNNING
 
         return child_status
@@ -934,3 +969,4 @@ class ForEach(Decorator):
         """Reset on termination."""
         self._iterator = None
         self._current_item = None
+        self._exhausted = True

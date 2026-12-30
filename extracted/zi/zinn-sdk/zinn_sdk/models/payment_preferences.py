@@ -23,6 +23,9 @@ class PaymentPreferences:
 
         Attributes:
             org_id (UUID):
+            renewals_draw_credit (bool): Whether a renewal of this account may be paid from account credit before the stored
+                card or PayPal: `true` when the customer opted in (`credit_first_for_renewals`), when there is no stored method
+                to charge, and for a reseller's client. Example: True.
             credit_first_for_renewals (bool): "Use my Zinn® credit first for renewals", the customer's own opt-in. `true`: a
                 renewal draws account credit (whole or part) before the stored card or PayPal. `false` (a new account's
                 default): the stored method is charged and credit is left alone. Credit still settles a renewal when there is no
@@ -58,6 +61,7 @@ class PaymentPreferences:
     """
 
     org_id: UUID
+    renewals_draw_credit: bool
     credit_first_for_renewals: bool
     pays_by_crypto: bool
     primary_payment_method_id: None | UUID
@@ -72,6 +76,8 @@ class PaymentPreferences:
 
     def to_dict(self) -> dict[str, Any]:
         org_id = str(self.org_id)
+
+        renewals_draw_credit = self.renewals_draw_credit
 
         credit_first_for_renewals = self.credit_first_for_renewals
 
@@ -110,6 +116,7 @@ class PaymentPreferences:
         field_dict.update(
             {
                 "org_id": org_id,
+                "renewals_draw_credit": renewals_draw_credit,
                 "credit_first_for_renewals": credit_first_for_renewals,
                 "pays_by_crypto": pays_by_crypto,
                 "primary_payment_method_id": primary_payment_method_id,
@@ -131,6 +138,8 @@ class PaymentPreferences:
 
         d = dict(src_dict)
         org_id = UUID(d.pop("org_id"))
+
+        renewals_draw_credit = d.pop("renewals_draw_credit")
 
         credit_first_for_renewals = d.pop("credit_first_for_renewals")
 
@@ -193,6 +202,7 @@ class PaymentPreferences:
 
         payment_preferences = cls(
             org_id=org_id,
+            renewals_draw_credit=renewals_draw_credit,
             credit_first_for_renewals=credit_first_for_renewals,
             pays_by_crypto=pays_by_crypto,
             primary_payment_method_id=primary_payment_method_id,

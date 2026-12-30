@@ -180,6 +180,7 @@ class RESTClientObject(object):
                         method, url,
                         body=request_body,
                         preload_content=_preload_content,
+                        redirect=False,
                         timeout=timeout,
                         headers=headers)
                 elif headers['Content-Type'] == 'application/x-www-form-urlencoded':  # noqa: E501
@@ -188,6 +189,7 @@ class RESTClientObject(object):
                         fields=post_params,
                         encode_multipart=False,
                         preload_content=_preload_content,
+                        redirect=False,
                         timeout=timeout,
                         headers=headers)
                 elif headers['Content-Type'] == 'multipart/form-data':
@@ -200,6 +202,7 @@ class RESTClientObject(object):
                         fields=post_params,
                         encode_multipart=True,
                         preload_content=_preload_content,
+                        redirect=False,
                         timeout=timeout,
                         headers=headers)
                 # Pass a `string` parameter directly in the body to support
@@ -211,6 +214,7 @@ class RESTClientObject(object):
                         method, url,
                         body=request_body,
                         preload_content=_preload_content,
+                        redirect=False,
                         timeout=timeout,
                         headers=headers)
                 else:
@@ -224,6 +228,7 @@ class RESTClientObject(object):
                 r = self.pool_manager.request(method, url,
                                               fields=query_params,
                                               preload_content=_preload_content,
+                                              redirect=False,
                                               timeout=timeout,
                                               headers=headers)
         except urllib3.exceptions.SSLError as e:

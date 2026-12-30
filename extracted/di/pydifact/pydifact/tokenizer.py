@@ -21,9 +21,9 @@
 # THE SOFTWARE.
 from collections.abc import Iterator
 
+from pydifact.control.characters import Characters
 from pydifact.exceptions import EDISyntaxError
 from pydifact.token import Token
-from pydifact.control.characters import Characters
 
 
 class Tokenizer:
@@ -96,7 +96,11 @@ class Tokenizer:
 
         # If this is the escape character, then read the next one, store it and
         # flag it as escaped
-        if self.characters and self._char == self.characters.escape_character:
+        if (
+            self.characters
+            and self.characters.has_escape_character
+            and self._char == self.characters.escape_character
+        ):
             self.isEscaped = True
             self._char = self.get_next_char()
 

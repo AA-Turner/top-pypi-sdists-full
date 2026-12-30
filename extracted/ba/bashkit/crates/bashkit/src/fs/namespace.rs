@@ -4,6 +4,7 @@
 //! then appended beneath a normalized source root. This ordering makes `..`
 //! unable to escape a source root or bypass a nested/read-only mount.
 
+use crate::shared_sort::SharedSort as _;
 use async_trait::async_trait;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Error as IoError, ErrorKind};
@@ -149,8 +150,8 @@ impl NamespaceFsBuilder {
                 file_type: FileType::Directory,
                 size: 0,
                 mode: 0o755,
-                modified: SystemTime::now(),
-                created: SystemTime::now(),
+                modified: SystemTime::now(), // host-state-ok: made by the host
+                created: SystemTime::now(),  // host-state-ok: made by the host
             },
             limits: FsLimits::new(),
         }
@@ -417,6 +418,21 @@ impl FileSystem for NamespaceFs {
             .await
     }
 
+    async fn open_reader(&self, path: &Path) -> Result<Option<Box<dyn super::FileReader>>> {
+        let path = self.normalized(path)?;
+        if self.is_synthetic(&path) {
+            return Ok(None);
+        }
+        let resolved = self.resolve(&path).ok_or_else(Self::outside_read_error)?;
+        // Opened first, so a mount without a reader costs no lookups. Nothing
+        // is read before the containment check.
+        let Some(reader) = resolved.mount.fs.open_reader(&resolved.source_path).await? else {
+            return Ok(None);
+        };
+        self.ensure_contained_path(&resolved, true).await?;
+        Ok(Some(reader))
+    }
+
     async fn write_file(&self, path: &Path, content: &[u8]) -> Result<()> {
         let resolved = self.resolve_writable(path)?;
         self.ensure_contained_path(&resolved, true).await?;
@@ -516,7 +532,7 @@ impl FileSystem for NamespaceFs {
                 entries.push(DirEntry { name, metadata });
             }
         }
-        entries.sort_by(|left, right| left.name.cmp(&right.name));
+        entries.shared_sort_by(|left, right| left.name.cmp(&right.name));
         Ok(entries)
     }
 

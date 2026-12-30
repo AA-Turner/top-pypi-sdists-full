@@ -253,7 +253,7 @@ ROUTE_WORDS = frozenset("""
     members teams team scopes scope-options tokens service-tokens enrollment-tokens enrollment-token credentials
     capture-credential companion-credential credential-attachment-grants access-groups
     client-installations agents agent-actions-paused launches trials rules run-alerts unnamed-runs decisions
-    directions intent features capabilities onboarding settings options me server
+    directions intent features capabilities deployment onboarding settings options me server
     shared share unshare undelete restore retire retry revert revoke renew reopen reproduce fork move
     mark pins pin-impact claim cancel extend end refresh reconnect sync poll apply copied created
     counts current latest live default deletion download downloads export preview diff digest query read
@@ -261,7 +261,7 @@ ROUTE_WORDS = frozenset("""
     work templates bundle by-hash coordinates contributors chart-opening base-state
     sandbox-state backfills best brief candidates commands compare connections edits example
     failures fields gc inherited keep media mirror name pulls readme releases
-    ack activity agent-settings answer applied availability bundles capture capture-repair chat
+    ack activity agent-settings deployment answer applied availability bundles capture capture-repair chat
     check client client-version command-check companion completions curve device-state
     diagnostics directives documents enroll episode-dataset-scores episode-rewards episode-task-coverage episode-task-history episode-task-totals episode-tasks episodes evidence failure feedback find
     gated-skills gpus head hints import-jobs imports ingest-state key-drops keys links logs machine-curves machine-key owners people

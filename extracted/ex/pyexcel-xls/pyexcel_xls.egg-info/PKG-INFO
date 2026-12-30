@@ -1,9 +1,9 @@
 Metadata-Version: 2.4
 Name: pyexcel-xls
-Version: 0.7.2
+Version: 0.7.3
 Summary: A wrapper library to read, manipulate and write data in xls format. Itreads xlsx and xlsm format
 Home-page: https://github.com/pyexcel/pyexcel-xls
-Download-URL: https://github.com/pyexcel/pyexcel-xls/archive/0.7.2.tar.gz
+Download-URL: https://github.com/pyexcel/pyexcel-xls/archive/0.7.3.tar.gz
 Author: C.W.
 Author-email: info@pyexcel.org
 License: New BSD
@@ -414,20 +414,35 @@ Known Issues
 
 
 
-6 contributors
+10 contributors
 ================================================================================
 
 In alphabetical order:
 
+* `Chorispora <https://github.com/Chorispora>`_
 * `dish <https://github.com/pyrox0>`_
+* `Harsh Narain <https://github.com/hersh11>`_
 * `Ivan Cvitic <https://github.com/zazuum>`_
 * `John Vandenberg <https://github.com/jayvdb>`_
+* `menttii <https://github.com/menttii>`_
 * `Mrunmayee Daware <https://github.com/Mrun25>`_
+* `Orxan Mammadov <https://github.com/orxanmammadov>`_
 * `Peter Carnesciali <https://github.com/pcarn>`_
 * `Vincent Raspal <https://github.com/vinraspa>`_
 
 Change log
 ================================================================================
+
+0.7.3 - 27.12.2026
+--------------------------------------------------------------------------------
+
+**updated**
+
+#. Preserve boolean cell types when reading and writing back an XLS workbook.
+#. Read short and blank rows without an IndexError when ragged_rows is enabled.
+#. Hidden columns and rows outside the data no longer truncate the sheet
+#. Read durations that are not valid calendar dates, such as 30 hours, as
+   timedelta
 
 0.7.2 - 27.12.2026
 --------------------------------------------------------------------------------

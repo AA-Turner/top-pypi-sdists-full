@@ -14,15 +14,27 @@ uid of the turn's poster>}`` (`agents.sessions.LiveSession.tell_said`).
 the conversation the terminal printed already — and `said_line` writes each
 one that is not the reader's own turn as a line: the person's message led by
 their emoji (else their handle, else their name), the agent's answer to them
-as ``agent:``. Used by ``agent sessions join`` and by the ``agent`` prompt
-on a session.
+as ``agent:``, and what another agent mentioned in the session posted as
+``🔬 Researcher (agent) › …`` (`agent_teams.mentions.contract.agent_said_by`). While a
+mentioned agent works, the socket says so (``{agent_working}``, then
+``{agent_working: null, uid}``): `listen` yields those too, and
+`working_line` says the first. Used by ``agent sessions join`` and by the
+``agent`` prompt on a session.
 """
 
 from __future__ import annotations
 
 import json
 import logging
-from typing import Any, AsyncIterator, Callable, Dict, Optional
+from typing import Any, AsyncIterator, Awaitable, Callable, Dict, Mapping, Optional
+
+from agent_teams.mentions.contract import (
+    AGENT,
+    MENTION_OP,
+    ONLY_FOR,
+    WORKING_OP,
+    agent_said_by,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -41,12 +53,27 @@ SAID_KEY = "said"
 #: (`sessions.presence.PRESENCE_KEY`).
 PRESENCE_KEY = "presence"
 
+#: What leads the words of an agent's message, after who it is.
+AGENT_MARK = "›"
+
 #: The close code of a reader too slow: it resumes from its last op.
 CLOSE_SLOW = 4429
 
 
 class SaidRefused(RuntimeError):
-    """The socket refused or closed, in a sentence."""
+    """The socket refused or closed, in a sentence.
+
+    Parameters
+    ----------
+    said : str
+        The sentence.
+    code : int or None
+        The close code the runtime sent (4401, 4403 for a refused token).
+    """
+
+    def __init__(self, said: str, code: Optional[int] = None) -> None:
+        super().__init__(said)
+        self.code = code
 
 
 def ui_socket_url(base: str, channel: str = "") -> str:
@@ -117,6 +144,8 @@ def lead_of(author: Any) -> str:
     """
     if not isinstance(author, dict):
         return "someone"
+    if author.get("kind") == AGENT:
+        return agent_lead(author)
     from agent_runtimes.sessions.channels import said_by
 
     # Written in a place the session declared: who, and where.
@@ -133,10 +162,29 @@ def lead_of(author: Any) -> str:
     return name or str(author.get("uid") or "someone")
 
 
+def agent_lead(author: Mapping[str, Any]) -> str:
+    """Who an agent's message is from: its emoji and ``Name (agent)``.
+
+    Parameters
+    ----------
+    author : Mapping
+        An author of kind ``agent`` (`agent_teams.mentions.contract.AgentAuthor`).
+
+    Returns
+    -------
+    str
+        ``🔬 Researcher (agent)``; ``""`` for an author that is no agent.
+    """
+    said = agent_said_by(author)
+    emoji = str(author.get("emoji") or "").strip() if said else ""
+    return f"{emoji} {said}" if emoji else said
+
+
 def said_line(body: Any, me: str) -> Optional[str]:
     """A message another person's turn added, as a line; ``None`` for one
     of the reader's own turns (``by`` them: they have it from their run) or
-    for a message that says nothing.
+    for a message that says nothing. A refusal told to the reader alone
+    (its ``only_for``) is always said.
 
     Parameters
     ----------
@@ -151,7 +199,11 @@ def said_line(body: Any, me: str) -> Optional[str]:
         ``<lead>: <words>`` for a person's message, ``agent: <words>`` for
         the agent's answer.
     """
-    if not isinstance(body, dict) or str(body.get("by") or "") == me:
+    if not isinstance(body, dict):
+        return None
+    # A refusal told to the reader alone (`agent_teams.mentions.contract.ONLY_FOR`) is said
+    # ``by`` them, yet is no turn of theirs: why their mention failed.
+    if not body.get(ONLY_FOR) and str(body.get("by") or "") == me:
         return None
     said = body.get(SAID_KEY)
     if not isinstance(said, dict):
@@ -161,8 +213,58 @@ def said_line(body: Any, me: str) -> Optional[str]:
     if not text.strip():
         return None
     first, *rest = text.splitlines() or [""]
-    who = lead_of(said.get("author")) if said.get("role") == "user" else "agent"
-    return "\n".join([f"{who}: {first}", *(f"    {line}" for line in rest)])
+    author = said.get("author")
+    # Another agent, mentioned in the session: whatever role it posted under.
+    agent = agent_lead(author) if isinstance(author, Mapping) else ""
+    if agent:
+        head = f"{agent} {AGENT_MARK} {first}"
+    else:
+        who = lead_of(author) if said.get("role") == "user" else "agent"
+        head = f"{who}: {first}"
+    return "\n".join([head, *(f"    {line}" for line in rest)])
+
+
+def working_line(body: Any) -> Optional[str]:
+    """An agent at work on a mention in the session, as a quiet line;
+    ``None`` when the op says one is done (the answer follows it).
+
+    Parameters
+    ----------
+    body : dict
+        A working op's body: ``{agent_working: AgentWorking}``, or
+        ``{agent_working: None, uid}`` once it is done.
+
+    Returns
+    -------
+    str or None
+        ``… 🔬 Researcher (agent) is working``.
+    """
+    working = body.get(WORKING_OP) if isinstance(body, Mapping) else None
+    if not isinstance(working, Mapping):
+        return None
+    said = agent_lead({**working, "kind": AGENT})
+    return f"… {said} is working"
+
+
+def said_record(body: Mapping[str, Any]) -> Dict[str, Any]:
+    """A said op as the ``json`` and ``yaml`` outputs print it: the message
+    and who posted the turn, its author as the runtime stamped it.
+
+    Parameters
+    ----------
+    body : Mapping
+        A said op's body: ``{said, by}``.
+
+    Returns
+    -------
+    dict
+        ``{said, by}``, the message unchanged; ``only_for`` too for one told
+        to the reader alone (a refusal).
+    """
+    record = {SAID_KEY: body.get(SAID_KEY), "by": str(body.get("by") or "")}
+    if body.get(ONLY_FOR):
+        record[ONLY_FOR] = str(body[ONLY_FOR])
+    return record
 
 
 async def listen(
@@ -172,15 +274,23 @@ async def listen(
     *,
     channel: str = "cli",
     connect: Optional[Callable[..., Any]] = None,
+    opened: Optional[
+        Callable[[Callable[[str], Awaitable[None]]], Awaitable[None]]
+    ] = None,
 ) -> AsyncIterator[Dict[str, Any]]:
     """Each said op's body of a session, from now on, as the runtime tells
-    everybody connected to it; and who is in it (`sessions.presence`), as
-    ``{presence: [...], replayed: bool}``.
+    everybody connected to it; who is in it (`sessions.presence`), as
+    ``{presence: [...], replayed: bool}``; and an agent at work on a
+    mention, as ``{agent_working: AgentWorking | None, uid, replayed}``;
+    and a mention handed to an attached agent (`agent_teams.mentions.contract.MENTION_OP`),
+    as ``{team_mention: AttachedMention, replayed}``: whom it is for is
+    the reader's to check.
 
     The socket's hello replays what it keeps: those, numbered up to its
     welcome's ``seq``, are what was said before and are passed over — but
-    the presence among them is yielded, ``replayed``, so the reader knows
-    who is there when it comes (the last one replayed is the truth). A
+    the presence, the working ops and the mentions among them are yielded, ``replayed``,
+    so the reader knows who is there, and which agent works, when it comes
+    (the last one replayed is the truth). A
     reader too slow is closed (4429) and goes on from its last op.
 
     Parameters
@@ -195,11 +305,16 @@ async def listen(
         The channel the reader is connected from, as the others see it.
     connect : callable, optional
         ``websockets``' ``connect``, or a stand-in (a test).
+    opened : callable, optional
+        Awaited once per connection, as soon as it is welcomed, with
+        ``send(text)``, which writes one frame on that connection: how an
+        attached agent's bridge says the waits it holds open.
 
     Yields
     ------
     dict
-        ``{said, by}``, or ``{presence, replayed}``.
+        ``{said, by}``, ``{presence, replayed}``,
+        ``{agent_working, uid, replayed}``, or ``{team_mention, replayed}``.
 
     Raises
     ------
@@ -233,6 +348,8 @@ async def listen(
                 if since is None:
                     since = int(welcome.get("seq") or 0)
                 welcomed = int(welcome.get("seq") or 0)
+                if opened is not None:
+                    await opened(socket.send)
                 async for raw in socket:
                     frame = json.loads(raw)
                     kind = frame.get("t")
@@ -254,6 +371,21 @@ async def listen(
                             "replayed": seq <= welcomed,
                         }
                         continue
+                    if isinstance(body.get(MENTION_OP), dict):
+                        since = max(since, seq)
+                        yield {
+                            MENTION_OP: body[MENTION_OP],
+                            "replayed": seq <= welcomed,
+                        }
+                        continue
+                    if WORKING_OP in body:
+                        since = max(since, seq)
+                        yield {
+                            WORKING_OP: body[WORKING_OP],
+                            "uid": str(body.get("uid") or ""),
+                            "replayed": seq <= welcomed,
+                        }
+                        continue
                     if seq <= since:
                         continue
                     since = seq
@@ -266,20 +398,24 @@ async def listen(
             code = getattr(getattr(error, "rcvd", None), "code", None)
             if code != CLOSE_SLOW:
                 raise SaidRefused(
-                    f"The session's live messages stopped: {error}"
+                    f"The session's live messages stopped: {error}", code
                 ) from None
         if code != CLOSE_SLOW:
             return
 
 
 __all__ = [
+    "AGENT_MARK",
     "PRESENCE_KEY",
     "SAID_KEY",
     "SaidRefused",
     "UI_SOCKET_PATH",
+    "agent_lead",
     "lead_of",
     "listen",
     "said_line",
+    "said_record",
     "uid_of_token",
     "ui_socket_url",
+    "working_line",
 ]

@@ -5,9 +5,9 @@
 // conversion would leak process timezone through a later `date -r`.
 
 use super::clap_cache::cached_command;
-use crate::time_compat::SystemTime;
+use crate::time_compat::{SandboxClock, SystemTime, WallClock};
 use async_trait::async_trait;
-use chrono::{DateTime, Datelike, NaiveDate, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, Timelike, Utc};
 use std::io::ErrorKind;
 use std::path::Path;
 
@@ -719,17 +719,22 @@ impl Builtin for Mv {
 /// Usage: touch FILE...
 #[derive(Default)]
 pub struct Touch {
-    clock: super::Date,
+    clock: SandboxClock,
 }
 
 impl Touch {
     /// Touch builtin parsing `-d` dates against `clock` (shared with `date`).
-    pub fn with_clock(clock: super::Date) -> Self {
+    pub(crate) fn with_clock(clock: SandboxClock) -> Self {
         Self { clock }
     }
 }
 
-fn parse_touch_timestamp(raw: &str) -> std::result::Result<SystemTime, String> {
+/// `[[CC]YY]MMDDhhmm[.ss]` in the sandbox `TZ`.
+fn parse_touch_timestamp(
+    raw: &str,
+    clock: WallClock,
+    tz: Option<&String>,
+) -> std::result::Result<SystemTime, String> {
     let (main, seconds) = match raw.split_once('.') {
         Some((main, seconds)) => {
             if seconds.len() != 2 || !seconds.chars().all(|ch| ch.is_ascii_digit()) {
@@ -748,7 +753,7 @@ fn parse_touch_timestamp(raw: &str) -> std::result::Result<SystemTime, String> {
     }
 
     let year = match main.len() {
-        8 => crate::time_compat::now_utc().year(),
+        8 => clock.now().year(),
         10 => {
             let yy = main[0..2]
                 .parse::<i32>()
@@ -779,7 +784,19 @@ fn parse_touch_timestamp(raw: &str) -> std::result::Result<SystemTime, String> {
         .and_then(|date| date.and_hms_opt(hour, minute, seconds))
         .ok_or_else(|| format!("touch: invalid date format '{}'\n", raw))?;
 
-    let utc = DateTime::<Utc>::from_naive_utc_and_offset(naive, Utc);
+    let fields = [
+        naive.year().into(),
+        naive.month().into(),
+        naive.day().into(),
+        naive.hour().into(),
+        naive.minute().into(),
+        naive.second().into(),
+    ];
+    // Without a value it is a time that the zone skips.
+    let utc = super::Date::with_clock(clock)
+        .mktime(tz, fields)
+        .and_then(|seconds| DateTime::<Utc>::from_timestamp(seconds, 0))
+        .ok_or_else(|| format!("touch: invalid date format '{}'\n", raw))?;
     Ok(crate::time_compat::from_chrono(utc))
 }
 
@@ -796,7 +813,8 @@ impl Builtin for Touch {
 
         let fail = |msg: String| Ok(ExecResult::err(msg, 1));
         let mut files = Vec::new();
-        let mut target_time = SystemTime::now();
+        let date = super::Date::with_clock(self.clock.wall());
+        let mut target_time = self.clock.file_time();
         let mut no_create = false;
         let mut reference: Option<String> = None;
         let mut args = ctx.args.iter();
@@ -826,7 +844,7 @@ impl Builtin for Touch {
                         let Some(v) = value() else {
                             return fail("touch: option '--date' requires an argument\n".into());
                         };
-                        match self.clock.parse_date(ctx.env.get("TZ"), &v) {
+                        match date.parse_date(ctx.env.get("TZ"), &v) {
                             Ok(dt) => target_time = crate::time_compat::from_chrono(dt),
                             Err(_) => return fail(format!("touch: invalid date format '{v}'\n")),
                         }
@@ -856,7 +874,7 @@ impl Builtin for Touch {
                         let Some(v) = value() else {
                             return fail("touch: option requires an argument -- 'd'\n".into());
                         };
-                        match self.clock.parse_date(ctx.env.get("TZ"), &v) {
+                        match date.parse_date(ctx.env.get("TZ"), &v) {
                             Ok(dt) => target_time = crate::time_compat::from_chrono(dt),
                             Err(_) => return fail(format!("touch: invalid date format '{v}'\n")),
                         }
@@ -865,7 +883,7 @@ impl Builtin for Touch {
                         let Some(v) = value() else {
                             return fail("touch: option requires an argument -- 't'\n".into());
                         };
-                        match parse_touch_timestamp(&v) {
+                        match parse_touch_timestamp(&v, self.clock.wall(), ctx.env.get("TZ")) {
                             Ok(parsed) => target_time = parsed,
                             Err(err) => return fail(err),
                         }
@@ -934,212 +952,6 @@ impl Builtin for Touch {
                     file,
                     crate::error::io_error_reason(&e)
                 ))?);
-                continue;
-            }
-        }
-
-        Ok(errors.finish(ExecResult::ok(String::new())))
-    }
-}
-
-/// The chmod builtin - change file mode bits.
-///
-/// Usage: chmod MODE FILE...
-///
-/// MODE can be octal (e.g., 755) or symbolic (e.g., u+x, a+r, go-w)
-pub struct Chmod;
-
-/// Parse a symbolic mode string and apply it to an existing mode.
-/// Handles: [ugoa]*[+-=][rwxXst]+ (comma-separated clauses).
-/// Examples: +x, u+x, a+r, go-w, u=rwx, ug+rw
-pub(super) fn apply_symbolic_mode(mode_str: &str, current_mode: u32) -> Option<u32> {
-    let mut mode = current_mode;
-
-    for clause in mode_str.split(',') {
-        let clause = clause.trim();
-        if clause.is_empty() {
-            return None;
-        }
-
-        let mut chars = clause.chars().peekable();
-
-        // Parse who: u, g, o, a (default = a if none specified)
-        let mut who_u = false;
-        let mut who_g = false;
-        let mut who_o = false;
-        let mut has_who = false;
-        while let Some(&c) = chars.peek() {
-            match c {
-                'u' => {
-                    who_u = true;
-                    has_who = true;
-                    chars.next();
-                }
-                'g' => {
-                    who_g = true;
-                    has_who = true;
-                    chars.next();
-                }
-                'o' => {
-                    who_o = true;
-                    has_who = true;
-                    chars.next();
-                }
-                'a' => {
-                    who_u = true;
-                    who_g = true;
-                    who_o = true;
-                    has_who = true;
-                    chars.next();
-                }
-                _ => break,
-            }
-        }
-        // No who specified means all (a)
-        if !has_who {
-            who_u = true;
-            who_g = true;
-            who_o = true;
-        }
-
-        // Parse operator: +, -, =
-        let op = chars.next()?;
-        if op != '+' && op != '-' && op != '=' {
-            return None;
-        }
-
-        // Parse permissions: r, w, x, X, s, t
-        let mut perm_bits: u32 = 0;
-        let mut set_id = false;
-        let mut sticky = false;
-        for c in chars {
-            match c {
-                'r' => perm_bits |= 0o4,
-                'w' => perm_bits |= 0o2,
-                'x' => perm_bits |= 0o1,
-                'X' => {
-                    // +X: set execute only if it's a directory or already has execute
-                    if current_mode & 0o111 != 0 {
-                        perm_bits |= 0o1;
-                    }
-                }
-                's' => set_id = true,
-                't' => sticky = true,
-                _ => return None,
-            }
-        }
-
-        // Build mask for affected bits
-        let mut mask: u32 = 0;
-        let mut bits: u32 = 0;
-        if who_u {
-            mask |= 0o700;
-            bits |= perm_bits << 6;
-        }
-        if who_g {
-            mask |= 0o070;
-            bits |= perm_bits << 3;
-        }
-        if who_o {
-            mask |= 0o007;
-            bits |= perm_bits;
-        }
-        // `u+s` setuid, `g+s` setgid, `+t` sticky.
-        if who_u {
-            mask |= 0o4000;
-            if set_id {
-                bits |= 0o4000;
-            }
-        }
-        if who_g {
-            mask |= 0o2000;
-            if set_id {
-                bits |= 0o2000;
-            }
-        }
-        if who_o {
-            mask |= 0o1000;
-        }
-        if sticky {
-            bits |= 0o1000;
-        }
-
-        match op {
-            '+' => mode |= bits,
-            '-' => mode &= !bits,
-            '=' => mode = (mode & !mask) | bits,
-            _ => unreachable!(),
-        }
-    }
-
-    Some(mode)
-}
-
-#[async_trait]
-impl Builtin for Chmod {
-    async fn execute(&self, ctx: Context<'_>) -> Result<ExecResult> {
-        if let Some(r) = super::check_help_version(
-            ctx.args,
-            "Usage: chmod [OPTION]... MODE[,MODE]... FILE...\nChange the mode of each FILE to MODE.\nMODE can be octal (e.g., 755) or symbolic (e.g., u+x, a+r, go-w).\n\n      --help\tdisplay this help and exit\n      --version\toutput version information and exit\n",
-            Some("chmod (bashkit) 0.1"),
-        ) {
-            return Ok(r);
-        }
-
-        if ctx.args.len() < 2 {
-            return Ok(ExecResult::err("chmod: missing operand\n".to_string(), 1));
-        }
-
-        let mode_str = &ctx.args[0];
-        let files = &ctx.args[1..];
-
-        // Try octal first, then symbolic
-        let is_octal = u32::from_str_radix(mode_str, 8).is_ok();
-
-        let mut errors = super::OperandErrors::default();
-        for file in files.iter().filter(|a| !a.starts_with('-')) {
-            let path = resolve_file_operand(ctx.cwd, file);
-            let exists = match &path {
-                Some(path) => ctx.fs.exists(path).await.unwrap_or(false),
-                None => false,
-            };
-            let Some(path) = path.filter(|_| exists) else {
-                errors.add(ExecResult::err(
-                    format!(
-                        "chmod: cannot access '{}': No such file or directory\n",
-                        file
-                    ),
-                    1,
-                ));
-                continue;
-            };
-
-            let mode = if is_octal {
-                u32::from_str_radix(mode_str, 8)
-                    .expect("from_str_radix valid: is_octal confirmed by is_ok() check above")
-            } else {
-                // Symbolic mode - need current permissions
-                let current_mode = match ctx.fs.stat(&path).await {
-                    Ok(meta) => meta.mode,
-                    Err(_) => 0o644, // fallback default
-                };
-                match apply_symbolic_mode(mode_str, current_mode) {
-                    Some(m) => m,
-                    None => {
-                        errors.add(ExecResult::err(
-                            format!("chmod: invalid mode: '{}'\n", mode_str),
-                            1,
-                        ));
-                        continue;
-                    }
-                }
-            };
-
-            if let Err(e) = ctx.fs.chmod(&path, mode).await {
-                errors.add(ExecResult::err(
-                    format!("chmod: changing permissions of '{}': {}\n", file, e),
-                    1,
-                ));
                 continue;
             }
         }
@@ -1276,6 +1088,17 @@ impl Builtin for Ln {
             {
                 errors.push_str(&format!(
                     "ln: failed to access '{target}': No such file or directory\n"
+                ));
+                continue;
+            }
+            // Linking to it anyway would claim a hard link that no system
+            // makes, so the script would go on as if it had one.
+            if !symbolic
+                && let Ok(meta) = ctx.fs.stat(&vfs_join(ctx.cwd, target)).await
+                && meta.file_type.is_dir()
+            {
+                errors.push_str(&format!(
+                    "ln: {target}: hard link not allowed for directory\n"
                 ));
                 continue;
             }
@@ -1506,9 +1329,12 @@ impl Builtin for Mktemp {
 
         let fail = |msg: String| ExecResult::err(if quiet { String::new() } else { msg }, 1);
 
+        // A bare `--tmpdir` has no value to get, but still asks for the
+        // directory: without this the file landed in the current one.
+        let tmpdir_given =
+            matches.value_source("tmpdir") == Some(clap::parser::ValueSource::CommandLine);
         // GNU: no TEMPLATE implies --tmpdir; -t prefers $TMPDIR over -p.
-        let use_dest_dir =
-            template_arg.is_none() || p_value.is_some() || tmpdir_value.is_some() || use_t;
+        let use_dest_dir = template_arg.is_none() || p_value.is_some() || tmpdir_given || use_t;
         let template = template_arg.unwrap_or_else(|| "tmp.XXXXXXXXXX".to_string());
         if suffix_arg.as_deref().is_some_and(|s| s.contains('/')) {
             return Ok(fail(format!(
@@ -1600,6 +1426,7 @@ impl Builtin for Mktemp {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::builtins::Chmod;
     use chrono::{Datelike, Timelike};
     use std::collections::HashMap;
     use std::path::PathBuf;

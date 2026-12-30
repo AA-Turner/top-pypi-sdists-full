@@ -123,6 +123,7 @@ from cayu.sessions._checkpoint_mutations import (
     RuntimePublicationMutation,
     SessionRuntimePublicationConflict,
 )
+from cayu.sessions._decided_approvals import DecidedApproval
 from cayu.sessions._event_snapshot import EventSnapshotConsumer
 from cayu.sessions._execution_profile_checkpoint import ActiveInvocationExecutionProfile
 from cayu.sessions._execution_profile_rules import SessionModelTransition
@@ -294,7 +295,11 @@ from cayu.sessions.transcript_queries import (
 )
 from cayu.sessions.usage import UsageRollupQuery
 from cayu.storage._creation_fence import MemoryCreationFenceMixin
+from cayu.storage._failed_session_looks import MemoryFailedSessionLooksMixin
+from cayu.storage._interrupted_session_work import MemoryInterruptedSessionWorkMixin
+from cayu.storage._kept_external_run_store import MemoryKeptExternalRunMixin
 from cayu.storage._session_execution import MemorySessionExecutionMixin
+from cayu.storage._workspace_claims import MemoryWorkspaceClaimsMixin
 from cayu.tools.exposure import ToolCapabilityCeiling
 from cayu.tools.grants import (
     TARGETED_TOOL_GRANT_INSPECTION_MAX_RECORDS,
@@ -320,6 +325,7 @@ if TYPE_CHECKING:
         CompletedTurnSnapshot,
         ContextViewPublicationSource,
     )
+    from cayu.sessions._source_ending import SourceEnding
     from cayu.sessions._temporary_continuation import TemporaryServiceAdmission
     from cayu.sessions.context_views import ContextViewLifecycleEvent as _ContextViewLifecycleEvent
     from cayu.sessions.context_views import ContextViewManifest as _ContextViewManifest
@@ -403,7 +409,14 @@ def runtime_session_query(operation):
 
 @model_store_surface("sessions")
 class InMemorySessionStore(
-    MemoryExternalWaitMixin, MemorySessionExecutionMixin, MemoryCreationFenceMixin, SessionStore
+    MemoryExternalWaitMixin,
+    MemorySessionExecutionMixin,
+    MemoryWorkspaceClaimsMixin,
+    MemoryFailedSessionLooksMixin,
+    MemoryKeptExternalRunMixin,
+    MemoryInterruptedSessionWorkMixin,
+    MemoryCreationFenceMixin,
+    SessionStore,
 ):
     """In-process session store for tests, local development, and examples.
 
@@ -819,6 +832,7 @@ class InMemorySessionStore(
     supports_supervision_events: ClassVar[bool] = True
     supports_fork_controller_reads: ClassVar[bool] = True
     supports_controller_fork_limit: ClassVar[bool] = True
+    supports_fork_source_ending: ClassVar[bool] = True
     child_session_notification_version: ClassVar[int | None] = 1
     supports_public_authority_aliases: ClassVar[bool] = True
     supports_targeted_tool_grants: ClassVar[bool] = True
@@ -855,7 +869,10 @@ class InMemorySessionStore(
         ownership_clock: Callable[[], datetime] | None = None,
         closure_receipt_limit: int = DEFAULT_MEMORY_CLOSURE_RECEIPT_LIMIT,
     ) -> None:
-        from cayu.runtime._cost_accounting_refresh import CostAccountingAuthority
+        from cayu.runtime._cost_accounting_refresh import (
+            CostAccountingAuthority,
+            CostCheckpointMemoryCache,
+        )
         from cayu.runtime._usage_accounting import SessionUsageCache
 
         if type(closure_receipt_limit) is not int or closure_receipt_limit < 1:
@@ -863,6 +880,7 @@ class InMemorySessionStore(
         self._closure_receipt_limit = closure_receipt_limit
 
         self._cost_accounting_authority = CostAccountingAuthority()
+        self._cost_checkpoints = CostCheckpointMemoryCache()
         self._session_usage_cache = SessionUsageCache()
         self._accounting_generation = 0
         if public_authority_alias_codec is not None and not isinstance(
@@ -891,6 +909,7 @@ class InMemorySessionStore(
         self._participant_creation_lock = asyncio.Lock()
         self._session_creation_decisions = {}
         self._execution_owners = {}
+        self._workspace_claims = {}
         self._producer_cleanup_receipts = {}
         self._producer_cleanup_index = {}
         self._producer_cleanup_retirements = {}
@@ -1029,6 +1048,8 @@ class InMemorySessionStore(
         self._transcript_search_postings: dict[tuple[str, MessageRole], dict[str, list[int]]] = {}
         self._deferred_interaction_inputs: dict[str, DeferredInteractionInput] = {}
         self._checkpoints: dict[str, dict[str, Any]] = {}
+        self._failure_looks = {}
+        self._kept_external_runs = {}
         self._recall_receipts: dict[str, RecallReceipt] = {}
         self._recall_receipt_ids_by_session: dict[str, set[str]] = {}
         self._recall_receipt_page_keys_by_session: dict[str, list[tuple[datetime, str]]] = {}
@@ -1096,6 +1117,7 @@ class InMemorySessionStore(
                 accounting_generation=self._accounting_generation,
                 checkpoints=self._checkpoints,
                 cost_accounting_authority=self._cost_accounting_authority,
+                cost_checkpoints=self._cost_checkpoints,
                 cost_event_index=self._cost_event_index,
                 event_records=self._event_records,
                 event_records_by_id=self._event_records_by_id,
@@ -2217,6 +2239,7 @@ class InMemorySessionStore(
         checkpoint_authority_decoder: ForkCheckpointAuthorityDecoder | None = None,
         operation_initializer: SessionOperationInitializer | None = None,
         max_controller_forks: int | None = None,
+        source_ending: SourceEnding | None = None,
     ) -> ProfiledSessionForkResult:
         relationship, copied_events = session_fork_rules._copy_profiled_fork_authority(
             fork=fork,
@@ -2237,6 +2260,7 @@ class InMemorySessionStore(
             checkpoint_authority_decoder=checkpoint_authority_decoder,
             operation_initializer=operation_initializer,
             max_controller_forks=max_controller_forks,
+            source_ending=source_ending,
         )
         return ProfiledSessionForkResult(session=created, events=tuple(copied_events))
 
@@ -2256,6 +2280,7 @@ class InMemorySessionStore(
         checkpoint_authority_decoder: ForkCheckpointAuthorityDecoder | None = None,
         operation_initializer: SessionOperationInitializer | None = None,
         max_controller_forks: int | None = None,
+        source_ending: SourceEnding | None = None,
     ) -> Session:
         return await memory_session_creation.create_fork(
             self._session_creation_state,
@@ -2272,6 +2297,7 @@ class InMemorySessionStore(
             checkpoint_authority_decoder=checkpoint_authority_decoder,
             operation_initializer=operation_initializer,
             max_controller_forks=max_controller_forks,
+            source_ending=source_ending,
         )
 
     async def load(self, session_id: str) -> Session | None:
@@ -2503,6 +2529,10 @@ class InMemorySessionStore(
             raise ValueError(
                 f"Cannot delete a session while {terminal_publication_block}: {session_id}"
             )
+        from cayu.runtime._shared_allocation_records import require_no_release
+
+        require_no_release(session_id, checkpoint, now=deletion_now)
+        self._require_no_native_claim_unlocked(session_id)
         active_operation_id = operation_record_rules._active_unexpired_session_operation_id(
             checkpoint,
             now=deletion_now,
@@ -2679,6 +2709,7 @@ class InMemorySessionStore(
             }
             self._sessions.pop(session_id, None)
             self._execution_owners.pop(session_id, None)
+            self._forget_workspace_claims_unlocked(session_id)
             if any(
                 receipt.status == "appended"
                 and receipt.target_session_id == session.id
@@ -2721,6 +2752,7 @@ class InMemorySessionStore(
             self._deferred_interaction_inputs.pop(session_id, None)
             self._refresh_queued_dispatch_terminal_receipts_unlocked(session_id, None)
             self._checkpoints.pop(session_id, None)
+            self._failure_looks.pop(session_id, None)
             receipt_ids = self._recall_receipt_ids_by_session.pop(session_id, set())
             exposure_ids = self._context_exposure_ids_by_session.pop(session_id, set())
             self._recall_receipt_page_keys_by_session.pop(session_id, None)
@@ -2792,6 +2824,7 @@ class InMemorySessionStore(
                 if key[0] != session_id
             }
             self._accounting_generation += 1
+            self._cost_checkpoints.invalidate(self._accounting_generation)
             self._cost_event_index.remove_session(session_id)
 
             self._workflow_step_event_records = {
@@ -3077,7 +3110,10 @@ class InMemorySessionStore(
             if to_status is SessionStatus.RUNNING:
                 self._require_external_wait_admission_unlocked(session)
             paired_writes.require_ending_may_change(
-                session.status, to_status, self._checkpoints.get(session_id)
+                session.status,
+                to_status,
+                self._checkpoints.get(session_id),
+                session_id=session_id,
             )
 
             now = self._ownership_clock()
@@ -3263,10 +3299,14 @@ class InMemorySessionStore(
                     self._checkpoints.get(session_id),
                     f"Session status transition not allowed: {session.status} -> {to_status}",
                 )
+            self._require_ended_run_let_go_unlocked(session, self._ownership_clock())
             if to_status is SessionStatus.RUNNING:
                 self._require_external_wait_admission_unlocked(session)
             paired_writes.require_ending_may_change(
-                session.status, to_status, self._checkpoints.get(session_id)
+                session.status,
+                to_status,
+                self._checkpoints.get(session_id),
+                session_id=session_id,
             )
             from cayu.sessions._standing_admission import current_standing_admission
 
@@ -3641,6 +3681,7 @@ class InMemorySessionStore(
         from_statuses: set[SessionStatus],
         to_status: SessionStatus,
         only_if_no_queued_messages: bool = False,
+        abort_if_queued_messages: bool = False,
         model_completion_stage_settlement: ModelCompletionStageSettlementRequest | None = None,
         checkpoint_mutation: dict[str, Any] | None = None,
         terminal_event: Event | None = None,
@@ -3679,6 +3720,10 @@ class InMemorySessionStore(
         allowed_statuses = set(transition.from_statuses)
         target_status = transition.to_status
         conditional = transition.only_if_no_queued_messages
+        if type(abort_if_queued_messages) is not bool:
+            raise TypeError("abort_if_queued_messages must be a bool.")
+        if abort_if_queued_messages and not conditional:
+            raise ValueError("abort_if_queued_messages requires only_if_no_queued_messages=True.")
         settlement_request = transition.model_completion_stage_settlement
         checkpoint_mutation_request = transition.checkpoint_mutation
         copied_terminal_event = transition.terminal_event
@@ -3838,6 +3883,10 @@ class InMemorySessionStore(
                 (session_id, delivery_mode) in self._pending_session_messages
                 for delivery_mode in SessionMessageDeliveryMode
             )
+            if queued and abort_if_queued_messages:
+                raise SessionQueuedMessagesPending(
+                    f"Session {session_id!r} has queued messages pending."
+                )
             from cayu.runtime._session_steering import (
                 interaction_completion_steering_key,
                 prepare_interaction_completion_steering_record,
@@ -4180,6 +4229,7 @@ class InMemorySessionStore(
                 session, now
             ):
                 return None
+            self._require_ended_run_let_go_unlocked(session, now)
             current = self._checkpoints.get(session_id)
             inactive_before = (
                 None
@@ -4244,6 +4294,7 @@ class InMemorySessionStore(
                     self._checkpoints.get(session_id),
                     f"Session status cannot be fenced: {session.status}",
                 )
+            self._require_ended_run_let_go_unlocked(session, now)
             for owner in self._session_closure_progress.owners((session_id,)):
                 closure_records._check_closure_lineage_owner(owner, (session_id,))
             current = self._checkpoints.get(session_id)
@@ -7121,6 +7172,9 @@ class InMemorySessionStore(
             self._read_session_query_state, query, checkpoint_marker="invocation_terminal_decision"
         )
 
+    async def list_decided_approvals(self) -> list[DecidedApproval]:
+        return await memory_session_queries.list_decided_approvals(self._read_session_query_state)
+
     async def list_queued_dispatch_terminal_receipts(
         self,
         query: QueuedDispatchTerminalReceiptQuery | None = None,
@@ -7509,3 +7563,7 @@ class InMemorySessionStore(
                 else checkpoint["pending_interruption_cascade"]
             )
             return _project_interruption_cascade_marker(marker)
+
+
+_NATIVE_LOAD_CHECKPOINT = InMemorySessionStore.load_checkpoint
+_NATIVE_LOAD_CHECKPOINTS = InMemorySessionStore.load_checkpoints

@@ -3,17 +3,10 @@
 from __future__ import annotations
 
 # Python internals
+from collections.abc import AsyncIterable, Awaitable, Iterable
 from dataclasses import dataclass
 from datetime import datetime
-from typing import (
-    TYPE_CHECKING,
-    Any,
-    AsyncIterable,
-    Awaitable,
-    Generic,
-    Iterable,
-    overload,
-)
+from typing import TYPE_CHECKING, Any, Generic, overload
 
 # Current package
 from dlthub_sdk._glue.base import Collection, Entity
@@ -87,6 +80,11 @@ class Organization(Entity[M]):
     """Free-text description of the organization; `None` when none is set."""
     dataplane_id: str | None
     """Data plane of the organization's workspaces; `None` until a region is set."""
+    dataplane_url: str | None
+    """Base URL of the organization's data plane, `https://<dataplane_id>.dlthub.com`,
+    where the Dataplane, Logs and Telemetry APIs are served; `None` until a region is
+    set.
+    """
     created_at: datetime
     """When it was created."""
 
@@ -182,6 +180,7 @@ class Organization(Entity[M]):
                 name=payload.name,
                 description=payload.description,
                 dataplane_id=payload.dataplane_id,
+                dataplane_url=payload.dataplane_url,
                 created_at=payload.created_at,
             ),
         )

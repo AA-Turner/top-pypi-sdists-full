@@ -69,7 +69,7 @@ def _owners(host: str) -> list[str]:
 def _refused(what: str, name: str) -> service_calls.ServiceCallHeldBackError:
     return service_calls.refuse(
         service_calls.ServiceCallHeldBackError(
-            f"{what} was held back during replay so it never reaches {name}: the "
+            f"{what} was held back during a scenario run so it never reaches {name}: the "
             f"{name} sandbox is on, and the call came from a client Bitfab does not "
             "answer for. Send it with a client the sandbox covers, or mock the "
             "function that makes it."

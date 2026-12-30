@@ -17,6 +17,7 @@ from dataclasses import dataclass, fields, make_dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast, get_type_hints
 
+import cv2
 import numpy as np
 import supervision as sv
 
@@ -24,6 +25,7 @@ from trackers import frames_from_source
 from trackers.cli._annotate import COLOR_PALETTE as _COLOR_PALETTE
 from trackers.cli._progress import _classify_source, _SourceInfo, _TrackingProgress
 from trackers.core.base import BaseTracker, ParameterInfo
+from trackers.core.mcbyte.tracker import McByteTracker
 from trackers.io.mot import _mot_frame_to_detections, _MOTOutput, load_mot_file
 from trackers.io.paths import _resolve_video_output_path, _validate_output_path
 from trackers.io.video import _DEFAULT_OUTPUT_FPS, _DisplayWindow, _VideoOutput
@@ -438,7 +440,11 @@ def track_command(
 
     if detection.mot_file is not None:
         model_obj: AnyModel | None = None
-        detections_data: dict | None = load_mot_file(detection.mot_file)
+        try:
+            detections_data: dict | None = load_mot_file(detection.mot_file)
+        except (OSError, ValueError) as e:
+            print(f"Error: {e}", file=sys.stderr)
+            return 1
         class_names: list[str] = []
     else:
         model_obj = _init_model(detection.model, device=detection.device, api_key=detection.api_key)
@@ -548,6 +554,9 @@ def _run_with_source(
         sv.TraceAnnotator(color=COLOR_PALETTE, color_lookup=sv.ColorLookup.TRACK) if show.trajectories else None
     )
     display_ctx = _DisplayWindow() if display else nullcontext()
+    # SAM and Cutie read frames as RGB, while `frames_from_source` yields BGR. Decided once, because McByte drops its
+    # mask manager after repeated out-of-memory failures and the channel order must not change mid-run.
+    needs_rgb = isinstance(tracker, McByteTracker) and tracker.mask_manager is not None
 
     with suppress(KeyboardInterrupt):
         with (
@@ -569,7 +578,7 @@ def _run_with_source(
                     mask = np.isin(dets.class_id, class_filter)
                     dets = dets[mask]  # type: ignore[assignment]
 
-                tracked = tracker.update(dets, frame)
+                tracked = tracker.update(dets, cv2.cvtColor(frame, cv2.COLOR_BGR2RGB) if needs_rgb else frame)
 
                 if track_id_filter is not None and len(tracked) > 0 and tracked.tracker_id is not None:
                     mask = np.isin(tracked.tracker_id.astype(int), track_id_filter)

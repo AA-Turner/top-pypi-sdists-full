@@ -165,8 +165,48 @@ class InboxKnowledgeEarlierDrop(_InboxModel):
     )
 
 
+class MergedKnowledgeNote(_InboxModel):
+    """One note that a merge would replace or cites, redacted for known secrets."""
+
+    entry_id: str
+    revision: int = Field(ge=1, description="The revision that was merged.")
+    kept: Literal["archives", "leaves"] = Field(
+        description="What keeping the merge does to the note: archives it, or leaves it as it is."
+    )
+    changed: bool = Field(
+        description=(
+            "Whether the note was changed or deleted after the merge was proposed, which then "
+            "can't be kept."
+        )
+    )
+    withheld: bool = Field(
+        description=(
+            "Whether the note is there but you may not read it as it is now, such as an "
+            "archived one without full access. The merge can still be dropped."
+        )
+    )
+    current_revision: int | None = Field(
+        description="The revision shown here; null when the note is gone or withheld from you."
+    )
+    status: str | None = Field(description="That revision's status; null like current_revision.")
+    kind: str | None
+    title: str | None
+    text: str | None = Field(
+        description="That revision's whole text, untrusted; null like current_revision."
+    )
+
+
 class InboxKnowledgeProposal(InboxKnowledgeEntry):
-    """A knowledge proposal's revision, and who dropped the same entry before."""
+    """A knowledge proposal's revision, the notes it merges, and who dropped the same entry
+    before."""
+
+    merges: list[MergedKnowledgeNote] | None = Field(
+        default=None,
+        description=(
+            "The notes a proposed merge was made from. Present on a single-item read "
+            "(GET /api/inbox/{item_id}); null in the list and for other proposals."
+        ),
+    )
 
     dropped_before: InboxKnowledgeEarlierDrop | None = Field(
         default=None,
@@ -217,20 +257,39 @@ class InboxTaintSource(_InboxModel):
     taint_labels: list[str] = Field(description="The matched labels this call added first.")
 
 
+class InboxPlannedRun(_InboxModel):
+    """A run an approved call will make in another place."""
+
+    tool_name: str
+    place: str
+    needs_approval: bool = Field(
+        description="Whether this run is one that needs a person; approving the call covers it."
+    )
+    reason: str | None = None
+
+
 class InboxApprovalCall(_InboxModel):
-    """One of the calls a decision on an approval settles."""
+    """One of the calls that approving, or answering a question, lets go on."""
 
     tool_name: str | None = Field(
         description="Null for a withheld call: its name may be one the model made up."
     )
-    on_grant: Literal["eligible", "denied", "withheld"] = Field(
+    on_grant: Literal["eligible", "denied", "withheld", "refused", "unchecked"] = Field(
         description=(
-            "What approving does with it. eligible: it runs. denied: the policy refused it. "
-            "withheld: nothing allows it, so it can't run. Denying runs none of them."
+            "What approving or answering does with it. eligible: it runs. denied: the policy refused it. "
+            "withheld: nothing allows it, so it can't run. refused: the current profile would refuse "
+            "this call if approved or answered; deny so the agent can ask again. unchecked: the "
+            "session's execution profile changed and this call has not been checked yet (open the "
+            "item to check it). Denying runs none of them."
         )
     )
     reason: str | None = Field(
         default=None, description="The policy's reason, public as the approval's own is."
+    )
+    planned_runs: list[InboxPlannedRun] = Field(
+        default_factory=list,
+        exclude_if=lambda value: not value,
+        description="The runs its tool will make in other places if it runs, as it planned them.",
     )
 
 
@@ -277,10 +336,11 @@ class InboxApproval(_InboxModel):
 class InboxRecovery(_InboxModel):
     """What recovering a recovery item takes.
 
-    ``evidence``: ``lookup`` (send nothing and Cayu asks the external system through
-    the tool's reconciler, or send ``structured`` naming the effect), ``structured``
-    (send ``structured`` naming the effect), or ``outcome`` (the call has no effect
-    record: send ``outcome`` and ``message``, and optionally ``structured``, saying
+    Every recovery takes a ``reason``. ``evidence``: ``lookup`` (send no evidence and
+    Cayu asks the external system through the tool's reconciler, or send ``structured``
+    naming the effect), ``structured`` (send ``structured`` naming the effect), or
+    ``outcome`` (the call has no effect record: send ``outcome`` and ``message``, and
+    optionally ``structured``, saying
     what happened). On the reconciler's paths the reconciler checks the evidence and
     the call's result is its own answer, not the person's text.
     """
@@ -400,6 +460,15 @@ class InboxItem(_InboxModel):
     )
     question: str | None = None
     options: list[str] = Field(default_factory=list)
+    question_calls: list[InboxApprovalCall] | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description=(
+            "Every call of the step a waiting session's question is part of, in the model's "
+            "order: answering lets the eligible ones run. The call that asks is one of them. "
+            "Absent for other kinds, and when they can't be read: say so."
+        ),
+    )
     knowledge: InboxKnowledgeProposal | None = None
     notice: InboxNotice | None = None
     decisions: list[InboxDecision] = Field(
@@ -551,6 +620,20 @@ class InboxItemState(_InboxModel):
             "For a pending approval read on its own (never in the list): the kept knowledge "
             "the call rests on and how it stands now. Null for other items, and for a call "
             "whose environment has no knowledge store."
+        ),
+    )
+    past_item: InboxItem | None = Field(
+        default=None,
+        description=(
+            "For a notice read on its own that no longer waits: what it said and asked. It "
+            "takes no decision. Null for other items, and when that wasn't kept."
+        ),
+    )
+    previous_id: str | None = Field(
+        default=None,
+        description=(
+            "For a notice read on its own: the item of the occurrence before it, when it was "
+            "kept and the caller may see it."
         ),
     )
 

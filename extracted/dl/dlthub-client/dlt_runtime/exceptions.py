@@ -2,8 +2,7 @@
 import json
 from collections.abc import Iterator
 from contextlib import contextmanager
-from enum import Enum
-from typing import Optional
+from enum import StrEnum
 
 # Other libraries
 import httpx
@@ -22,7 +21,7 @@ from dlthub_sdk.errors import (
 )
 
 
-class ErrorCode(str, Enum):
+class ErrorCode(StrEnum):
     """The runtime error codes that the CLI branches on."""
 
     REGION_REQUIRED = "region_required"
@@ -44,7 +43,7 @@ class ApiKeyInvalid(RuntimeClientException):
     catch it.
     """
 
-    def __init__(self, detail: Optional[str] = None) -> None:
+    def __init__(self, detail: str | None = None) -> None:
         base = (
             "Your API key is not valid. Create a new API key, or remove the configured"
             " API key and run `dlthub login`."
@@ -71,7 +70,7 @@ class NoRunnableRun(RuntimeClientException):
 class WorkspaceNotFound(RuntimeClientException):
     """The workspace ID matches none of the workspaces of the caller."""
 
-    def __init__(self, workspace: str):
+    def __init__(self, workspace: str) -> None:
         super().__init__(
             f"Workspace ID `{workspace}` is not found among your workspaces."
         )
@@ -93,17 +92,16 @@ class OrgRegionRequired(RuntimeClientException):
 
 
 class WorkspaceLimitReached(RuntimeClientException):
-    """Trial organization already has its one workspace besides playgrounds."""
+    """The organization's plan already has its one workspace besides playgrounds."""
 
     def __init__(self) -> None:
         super().__init__(
-            "Trial organizations can have one workspace besides playgrounds. "
-            "To add more, contact our team."
+            "Your organization can have one workspace besides playgrounds."
         )
 
 
 @contextmanager
-def handle_client_exceptions(message: Optional[str] = None) -> Iterator[None]:
+def handle_client_exceptions(message: str | None = None) -> Iterator[None]:
     """Translate HTTP/network errors, from the SDK or a generated client, to typed ones."""
     message = message or "Error calling the dltHub API"
     try:
@@ -166,5 +164,5 @@ def _api_key_configured() -> bool:
     """Whether this invocation authenticates with an API key rather than a JWT."""
     try:
         return bool(active().runtime_config.api_key)
-    except Exception:
+    except Exception:  # noqa: BLE001 -- unreadable config means no API key
         return False

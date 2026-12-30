@@ -29,7 +29,7 @@ from ..collections.chat_flow_state_collection import ChatFlowStateCollection
 from ..collections.client_collection import ClientCollection
 from ....models.cache import CacheProtocol, NoCache, CacheConfig
 from ....models.chat.chat import Chat
-from ....models.chat.chat_summary import ChatSummary, counts_as_incoming_activity, opens_window
+from ....models.chat.chat_summary import ChatSummary, counts_as_incoming_activity, counts_as_outgoing_activity, opens_window
 from ....models.data_base.mongo_connection import MongoConnection
 from ....models.messages.chatty_messages import ChattyMessage
 from ....models.utils import Status
@@ -72,7 +72,7 @@ def _history_candidates(messages: List[ChattyMessage]) -> List[ChattyMessage]:
     incoming = [m for m in ordered if counts_as_incoming_activity(m)]
     windowed = [m for m in incoming if opens_window(m)]
     with_ad = [m for m in windowed if not m.referral.is_default]
-    outgoing = [m for m in ordered if m.is_outgoing]
+    outgoing = [m for m in ordered if counts_as_outgoing_activity(m)]
     for group in (real, incoming, windowed, with_ad, outgoing):
         if group:
             picks.append(group[-1])

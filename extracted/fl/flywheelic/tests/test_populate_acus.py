@@ -27,6 +27,7 @@ from methodology_framework.populate_acus import (
     ReviewCost,
     SessionData,
     SessionUnreadableError,
+    _authoring_outcomes_for_pr,
     billing_day,
     build_outcomes_deriver,
     build_ready_entered_reader,
@@ -1406,6 +1407,8 @@ def test_outcomes_are_derived_from_the_recorded_pr() -> None:
         "refutation_cost_usd": None,
         "refutation_runs": None,
         "drift_events_by_type": None,
+        "authoring_stages": None,
+        "second_review_findings": None,
     }
 
 
@@ -2312,6 +2315,8 @@ def test_outcome_fields_order_is_stable() -> None:
         "refutation_cost_usd",
         "refutation_runs",
         "drift_events_by_type",
+        "authoring_stages",
+        "second_review_findings",
     )
 
 
@@ -2451,6 +2456,27 @@ def test_refutation_marker_parsing(body: str, expected: ReviewCost | None) -> No
     assert parse_refutation_marker(body) == expected
 
 
+def test_stage_totals_do_not_shadow_either_whole_pr_marker_reader() -> None:
+    review_stage = (
+        'stage=stories stage_totals={"requirements":{"runs":2,"cost_usd":0.4,"findings":1},'
+        '"stories":{"runs":1,"cost_usd":0.25,"findings":2}}'
+    )
+    refute_stage = (
+        'stage=stories stage_totals={"requirements":{"runs":1,"cost_usd":0.2,"findings":2,'
+        '"rounds":1},"stories":{"runs":2,"cost_usd":0.55,"findings":3,"rounds":2}}'
+    )
+    body = (
+        f"<!-- flywheel-review {review_stage} runs=3 cost_usd=0.6500 -->\n"
+        "Reviewed abc: no findings.\n\n"
+        f"<!-- flywheel-refutation {refute_stage} runs=3 cost_usd=0.7500 round=3 -->\n"
+        "<!-- /flywheel-refutation -->"
+    )
+    assert parse_review_marker(body) == ReviewCost(cost_usd=0.65, runs=3)
+    assert parse_refutation_marker(body) == ReviewCost(cost_usd=0.75, runs=3)
+    assert parse_review_marker(f"<!-- flywheel-review {review_stage} -->") is None
+    assert parse_refutation_marker(f"<!-- flywheel-refutation {refute_stage} -->") is None
+
+
 def _sticky_with_refutation(review: float, refutation: float, runs: int) -> JsonValue:
     return [
         {
@@ -2489,6 +2515,93 @@ def test_refutation_cost_shares_the_filing_pr_and_counts_its_runs_in_full(
     # The review attribution is unchanged: 1.0 + 3.0 / 2, runs 2 + 1.
     assert outcomes["review_cost_usd"] == pytest.approx(2.5)
     assert outcomes["review_runs"] == 3
+    assert outcomes["authoring_stages"] is None
+    assert outcomes["second_review_findings"] == 0
+
+
+@pytest.mark.parametrize(("has_stop", "lead_returns"), [(False, None), (True, 0)])
+def test_authoring_outcomes_lead_returns_require_a_stop(
+    has_stop: bool, lead_returns: int | None
+) -> None:
+    comments: list[JsonValue] = [
+        {
+            "user": {"login": "github-actions[bot]"},
+            "body": (
+                '<!-- flywheel-review stage_totals={"stories":{"runs":2,"cost_usd":0.5}} -->\n'
+                '<!-- flywheel-refutation stage_totals={"stories":{"rounds":1,"cost_usd":1}} -->'
+            ),
+        }
+    ]
+    if has_stop:
+        comments.append(
+            {"body": f"<!-- flywheel-authoring-stop stage=stories commit={'a' * 40} -->"}
+        )
+
+    stages, _ = _authoring_outcomes_for_pr(10, FIXTURE_SLUG, lambda _: comments)
+
+    assert stages is not None
+    assert stages["stories"] == {
+        "review_runs": 2,
+        "review_cost_usd": 0.5,
+        "refutation_rounds": 1,
+        "refutation_cost_usd": 1,
+        "findings_raised": None,
+        "lead_returns": lead_returns,
+    }
+
+
+def test_authoring_outcomes_read_all_comment_pages() -> None:
+    path = f"repos/{FIXTURE_SLUG}/issues/10/comments"
+    stop = f"<!-- flywheel-authoring-stop stage=outlines commit={'a' * 40} -->"
+    responses: dict[str, JsonValue] = {
+        path: [{"body": "ordinary comment"}] * 99 + [{"body": stop}],
+        f"{path}?page=2": [
+            {"body": stop + "\r\nPlease approve."},
+            {"body": f"quoted marker\n{stop}"},
+            {"body": stop.replace("a" * 40, "abc")},
+            {"body": "second-review: additional finding"},
+            {"body": "Quoted second-review: not a finding"},
+            {"body": " second-review: leading space"},
+        ],
+    }
+
+    assert _authoring_outcomes_for_pr(10, FIXTURE_SLUG, responses.get) == (
+        {
+            "outlines": {
+                "review_runs": None,
+                "review_cost_usd": None,
+                "refutation_rounds": None,
+                "refutation_cost_usd": None,
+                "findings_raised": None,
+                "lead_returns": 1,
+            }
+        },
+        1,
+    )
+    del responses[f"{path}?page=2"]
+    assert _authoring_outcomes_for_pr(10, FIXTURE_SLUG, responses.get) == (None, None)
+
+
+@pytest.mark.parametrize(
+    "comments",
+    [
+        [],
+        [
+            {
+                "user": {"login": "github-actions[bot]"},
+                "body": '<!-- flywheel-review stage_totals={"stories":bad} -->',
+            },
+            {
+                "user": {"login": "someone"},
+                "body": '<!-- flywheel-review stage_totals={"stories":{"runs":99}} -->',
+            },
+        ],
+    ],
+)
+def test_authoring_outcomes_do_not_infer_stages_from_missing_or_invalid_totals(
+    comments: JsonValue,
+) -> None:
+    assert _authoring_outcomes_for_pr(10, FIXTURE_SLUG, lambda _: comments) == (None, 0)
 
 
 def test_refutation_and_review_markers_share_one_comments_fetch(tmp_path: Path) -> None:

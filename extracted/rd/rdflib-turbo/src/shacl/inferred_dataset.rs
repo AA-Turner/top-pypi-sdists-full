@@ -20,7 +20,7 @@ impl SharedShapes {
             mut options,
             inference,
             publisher,
-        } = Settings::capture(py, settings, self.comparison_host.as_ref())?;
+        } = Settings::capture(py, settings, self)?;
         let Some(inference) = inference else {
             return Ok(None);
         };
@@ -41,7 +41,12 @@ impl SharedShapes {
             source.separate_graphs();
             outcome.bind_namespace(&mut options.namespaces);
             let output = self.inner.validate_delta(&source, options)?;
-            let report = Report::try_new(output.report)?.into_output();
+            let report = if inplace {
+                Report::beside_graph(output.report)?
+            } else {
+                Report::try_new(output.report)?
+            }
+            .into_output();
             let pending = inplace.then(|| {
                 Pending::inferred(
                     output.additions,

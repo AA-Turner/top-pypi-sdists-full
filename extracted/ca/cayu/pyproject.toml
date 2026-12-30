@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "cayu"
-version = "0.36.0"
+version = "0.37.0"
 description = "Python runtime for long-running agents: durable sessions that survive restarts, human approval before side effects, spend caps, multi-agent collaboration, and Claude Code or Codex runs recorded as sessions."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -76,7 +76,7 @@ dev = [
   "packaging>=24",
   "pillow>=13.0.0",
   "psycopg[binary]>=3.2",
-  "psycopg_pool>=3.2",
+  "psycopg_pool>=3.3.4",
   "pypdf>=6.21.4",
   "pytest>=8.0",
   "pytest-split>=0.11,<1",
@@ -113,7 +113,7 @@ openai-websocket = [
 ]
 postgres = [
   "psycopg[binary]>=3.2",
-  "psycopg_pool>=3.2",
+  "psycopg_pool>=3.3.4",
 ]
 sqlalchemy = [
   # cayu.app_database.sqlalchemy: an application's own ORM models.
@@ -188,7 +188,7 @@ all = [
   "opentelemetry-sdk>=1.45.2",
   "pillow>=13.0.0",
   "psycopg[binary]>=3.2",
-  "psycopg_pool>=3.2",
+  "psycopg_pool>=3.3.4",
   "pypdf>=6.21.4",
   "pydantic-settings>=2.7,<3",
   "pyjwt[crypto]>=2.15.0,<3",
@@ -292,7 +292,14 @@ python-version = "3.11"
 extra-paths = ["src"]
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/cayu"]
+only-include = ["src/cayu", "docs"]
+sources = { "src" = "", "docs" = "cayu/docs" }
+exclude = [
+  "/docs/**",
+  "!/docs/*.md",
+  "!/docs/recipes/*.md",
+  "/docs/release-notes.md",
+]
 artifacts = [
   "src/cayu/data/**",
   "src/cayu/server/dashboard/**",
@@ -303,10 +310,15 @@ artifacts = [
 
 [tool.hatch.build.targets.sdist]
 include = [
+  "/docs/*.md",
+  "/docs/recipes/*.md",
   "/examples/aws/lambda_microvm_sidecar",
   "/src/cayu",
   "/LICENSE",
   "/NOTICE",
   "/README.md",
   "/pyproject.toml",
+]
+exclude = [
+  "/docs/release-notes.md",
 ]

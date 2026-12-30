@@ -1,10 +1,10 @@
 """End-to-end TIP-1034 sessions: the pympp client paying a live pympp server on a Tempo localnet.
 
 A Starlette app protected with `mpp.server.pay` and `tempo.session(...)` runs on uvicorn over real
-HTTP; the pympp session manager and `mpp.client.Mpp` with `tempo.session` pay it. Covers many
-sub-cent calls on one deposit with exact receipts and on-chain close amounts, top-up, scheduled
-settlement, fee sponsorship, adversarial credentials, concurrency, restarts on a persistent store
-and the close supervisor.
+HTTP; the pympp session manager and `mpp.client.PaymentClient` with `tempo.session` pay it. Covers
+many sub-cent calls on one deposit with exact receipts and on-chain close amounts, top-up,
+scheduled settlement, fee sponsorship, adversarial credentials, concurrency, restarts on a
+persistent store and the close supervisor.
 
 Run with TEMPO_NETWORK=localnet (docker compose up -d tempo redis):
     TEMPO_NETWORK=localnet REDIS_URL=redis://localhost:6379 uv run pytest \
@@ -19,7 +19,7 @@ import os
 import socket
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -33,7 +33,8 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from mpp import Challenge, Credential, Receipt
-from mpp.client import Mpp as ClientMpp
+from mpp.client import ANY_ORIGIN
+from mpp.client import PaymentClient as ClientMpp
 from mpp.methods.tempo import TempoAccount
 from mpp.methods.tempo import client as tempo_client
 from mpp.methods.tempo import server as tempo_server
@@ -46,7 +47,11 @@ from mpp.methods.tempo.session._protocol import (
     deserialize_session_receipt,
 )
 from mpp.methods.tempo.session.client import SessionManager
-from mpp.methods.tempo.session.server import SettlementSchedule, supervise_closes
+from mpp.methods.tempo.session.server import (
+    CloseSupervision,
+    SettlementSchedule,
+    supervise_closes,
+)
 from mpp.methods.tempo.session.server._settlement import (
     SessionSettlementContext,
     SessionSettlementFailureContext,
@@ -240,6 +245,7 @@ def _manager(payer: TempoAccount, rpc_url: str, url: str, **options: Any) -> Ses
         rpc_url=rpc_url,
         trusted_tempo_realms=_trusted(url),
         **options,
+        allowed_origins=ANY_ORIGIN,
     )
 
 
@@ -329,7 +335,7 @@ async def test_200_sub_cent_calls_on_one_deposit_then_close(
 
 
 async def test_mpp_client_tops_up_mid_session(rpc_url: str, chain_id: int, currency: str) -> None:
-    """mpp.client.Mpp with tempo.session tops up when the deposit runs out, mid-session."""
+    """PaymentClient with tempo.session tops up when the deposit runs out, mid-session."""
     payee = _new_account(rpc_url, currency)
     payer = _new_account(rpc_url, currency)
     async with _serve(rpc_url, chain_id, currency, payee, suggested_deposit="0.00005") as server:
@@ -337,7 +343,9 @@ async def test_mpp_client_tops_up_mid_session(rpc_url: str, chain_id: int, curre
             account=payer, max_deposit="1", top_up_amount="0.0001", rpc_url=rpc_url
         )
         channel_ids: set[str] = set()
-        async with ClientMpp(methods=[method], trusted_tempo_realms=_trusted(server.url)) as mpp:
+        async with ClientMpp(
+            methods=[method], trusted_tempo_realms=_trusted(server.url), allowed_origins=ANY_ORIGIN
+        ) as mpp:
             for n in range(1, 13):
                 response = await mpp.fetch(server.url)
                 assert response.status_code == 200, response.text
@@ -825,3 +833,66 @@ async def test_close_supervisor_closes_a_requested_channel(
             channel_ids=[channel_id], store=server.store, rpc_url=rpc_url, account=payee
         )
         assert [c.outcome for c in again.channels] == ["finalized"]
+
+
+@pytest.mark.parametrize("settle", [False, True], ids=["never-paid", "settled"])
+async def test_close_supervisor_refunds_a_settled_channel_without_a_voucher(
+    rpc_url: str, chain_id: int, currency: str, settle: bool
+) -> None:
+    """With close_settled, a request with nothing left to capture closes at the settled amount."""
+    payee = _new_account(rpc_url, currency)
+    payer = _new_account(rpc_url, currency)
+    async with _serve(rpc_url, chain_id, currency, payee, suggested_deposit="0.001") as server:
+        async with _manager(payer, rpc_url, server.url) as manager:
+            await _calls(manager, server.url, 4)
+            channel_id = manager.channel_id
+            entry = manager.channel
+            assert channel_id is not None and entry is not None
+        record = await server.channel(channel_id)
+        voucher = record.highest_voucher
+        assert voucher is not None and record.descriptor is not None
+        settled = voucher.cumulative_amount if settle else 0
+        if settle:
+            tx_hash = await chain.settle_on_chain(
+                rpc_url, payee, record.descriptor, voucher.cumulative_amount, voucher.signature
+            )
+            await chain.wait_for_successful_receipt(rpc_url, tx_hash)
+        await from_store(server.store).update_channel(
+            channel_id,
+            lambda current: (
+                replace(
+                    current,
+                    spent=settled,
+                    highest_voucher=voucher if settle else None,
+                    highest_voucher_amount=settled,
+                )
+                if current is not None
+                else current
+            ),
+        )
+        tx_hash = await chain.request_close_on_chain(rpc_url, payer, entry.descriptor)
+        await chain.wait_for_successful_receipt(rpc_url, tx_hash)
+
+        async def run(close_settled: bool = False) -> CloseSupervision:
+            return await supervise_closes(
+                channel_ids=[channel_id],
+                store=server.store,
+                rpc_url=rpc_url,
+                account=payee,
+                close_settled=close_settled,
+            )
+
+        # Without the option the payer has to withdraw, and a channel without a voucher fails.
+        default = [c.outcome for c in (await run()).channels]
+        assert default == (["closing"] if settle else ["failed"])
+        [supervised] = (await run(close_settled=True)).channels
+        assert supervised.outcome == "closed", supervised.error
+        assert supervised.tx_hash
+        receipt = await chain.wait_for_successful_receipt(rpc_url, supervised.tx_hash)
+        closed = chain.get_channel_event(receipt, "ChannelClosed", channel_id)
+        assert (int(closed["settledToPayee"]), int(closed["refundedToPayer"])) == (
+            settled,
+            1000 - settled,
+        )
+        assert (await chain.get_channel_state(rpc_url, channel_id)).deposit == 0
+        assert (await server.channel(channel_id)).finalized

@@ -1,6 +1,6 @@
 [project]
 name = "dlthub-client"
-version = "0.33.2"
+version = "0.33.3"
 description = "dltHub Runtime client: the dlthub CLI commands, MCP tools and the dlthub_sdk Python SDK"
 authors = [{ name = "dltHub Inc.", email = "services@dlthub.com" }]
 requires-python = ">=3.11, <3.15"
@@ -57,9 +57,8 @@ dev = [
     # the pre-release upper bound lets uv lock and upgrade to dlt pre-releases
     "dlt>=1.28.2,<2.0.0a0",
     "pytest>=9.0.3,<10",
-    "ruff>=0.2.1",
+    "ruff==0.17.8",
     "mypy>=1.8.0",
-    "isort>=6.1.0",
     "pyyaml>=6",
     "types-PyYAML>=5.4.1",
     "pytest-console-scripts>=1.4.1,<2",
@@ -82,6 +81,7 @@ docs-lint = [
 ]
 
 [tool.uv]
+required-version = ">=0.13.13"
 # Add constraints for transitory dependencies, usually a result of a dependabot alert
 constraint-dependencies = [
     "urllib3>=2.8.0",
@@ -195,6 +195,7 @@ disallow_untyped_defs = false
 warn_return_any = false
 
 [tool.ruff]
+extend = "../../pyproject.toml"
 # The runner is a checked-in copy of dp/runner's, which lints it.
 extend-exclude = [
     "dlthub_sdk/_gen",
@@ -205,7 +206,18 @@ extend-exclude = [
 # D* is deliberately on only for dlthub_sdk (see per-file-ignores): there the
 # docstrings are the reference docs IDEs render, unlike the rest of the repo.
 # D202 is also what keeps the generated tree stable across regeneration.
-extend-select = ["TID251", "D", "PLC0415", "RUF022"]
+extend-select = [
+    "TID251",
+    "D",
+    "PLC0415",
+    "RUF022",
+]
+
+# Root rules this package has not adopted yet.
+extend-ignore = [
+    "B007", "B904", "B905", "C416", "DTZ001", "ERA001", "FURB110", "INP001", "PGH003",
+    "PLW0603", "PT011", "PT012", "RUF036", "RUF043", "S310", "S314", "SIM105", "SLF001",
+]
 
 [tool.ruff.lint.pydocstyle]
 convention = "google"
@@ -231,7 +243,10 @@ convention = "google"
 "dlthub_dlt_shim/**" = ["D", "PLC0415", "TID251"]
 "dlt_runtime/**" = ["D"]
 # TID251: test fixtures build dlt workspaces and generated models on purpose.
-"tests/**" = ["D", "TID251"]
+# BLE001, S110: helper threads swallow errors the test asserts on separately.
+# PLW0108: forwarding lambdas keep parametrize lists uniform.
+# TRY002: tests raise a bare Exception to exercise generic error handling.
+"tests/**" = ["ANN", "D", "TID251", "BLE001", "S110", "PLW0108", "TRY002"]
 
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
 # The SDK's private packages: `dlt_runtime` reads the platform through
@@ -253,25 +268,6 @@ convention = "google"
 "typing.get_original_bases".msg = "Re-export dlt.common.typing.get_original_bases from dlthub_dlt_shim and use that"
 "typing_extensions.NotRequired".msg = "Use dlthub_dlt_shim.NotRequired instead"
 
-[tool.isort]
-extend_skip = [
-    "dlthub_sdk/_gen",
-    ".venv-lowest-dlt",
-    "dlt_runtime/external/_dlt_runtime_runner.py",
-]
-known_first_party = ["dlt_runtime", "dlthub_dlt_shim", "dlthub_mcp", "dlthub_sdk"]
-known_dlt_runtime_common = ["dlt_runtime_common"]
-sections = ["FUTURE", "STDLIB", "THIRDPARTY", "DLT_RUNTIME_COMMON", "FIRSTPARTY", "LOCALFOLDER"]
-default_section = "THIRDPARTY"
-line_length = 88
-combine_as_imports = true
-lines_between_sections = 1
-multi_line_output = 3
-include_trailing_comma = true
-use_parentheses = true
-ensure_newline_before_comments = true
-import_heading_stdlib = "Python internals"
-import_heading_thirdparty = "Other libraries"
-import_heading_dlt_runtime_common = "dltHub runtime common package"
-import_heading_firstparty = "Current package"
-
+[tool.ruff.lint.isort]
+combine-as-imports = true
+known-first-party = ["dlt_runtime", "dlthub_dlt_shim", "dlthub_mcp", "dlthub_sdk"]

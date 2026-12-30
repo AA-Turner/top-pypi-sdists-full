@@ -19,6 +19,8 @@ struct Host {
     fail: bool,
     /// The answer to whether it runs a validator in JavaScript.
     javascript: Option<bool>,
+    /// The subject of what its rule gives, instead of the focus node.
+    rule_subject: Option<Term>,
 }
 
 impl Host {
@@ -117,15 +119,18 @@ impl ExtensionHost for Host {
         _shape: &Term,
         _rule: &Term,
         focus: &Term,
-    ) -> Result<Option<Vec<Triple>>> {
+    ) -> Result<Option<Vec<GeneralizedTriple>>> {
         let Term::NamedNode(focus) = focus else {
             return Ok(None);
         };
-        Ok(Some(vec![Triple::new(
-            focus.clone(),
-            NamedNode::new_unchecked("urn:ex:derived"),
-            Literal::from(true),
-        )]))
+        Ok(Some(vec![GeneralizedTriple {
+            subject: self
+                .rule_subject
+                .clone()
+                .unwrap_or_else(|| focus.clone().into()),
+            predicate: NamedNode::new_unchecked("urn:ex:derived").into(),
+            object: Literal::from(true).into(),
+        }]))
     }
 }
 
@@ -479,6 +484,31 @@ fn host_functions_are_called_from_sparql() {
     );
 }
 
+/// Whatever else the shapes contain: a host function that is not declared in JavaScript is one
+/// for node expressions only, as in pySHACL.
+#[test]
+fn host_functions_for_expressions_are_unknown_in_sparql() {
+    let query = "ex:S sh:targetNode ex:a ; sh:sparql [ sh:select \
+                 'SELECT $this { FILTER(<urn:ex:f>($this)) }' ] .";
+    let expression = "ex:E sh:targetNode ex:a ; sh:expression [ ex:f ( sh:this ) ] .";
+    for (shapes, calls) in [(query.to_owned(), 0), (format!("{query} {expression}"), 1)] {
+        let host = Arc::new(Host {
+            function_result: Some(Literal::from(true).into()),
+            ..Host::default()
+        });
+        let report = program(&shapes, true)
+            .validate(&mut data(), options(&host))
+            .unwrap();
+        assert!(report.conforms, "{shapes}");
+        let called = host
+            .calls()
+            .iter()
+            .filter(|call| call.starts_with("call "))
+            .count();
+        assert_eq!(called, calls, "{shapes}");
+    }
+}
+
 /// A query that selects the focus nodes can call the same functions as a constraint.
 #[test]
 fn host_functions_are_called_from_target_queries() {
@@ -563,6 +593,37 @@ fn host_constraints_follow_native_constraints_for_the_focus_batch() {
         .filter(|q| q.predicate.as_str() == "http://www.w3.org/ns/shacl#resultMessage")
         .count();
     assert_eq!(messages, 2);
+}
+
+#[test]
+fn a_host_rule_can_say_something_about_a_literal_but_not_about_a_triple_term() {
+    let compiled = program(
+        "ex:S sh:targetNode ex:a ; sh:rule [ a sh:JSRule ] .
+         ex:T a sh:NodeShape ; sh:targetSubjectsOf ex:derived ; sh:nodeKind sh:IRI .",
+        true,
+    );
+    let answer = |subject: Term| {
+        let host = Arc::new(Host {
+            rule_subject: Some(subject),
+            ..Host::default()
+        });
+        compiled.validate(&mut data(), options(&host))
+    };
+    let report = answer(Literal::from("x").into()).unwrap();
+    assert!(!report.conforms);
+    let [left_out] = report.left_out.as_slice() else {
+        panic!("one rule left something out: {:?}", report.left_out);
+    };
+    assert_eq!(left_out.count, 1);
+    assert!(left_out.to_string().contains("1 fact about a literal"));
+
+    let term = Triple::new(
+        NamedNode::new_unchecked("urn:ex:a"),
+        NamedNode::new_unchecked("urn:ex:p"),
+        Literal::from("x"),
+    );
+    let error = answer(term.into()).err().unwrap().to_string();
+    assert!(error.contains("is not a resource"), "{error}");
 }
 
 #[test]

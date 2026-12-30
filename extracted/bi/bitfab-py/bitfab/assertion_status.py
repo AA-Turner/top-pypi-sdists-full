@@ -13,7 +13,7 @@ class JustificationSpan(TypedDict):
 Justification = list[JustificationSpan]
 
 AssertionStatus = Literal["draft", "confirmed", "rejected"]
-"""An assertion's status. Only ``confirmed`` assertions are checked on replay."""
+"""An assertion's status. Only ``confirmed`` assertions are checked when a scenario runs."""
 
 ApprovalState = Literal["pending", "approved", "rejected"]
 """Deprecated: use ``AssertionStatus``. ``pending`` is ``draft`` and ``approved`` is ``confirmed``."""

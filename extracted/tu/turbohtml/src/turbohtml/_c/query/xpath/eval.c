@@ -284,6 +284,11 @@ int xp_single_attribute_atom(const xp_program *prog, struct th_tree *tree, uint3
     return 1;
 }
 
+/* The node tests text() and node() take past enum xp_test on a tree that may hold text runs (th_tree_text_plain), where
+   they have to tell a run's first member from the rest. */
+#define NT_TEXT_RUNS (NT_NS_STAR + 1)
+#define NT_NODE_RUNS (NT_NS_STAR + 2)
+
 /* A step's name test resolved once before the axis walk: the local part (the suffix
    after any "prefix:"), its interned atoms, and the namespace constraint a bound prefix
    adds. With no prefix the test matches by local name in any namespace, as before. */
@@ -295,10 +300,13 @@ typedef struct {
     int has_ns;         /* the test carried a namespace prefix */
     int ns_unmatchable; /* the bound URI names no namespace an HTML tree's elements carry */
     int xml_ns;         /* the prefix binds the XML namespace (xml:lang, xml:space) */
+    int xlink_ns;       /* the prefix binds XLink, which only an HTML tree's adjusted foreign attributes are in */
     int foreign_only;   /* an attribute test that only a foreign element of an HTML tree can satisfy */
     uint8_t want_ns;    /* enum th_ns an element must carry when has_ns and not unmatchable */
     /* XP_DECLS_*: which attributes the attribute axis leaves out (attribute_declares) */
     uint8_t declarations;
+    /* the step's node test, which node_test_matches switches on: enum xp_test, NT_TEXT_RUNS or NT_NODE_RUNS */
+    uint8_t test;
     xp_name_test_fn name_test;
     void *name_test_ctx;
     const Py_UCS4 *qualified;
@@ -709,7 +717,14 @@ static int ns_enter(struct xp_ns_index *index, struct th_tree *tree, struct th_n
     const char *local = colon == NULL ? qname : colon + 1;
     Py_ssize_t local_len = qname_len - (local - qname);
     uint32_t ns = NS_NONE;
-    if (colon == NULL) {
+    if (node->ns != TH_NS_HTML) {
+        /* an SVG or MathML element an HTML parse made keeps that namespace, which the serializer declares for it */
+        const char *uri = node->ns == TH_NS_SVG ? XP_SVG_NS_URI : XP_MATHML_NS_URI;
+        ns = ns_intern(index, uri, (Py_ssize_t)strlen(uri));
+        if (ns == 0) { /* GCOVR_EXCL_BR_LINE: allocation failure */
+            return -1; /* GCOVR_EXCL_LINE */
+        }
+    } else if (colon == NULL) {
         ns = ns_default_id(index);
     } else {
         if (ns_prefixed_id(index, tree, qname, colon - qname, &ns) < 0) { /* GCOVR_EXCL_BR_LINE: allocation failure */
@@ -753,6 +768,14 @@ static int ns_enter(struct xp_ns_index *index, struct th_tree *tree, struct th_n
             int status = ns_prefixed_id(index, tree, name, attr_colon - name, &pair.ns);
             if (status < 0) { /* GCOVR_EXCL_BR_LINE: allocation failure */
                 return -1;    /* GCOVR_EXCL_LINE */
+            }
+            /* and so does an attribute HTML's adjust foreign attributes put in a namespace no declaration binds */
+            const char *adjusted = node->ns != TH_NS_HTML ? xp_adjusted_attr_uri(name, name_len) : NULL;
+            if (pair.ns == NS_UNBOUND && adjusted != NULL) {
+                pair.ns = ns_intern(index, adjusted, (Py_ssize_t)strlen(adjusted));
+                if (pair.ns == 0) { /* GCOVR_EXCL_BR_LINE: allocation failure */
+                    return -1;      /* GCOVR_EXCL_LINE */
+                }
             }
         }
         pair.local = ns_intern(index, attr_local, attr_local_len);
@@ -1107,6 +1130,9 @@ static int ns_scope(struct xp_ns_index *index, struct th_node *element) {
 }
 
 Py_ssize_t xp_namespace_count(struct th_tree *tree, struct th_node *element) {
+    if (!tree->xml) {
+        return 2;
+    }
     if (!th_tree_has_xml_ns(tree)) {
         return 1;
     }
@@ -1125,6 +1151,16 @@ int xp_namespace_parts(struct th_tree *tree, xp_item item, const char **prefix, 
         *prefix_len = sizeof(XP_XML_NS_PREFIX) - 1;
         *uri = XP_XML_NS_URI;
         *uri_len = sizeof(XP_XML_NS_URI) - 1;
+        return 1;
+    }
+    if (!tree->xml) {
+        /* an HTML tree gives an element no other namespace node than the default one */
+        *prefix = "";
+        *prefix_len = 0;
+        *uri = item.node->ns == TH_NS_SVG      ? XP_SVG_NS_URI
+               : item.node->ns == TH_NS_MATHML ? XP_MATHML_NS_URI
+                                               : XP_XHTML_NS_URI;
+        *uri_len = (Py_ssize_t)strlen(*uri);
         return 1;
     }
     Py_ssize_t count = xp_namespace_count(tree, item.node);
@@ -1212,7 +1248,8 @@ static int element_ns_matches(struct th_node *node, const step_match *match) {
 }
 
 /* prefix:* on an attribute: an XML tree with declarations reads its index; otherwise, as for a prefixed name test, only
-   an xml:-prefixed attribute is in a namespace, and only on an XML tree or a foreign element. */
+   an xml:-prefixed attribute of an XML tree is in the XML namespace, and only an adjusted attribute of a foreign
+   element an HTML parse made is in XLink, or in an HTML tree in either. */
 static int attribute_ns_matches(struct th_tree *tree, struct th_node *node, Py_ssize_t attr, const step_match *match) {
     if (match->name_test != NULL) {
         return match->name_test(match->name_test_ctx, node, attr, match->qualified, match->qualified_len);
@@ -1224,13 +1261,17 @@ static int attribute_ns_matches(struct th_tree *tree, struct th_node *node, Py_s
         }
         return pair->ns == match->want_ns_id;
     }
-    if (!match->xml_ns || (match->foreign_only && node->ns == TH_NS_HTML)) {
+    if (!(match->xml_ns || match->xlink_ns) || (match->foreign_only && node->ns == TH_NS_HTML)) {
         return 0;
     }
     th_node_attr *attrs;
     th_node_attributes(node, &attrs);
     Py_ssize_t name_len = 0;
     const char *name = th_attr_name(tree, attrs[attr].name_atom, &name_len);
+    if (match->foreign_only) {
+        const char *uri = xp_adjusted_attr_uri(name, name_len);
+        return uri != NULL && strcmp(uri, match->xlink_ns ? XP_XLINK_NS_URI : XP_XML_NS_URI) == 0;
+    }
     return name_len > 4 && memcmp(name, "xml:", 4) == 0;
 }
 
@@ -1281,7 +1322,7 @@ static XP_STEP_INLINE int attribute_declares(const struct th_tree *tree, int dec
 
 /* Whether a node satisfies a step's node test on an element-principal axis. */
 static XP_STEP_INLINE int node_test_matches(struct th_node *node, const xn *step, const step_match *match) {
-    switch (step->test) {
+    switch (match->test) {
     case NT_NAME:
         return node->type == TH_NODE_ELEMENT ? element_name_matches(node, match) : 0;
     case NT_STAR:
@@ -1290,6 +1331,10 @@ static XP_STEP_INLINE int node_test_matches(struct th_node *node, const xn *step
         return node->type == TH_NODE_ELEMENT ? element_ns_matches(node, match) : 0;
     case NT_TEXT:
         return node->type == TH_NODE_TEXT;
+    case NT_TEXT_RUNS:
+        return xp_is_text(node) && !xp_text_hidden(node);
+    case NT_NODE_RUNS: /* hidden text is part of the text node its run's first member stands for */
+        return node->type != TH_NODE_DOCTYPE && !xp_text_hidden(node);
     case NT_COMMENT:
         return node->type == TH_NODE_COMMENT;
     case NT_PI: /* a literal names the one target to match: the text up to the split point */
@@ -1370,11 +1415,11 @@ static int apply_descendant_step(xp_nodeset *out, struct th_node *root, const xn
    operations. */
 #define XP_NAMESPACE_EIGHTHS 16
 
-/* The namespace nodes one step's node-set may hold: 64 MiB, the allowance of the evaluation's kept values. Every
-   element has a namespace node per prefix in scope, so a document declaring a few thousand prefixes on its root gives a
-   step over its elements a node-set of elements times prefixes, which no other axis reaches: 150 million items and 2 GB
-   from 217 KB of input. */
-#define XP_NAMESPACE_HELD_ITEMS (((size_t)64 * 1024 * 1024) / sizeof(xp_item))
+/* The namespace nodes one step's node-set may hold: the documented count, 64 MiB of items on a 64-bit build, the
+   allowance of the evaluation's kept values. Every element has a namespace node per prefix in scope, so a document
+   declaring a few thousand prefixes on its root gives a step over its elements a node-set of elements times prefixes,
+   which no other axis reaches: 150 million items and 2 GB from 217 KB of input. */
+#define XP_NAMESPACE_HELD_ITEMS ((size_t)4 * 1024 * 1024)
 
 /* The namespace nodes of element (xp_namespace_count) the node test passes: a name test passes the one whose prefix it
    names, compared as UTF-8. They go to out, or with tally set are only counted there, which holds none of them. A node
@@ -1442,8 +1487,9 @@ static XP_STEP_INLINE int apply_step(xp_nodeset *out, struct th_node *ctx, enum 
         /* A namespace declaration is no attribute node (attribute_declares). node() and * both match every other
            attribute; a name test matches by atom; a
            prefixed name test matches only an xml:-prefixed attribute in the XML
-           namespace, which an XML tree or a foreign element carries (the HTML parser
-           leaves xml:lang on an HTML element in no namespace); text()/comment()/
+           namespace, which an XML tree carries, or an adjusted foreign attribute in
+           the XML namespace or XLink (the HTML parser leaves xml:lang and xlink:href
+           on an HTML element in no namespace); text()/comment()/
            processing-instruction() match no attribute. A non-element context node
            carries no attribute storage, so the axis yields nothing. */
         th_node_attr *attrs;
@@ -1852,8 +1898,8 @@ static int drop_repeats(xp_nodeset *set, Py_ssize_t from, xp_seen *seen) {
 
 /* The following or preceding axis for several contexts at once. Each walk runs to an end of the document, so it also
    yields every node that a context it passes on the way would. Contexts in document order let one walk pass all the
-   others. One that no walk passed (an extension function can return them unordered, and a variable can hold nodes of
-   several trees) gets a walk of its own, less the nodes an earlier walk yielded. */
+   others. One that no walk passed (a variable or an extension function can hold nodes of several trees) gets a walk
+   of its own, less the nodes an earlier walk yielded. */
 static int apply_document_step(xp_nodeset *out, const xn *step, const step_match *match, const xp_nodeset *contexts,
                                xp_seen *seen) {
     const xp_item *items = contexts->items;
@@ -2690,6 +2736,15 @@ static Py_ssize_t node_depth(struct th_node *node, Py_ssize_t *budget) {
     return depth;
 }
 
+/* A sort shares xp_order_budget(len) steps across one set of len items for comparing positions through the tree links.
+   A set whose order the links settle only after long walks (a wide sibling list, a deep chain) is ranked once instead,
+   and so are nodes in separate trees, which no link orders. */
+#define XP_ORDER_UNKNOWN 2
+
+static inline Py_ssize_t xp_order_budget(Py_ssize_t len) {
+    return 64 * len + 256;
+}
+
 /* The order of two children of one parent. The budget the caller shares across a whole sort keeps a long list from
    paying the sibling walk for every pair. */
 static int sibling_order(struct th_node *left, struct th_node *right, Py_ssize_t *budget) {
@@ -2712,8 +2767,10 @@ static int sibling_order(struct th_node *left, struct th_node *right, Py_ssize_t
 }
 
 /* Negative when left precedes right in document (pre-order); positive otherwise; XP_ORDER_UNKNOWN once the walks spend
-   the budget or the nodes lie in separate trees. Never called with left == right. */
-static int node_before(xp_caches **caches, struct th_node *left, struct th_node *right, Py_ssize_t *budget) {
+   the budget or the nodes lie in separate trees. Never called with left == right. Out of line, so item_order stays
+   small enough to inline into the sort's loop. */
+static TH_NOINLINE int node_before(xp_caches **caches, struct th_node *left, struct th_node *right,
+                                   Py_ssize_t *budget) {
     if (*caches != NULL && (*caches)->ranks.count != 0) {
         if (ranks_stale(*caches)) {
             xp_order_forget(*caches);
@@ -2771,11 +2828,6 @@ static int node_before(xp_caches **caches, struct th_node *left, struct th_node 
         return 1;
     }
     return sibling_order(walk_left, walk_right, budget);
-}
-
-/* Out of line, so the sort's own calls of node_before inline as they did. */
-TH_NOINLINE int xp_node_order(xp_caches **caches, struct th_node *left, struct th_node *right, Py_ssize_t *budget) {
-    return node_before(caches, left, right, budget);
 }
 
 /* Order items sharing a node: the node itself first, then its namespace nodes, then its attributes, as XPath 1.0
@@ -3211,28 +3263,6 @@ static int sort_ranked(xp_caches **caches, xp_nodeset *ns, int unsorted) {
     return 0;
 }
 
-Py_ssize_t xp_first_out_of_order(xp_caches **caches, const xp_nodeset *set, Py_ssize_t start) {
-    const xp_nodeset none = {0};
-    ranked_item *ranked = rank_sets(caches, set, &none);
-    if (ranked == NULL) { /* GCOVR_EXCL_BR_LINE: allocation failure */
-        PyErr_NoMemory(); /* GCOVR_EXCL_LINE */
-        return -1;        /* GCOVR_EXCL_LINE */
-    }
-    Py_ssize_t previous = start;
-    Py_ssize_t index = start + 1;
-    for (; index < set->len; index++) {
-        if (set->items[index].attr != -1 || set->items[index].node == set->items[previous].node) {
-            continue;
-        }
-        if (ranked_order(&ranked[previous], &ranked[index]) > 0) {
-            break;
-        }
-        previous = index;
-    }
-    PyMem_Free(ranked);
-    return index;
-}
-
 static int sort_unique(xp_caches **caches, xp_nodeset *ns) {
     if (ns->len < 2) {
         return 0;
@@ -3293,6 +3323,10 @@ static int sort_unique(xp_caches **caches, xp_nodeset *ns) {
     }
     ns->len = write_pos;
     return 0;
+}
+
+int xp_sort_unique(xp_caches **caches, xp_nodeset *set) {
+    return sort_unique(caches, set);
 }
 
 void xp_result_free(xp_result *result) {
@@ -3484,7 +3518,8 @@ static int string_keep(xp_string_scope *scope, th_node_map_entry *entry, const P
     return 1;
 }
 
-static Py_UCS4 *element_string(xp_string_scope *scope, struct th_tree *tree, struct th_node *node, Py_ssize_t *len) {
+static XP_STEP_INLINE Py_UCS4 *element_string(xp_string_scope *scope, struct th_tree *tree, struct th_node *node,
+                                              Py_ssize_t *len) {
     scope->free_node = NULL;
     th_node_map_entry *entry = NULL;
     if (scope->built.capacity != 0) {
@@ -3520,6 +3555,43 @@ static Py_UCS4 *element_string(xp_string_scope *scope, struct th_tree *tree, str
     return text;
 }
 
+Py_UCS4 *xp_text_string(struct th_tree *tree, struct th_node *node, Py_ssize_t *len) {
+    Py_ssize_t total = 0;
+    for (struct th_node *member = node; member != NULL && xp_is_text(member); member = member->next_sibling) {
+        TH_WORK_STEP();
+        total += member->text_len;
+    }
+    *len = total;
+    Py_UCS4 *text = PyMem_Malloc((size_t)total * sizeof(Py_UCS4));
+    if (text == NULL) { /* GCOVR_EXCL_BR_LINE: allocation failure cannot be forced */
+        return NULL;    /* GCOVR_EXCL_LINE */
+    }
+    Py_ssize_t at = 0;
+    for (struct th_node *member = node; member != NULL && xp_is_text(member); member = member->next_sibling) {
+        if (member->text_len == 0) {
+            continue;
+        }
+        const Py_UCS4 *part = th_node_realize_text(tree, member);
+        if (part == NULL) {   /* GCOVR_EXCL_BR_LINE: lazy text OOM */
+            PyMem_Free(text); /* GCOVR_EXCL_LINE */
+            return NULL;      /* GCOVR_EXCL_LINE */
+        }
+        memcpy(text + at, part, (size_t)member->text_len * sizeof(Py_UCS4));
+        at += member->text_len;
+    }
+    return text;
+}
+
+/* Kept out of item_string, so it still inlines element_string for the common element case. */
+static TH_NOINLINE Py_UCS4 *text_run_string(xp_string_scope *scope, struct th_tree *tree, struct th_node *node,
+                                            Py_ssize_t *len) {
+    Py_UCS4 *text = xp_text_string(tree, node, len);
+    if (scope != NULL) {
+        charge_string(scope, 0, *len);
+    }
+    return text;
+}
+
 Py_UCS4 *item_string(struct th_tree *tree, xp_item item, Py_ssize_t *len) {
     if (xp_is_namespace(item.attr)) {
         const char *prefix;
@@ -3541,7 +3613,10 @@ Py_UCS4 *item_string(struct th_tree *tree, xp_item item, Py_ssize_t *len) {
         }
         return ucs4_dup(attr_record->value, *len);
     }
-    if (item.node->type == TH_NODE_TEXT || item.node->type == TH_NODE_COMMENT) {
+    if (item.node->type == TH_NODE_TEXT || item.node->type == TH_NODE_COMMENT || item.node->type == TH_NODE_CDATA) {
+        if (item.node->type != TH_NODE_COMMENT && xp_text_is_run(item.node)) {
+            return text_run_string(scope, tree, item.node, len);
+        }
         if (scope != NULL) {
             charge_string(scope, 0, item.node->text_len);
         }
@@ -4518,7 +4593,12 @@ static int resolve_step_ns(xp_ctx *ctx, const Py_UCS4 *prefix, Py_ssize_t prefix
         match->want_ns = TH_NS_SVG;
     } else if (ucs4_eq_ascii(uri, uri_len, XP_MATHML_NS_URI, sizeof(XP_MATHML_NS_URI) - 1)) {
         match->want_ns = TH_NS_MATHML;
-    } else if (uri_len == 0) {
+    } else if (ucs4_eq_ascii(uri, uri_len, XP_XLINK_NS_URI, sizeof(XP_XLINK_NS_URI) - 1)) {
+        match->ns_unmatchable = 1;
+        match->xlink_ns = 1;
+    } else if (uri_len == 0 || (!th_tree_is_xml(ctx->tree) &&
+                                ucs4_eq_ascii(uri, uri_len, XP_XHTML_NS_URI, sizeof(XP_XHTML_NS_URI) - 1))) {
+        /* HTML and DOM put an HTML document's HTML elements in the XHTML namespace */
         match->want_ns = TH_NS_HTML;
     } else {
         match->ns_unmatchable = 1;
@@ -4526,14 +4606,29 @@ static int resolve_step_ns(xp_ctx *ctx, const Py_UCS4 *prefix, Py_ssize_t prefix
     return 0;
 }
 
-/* The atom of an XML-namespace attribute: both trees store it under its xml:-prefixed name. Out of line, so the name
-   buffer stays out of the frame each location path keeps on the stack while its predicates recurse. */
-static TH_NOINLINE uint32_t resolve_xml_attr_atom(struct th_tree *tree, const Py_UCS4 *local, Py_ssize_t local_len) {
-    Py_UCS4 qualified[128] = {'x', 'm', 'l', ':'};
-    uint32_t atom = UINT32_MAX;
-    if (local_len < (Py_ssize_t)(sizeof(qualified) / sizeof(qualified[0])) - 4) {
-        memcpy(qualified + 4, local, (size_t)local_len * sizeof(Py_UCS4));
-        atom = resolve_attr_atom(tree, qualified, local_len + 4);
+/* The atom of an attribute in the XML namespace, or with xlink set in XLink: both trees store an XML-namespace
+   attribute under its xml:-prefixed name, and an XLink one under xlink:. An HTML parse puts in those namespaces only
+   the names HTML's "adjust foreign attributes" lists, so any other name a tree holds with the prefix gives UINT32_MAX,
+   save an xml: name of an XML tree. In an XML tree without declarations, which binds no prefix to XLink, only a foreign
+   element an HTML parse made, moved there, carries one. Out of line, so the name buffer stays out of the frame each
+   location path keeps on the stack while its predicates recurse. */
+static TH_NOINLINE uint32_t resolve_adjusted_attr_atom(struct th_tree *tree, int xlink, const Py_UCS4 *local,
+                                                       Py_ssize_t local_len) {
+    const char *prefix = xlink ? "xlink:" : "xml:";
+    Py_ssize_t prefix_len = (Py_ssize_t)strlen(prefix);
+    Py_UCS4 qualified[128];
+    if (local_len >= (Py_ssize_t)(sizeof(qualified) / sizeof(qualified[0])) - prefix_len) {
+        return UINT32_MAX;
+    }
+    for (Py_ssize_t index = 0; index < prefix_len; index++) {
+        qualified[index] = (Py_UCS4)prefix[index];
+    }
+    memcpy(qualified + prefix_len, local, (size_t)local_len * sizeof(Py_UCS4));
+    uint32_t atom = resolve_attr_atom(tree, qualified, prefix_len + local_len);
+    if (atom != UINT32_MAX && (xlink || !th_tree_is_xml(tree))) {
+        Py_ssize_t name_len = 0;
+        const char *name = th_attr_name(tree, atom, &name_len);
+        atom = xp_adjusted_attr_uri(name, name_len) != NULL ? atom : UINT32_MAX;
     }
     return atom;
 }
@@ -4541,7 +4636,7 @@ static TH_NOINLINE uint32_t resolve_xml_attr_atom(struct th_tree *tree, const Py
 /* Resolve a step's name test once: the local part after any prefix, its interned atoms,
    and the namespace the prefix binds. Returns 0, or -3 (with *feature set) for an
    unbound prefix. */
-static int resolve_step_match(xp_ctx *ctx, const xn *step, step_match *match) {
+static int resolve_step_match(const xp_program *prog, xp_ctx *ctx, const xn *step, step_match *match) {
     memset(match, 0, sizeof(*match));
     match->attr_atom = UINT32_MAX;
     match->local = step->str;
@@ -4551,9 +4646,19 @@ static int resolve_step_match(xp_ctx *ctx, const xn *step, step_match *match) {
     match->name_test = ctx->name_test;
     match->name_test_ctx = ctx->name_test_ctx;
     match->strict_no_ns = ctx->strict_no_ns;
+    match->test = step->test;
     if (step->test != NT_NAME && step->test != NT_NS_STAR) {
         if (step->axis == AX_ATTRIBUTE) {
             match->declarations = tree_declarations(ctx->tree);
+        } else if (step->test == NT_TEXT || (step->axis != AX_SELF && step->test == NT_NODE)) {
+            /* self::node(), the "." of a predicate, never meets a later run member: a context node is a run's first.
+               Outside XSLT, whose own functions edit nothing, a function the engine does not implement runs Python,
+               which can make a run while the walks this test serves still go on, so the tree being plain now does not
+               settle it. Only 3.11, PyPy and free-threaded builds have built-ins that call Python. */
+            int calls = prog->has_extensions || prog->has_python_calls; /* GCOVR_EXCL_BR_LINE: see above */
+            if ((calls && ctx->before_python != NULL) || !th_tree_text_plain(ctx->tree)) {
+                match->test = step->test == NT_TEXT ? NT_TEXT_RUNS : NT_NODE_RUNS;
+            }
         }
         return 0;
     }
@@ -4589,9 +4694,9 @@ static int resolve_step_match(xp_ctx *ctx, const xn *step, step_match *match) {
             }
         }
     }
-    if (step->axis == AX_ATTRIBUTE && match->xml_ns) {
-        match->attr_atom = resolve_xml_attr_atom(ctx->tree, match->local, match->local_len);
-        match->foreign_only = !th_tree_is_xml(ctx->tree);
+    if (step->axis == AX_ATTRIBUTE && (match->xml_ns || match->xlink_ns)) {
+        match->attr_atom = resolve_adjusted_attr_atom(ctx->tree, match->xlink_ns, match->local, match->local_len);
+        match->foreign_only = match->xlink_ns || !th_tree_is_xml(ctx->tree);
     } else if (step->axis == AX_ATTRIBUTE) {
         /* a prefix that binds any other namespace names no attribute a tree carries */
         if (!match->has_ns) {
@@ -4608,7 +4713,7 @@ static int resolve_step_match(xp_ctx *ctx, const xn *step, step_match *match) {
 
 static int build_step_match(const xp_program *prog, xp_ctx *ctx, const xn *step, step_match *match) {
     if (step->test != NT_NAME || ctx->name_test != NULL || (step->prefix_len == 0 && step->str_len < 64)) {
-        return resolve_step_match(ctx, step, match);
+        return resolve_step_match(prog, ctx, step, match);
     }
     xp_name_memo *memo;
     if (ctx->names != NULL) {
@@ -4642,7 +4747,7 @@ static int build_step_match(const xp_program *prog, xp_ctx *ctx, const xn *step,
     }
     size_t index = (size_t)(step - prog->nodes);
     if (!slot->known[index]) {
-        int rc = resolve_step_match(ctx, step, &slot->matches[index]);
+        int rc = resolve_step_match(prog, ctx, step, &slot->matches[index]);
         if (rc < 0) {
             return rc;
         }
@@ -8089,7 +8194,6 @@ static TH_NOINLINE int union_order(xp_caches **caches, const xp_nodeset *target,
 }
 
 static int nodeset_union(xp_caches **caches, xp_nodeset *target, xp_nodeset *source, int defer) {
-    /* Extension functions can return unordered nodes and duplicates. */
     if (defer || target->snapshots || source->snapshots) {
         for (Py_ssize_t index = 0; index < source->len; index++) {
             TH_WORK_STEP();
@@ -8933,7 +9037,7 @@ static xp_ctx walk_context(xp_pattern_walk *walk, xp_item item, xp_extension_fn 
         1,
         feature,
         NULL,
-        NULL,
+        walk->prog->bound.len > 0 ? &walk->prog->bound : NULL,
         extension,
         extension_ctx,
         1,
@@ -9018,8 +9122,8 @@ int xp_pattern_match(xp_pattern_walk *walk, xp_item item, xp_extension_fn extens
 
 int xp_eval_object(const xp_program *prog, struct th_tree *tree, struct th_node *context, const xp_bindings *vars,
                    const xp_namespaces *namespaces, xp_result *out, const char **feature) {
-    return eval_at(prog, tree, &(xp_item){context, -1}, NULL, 1, 1, vars, namespaces, NULL, NULL, NULL, NULL, NULL, out,
-                   feature, 0, 1, NULL);
+    return eval_at(prog, tree, &(xp_item){xp_text_head(context), -1}, NULL, 1, 1, vars, namespaces, NULL, NULL, NULL,
+                   NULL, NULL, out, feature, 0, 1, NULL);
 }
 
 int xp_eval_snapshot(const xp_program *prog, struct th_tree *tree, struct th_node *context, const xp_bindings *vars,
@@ -9031,6 +9135,7 @@ int xp_eval_snapshot(const xp_program *prog, struct th_tree *tree, struct th_nod
     size_t operations = 0;
 #endif
     xp_root root = {0};
+    context = xp_text_head(context);
     xp_ctx ctx = {
         tree,        context,       -1,   1,    1, feature, vars,  namespaces, extension, extension_ctx, 0, &caches,
         &live,       before_python, NULL, NULL, 0, 0,       &root, NULL,

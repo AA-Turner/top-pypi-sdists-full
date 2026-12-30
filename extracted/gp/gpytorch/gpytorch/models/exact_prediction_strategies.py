@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 
-import functools
 import string
 import warnings
 
@@ -25,7 +24,7 @@ from torch import Tensor
 from .. import settings
 from ..distributions import MultitaskMultivariateNormal
 from ..lazy import LazyEvaluatedKernelTensor
-from ..utils.memoize import add_to_cache, cached, clear_cache_hook, pop_from_cache
+from ..utils.memoize import add_to_cache, cached, pop_from_cache, register_cache_clear_hook
 
 
 def prediction_strategy(train_inputs, train_prior_dist, train_labels, likelihood):
@@ -35,6 +34,13 @@ def prediction_strategy(train_inputs, train_prior_dist, train_labels, likelihood
     else:
         cls = DefaultPredictionStrategy
     return cls(train_inputs, train_prior_dist, train_labels, likelihood)
+
+
+def select_prediction_strategy(num_features, train_inputs, train_prior_dist, train_labels, likelihood):
+    n = train_inputs[0].shape[-2]
+    if num_features >= n:
+        return DefaultPredictionStrategy(train_inputs, train_prior_dist, train_labels, likelihood)
+    return LinearPredictionStrategy(train_inputs, train_prior_dist, train_labels, likelihood)
 
 
 class DefaultPredictionStrategy:
@@ -108,10 +114,7 @@ class DefaultPredictionStrategy:
         if settings.detach_test_caches.on():
             res = res.detach()
 
-        if res.grad_fn is not None:
-            wrapper = functools.partial(clear_cache_hook, self)
-            functools.update_wrapper(wrapper, clear_cache_hook)
-            res.grad_fn.register_hook(wrapper)
+        register_cache_clear_hook(res, self)
 
         return res
 
@@ -313,10 +316,7 @@ class DefaultPredictionStrategy:
         if settings.detach_test_caches.on():
             mean_cache = mean_cache.detach()
 
-        if mean_cache.grad_fn is not None:
-            wrapper = functools.partial(clear_cache_hook, self)
-            functools.update_wrapper(wrapper, clear_cache_hook)
-            mean_cache.grad_fn.register_hook(wrapper)
+        register_cache_clear_hook(mean_cache, self)
 
         return mean_cache
 
@@ -531,6 +531,9 @@ class InterpolatedPredictionStrategy(DefaultPredictionStrategy):
         fant_noise = fant_likelihood.noise_covar(fant_wmat.transpose(-1, -2) if len(fant_wmat.shape) > 2 else fant_wmat)
         fant_root_vector = fant_noise.sqrt_inv_matmul(fant_wmat.transpose(-1, -2)).transpose(-1, -2)
 
+        # Ensure root decomposition exists before add_low_rank for efficient Woodbury updates.
+        # This computes the root once (O(n³)), then subsequent fantasy updates use O(nk²) rank updates.
+        _ = self.interp_inner_prod.root_decomposition(method="cholesky")
         new_wmat = self.interp_inner_prod.add_low_rank(fant_root_vector.to_dense())
         mean_diff = (targets - fant_mean).unsqueeze(-1)
         new_interp_response_cache = self.interp_response_cache + fant_wmat.matmul(fant_noise.solve(mean_diff))

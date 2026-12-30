@@ -46,16 +46,18 @@ class HeldCredentials:
 
 def need_credentials(parameters: dict) -> tuple[str, dict]:
     """`credentials.hold`'s `(fingerprint, env)`: `env` holds `PROBE_TOKEN` and/or
-    `PROBE_INGEST_TOKEN` (and may name `PROBE_BASE_URL`), and `fingerprint` must be theirs
+    `PROBE_INGEST_TOKEN` (and may name `PROBE_BASE_URL`, with its own CA), and `fingerprint` must be theirs
     (`credential_fingerprint`), so a caller can only fill the queue its own key names."""
+    from probe.foundation.service_api.env import CA_BUNDLE_ENV, get_max_value
     from probe.foundation.service_api.wire import invalid_params
     from probe.sdk.delivery.outbox.drain.credentials import credential_fingerprint
 
     env = parameters.get("env")
-    allowed = {"PROBE_TOKEN", "PROBE_INGEST_TOKEN", "PROBE_BASE_URL"}
+    allowed = {"PROBE_TOKEN", "PROBE_INGEST_TOKEN", "PROBE_BASE_URL", CA_BUNDLE_ENV}
     if not isinstance(env, dict) or not env or not set(env) <= allowed:
         raise invalid_params(f"env must hold only {sorted(allowed)}")
-    if not all(isinstance(value, str) and 0 < len(value) <= 8192 and "\0" not in value for value in env.values()):
+    if not all(isinstance(value, str) and 0 < len(value) <= get_max_value(name, 8192) and "\0" not in value
+               for name, value in env.items()):
         raise invalid_params("env values must be non-empty strings of at most 8192 characters")
     fingerprint = credential_fingerprint(env.get("PROBE_TOKEN"), env.get("PROBE_INGEST_TOKEN"))
     if fingerprint is None or parameters.get("fingerprint") != fingerprint:

@@ -4,6 +4,7 @@ permissions:
   contents: read
 
 on:
+  workflow_call:
   push:
     branches: [main]
   pull_request:
@@ -154,3 +155,5 @@ jobs:
         run: |
           python -m tests.check_markdown
           python -m tests.check_markdown_headings
+      - name: Check release boundaries
+        run: python -m tests.check_release

@@ -1,25 +1,41 @@
-"""An entry added to the decisions log, `script decisions add`: a rule the maintainers settled, or one an agent
-set at the notify level, whose Zone line says until when it may be vetoed (spec 030, D-48)"""
+"""An entry added to the decisions log, `adr add`: a rule the maintainers settled, or one an agent
+set at the notify level, whose Zone line says until when it may be vetoed (spec 030, D-48). And a single-file log
+split into a file for each entry, `adr split` (spec 177 section 4)"""
 
 import datetime as dt
+from collections.abc import Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Protocol
 
 from shipmill.domain.errors import ShipmillError
 from shipmill.domain.gate import decision_log
-from shipmill.domain.gate.decision_log import PREAMBLE, UNTIL
+from shipmill.domain.gate.decision_log import PREAMBLE, UNTIL, DecisionLog
+from shipmill.domain.gate.reserved import Series
+from shipmill.ops.ids import Numbers, Taken
 from shipmill.policy.decide import ZONES, DecisionPolicy, Level, Zone
 
 
 class LogFile(Protocol):
-    """The decisions log a rule is added to"""
+    """The decisions log a rule is added to, one file or a folder with a file for each entry"""
 
-    def text_or_none(self) -> str | None:
-        """Its text; None before the first entry"""
+    path: Path
+    folder: bool
+
+    def log_or_none(self) -> DecisionLog | None:
+        """The log as it is; None before the first entry"""
         ...
 
-    def write(self, text: str) -> None:
-        """Write the whole log"""
+    def page(self) -> Path | None:
+        """The page a folder still needs beside it"""
+        ...
+
+    def ready(self, *paths: str) -> None:
+        """Refuse a log that can't be written, or one of its files"""
+        ...
+
+    def write(self, texts: Mapping[str, str]) -> None:
+        """Write files of the log, by their paths, in order"""
         ...
 
 
@@ -53,8 +69,9 @@ def zone_field(zone: str, policy: DecisionPolicy, where: str, decided: dt.dateti
     return f"{zone} (notify, veto until {until.strftime(UNTIL)})"
 
 
-def add(log: LogFile, rule: Rule) -> str:
-    """Append the rule as the log's next entry and mark the one it supersedes; its id"""
+def add(log: LogFile, rule: Rule, numbers: Numbers) -> Taken:
+    """Add the rule as the log's next entry and mark the one it supersedes; the number it took, once nothing
+    else can refuse it. A folder with no entry yet gets its page too"""
     fields = {
         "Decided": f"{rule.date}, in {rule.source}",
         "Rule": rule.rule,
@@ -64,6 +81,34 @@ def add(log: LogFile, rule: Rule) -> str:
         **({} if rule.zone is None else {"Zone": rule.zone}),
         **({} if rule.supersedes is None else {"Supersedes": rule.supersedes}),
     }
-    number, text = decision_log.appended(log.text_or_none() or PREAMBLE, rule.title, fields, tuple(ZONES))
-    log.write(text)
-    return f"D-{number}"
+    log.ready()
+    path = log.path.as_posix()
+    now = log.log_or_none() or DecisionLog(path, {} if log.folder else {path: PREAMBLE}, folder=log.folder)
+    entries = decision_log.addable(now, fields, tuple(ZONES))
+    page = log.page() if log.folder else None
+    log.ready(*(e.file for e in entries if f"D-{e.number}" == rule.supersedes), *([page.as_posix()] if page else []))
+    taken = numbers.take(Series.DECISION, (entry.number for entry in entries))
+    pages = {page.as_posix(): decision_log.page(log.path.name)} if page else {}
+    log.write({**decision_log.appended(now, taken.id.number, rule.title, fields), **pages})
+    return taken
+
+
+def split(log: LogFile, into: LogFile) -> tuple[str, ...]:
+    """Turn a single-file log into the folder `into`, each entry byte for byte in its own file, and leave the file
+    with its text before the first entry, last, so a run that breaks off loses nothing. The ids moved, in the log's
+    order"""
+    if log.folder or into.log_or_none() is not None:
+        raise ShipmillError(f"{into.path} holds the log already: each decision has a file of its own")
+    now = log.log_or_none()
+    if now is None:
+        raise ShipmillError(f"no decisions log at {log.path}")
+    problems = now.problems(tuple(ZONES))
+    if problems:
+        raise ShipmillError(f"the log must pass check before a split: {problems[0]}")
+    head, entries = decision_log.pieces(now.files[now.path])
+    if not entries:
+        raise ShipmillError(f"{log.path} holds no entry to split")
+    into.ready()
+    log.ready()
+    log.write({**{f"{into.path.as_posix()}/D-{n}.md": text for n, text in entries.items()}, now.path: head})
+    return tuple(f"D-{n}" for n in entries)

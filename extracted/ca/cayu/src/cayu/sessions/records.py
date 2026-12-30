@@ -43,6 +43,7 @@ from cayu.execution_profiles import ExecutionProfileIdentity
 from cayu.messages import Message, copy_message
 from cayu.sessions._execution_profile_checkpoint import (
     EXECUTION_PROFILE_METADATA_KEY,
+    _ImmutableJsonModelCache,
     execution_profile_from_session_metadata,
 )
 from cayu.sessions.invocation import (
@@ -162,7 +163,7 @@ class Session(BaseModel):
         profile = execution_profile_from_session_metadata(self.metadata)
         if profile.schema_version >= 6 and (
             profile.runtime_build_provenance
-            != runtime_build_provenance_identity(self.runtime_build_provenance)
+            != _runtime_build_provenance_identity_from_session_metadata(self.metadata)
         ):
             raise ValueError(
                 "Session runtime build provenance conflicts with its execution profile."
@@ -388,6 +389,37 @@ def copy_session(session: Session) -> Session:
     )
 
 
+_RUNTIME_BUILD_PROVENANCE_CACHE: _ImmutableJsonModelCache[
+    tuple[RuntimeBuildProvenance, RuntimeBuildProvenance]
+] = _ImmutableJsonModelCache()
+
+
+def _validated_runtime_build_provenance_pair(
+    raw: Any,
+) -> tuple[RuntimeBuildProvenance, RuntimeBuildProvenance]:
+    def validate(value: Any) -> tuple[RuntimeBuildProvenance, RuntimeBuildProvenance]:
+        provenance = RuntimeBuildProvenance.model_validate(
+            copy_durable_json_value(value, "runtime_build_provenance")
+        )
+        return provenance, runtime_build_provenance_identity(provenance)
+
+    return _RUNTIME_BUILD_PROVENANCE_CACHE.get_or_validate(raw, validate)
+
+
+def _runtime_build_provenance_identity_from_session_metadata(
+    metadata: Mapping[str, Any],
+) -> RuntimeBuildProvenance:
+    if not isinstance(metadata, Mapping):
+        raise TypeError("Session metadata must be an object.")
+    raw = metadata.get(RUNTIME_BUILD_PROVENANCE_METADATA_KEY)
+    if raw is None:
+        return runtime_build_provenance_identity(legacy_runtime_build_provenance())
+    try:
+        return _validated_runtime_build_provenance_pair(raw)[1]
+    except Exception as exc:
+        raise ValueError("Session runtime build-provenance metadata is malformed.") from exc
+
+
 def runtime_build_provenance_from_session_metadata(
     metadata: Mapping[str, Any],
 ) -> RuntimeBuildProvenance:
@@ -399,9 +431,7 @@ def runtime_build_provenance_from_session_metadata(
     if raw is None:
         return legacy_runtime_build_provenance()
     try:
-        return RuntimeBuildProvenance.model_validate(
-            copy_durable_json_value(raw, "runtime_build_provenance")
-        )
+        return _validated_runtime_build_provenance_pair(raw)[0]
     except Exception as exc:
         raise ValueError("Session runtime build-provenance metadata is malformed.") from exc
 
@@ -411,6 +441,14 @@ def _require_bounded_session_id(value: str, field_name: str) -> str:
     if len(value.encode("utf-8")) > MAX_SESSION_ID_BYTES:
         raise ValueError(f"`{field_name}` must not exceed {MAX_SESSION_ID_BYTES} UTF-8 bytes.")
     return value
+
+
+_PENDING_ACTION_PROFILE_METADATA_KEYS = (
+    "cayu:execution_profile",
+    "cayu:tool_capability_ceiling",
+    "cayu:fork_simulated_tools",
+    "cayu:fork_overlay",
+)
 
 
 class PendingActionSession(BaseModel):
@@ -436,6 +474,8 @@ class PendingActionSession(BaseModel):
     updated_at: datetime
     labels: dict[str, str] = Field(default_factory=dict)
     execution_deadline: ExecutionDeadlineReport | None = None
+    # Runtime-owned profile keys read from the same session row for zero-extra-read drift checks.
+    profile_metadata: dict[str, Any] = Field(default_factory=dict, exclude=True, repr=False)
 
     @classmethod
     def from_session(cls, session: Session) -> PendingActionSession:
@@ -458,6 +498,11 @@ class PendingActionSession(BaseModel):
             execution_deadline=ExecutionDeadlineReport.from_metadata(
                 session.metadata, top_level=session.parent_session_id is None
             ),
+            profile_metadata={
+                key: session.metadata[key]
+                for key in _PENDING_ACTION_PROFILE_METADATA_KEYS
+                if key in session.metadata
+            },
         )
 
     @field_validator(
@@ -761,6 +806,17 @@ class SessionWakeCheckpointPending(RuntimeError):
     will run again or authorize any operation; an authorized caller should
     inspect ``query_pending_actions`` for the session's current wait and treat
     missing, changed, or ambiguous evidence as unresolved.
+    """
+
+
+class SessionInterruptionCascadePending(RuntimeError):
+    """Admission was blocked by an unfinished ``pending_interruption_cascade`` checkpoint.
+
+    An interruption cascade stops background and durable subagent descendants
+    after an operator interruption. Continuation waits while a cascade is in
+    progress, and raises this refusal when the cascade failed (or cannot be
+    waited on without deadlocking), requiring an explicit retry via
+    ``interrupt_session(...)``.
     """
 
 

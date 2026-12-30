@@ -28,10 +28,13 @@ from cayu.knowledge._change_evidence import (
     named_sources,
 )
 from cayu.knowledge._revision_rules import ARCHIVE_METADATA_KEY
+from cayu.knowledge.activation_contracts import KnowledgeActivationConflict
 from cayu.knowledge.corrections import (
     KNOWLEDGE_CORRECTION_APPLIED_ANNOTATION,
     knowledge_correction_target,
     proposed_change_reason,
+    proposed_revision_sha256,
+    still_proposed_revision,
 )
 from cayu.knowledge.publication_contracts import (
     KnowledgePublicationConflict,
@@ -153,6 +156,14 @@ async def keep_retirement(
 
     kept = await _kept_before(workflow, proposal)
     replayed = kept is not None
+    if kept is not None and expected_revision is not None:
+        kept_rev = (
+            proposal.revision
+            if proposal.status is KnowledgeStatus.PENDING
+            else proposal.revision - 1
+        )
+        if kept_rev != expected_revision:
+            raise KnowledgeActivationConflict("operation_mismatch")
     if kept is None:
         pending = await workflow._require_pending_entry(
             proposal.id, expected_revision=expected_revision
@@ -175,6 +186,7 @@ async def keep_retirement(
             archived = await workflow.archive_reviewed(
                 ref.entry_id,
                 expected_revision=ref.revision,
+                expected_sha256=proposed_revision_sha256(pending),
                 operation_id=f"retirement-kept-{_keep_digest(pending)}",
                 reviewer_identity=reviewer_identity,
                 reviewer_version=reviewer_version,
@@ -259,11 +271,23 @@ async def _require_unchanged(
             f"{ref.entry_id!r}, which {proposal.id!r} asked to retire, isn't among the notes "
             "you review any more, so nothing was retired; drop the proposal."
         )
-    if current.revision != ref.revision or current.status is not KnowledgeStatus.ACTIVE:
-        raise ValueError(
-            f"{ref.entry_id!r} has changed since {proposal.id!r} asked to retire its revision "
-            f"{ref.revision}, so nothing was retired; drop the proposal."
-        )
+    if still_proposed_revision(proposal, current):
+        return
+    if (current.revision, current.status) == (ref.revision, KnowledgeStatus.ACTIVE):
+        raise ValueError(created_again(proposal, ref, "retire"))
+    raise ValueError(
+        f"{ref.entry_id!r} has changed since {proposal.id!r} asked to retire its revision "
+        f"{ref.revision}, so nothing was retired; drop the proposal."
+    )
+
+
+def created_again(proposal: KnowledgeEntry, ref: KnowledgeRevisionRef, verb: str) -> str:
+    """Why a keep of ``proposal`` is refused when ``ref`` names another entry now."""
+
+    return (
+        f"{ref.entry_id!r} was deleted and created again after {proposal.id!r} asked to {verb} "
+        "it, so nothing was changed; drop the proposal."
+    )
 
 
 async def _end(

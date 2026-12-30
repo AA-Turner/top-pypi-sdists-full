@@ -10,14 +10,17 @@
 //!   input pass through unchanged.
 //! - Line selection finds only the requested boundary, scanning from the
 //!   nearest end without allocating an offset for every input line.
+//! - A large file on a real mount is read in parts: `tail` looks for its lines
+//!   from the end, and only what may still be printed is held.
 //! - A missing file is reported and skipped; the command then exits 1.
 
 use async_trait::async_trait;
 
-use super::{Builtin, Context};
+use super::{Builtin, Context, ReadSize};
 use crate::error::Result;
-use crate::fs::{DEVICE_READ_MAX, EndlessDevice, vfs_join};
+use crate::fs::{DEVICE_READ_MAX, EndlessDevice, FileParts, PART_BYTES, vfs_join};
 use crate::interpreter::ExecResult;
+use crate::limits::{BudgetedBytes, ExecutionBudget};
 
 /// Default number of lines to output
 const DEFAULT_LINES: usize = 10;
@@ -175,6 +178,25 @@ fn parse_args(cmd: &str, args: &[String]) -> std::result::Result<Options, ExecRe
                     && !num.is_empty()
                     && num.bytes().all(|b| b.is_ascii_digit()) =>
             {
+                // GNU tail accepts the historical form only as its first
+                // argument, followed by at most one file (optionally after --).
+                let rest = &args[i + 1..];
+                let operands = if rest.first().is_some_and(|s| s == "--") {
+                    &rest[1..]
+                } else {
+                    rest
+                };
+                if cmd == "tail"
+                    && (i != 0
+                        || operands.len() > 1
+                        || (rest.len() == operands.len()
+                            && rest.first().is_some_and(|s| s.starts_with('-') && s != "-")))
+                {
+                    return Err(ExecResult::err(
+                        format!("tail: option used in invalid context -- {}\n", &num[..1]),
+                        1,
+                    ));
+                }
                 normalized.push(format!("-n{num}"));
             }
             _ => normalized.push(arg.clone()),
@@ -273,6 +295,187 @@ fn select_range(
     &data[byte(start)..byte(end)]
 }
 
+/// A selection from the front, applied to input that is still arriving.
+/// Stdin is then the only input (`streams_stdin`).
+enum LivePart {
+    /// This much is still to print, then the command ends.
+    Print(usize, Unit),
+    /// This much is still to leave out.
+    Skip(usize, Unit),
+}
+
+impl LivePart {
+    /// `None` when the end of the input decides.
+    fn new(selection: Selection, unit: Unit) -> Option<Self> {
+        match selection {
+            Selection::First(n) => Some(Self::Print(n, unit)),
+            Selection::From(n) => Some(Self::Skip(n.saturating_sub(1), unit)),
+            Selection::AllButLast(_) | Selection::Last(_) => None,
+        }
+    }
+
+    fn is_done(&self) -> bool {
+        matches!(self, Self::Print(0, _))
+    }
+
+    /// The part of the next `piece` to print.
+    fn take<'a>(&mut self, piece: &'a [u8]) -> &'a [u8] {
+        let (Self::Print(left, unit) | Self::Skip(left, unit)) = self;
+        let end = match unit {
+            Unit::Bytes => {
+                let end = piece.len().min(*left);
+                *left -= end;
+                end
+            }
+            Unit::Lines => {
+                let mut end = 0;
+                while *left > 0 && end < piece.len() {
+                    match piece[end..].iter().position(|&b| b == b'\n') {
+                        Some(at) => {
+                            end += at + 1;
+                            *left -= 1;
+                        }
+                        None => end = piece.len(),
+                    }
+                }
+                end
+            }
+        };
+        match self {
+            Self::Print(..) => &piece[..end],
+            Self::Skip(..) => &piece[end..],
+        }
+    }
+}
+
+/// `tail -n N` and `head -n -N` over input that arrives in parts: holds no
+/// more than what may still turn out to be among the last N.
+struct Held {
+    selection: Selection,
+    unit: Unit,
+    held: BudgetedBytes,
+    /// Look for what can go once `held` is this long, so that each byte is
+    /// looked at a few times at most.
+    look_at: usize,
+}
+
+impl Held {
+    const STEP: usize = 64 * 1024;
+
+    fn new(selection: Selection, unit: Unit, budget: Option<&ExecutionBudget>) -> Result<Self> {
+        Ok(Self {
+            selection,
+            unit,
+            held: BudgetedBytes::new(budget)?,
+            look_at: Self::STEP,
+        })
+    }
+
+    /// Add the next part. Returns what is now known to be before the last N.
+    fn push(&mut self, part: &[u8]) -> Result<Vec<u8>> {
+        self.held.try_extend_from_slice(part)?;
+        if self.held.len() < self.look_at {
+            return Ok(Vec::new());
+        }
+        let (Selection::Last(n) | Selection::AllButLast(n)) = self.selection else {
+            return Ok(Vec::new());
+        };
+        let before = select(&self.held, Selection::AllButLast(n), self.unit).to_vec();
+        let left = self.held.len() - before.len();
+        self.held.copy_within(before.len().., 0);
+        self.held.truncate(left);
+        self.look_at = 2 * left + Self::STEP;
+        Ok(before)
+    }
+
+    fn finish(&self) -> &[u8] {
+        select(&self.held, self.selection, self.unit)
+    }
+}
+
+/// The selected part of a large file. Prints what it can on the way when
+/// there is a reader (`out`); `None` once that reader is gone.
+async fn select_parts(
+    ctx: &Context<'_>,
+    opts: &Options,
+    parts: &mut FileParts,
+    out: &mut Vec<u8>,
+) -> Result<bool> {
+    let stdout = ctx.stdout_stream();
+    if let Some(mut part) = LivePart::new(opts.selection, opts.unit) {
+        if let LivePart::Skip(left, Unit::Bytes) = &mut part {
+            parts.pos = std::mem::take(left) as u64;
+        }
+        while !part.is_done() {
+            let most = match part {
+                LivePart::Print(left, Unit::Bytes) => left,
+                // Ten lines are seldom long.
+                LivePart::Print(_, Unit::Lines) if parts.pos == 0 => 4096,
+                _ => PART_BYTES,
+            };
+            let piece = parts.read(most).await?;
+            if piece.is_empty() {
+                break;
+            }
+            out.extend_from_slice(part.take(&piece));
+            if !super::print_live(&stdout, out).await? {
+                return Ok(false);
+            }
+        }
+        return Ok(true);
+    }
+    if let (Selection::Last(n), Unit::Bytes) = (opts.selection, opts.unit) {
+        // From the size at opening, as `tail` seeks there.
+        let from = parts.size().saturating_sub(n as u64);
+        let part = parts.read_range(from, u64::MAX).await?;
+        out.extend_from_slice(select(&part, opts.selection, opts.unit));
+        return Ok(true);
+    }
+    if let (Selection::Last(n), Unit::Lines) = (opts.selection, opts.unit) {
+        parts.pos = last_lines_start(parts, n).await?;
+    }
+    let budget = ctx.shell.as_ref().map(|s| s.execution_budget);
+    let mut held = Held::new(opts.selection, opts.unit, budget)?;
+    loop {
+        let piece = parts.read(PART_BYTES).await?;
+        if piece.is_empty() {
+            break;
+        }
+        let before = held.push(&piece)?;
+        if matches!(opts.selection, Selection::AllButLast(_)) {
+            out.extend(before);
+            if !super::print_live(&stdout, out).await? {
+                return Ok(false);
+            }
+        }
+    }
+    out.extend_from_slice(held.finish());
+    Ok(true)
+}
+
+/// Where the last `lines` lines of the file begin, looking from its end.
+async fn last_lines_start(parts: &mut FileParts, lines: usize) -> Result<u64> {
+    let mut end = parts.size();
+    if lines == 0 {
+        return Ok(end);
+    }
+    // A newline at the very end closes the last line.
+    let last = parts.read_range(end.saturating_sub(1), end).await?;
+    let mut left = lines.saturating_add(usize::from(last.ends_with(b"\n")));
+    while end > 0 {
+        let from = end.saturating_sub(PART_BYTES as u64);
+        let block = parts.read_range(from, end).await?;
+        for (at, _) in block.iter().enumerate().rev().filter(|(_, b)| **b == b'\n') {
+            left -= 1;
+            if left == 0 {
+                return Ok(from + at as u64 + 1);
+            }
+        }
+        end = from;
+    }
+    Ok(0)
+}
+
 /// Shared head/tail driver.
 async fn run(cmd: &str, ctx: Context<'_>) -> Result<ExecResult> {
     let opts = match parse_args(cmd, ctx.args) {
@@ -293,12 +496,60 @@ async fn run(cmd: &str, ctx: Context<'_>) -> Result<ExecResult> {
         Headers::Always => true,
     };
     let mut printed_any = false;
+    let live = ctx.stdin_stream().is_some();
     for file in &opts.files {
         let data = if file == "-" {
-            ctx.stdin
-                .as_ref()
-                .map(|s| s.as_bytes().to_vec())
-                .unwrap_or_default()
+            if live && let Some(mut part) = LivePart::new(opts.selection, opts.unit) {
+                if multiple_files {
+                    out.extend_from_slice(b"==> standard input <==\n");
+                }
+                if let Some(stdout) = ctx.stdout_stream()
+                    && !stdout.write(&std::mem::take(&mut out)).await?
+                {
+                    return Ok(super::broken_pipe());
+                }
+                if part.is_done() {
+                    break;
+                }
+                let step = |piece: &[u8], out: &mut Vec<u8>| {
+                    out.extend_from_slice(part.take(piece));
+                    !part.is_done()
+                };
+                // GNU asks for no more bytes than it prints with `-c N`, but
+                // reads ahead for lines.
+                let size = match (opts.unit, opts.selection) {
+                    (Unit::Bytes, Selection::First(n)) => ReadSize::UpTo(n),
+                    _ => ReadSize::Any,
+                };
+                let input = super::InputChunks::stdin(&ctx)?.with_read_size(size);
+                match super::filter_live_input(&ctx, input, <[u8]>::len, step).await? {
+                    Some(rest) => out.extend(rest),
+                    None => return Ok(super::broken_pipe()),
+                }
+                break;
+            }
+            if live {
+                let budget = ctx.shell.as_ref().map(|s| s.execution_budget);
+                let mut held = Held::new(opts.selection, opts.unit, budget)?;
+                let stdout = ctx.stdout_stream();
+                let mut input = super::InputChunks::stdin(&ctx)?;
+                if multiple_files {
+                    out.extend_from_slice(b"==> standard input <==\n");
+                }
+                while let Some(piece) = input.next(<[u8]>::len).await? {
+                    let before = held.push(&piece)?;
+                    if matches!(opts.selection, Selection::AllButLast(_)) {
+                        out.extend(before);
+                        if !super::print_live(&stdout, &mut out).await? {
+                            return Ok(super::broken_pipe());
+                        }
+                    }
+                }
+                // Stdin is then the only input.
+                out.extend_from_slice(held.finish());
+                break;
+            }
+            ctx.stdin_to_end().await?.as_bytes().to_vec()
         } else if let Selection::First(n) = opts.selection
             && let Some(device) = EndlessDevice::open(&*ctx.fs, ctx.cwd, file).await
         {
@@ -325,6 +576,27 @@ async fn run(cmd: &str, ctx: Context<'_>) -> Result<ExecResult> {
             } else {
                 vfs_join(ctx.cwd, file)
             };
+            if let Some(mut parts) = ctx.open_parts(&path).await? {
+                if multiple_files {
+                    if printed_any {
+                        out.push(b'\n');
+                    }
+                    out.extend_from_slice(format!("==> {file} <==\n").as_bytes());
+                }
+                printed_any = true;
+                match select_parts(&ctx, &opts, &mut parts, &mut out).await {
+                    Ok(true) => {}
+                    Ok(false) => return Ok(super::broken_pipe()),
+                    Err(e @ (crate::Error::ResourceLimit(_) | crate::Error::Cancelled)) => {
+                        return Err(e);
+                    }
+                    Err(e) => {
+                        let reason = crate::error::io_error_reason(&e);
+                        stderr.push_str(&format!("{cmd}: error reading '{file}': {reason}\n"));
+                    }
+                }
+                continue;
+            }
             match ctx.fs.read_file(&path).await {
                 Ok(content) => content,
                 Err(e) => {

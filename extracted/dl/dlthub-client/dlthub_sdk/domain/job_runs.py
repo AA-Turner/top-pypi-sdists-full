@@ -3,18 +3,10 @@
 from __future__ import annotations
 
 # Python internals
+from collections.abc import AsyncIterable, Awaitable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import (
-    TYPE_CHECKING,
-    Any,
-    AsyncIterable,
-    Awaitable,
-    Iterable,
-    Mapping,
-    Sequence,
-    overload,
-)
+from typing import TYPE_CHECKING, Any, overload
 from uuid import UUID
 
 # Current package
@@ -340,7 +332,9 @@ class JobRun(Entity[M]):
     profile: str
     """The name of the profile that was used for the run."""
     started_at: datetime | None
-    """When the run started; `None` until it has."""
+    """When the run started; `None` until it has. While an external run is running, when
+    its external runner reported the start.
+    """
     finished_at: datetime | None
     """When the run finished; `None` until it has."""
     duration_seconds: float | None
@@ -407,7 +401,8 @@ class JobRun(Entity[M]):
         """Ask the runtime to stop this job run.
 
         The job run moves to ``CANCELLING`` first, and to ``CANCELLED`` when it
-        stops.
+        stops. A failed job run that is waiting to retry stays failed, and the
+        retry does not start.
 
         Returns:
             A fresh snapshot, usually ``CANCELLING`` and not ``CANCELLED``. Async
@@ -415,8 +410,8 @@ class JobRun(Entity[M]):
 
         Raises:
             BadRequest: The runtime rejected the request, for example because the
-                job run already finished or is cancelling. `message`, `code` and
-                `fields` say why.
+                job run already finished with no retry waiting. `message`, `code`
+                and `fields` say why.
             Conflict: The current state does not allow the call, for example an
                 archived workspace. `code` and `message` say why.
             NotFound: The job run no longer exists.

@@ -52,6 +52,8 @@ ITEM_ERROR_FIELDS = (
     "error",
     "traceError",
     "trace_error",
+    "runnerError",
+    "runner_error",
     "replayError",
     "replay_error",
 )
@@ -237,7 +239,7 @@ def replay_command() -> list[str]:
         or not all(isinstance(part, str) and part for part in value)
     ):
         raise ValueError(
-            f"{REPLAY_COMMAND_ENV} must be a JSON list of the command that starts the replay"
+            f"{REPLAY_COMMAND_ENV} must be a JSON list of the command that starts the scenario runner"
         )
     return value
 
@@ -257,14 +259,16 @@ def replay_name(args: list[str]) -> str | None:
 
 def validate_arguments(args: Any) -> None:
     if not isinstance(args, list) or not all(isinstance(value, str) for value in args):
-        raise ValueError("Replay arguments must be a list of strings")
+        raise ValueError("Scenario runner arguments must be a list of strings")
     for value in args:
         if "\x00" in value or "\n" in value:
-            raise ValueError("Replay options must be single-line values")
+            raise ValueError("Scenario runner options must be single-line values")
         if value.startswith("--cloud"):
-            raise ValueError("The runner replays locally and never dispatches again")
+            raise ValueError(
+                "The cloud runner runs scenarios locally and never dispatches again"
+            )
     if sum(len(value) for value in args) > 16000:
-        raise ValueError("Replay options exceed 16000 characters")
+        raise ValueError("Scenario runner options exceed 16000 characters")
 
 
 def validate_environment(values: Any) -> None:
@@ -272,7 +276,7 @@ def validate_environment(values: Any) -> None:
         isinstance(name, str) and isinstance(value, str)
         for name, value in values.items()
     ):
-        raise ValueError("Replay environment must map names to string values")
+        raise ValueError("The run's environment must map names to string values")
     for name, value in values.items():
         if not ENV_NAME.fullmatch(name):
             raise ValueError(
@@ -280,20 +284,20 @@ def validate_environment(values: Any) -> None:
             )
         if name.upper().startswith(RESERVED_ENV_PREFIXES) or name.upper() == "CI":
             raise ValueError(
-                f"{name} belongs to GitHub Actions or the cloud runner and cannot be set per replay"
+                f"{name} belongs to GitHub Actions or the cloud runner and cannot be set per run"
             )
         if SECRET_ENV_NAME.search(name):
             raise ValueError(
-                f"{name} looks like a secret, and {ENV_FLAG} values are stored in the snapshot commit on GitHub. Map it in the workflow's replay step env from a GitHub secret instead, then set it with bitfab-run-scenarios --cloud-secrets"
+                f"{name} looks like a secret, and {ENV_FLAG} values are stored in the snapshot commit on GitHub. Map it from a GitHub secret in the env of the workflow step that runs --cloud-execute instead, then set it with bitfab-run-scenarios --cloud-secrets"
             )
         if "\x00" in value or "\n" in value or "\r" in value:
             raise ValueError(f"{name} must be a single-line value")
         if URL_PASSWORD.search(value):
             raise ValueError(
-                f"{name} holds a URL with a password, and {ENV_FLAG} values are stored in the snapshot commit on GitHub. Map it in the workflow's replay step env from a GitHub secret instead, then set it with bitfab-run-scenarios --cloud-secrets"
+                f"{name} holds a URL with a password, and {ENV_FLAG} values are stored in the snapshot commit on GitHub. Map it from a GitHub secret in the env of the workflow step that runs --cloud-execute instead, then set it with bitfab-run-scenarios --cloud-secrets"
             )
     if sum(len(name) + len(value) for name, value in values.items()) > 16000:
-        raise ValueError("Replay environment exceeds 16000 characters")
+        raise ValueError("The run's environment exceeds 16000 characters")
 
 
 def refuse_git_code_change(replay: list[str], where: str) -> None:
@@ -342,7 +346,7 @@ def workflow_environment_conflicts(root: Path, values: dict[str, str]) -> None:
     conflicts = sorted(name for name in values if name in mapped)
     if conflicts:
         raise ValueError(
-            f"The workflow already reads {', '.join(conflicts)} from a GitHub secret, so a replay cannot set it; update the secret with bitfab-run-scenarios --cloud-secrets"
+            f"The workflow already reads {', '.join(conflicts)} from a GitHub secret, so a run cannot set it; update the secret with bitfab-run-scenarios --cloud-secrets"
         )
 
 
@@ -351,7 +355,7 @@ def check_secrets(root: Path) -> None:
     empty = [name for name in targets if os.environ.get(name) == ""]
     if empty:
         raise ValueError(
-            "These replay environment variables are empty on the runner: "
+            "These environment variables for the run are empty on the runner: "
             + ", ".join(f"{name} (secret {targets[name]})" for name in empty)
             + ". GitHub passes a secret that does not exist as an empty string. Create each one under Settings, Secrets and variables, Actions, in the repository or in the job's Environment"
         )
@@ -361,7 +365,7 @@ def check_secrets(root: Path) -> None:
             for line in os.environ.get(name, "").splitlines()[1:]
         ):
             say(
-                f"::warning title=Bitfab replay::{name} has a line of three characters or fewer, such as a lone brace in multi-line JSON, and GitHub masks that text everywhere in this log. Store it on one line; bitfab-run-scenarios --cloud-secrets does this for JSON"
+                f"::warning title=Bitfab scenario run::{name} has a line of three characters or fewer, such as a lone brace in multi-line JSON, and GitHub masks that text everywhere in this log. Store it on one line; bitfab-run-scenarios --cloud-secrets does this for JSON"
             )
 
 
@@ -379,13 +383,13 @@ def snapshot_request(root: Path, commit: str) -> dict[str, Any]:
         version = request.get("version", 0) if isinstance(request, dict) else 0
         newer = js_integer(version) and version > REQUEST_VERSION
         raise ValueError(
-            "This replay was submitted by a "
+            "This run was submitted by a "
             + ("newer" if newer else "different")
             + " SDK than the one the snapshot installs; match the SDK you run locally to the one in the lockfile"
         )
     if os.environ.get("GITHUB_REF_NAME") != PREFIX + str(request.get("id")):
         raise ValueError(
-            "The runner replays only the snapshot branch its request names; start replays with bitfab-run-scenarios --cloud"
+            "The cloud runner runs only the snapshot branch its request names; start scenario runs with bitfab-run-scenarios --cloud"
         )
     validate_arguments(request.get("args"))
     if "env" in request:
@@ -436,7 +440,7 @@ def dispatched_request() -> dict[str, Any]:
     text = (str(supplied) if js_truthy(supplied) else "").strip()
     if text in ("", "-"):
         raise ValueError(
-            f"A replay of {branch} takes its request from the workflow_dispatch request input, and this run has none; start replays with bitfab-run-scenarios --cloud, or --cloud --cloud-ref {branch} to replay the branch as it is"
+            f"A scenario run of {branch} takes its request from the workflow_dispatch request input, and this workflow run has none; start scenario runs with bitfab-run-scenarios --cloud, or --cloud --cloud-ref {branch} to run the branch as it is"
         )
     request = decode_request(text)
     if not isinstance(request, dict):
@@ -449,7 +453,7 @@ def dispatched_request() -> dict[str, Any]:
     version = int(version)
     if version > REQUEST_VERSION:
         raise ValueError(
-            f"This replay was submitted by a newer SDK than the one {branch} installs; the request is version {version} and this SDK reads up to {REQUEST_VERSION}"
+            f"This run was submitted by a newer SDK than the one {branch} installs; the request is version {version} and this SDK reads up to {REQUEST_VERSION}"
         )
     execution_id = next(
         (
@@ -465,7 +469,7 @@ def dispatched_request() -> dict[str, Any]:
         raise ValueError("The request id does not match the execution_id input")
     args = request.get("args")
     validate_arguments(args)
-    refuse_git_code_change(args, f"A dispatched replay runs {branch}")
+    refuse_git_code_change(args, f"A dispatched run uses {branch}")
     if request.get("check") is True and "--dry-run" not in args:
         args = [*args, "--dry-run"]
     normalized = {
@@ -703,7 +707,7 @@ def write_code_change(change: dict[str, Any]) -> str:
 
 
 def runner_warning(message: str) -> None:
-    say(f"::warning title=Bitfab replay::{message}")
+    say(f"::warning title=Bitfab scenario run::{message}")
 
 
 def warn_if_workflow_outdated() -> None:
@@ -714,7 +718,7 @@ def warn_if_workflow_outdated() -> None:
         )
     if not os.environ.get("ACTIONS_ID_TOKEN_REQUEST_URL"):
         problems.append(
-            "does not grant id-token: write, so replays use the workflow's BITFAB_API_KEY secret instead of running as the person who started them"
+            "does not grant id-token: write, so scenario runs use the workflow's BITFAB_API_KEY secret instead of running as the person who started them"
         )
     if problems:
         runner_warning(
@@ -842,7 +846,9 @@ def github_run_identity() -> str:
 def starter_key(root: Path, request: dict[str, Any]) -> dict[str, str] | None:
     warn_if_workflow_outdated()
     if os.environ.get(API_KEY_ENV, "").strip():
-        say("Replaying with the Bitfab API key of the person who started this run")
+        say(
+            "Running scenarios with the Bitfab API key of the person who started this run"
+        )
         return None
     token = str(dispatched_inputs().get(KEY_INPUT) or "").strip()
     if not token.startswith(KEY_TOKEN_PREFIX):
@@ -851,7 +857,7 @@ def starter_key(root: Path, request: dict[str, Any]) -> dict[str, str] | None:
     runner = local_client(root, request)
     if runner is None:
         runner_warning(
-            f"The replay's Bitfab client resolved no API key on the runner, {shared}"
+            f"The scenario runner's Bitfab client resolved no API key on the runner, {shared}"
         )
         return None
     try:
@@ -875,12 +881,12 @@ def starter_key(root: Path, request: dict[str, Any]) -> dict[str, str] | None:
         return None
     key = redeemed.get("apiKey") if isinstance(redeemed, dict) else None
     if not isinstance(key, str) or not key.strip():
-        runner_warning(f"Bitfab returned no key for the replay token, {shared}")
+        runner_warning(f"Bitfab returned no key for the run's token, {shared}")
         return None
     say(f"::add-mask::{key}")
     os.environ[API_KEY_ENV] = key
     say(
-        "Replaying as the person who started this run, with a key that is turned off when the replay ends"
+        "Running scenarios as the person who started this run, with a key that is turned off when the run ends"
     )
     return {"apiKey": key, "serviceUrl": runner["serviceUrl"]}
 
@@ -892,7 +898,7 @@ def revoke_starter_key(starter: dict[str, str] | None) -> None:
         bitfab_api(starter, "replay/cloudKey", method="DELETE")
     except CommandError as error:
         runner_warning(
-            f"Could not turn off this replay's key ({error}); it expires on its own 30 minutes after the replay's timeout"
+            f"Could not turn off this run's key ({error}); it expires on its own 30 minutes after the run's timeout"
         )
 
 
@@ -1161,14 +1167,14 @@ def summary_markdown(result: dict[str, Any]) -> str:
         lines.append(f"Stopped early: {result['stoppedEarly']}")
     elif js_truthy(counts.get("replayed")) or js_truthy(counts.get("carriedOver")):
         lines.append(
-            "Replayed: {}, same: {}, changed: {}, errored: {}".format(
+            "Ran: {}, same: {}, changed: {}, errored: {}".format(
                 *(
                     js_text(js_field(counts, key))
                     for key in ("replayed", "same", "changed", "errored")
                 )
             )
         )
-    text = "### Bitfab replay\n\n" + "\n\n".join(lines) + "\n"
+    text = "### Bitfab scenario run\n\n" + "\n\n".join(lines) + "\n"
     if errors:
         shown = [
             f"trace {js_text(js_field(error, 'originalTraceId'))}: {js_text(js_field(error, 'error'))}"
@@ -1196,9 +1202,9 @@ def write_result(result: dict[str, Any]) -> None:
 
 def annotate(result: dict[str, Any]) -> None:
     if result.get("stoppedEarly"):
-        message = f"Replay stopped early: {result['stoppedEarly']}"
+        message = f"Scenario run stopped early: {result['stoppedEarly']}"
     elif result["exitCode"]:
-        message = f"Replay exited {result['exitCode']}, so this job exits with it too"
+        message = f"Scenario runner exited {result['exitCode']}, so this job exits with it too"
     else:
         return
     runner_warning(message)
@@ -1314,7 +1320,9 @@ def run_command(
                 checked = time.monotonic()
                 while child.poll() is None:
                     if os.fstat(output.fileno()).st_size > DISK_LIMIT:
-                        raise ValueError("Replay printed more than 1 GiB to stdout")
+                        raise ValueError(
+                            "The scenario runner printed more than 1 GiB to stdout"
+                        )
                     if deadline is not None and time.monotonic() >= deadline:
                         stopped = (
                             f"it reached the {js_text(timeout)}-minute --cloud-timeout"
@@ -1345,7 +1353,9 @@ def run_command(
 
 def execute() -> dict[str, Any]:
     if os.environ.get("GITHUB_RUN_ATTEMPT") != "1":
-        raise ValueError("Submit a new replay instead of rerunning an Actions job")
+        raise ValueError(
+            "Submit a new scenario run instead of rerunning an Actions job"
+        )
     git_token = os.environ.pop(GIT_TOKEN_ENV, None)
     root = root_directory()
     commit = os.environ.get("GITHUB_SHA")
@@ -1428,5 +1438,5 @@ def main() -> int:
         KeyError,
     ) as error:
         sys.stdout.flush()
-        print(f"Cloud replay: {error}", file=sys.stderr, flush=True)
+        print(f"Cloud scenario run: {error}", file=sys.stderr, flush=True)
         return 1

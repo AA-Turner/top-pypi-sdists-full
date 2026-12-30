@@ -79,6 +79,9 @@ class Extra:
             Example: 30.
         seo_terms (ExtraSeoTerms | None | Unset): The yearly price and 3-tool bundle of an **SEO tool**, priced by the
             engine so no screen types a percentage. `null` on every row that is not an SEO tool.
+        ask_provider (bool | Unset): `true` when this add-on is arranged through the account's own provider: show "Ask
+            your provider" instead of the price and the buy button. Ordering it directly is refused with
+            `refusal.reseller.extraNotResold`. Add-ons already bought are unaffected. Example: False.
     """
 
     id: UUID
@@ -97,6 +100,7 @@ class Extra:
     sort_order: int
     cadence_days: int | None
     seo_terms: ExtraSeoTerms | None | Unset = UNSET
+    ask_provider: bool | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -150,6 +154,8 @@ class Extra:
         else:
             seo_terms = self.seo_terms
 
+        ask_provider = self.ask_provider
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -173,6 +179,8 @@ class Extra:
         )
         if seo_terms is not UNSET:
             field_dict["seo_terms"] = seo_terms
+        if ask_provider is not UNSET:
+            field_dict["ask_provider"] = ask_provider
 
         return field_dict
 
@@ -268,6 +276,8 @@ class Extra:
 
         seo_terms = _parse_seo_terms(d.pop("seo_terms", UNSET))
 
+        ask_provider = d.pop("ask_provider", UNSET)
+
         extra = cls(
             id=id,
             code=code,
@@ -285,6 +295,7 @@ class Extra:
             sort_order=sort_order,
             cadence_days=cadence_days,
             seo_terms=seo_terms,
+            ask_provider=ask_provider,
         )
 
         extra.additional_properties = d

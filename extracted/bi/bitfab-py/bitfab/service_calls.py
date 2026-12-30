@@ -41,9 +41,9 @@ class ServiceCall:
 
 
 class ServiceCallHeldBackError(RuntimeError):
-    """Raised during a replay when a call is kept from the real service.
+    """Raised during a scenario run when a call is kept from the real service.
 
-    A sandbox refused the call, or nothing answered it. The replay item fails
+    A sandbox refused the call, or nothing answered it. The scenario run fails
     even if your code catches this error.
     """
 
@@ -86,10 +86,10 @@ def _warn_replayed_while_off_by_default(client: Any, integration: str) -> None:
         return
     warn_once(
         f"integration-off-by-default:{integration}",
-        f"a {integration} call ran during a replay while {integration} recording "
+        f"a {integration} call ran during a scenario run while {integration} recording "
         f"is off, its default here. Bitfab records {integration} calls only once "
         f"you turn them on (they carry your users' data), so if the run being "
-        f"replayed had it off too, the {integration} sandbox starts with nothing "
+        f"run again had it off too, the {integration} sandbox starts with nothing "
         f"that run read. Turn recording on where the original runs with "
         f'Bitfab(integrations={{"{integration}": True}}) or '
         f"BITFAB_ENABLED_INTEGRATIONS={integration}; turn it off by name "
@@ -210,9 +210,9 @@ def _inside_trace() -> bool:
 
 def _held_back(method: str) -> ServiceCallHeldBackError:
     return ServiceCallHeldBackError(
-        f"{method} was held back during replay so it never reaches the real "
+        f"{method} was held back during a scenario run so it never reaches the real "
         "service: no sandbox answered it and the original trace has no recorded "
-        "output for it. Pass a sandbox for this service to replay, or record the "
+        "output for it. Pass a sandbox for this service to run_scenarios(), or record the "
         "call on the original trace."
     )
 
@@ -229,13 +229,13 @@ def _send_current(**_params: Any) -> Any:
 def _warn_lost_replay_context(method: str) -> None:
     warn_once(
         f"lost-replay-context:{method}",
-        f"{method} ran during a replay or a seed without the replay's context, so Bitfab "
-        "cannot tell which replayed trace it belongs to. It was answered by a "
-        "sandbox shared by every such call, which has none of that trace's "
-        "earlier calls, and it is not recorded on the replay trace. It was not "
+        f"{method} ran during a scenario run or a seed without the run's context, so Bitfab "
+        "cannot tell which scenario run it belongs to. It was answered by a "
+        "sandbox shared by every such call, which has none of that run's "
+        "earlier calls, and it is not recorded on the run's trace. It was not "
         "sent to the real service. This happens when the call runs from work "
-        "started outside the replayed function, such as a queue, pool or worker "
-        "created before the replay. Make the call from inside the replayed "
+        "started outside the function being run, such as a queue, pool or worker "
+        "created before the scenario run. Make the call from inside that "
         "function to keep it with its trace.",
     )
 
@@ -360,11 +360,11 @@ def save_recorded_sandbox_state(
 def run(call: ServiceCall) -> Any:
     """Run one call to an outside service through a span named for the call.
 
-    Outside a replay the call is sent, and recorded when a client records its
-    integration inside a trace. During a replay it is never sent: inside a
-    trace it is answered by the replay item's sandbox or the original trace's
+    Outside a scenario run the call is sent, and recorded when a client records its
+    integration inside a trace. During a scenario run it is never sent: inside a
+    trace it is answered by the scenario run's sandbox or the original trace's
     recorded output; outside a trace, by the item's sandbox without a span;
-    and when it lost the replay's context, by a sandbox shared by every such
+    and when it lost the run's context, by a sandbox shared by every such
     call, with a warning. A call nothing answers raises
     ``ServiceCallHeldBackError``. A call outside the traced function, to a
     service whose sandbox is set ``inside_trace_only``, is sent and not
@@ -388,7 +388,7 @@ def run(call: ServiceCall) -> Any:
         if client is None:
             raise refuse(
                 ServiceCallHeldBackError(
-                    f"{call.method} was held back during replay: no Bitfab client "
+                    f"{call.method} was held back during a scenario run: no Bitfab client "
                     "is set up."
                 )
             )

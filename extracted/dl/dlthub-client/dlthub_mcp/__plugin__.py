@@ -1,7 +1,7 @@
 """The MCP tool features dlthub-client contributes to dlt's MCP server."""
 
 # Python internals
-from typing import TYPE_CHECKING, Optional, Set
+from typing import TYPE_CHECKING, Optional
 
 # Current package
 from dlthub_dlt_shim import plugins
@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 # `environment` and `profile` arguments, and the tools report that they need a
 # workspace.
 @plugins.hookimpl(specname="plug_mcp")
-def plug_mcp_jobs(features: Set[str]) -> Optional["McpFeatures"]:
+def plug_mcp_jobs(features: set[str]) -> Optional["McpFeatures"]:
     """Contribute the read-only job and job run tools, on `--features=+dlthub.jobs`.
 
     Args:
@@ -31,7 +31,7 @@ def plug_mcp_jobs(features: Set[str]) -> Optional["McpFeatures"]:
 
 
 @plugins.hookimpl(specname="plug_mcp")
-def plug_mcp_logs(features: Set[str]) -> Optional["McpFeatures"]:
+def plug_mcp_logs(features: set[str]) -> Optional["McpFeatures"]:
     """Contribute the read-only job run log tools, on `--features=+dlthub.logs`.
 
     Args:
@@ -47,7 +47,7 @@ def plug_mcp_logs(features: Set[str]) -> Optional["McpFeatures"]:
 
 
 @plugins.hookimpl(specname="plug_mcp")
-def plug_mcp_config(features: Set[str]) -> Optional["McpFeatures"]:
+def plug_mcp_config(features: set[str]) -> Optional["McpFeatures"]:
     """Contribute the read-only variable and configuration tools (`+dlthub.config`).
 
     Args:
@@ -63,7 +63,7 @@ def plug_mcp_config(features: Set[str]) -> Optional["McpFeatures"]:
 
 
 @plugins.hookimpl(specname="plug_mcp")
-def plug_mcp_telemetry(features: Set[str]) -> Optional["McpFeatures"]:
+def plug_mcp_telemetry(features: set[str]) -> Optional["McpFeatures"]:
     """Contribute the read-only telemetry tools, on `--features=+dlthub.telemetry`.
 
     Args:
@@ -79,7 +79,7 @@ def plug_mcp_telemetry(features: Set[str]) -> Optional["McpFeatures"]:
 
 
 @plugins.hookimpl(specname="plug_mcp")
-def plug_mcp_restore(features: Set[str]) -> Optional["McpFeatures"]:
+def plug_mcp_restore(features: set[str]) -> Optional["McpFeatures"]:
     """Contribute the pipeline restore tools, on `--features=+dlthub.restore_pipeline`.
 
     Args:

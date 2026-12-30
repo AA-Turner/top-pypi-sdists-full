@@ -60,13 +60,13 @@ class AddKnowledgeTagsResponseBodyData(DaraModel):
         self.file_location = file_location
         # The message.
         self.message = message
-        # The number of tags that are successfully modified.
+        # The number of tags that are successfully updated.
         self.replaced = replaced
         # The list of skipped tags.
         self.skipped = skipped
         # Indicates whether the request is successful. Valid values:
-        # - **true**: The request is successful.
-        # - **false**: The request fails.
+        # - **true**: Successful.
+        # - **false**: Failed.
         self.success = success
         # The number of tags that are successfully added.
         self.written = written

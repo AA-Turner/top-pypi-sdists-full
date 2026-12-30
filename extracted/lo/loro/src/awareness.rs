@@ -1,9 +1,14 @@
 #![allow(deprecated)]
-use std::{borrow::Cow, collections::HashMap};
+use std::{
+    borrow::Cow,
+    collections::HashMap,
+    sync::{Mutex, MutexGuard},
+};
 
 use loro::{awareness::EphemeralEventTrigger, LoroError, PeerID};
 use pyo3::{prelude::*, types::PyBytes};
 
+use crate::gil::{core, quick, Callback};
 use crate::{err::PyLoroResult, event::Subscription, value::LoroValue};
 
 pub fn register_class(m: &Bound<'_, PyModule>) -> PyResult<()> {
@@ -15,51 +20,59 @@ pub fn register_class(m: &Bound<'_, PyModule>) -> PyResult<()> {
     Ok(())
 }
 
-#[pyclass]
-pub struct Awareness(loro::awareness::Awareness);
+/// The core type is not thread-safe. The lock is only held for one of its methods, none of which
+/// calls Python.
+#[pyclass(frozen)]
+pub struct Awareness(Mutex<loro::awareness::Awareness>);
+
+impl Awareness {
+    fn lock(&self) -> MutexGuard<'_, loro::awareness::Awareness> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
 
 #[pymethods]
 impl Awareness {
     #[new]
     pub fn new(peer: PeerID, timeout: i64) -> Self {
-        Self(loro::awareness::Awareness::new(peer, timeout))
+        Self(Mutex::new(loro::awareness::Awareness::new(peer, timeout)))
     }
 
     pub fn encode(&self, peers: Vec<PeerID>) -> Cow<'_, [u8]> {
-        let ans: Vec<u8> = self.0.encode(&peers);
+        let ans: Vec<u8> = self.lock().encode(&peers);
         Cow::Owned(ans)
     }
 
     pub fn encode_all(&self) -> Cow<'_, [u8]> {
-        let ans: Vec<u8> = self.0.encode_all();
+        let ans: Vec<u8> = self.lock().encode_all();
         Cow::Owned(ans)
     }
 
-    pub fn apply(&mut self, encoded_peers_info: Bound<'_, PyBytes>) -> AwarenessPeerUpdate {
-        let (updated, added) = self.0.apply(encoded_peers_info.as_bytes());
+    pub fn apply(&self, encoded_peers_info: Bound<'_, PyBytes>) -> AwarenessPeerUpdate {
+        let (updated, added) = self.lock().apply(encoded_peers_info.as_bytes());
         AwarenessPeerUpdate { updated, added }
     }
 
     #[setter]
     #[pyo3(name = "local_state")]
-    pub fn set_local_state(&mut self, value: LoroValue) {
-        self.0.set_local_state(value);
+    pub fn set_local_state(&self, value: LoroValue) {
+        self.lock().set_local_state(value);
     }
 
     #[getter]
     #[pyo3(name = "local_state")]
     pub fn get_local_state(&self) -> Option<LoroValue> {
-        self.0.get_local_state().map(|x| x.into())
+        self.lock().get_local_state().map(|x| x.into())
     }
 
-    pub fn remove_outdated(&mut self) -> Vec<PeerID> {
-        self.0.remove_outdated()
+    pub fn remove_outdated(&self) -> Vec<PeerID> {
+        self.lock().remove_outdated()
     }
 
     #[getter]
     #[pyo3(name = "all_states")]
     pub fn get_all_states(&self) -> HashMap<PeerID, PeerInfo> {
-        self.0
+        self.lock()
             .get_all_states()
             .iter()
             .map(|(p, i)| (*p, i.into()))
@@ -68,7 +81,7 @@ impl Awareness {
 
     #[getter]
     pub fn peer(&self) -> PeerID {
-        self.0.peer()
+        self.lock().peer()
     }
 }
 
@@ -87,7 +100,7 @@ pub struct PeerInfo {
     pub timestamp: i64,
 }
 
-#[pyclass]
+#[pyclass(frozen)]
 pub struct EphemeralStore(loro::awareness::EphemeralStore);
 
 #[pymethods]
@@ -98,88 +111,92 @@ impl EphemeralStore {
     }
 
     pub fn encode(&self, key: &str) -> Vec<u8> {
-        self.0.encode(key)
+        quick(|| self.0.encode(key))
     }
 
     pub fn encode_all(&self) -> Vec<u8> {
-        self.0.encode_all()
+        quick(|| self.0.encode_all())
     }
 
-    pub fn apply(&mut self, data: &[u8]) -> PyLoroResult<()> {
-        self.0.apply(data).map_err(LoroError::DecodeError)?;
+    pub fn apply(&self, data: &[u8]) -> PyLoroResult<()> {
+        core(|| self.0.apply(data))?.map_err(LoroError::DecodeError)?;
         Ok(())
     }
 
-    pub fn set(&mut self, key: &str, value: LoroValue) {
-        self.0.set(key, value);
+    pub fn set(&self, key: &str, value: LoroValue) -> PyResult<()> {
+        core(|| self.0.set(key, value))?;
+        Ok(())
     }
 
-    pub fn delete(&mut self, key: &str) {
-        self.0.delete(key);
+    pub fn delete(&self, key: &str) -> PyResult<()> {
+        core(|| self.0.delete(key))?;
+        Ok(())
     }
 
     pub fn get(&self, key: &str) -> Option<LoroValue> {
-        self.0.get(key).map(|x| x.into())
+        quick(|| self.0.get(key)).map(|x| x.into())
     }
 
-    pub fn remove_outdated(&mut self) {
-        self.0.remove_outdated();
+    pub fn remove_outdated(&self) -> PyResult<()> {
+        core(|| self.0.remove_outdated())?;
+        Ok(())
     }
 
     pub fn get_all_states(&self) -> HashMap<String, LoroValue> {
-        self.0
-            .get_all_states()
+        quick(|| self.0.get_all_states())
             .into_iter()
             .map(|(k, v)| (k, v.into()))
             .collect()
     }
 
     pub fn keys(&self) -> Vec<String> {
-        self.0.keys()
+        quick(|| self.0.keys())
     }
 
     /// Whether there are no live entries. Deleted entries do not count.
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        quick(|| self.0.is_empty())
     }
 
     /// Whether anything is stored, including deleted entries that have not expired yet.
     pub fn has_entries(&self) -> bool {
-        self.0.has_entries()
+        quick(|| self.0.has_entries())
     }
 
-    pub fn subscribe_local_updates(&self, callback: PyObject) -> Subscription {
-        let subscription = self.0.subscribe_local_updates(Box::new(move |updates| {
-            Python::with_gil(|py| {
-                let b = callback.call1(py, (updates,)).unwrap();
-                b.extract::<bool>(py).unwrap()
-            })
-        }));
-        subscription.into()
+    pub fn subscribe_local_updates(&self, callback: Py<PyAny>) -> PyResult<Subscription> {
+        let callback = Callback::new(callback);
+        let subscription = core(|| {
+            self.0.subscribe_local_updates(Box::new(move |updates| {
+                callback
+                    .call(|| (updates,), |b| b.extract::<bool>())
+                    .unwrap_or(true)
+            }))
+        })?;
+        Ok(subscription.into())
     }
 
-    pub fn subscribe(&self, callback: PyObject) -> Subscription {
-        let subscription = self.0.subscribe(Box::new(move |updates| {
-            Python::with_gil(|py| {
-                let b = callback
-                    .call1(
-                        py,
-                        (EphemeralStoreEvent {
-                            by: match updates.by {
-                                EphemeralEventTrigger::Local => "Local".to_string(),
-                                EphemeralEventTrigger::Import => "Import".to_string(),
-                                EphemeralEventTrigger::Timeout => "Timeout".to_string(),
-                            },
-                            added: updates.added.to_vec(),
-                            updated: updates.updated.to_vec(),
-                            removed: updates.removed.to_vec(),
-                        },),
-                    )
-                    .unwrap();
-                b.extract::<bool>(py).unwrap()
-            })
-        }));
-        subscription.into()
+    pub fn subscribe(&self, callback: Py<PyAny>) -> PyResult<Subscription> {
+        let callback = Callback::new(callback);
+        let subscription = core(|| {
+            self.0.subscribe(Box::new(move |updates| {
+                let event = || {
+                    (EphemeralStoreEvent {
+                        by: match updates.by {
+                            EphemeralEventTrigger::Local => "Local".to_string(),
+                            EphemeralEventTrigger::Import => "Import".to_string(),
+                            EphemeralEventTrigger::Timeout => "Timeout".to_string(),
+                        },
+                        added: updates.added.to_vec(),
+                        updated: updates.updated.to_vec(),
+                        removed: updates.removed.to_vec(),
+                    },)
+                };
+                callback
+                    .call(event, |b| b.extract::<bool>())
+                    .unwrap_or(true)
+            }))
+        })?;
+        Ok(subscription.into())
     }
 }
 

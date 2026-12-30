@@ -1,8 +1,12 @@
+from collections.abc import Iterable, Mapping, Sequence
+from typing import Any
+
 from branca.element import MacroElement
 
 from folium.elements import JSCSSMixin
+from folium.map import Layer
 from folium.template import Template
-from folium.utilities import remove_empty
+from folium.utilities import TypeJsonValue, remove_empty
 
 
 class GroupedLayerControl(JSCSSMixin, MacroElement):
@@ -27,6 +31,9 @@ class GroupedLayerControl(JSCSSMixin, MacroElement):
         Layer objects, typically tile layers, to show as base layers in this
         control. These are removed from the regular LayerControl. Use the
         layers' `show` argument to choose which one is shown on opening.
+    group_checkboxes : bool, default False
+        Show a checkbox next to each non-exclusive group label to toggle all
+        layers in that group. Use with `exclusive_groups=False`.
     **kwargs
         Additional (possibly inherited) options. See
         https://leafletjs.com/reference-1.9.4.html#control-layers
@@ -52,7 +59,7 @@ class GroupedLayerControl(JSCSSMixin, MacroElement):
                 {%- if this.base_layers %}
                 {
                     {%- for key, val in this.base_layers.items() %}
-                    {{ key|tojson }} : {{val}},
+                    {{ key|tojson }} : {{ val.get_name() }},
                     {%- endfor %}
                 },
                 {%- else %}
@@ -62,7 +69,7 @@ class GroupedLayerControl(JSCSSMixin, MacroElement):
                     {%- for group_name, overlays in this.grouped_overlays.items() %}
                     {{ group_name|tojson }} : {
                         {%- for overlaykey, val in overlays.items() %}
-                        {{ overlaykey|tojson }} : {{val}},
+                        {{ overlaykey|tojson }} : {{ val.get_name() }},
                         {%- endfor %}
                     },
                     {%- endfor %}
@@ -71,36 +78,49 @@ class GroupedLayerControl(JSCSSMixin, MacroElement):
             ).addTo({{this._parent.get_name()}});
 
             {%- for val in this.layers_untoggle %}
-            {{ val }}.remove();
+            {{ val.get_name() }}.remove();
             {%- endfor %}
 
         {% endmacro %}
         """)
 
-    def __init__(self, groups, exclusive_groups=True, base_layers=None, **kwargs):
+    options: dict[str, Any]
+    base_layers: dict[str, Layer]
+    layers_untoggle: list[Layer]
+    grouped_overlays: dict[str, dict[str, Layer]]
+
+    def __init__(
+        self,
+        groups: Mapping[str, Sequence[Layer]],
+        exclusive_groups: bool = True,
+        base_layers: Iterable[Layer] | None = None,
+        group_checkboxes: bool = False,
+        **kwargs: TypeJsonValue,
+    ):
         super().__init__()
         self._name = "GroupedLayerControl"
         self.options = remove_empty(**kwargs)
         if exclusive_groups:
             self.options["exclusiveGroups"] = list(groups.keys())
+        if group_checkboxes:
+            self.options["groupCheckboxes"] = group_checkboxes
         self.base_layers = {}
         for element in base_layers or []:
-            self.base_layers[element.layer_name] = element.get_name()
+            self.base_layers[element.layer_name] = element
             element.control = False
-        self.layers_untoggle = set()
+        self.layers_untoggle = []
         self.grouped_overlays = {}
         for group_name, sublist in groups.items():
             self.grouped_overlays[group_name] = {}
             for element in sublist:
-                self.grouped_overlays[group_name][
-                    element.layer_name
-                ] = element.get_name()
+                self.grouped_overlays[group_name][element.layer_name] = element
                 if not element.show:
-                    self.layers_untoggle.add(element.get_name())
+                    self.layers_untoggle.append(element)
                 # make sure the elements used in GroupedLayerControl
                 # don't show up in the regular LayerControl.
                 element.control = False
             if exclusive_groups:
-                # only enable the first radio button
-                for element in sublist[1:]:
-                    self.layers_untoggle.add(element.get_name())
+                # only enable the radio button of the first layer that should be shown
+                shown = [element for element in sublist if element.show]
+                for element in shown[1:]:
+                    self.layers_untoggle.append(element)

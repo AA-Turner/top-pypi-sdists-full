@@ -48,8 +48,10 @@ from skylos.rules.danger.danger_fs.closed_world import (
     _SKIP_DIRS,
     _is_config_file,
     _is_python_source,
+    is_cli_path_candidate,
     is_helper_parameter_finding,
 )
+from skylos.rules.danger.danger_fs.component_check import component_observation
 from skylos.rules.danger.danger_fs.filename_match import names_when
 from skylos.rules.danger.danger_fs.path_flow import (
     HTTP_HANDLER_ATTRS,
@@ -2353,9 +2355,25 @@ class _Project:
             self._store_cache[key] = cached
         return cached
 
+    def _method_writes(self, attr):
+        writes = {}
+        for unit, target, value, _, scope in self.attr_stores.get(attr, ()):
+            if value is None or not isinstance(target.value, ast.Name):
+                continue
+            owner = scope
+            while owner is not None and owner.kind not in {"function", "lambda"}:
+                owner = owner.parent
+            if owner is not None:
+                key = (unit, owner.node, target.value.id)
+                writes.setdefault(key, []).append((unit, scope, value))
+        return writes
+
     def _instance_stores(self, cls_node, attr):
         order, _ = self.mro(cls_node)
         classes = [*order, *self.subclasses(cls_node)]
+        writes = self._method_writes(attr)
+        if not writes:
+            return []
         stores = []
         for unit, cls in classes:
             for statement in cls.body:
@@ -2366,17 +2384,7 @@ class _Project:
                 params = [*statement.args.posonlyargs, *statement.args.args]
                 if not params:
                     continue
-                self_name = params[0].arg
-                for target, value, _, scope in unit.attribute_stores:
-                    if target.attr != attr or value is None:
-                        continue
-                    if not isinstance(target.value, ast.Name) or target.value.id != self_name:
-                        continue
-                    function = scope
-                    while function is not None and function.kind not in {"function", "lambda"}:
-                        function = function.parent
-                    if function is not None and function.node is statement:
-                        stores.append((unit, scope, value))
+                stores.extend(writes.get((unit, statement, params[0].arg), ()))
         return stores
 
     def init_of(self, cls_node):
@@ -8600,6 +8608,7 @@ def _callee_leaf(call):
 def needs_provenance(finding):
     return (
         is_helper_parameter_finding(finding)
+        or is_cli_path_candidate(finding)
         or _convention_finding(finding)
         or _unsourced_finding(finding)
         or _prompt_candidate(finding)
@@ -8616,7 +8625,7 @@ def resolve_helper_parameter_findings(findings, *, scan_path, project_root, supp
         return findings
     root, files, complete = _scan_root(scan_path, project_root)
     if root is None:
-        return findings
+        return _without_scan_root(findings, suppressed)
     previous_limit = sys.getrecursionlimit()
     if previous_limit < _RECURSION_LIMIT:
         sys.setrecursionlimit(_RECURSION_LIMIT)
@@ -8624,6 +8633,28 @@ def resolve_helper_parameter_findings(findings, *, scan_path, project_root, supp
         return _resolve(findings, root, files, complete, suppressed)
     finally:
         sys.setrecursionlimit(previous_limit)
+
+
+def _without_scan_root(findings, suppressed):
+    kept = []
+    for finding in findings:
+        if not is_cli_path_candidate(finding):
+            kept.append(finding)
+            continue
+        record = {
+            "version": PROVENANCE_VERSION,
+            "status": UNKNOWN,
+            "function": finding.get("symbol"),
+            "complete_project": False,
+            "limits": ["the scan root could not be determined"],
+        }
+        suppressed.append({
+            **finding,
+            "category": "danger",
+            "reason": "The scan could not establish who controls the command line.",
+            "metadata": {**finding["metadata"], "path_provenance": record},
+        })
+    return kept
 
 
 def _resolve(findings, root, files, complete, suppressed):
@@ -8649,6 +8680,8 @@ def _resolve(findings, root, files, complete, suppressed):
                 verdict = _failed_verdict(finding, project, resolution_error)
             except (RecursionError, MemoryError, ValueError, TypeError, AttributeError, KeyError, IndexError) as error:
                 verdict = _failed_verdict(finding, project, type(error).__name__)
+        if verdict is None and is_cli_path_candidate(finding):
+            verdict = _failed_verdict(finding, project, "unresolved file")
         if verdict is None or (
             _prompt_candidate(finding)
             and not _only_prompted(project, finding, verdict[0])
@@ -8656,6 +8689,10 @@ def _resolve(findings, root, files, complete, suppressed):
             kept.append(finding)
             continue
         status, record, chain = verdict
+        if status == SAFE and is_cli_path_candidate(finding):
+            # A resolved direct operator input was never a report. Recording
+            # it as a suppression would mark a complete assessment partial.
+            continue
         updated = dict(finding)
         metadata = dict(updated.get("metadata") or {})
         metadata["path_provenance"] = record
@@ -8698,8 +8735,15 @@ def _resolve(findings, root, files, complete, suppressed):
             kept.append(updated)
             continue
         updated["category"] = "danger"
+        if (record.get("validation_uncertainty") or {}).get("check") == "posix_filename_component":
+            updated["message"] = (
+                "A helper checks for a single POSIX filename component. "
+                "Skylos could not verify the runtime type or who controls the directory."
+            )
         if status == SAFE:
             updated["reason"] = SAFE_REASON
+        elif is_cli_path_candidate(finding):
+            updated["reason"] = "The scan could not establish who controls the command line."
         else:
             updated["reason"] = UNKNOWN_REASON
         suppressed.append(updated)
@@ -8783,6 +8827,10 @@ def _classify(project, tracers, finding):
         and _has_predictable_shared_temp(project, facts, unit)
     ):
         record["shared_temp_path"] = True
+    if rule == TRAVERSAL_RULE and status in {SAFE, UNKNOWN}:
+        observation = component_observation(unit, scope, operand, tracer._visible_binds)
+        if observation is not None:
+            record["validation_uncertainty"] = observation
     if review is not None:
         record["component_review"] = review
     return status, record, chain

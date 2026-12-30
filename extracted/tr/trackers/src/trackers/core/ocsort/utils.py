@@ -11,6 +11,17 @@ from __future__ import annotations
 
 import numpy as np
 
+from trackers.utils.iou import _center_displacement, _prepare_signed_boxes
+
+
+def _motion_displacement(start_corners: np.ndarray, end_corners: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Measure the ``(dx, dy)`` center motion between boxes that hold ``x1, y1, x2, y2`` along the first axis.
+
+    Narrow inputs are widened before the caller squares the result, and large integer corners stay exact until they are
+    subtracted.
+    """
+    return _center_displacement(*_prepare_signed_boxes(start_corners, end_corners))
+
 
 def _speed_direction_batch(track_boxes: np.ndarray, detection_boxes: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Compute normalized direction vectors from track centers to detection centers.
@@ -32,13 +43,7 @@ def _speed_direction_batch(track_boxes: np.ndarray, detection_boxes: np.ndarray)
             Values are normalized to unit length. The `dy` component represents
             vertical direction, `dx` represents horizontal direction.
     """
-    track_boxes = track_boxes[..., np.newaxis]
-    CX1 = (detection_boxes[:, 0] + detection_boxes[:, 2]) / 2.0
-    CY1 = (detection_boxes[:, 1] + detection_boxes[:, 3]) / 2.0
-    CX2 = (track_boxes[:, 0] + track_boxes[:, 2]) / 2.0
-    CY2 = (track_boxes[:, 1] + track_boxes[:, 3]) / 2.0
-    dx = CX1 - CX2
-    dy = CY1 - CY2
+    dx, dy = _motion_displacement(track_boxes.T[:, :, np.newaxis], detection_boxes.T[:, np.newaxis])
     norm = np.sqrt(dx**2 + dy**2) + 1e-6
     dx = dx / norm
     dy = dy / norm

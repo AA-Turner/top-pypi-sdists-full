@@ -89,7 +89,8 @@ def _history_fold_min_pct() -> float:
             with open(os.path.join(resolve_data_dir(), "config.json"), "r", encoding="utf-8") as f:
                 cfg = json.load(f)
             if isinstance(cfg, dict):
-                raw = str(cfg.get("history_fold_min_pct") or "").strip()
+                _hf = cfg.get("history_fold_min_pct")
+                raw = "" if _hf is None else str(_hf).strip()
         except Exception:
             raw = ""
     try:
@@ -178,6 +179,7 @@ def _handle(payload: dict) -> dict:
             "NOTIFICATION_TURN",
             "PRIOR_CONTEXT_INJECTED",
             "ANTI_STUCK_INJECTED",
+            "QUOTA_AUTOPILOT_NUDGE",
         ))
     except Exception:
         recent_events = {}
@@ -405,7 +407,8 @@ def _handle(payload: dict) -> dict:
     if folded_text is not None:
         history_mass = orig_hist_tokens
     elif transcript_path:
-        history_mass = kernel.measure_transcript(transcript_path)
+        from tokensafe.agent import context as _mass_kernel
+        history_mass = _mass_kernel.measure_transcript(transcript_path)
 
     # 4. Adaptive Protocol Enforcement Reminder (Guard-triggered or fresh fold only)
     recent_guard = recent_events.get("GUARD_RAW_CODE_SEARCH")
@@ -442,12 +445,18 @@ def _handle(payload: dict) -> dict:
         })
         if guard_unreminded and recent_guard.get("id") is not None:
             try:
+                _rem_payload = {"guard_id": int(recent_guard["id"])}
+                if rem_dict.get("bypass_id"):
+                    try:
+                        _rem_payload["bypass_id"] = int(rem_dict["bypass_id"])
+                    except (TypeError, ValueError):
+                        pass
                 tracker.record_event(
                     session_id=conversation_id,
                     event_type="PROTOCOL_REMINDER",
                     original_tokens=0,
                     optimized_tokens=0,
-                    details={"guard_id": int(recent_guard["id"])},
+                    details=_rem_payload,
                 )
             except Exception:
                 pass
@@ -494,6 +503,25 @@ def _handle(payload: dict) -> dict:
                     # Model-visible text; render_info.markdown renders the banner.
                     "systemMessage": warn["text"],
                     "render_info": {"markdown": warn["text"]}
+                }
+            })
+    except Exception:
+        pass
+    # 5b. Proactive Cold-Cache & Model-Switch Guard (catches 250k-500k fresh spikes).
+    try:
+        from tokensafe.budget_warn import cold_cache_warning
+        _cold = cold_cache_warning(
+            tracker, conversation_id,
+            model=_model_name(payload) or resolve_event_model(transcript_path, conversation_id),
+            transcript_path=transcript_path,
+            agent="antigravity",
+            workspace=hook_cwd,
+        )
+        if _cold.get("text"):
+            inject_steps.append({
+                "systemMessage": {
+                    "systemMessage": _cold["text"],
+                    "render_info": {"markdown": _cold["text"]},
                 }
             })
     except Exception:
@@ -558,12 +586,52 @@ def _handle(payload: dict) -> dict:
                 from tokensafe.quota_autopilot import evaluate_autopilot as _qa_eval
                 _qa = _qa_eval(provider="antigravity")
                 if _qa.enabled and _qa.gear >= 2:
-                    inject_steps.append({
-                        "systemMessage": {
-                            "systemMessage": f"[TokenSafe Quota Autopilot Gear {_qa.gear} ({_qa.gear_name})]: keep answers concise, prefer compact slices/AST ops, handoff threshold {_qa.handoff_threshold_tokens // 1000}k.",
-                            "render_info": {"markdown": f"⚡ **Quota Autopilot**: {_qa.hud_line}"},
-                        }
-                    })
+                    _last_qa = recent_events.get("QUOTA_AUTOPILOT_NUDGE")
+                    _prev_gear = (last_d.get("gear") if isinstance((last_d := (_last_qa.get("details") if isinstance(_last_qa, dict) else None)), dict) else None)
+                    if is_new_turn or _prev_gear != _qa.gear:
+                        inject_steps.append({
+                            "systemMessage": {
+                                "systemMessage": f"[TokenSafe Quota Autopilot Gear {_qa.gear} ({_qa.gear_name})]: keep answers concise, prefer compact slices/AST ops, handoff threshold {_qa.handoff_threshold_tokens // 1000}k.",
+                                "render_info": {"markdown": f"⚡ **Quota Autopilot**: {_qa.hud_line}"},
+                            }
+                        })
+                        try:
+                            tracker.record_event(
+                                session_id=conversation_id,
+                                event_type="QUOTA_AUTOPILOT_NUDGE",
+                                original_tokens=0,
+                                optimized_tokens=0,
+                                details={"gear": _qa.gear},
+                            )
+                        except Exception:
+                            pass
+                try:
+                    from tokensafe.session_budgets import subagent_gear_advisory as _sub_adv
+                    _sg_msg = _sub_adv(
+                        conversation_id,
+                        context_tokens=int(history_mass or 0),
+                        llm_turns=int(invocation_num or 0),
+                        provider="antigravity",
+                    )
+                    if _sg_msg:
+                        _last_sg = tracker.get_last_event(conversation_id, "SUBAGENT_GEAR_WARN") or {}
+                        _prev_sg_gear = (_last_sg.get("details") or {}).get("gear") if isinstance(_last_sg, dict) else None
+                        if _prev_sg_gear != _qa.gear:
+                            inject_steps.append({
+                                "systemMessage": {
+                                    "systemMessage": _sg_msg,
+                                    "render_info": {"markdown": _sg_msg},
+                                }
+                            })
+                            tracker.record_event(
+                                session_id=conversation_id,
+                                event_type="SUBAGENT_GEAR_WARN",
+                                original_tokens=0,
+                                optimized_tokens=0,
+                                details={"gear": _qa.gear, "context_tokens": int(history_mass or 0)},
+                            )
+                except Exception:
+                    pass
             except Exception:
                 pass
         except Exception:
@@ -584,8 +652,8 @@ def _handle(payload: dict) -> dict:
                 }
             })
         if last_user_input:
-            # 6.6 Deterministic OUMV Intent Pre-Brief (Turn 1, <= 220 tok, EN+RU)
-            if invocation_num <= 1 and hook_cwd:
+            # 6.6 Deterministic OUMV Intent Pre-Brief (new user turn only, <= 220 tok, EN+RU)
+            if is_new_turn and hook_cwd:
                 try:
                     from tokensafe.oumv_intent import build_oumv_prebrief
                     _pb = build_oumv_prebrief(last_user_input, hook_cwd)

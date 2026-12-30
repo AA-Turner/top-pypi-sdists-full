@@ -18,37 +18,25 @@ import argparse
 import importlib.resources
 import os
 import sys
-import time
 from collections import defaultdict
-from datetime import UTC, datetime
+from shlex import quote
 from statistics import mean
 from string import Template
 
 import yaml
-from pyserini.util import run_command
 
 from ._base import (
-    compare_reproduction_score,
+    RETRIEVAL_DEFAULTS,
     format_eval_command,
-    format_reproduction_status,
     format_run_command,
+    get_condition_names,
     read_file,
-    run_eval_and_return_metric,
+    run_conditions,
 )
-
-dense_threads = 16
-dense_batch_size = 512
-sparse_threads = 16
-sparse_batch_size = 128
 
 metrics = ['nDCG@10', 'R@100', 'R@1000']
 
-trec_eval_metric_definitions = {
-    'nDCG@10': '-c -m ndcg_cut.10',
-    'R@100': '-c -m recall.100',
-    'R@1000': '-c -m recall.1000'
-}
-
+# Dataset order for the HTML report.
 beir_keys = ['trec-covid',
              'bioasq',
              'nfcorpus',
@@ -85,27 +73,13 @@ models = ['bm25-flat',
           'splade-pp-ed',
           'splade-v3',
           'splade-v3-onnx',
+          'sparseup-v2',
           'contriever', 
           'contriever-msmarco', 
           'bge-base-en-v1.5.faiss',
           'bge-base-en-v1.5.lucene-flat',
           'slideon-pytorch',
           'slideon-onnx']
-
-
-def get_condition_names():
-    config = yaml.safe_load(read_file('beir.yaml'))
-    return [condition['name'] for condition in config['conditions']]
-
-
-def list_conditions():
-    for name in get_condition_names():
-        print(name)
-
-
-def list_datasets():
-    for dataset in beir_keys:
-        print(dataset)
 
 
 def generate_report(args):
@@ -122,25 +96,18 @@ def generate_report(args):
         yaml_data = yaml.safe_load(f)
         for condition in yaml_data['conditions']:
             name = condition['name']
-            cmd_template = condition['command']
 
-            for datasets in condition['datasets']:
-                dataset = datasets['dataset']
-                query_prefix = '""'
-                if name == 'bge-base-en-v1.5.faiss' and dataset not in ['quora', 'arguana']:
-                    query_prefix = '"Represent this sentence for searching relevant passages:"'
-                runfile = os.path.join(args.directory, f'run.beir.{name}.{dataset}.txt')
-                cmd = Template(cmd_template).substitute(dataset=dataset, output=runfile,
-                                                        sparse_threads=sparse_threads, sparse_batch_size=sparse_batch_size,
-                                                        dense_threads=dense_threads, dense_batch_size=dense_batch_size, query_prefix=query_prefix)
+            for topic_set in condition['topics']:
+                dataset = topic_set['dataset']
+                runfile, cmd = get_run_command('beir', condition, topic_set, args.directory)
                 commands[dataset][name] = format_run_command(cmd)
 
                 if dataset.startswith('cqadupstack-'):
                     cqa_commands[name] += commands[dataset][name] + '\n\n'
 
-                for expected in datasets['scores']:
+                for expected in topic_set['scores']:
                     for metric in expected:
-                        eval_cmd = f'python -m pyserini.eval.trec_eval {trec_eval_metric_definitions[metric]} beir-v1.0.0-{dataset}-test {runfile}'
+                        eval_cmd = f'python -m pyserini.eval.trec_eval {topic_set['metric_definitions'][metric]} {topic_set['eval_key']} {quote(runfile)}'
                         eval_commands[dataset][name] += format_eval_command(eval_cmd) + '\n\n'
                         
                         if dataset.startswith('cqadupstack-'):
@@ -164,22 +131,26 @@ def generate_report(args):
                              s4=f'{table[dataset]["bm25-multifield"]["R@100"]:8.3f}',
                              s5=f'{table[dataset]["splade-v3"]["nDCG@10"]:8.3f}',
                              s6=f'{table[dataset]["splade-v3"]["R@100"]:8.3f}',
-                             s7=f'{table[dataset]["slideon-pytorch"]["nDCG@10"]:8.3f}',
-                             s8=f'{table[dataset]["slideon-pytorch"]["R@100"]:8.3f}',
-                             s9=f'{table[dataset]["bge-base-en-v1.5.faiss"]["nDCG@10"]:8.3f}',
-                             s10=f'{table[dataset]["bge-base-en-v1.5.faiss"]["R@100"]:8.3f}',
+                             s7=f'{table[dataset]["sparseup-v2"]["nDCG@10"]:8.3f}',
+                             s8=f'{table[dataset]["sparseup-v2"]["R@100"]:8.3f}',
+                             s9=f'{table[dataset]["slideon-pytorch"]["nDCG@10"]:8.3f}',
+                             s10=f'{table[dataset]["slideon-pytorch"]["R@100"]:8.3f}',
+                             s11=f'{table[dataset]["bge-base-en-v1.5.faiss"]["nDCG@10"]:8.3f}',
+                             s12=f'{table[dataset]["bge-base-en-v1.5.faiss"]["R@100"]:8.3f}',
 
                              cmd1=commands[dataset]["bm25-flat"],
                              cmd2=commands[dataset]["bm25-multifield"],
                              cmd3=commands[dataset]["splade-v3"],
-                             cmd4=commands[dataset]["slideon-pytorch"],
-                             cmd5=commands[dataset]["bge-base-en-v1.5.faiss"],
+                             cmd4=commands[dataset]["sparseup-v2"],
+                             cmd5=commands[dataset]["slideon-pytorch"],
+                             cmd6=commands[dataset]["bge-base-en-v1.5.faiss"],
 
                              eval_cmd1=eval_commands[dataset]["bm25-flat"].rstrip(),
                              eval_cmd2=eval_commands[dataset]["bm25-multifield"].rstrip(),
                              eval_cmd3=eval_commands[dataset]["splade-v3"].rstrip(),
-                             eval_cmd4=eval_commands[dataset]["slideon-pytorch"].rstrip(),
-                             eval_cmd5=eval_commands[dataset]["bge-base-en-v1.5.faiss"].rstrip())
+                             eval_cmd4=eval_commands[dataset]["sparseup-v2"].rstrip(),
+                             eval_cmd5=eval_commands[dataset]["slideon-pytorch"].rstrip(),
+                             eval_cmd6=eval_commands[dataset]["bge-base-en-v1.5.faiss"].rstrip())
             row_cnt += 1
             if dataset.startswith('cqadupstack-'):
                 cqa_rows.append(s)
@@ -201,22 +172,26 @@ def generate_report(args):
                              s4=f'{cqadupstack_sums["bm25-multifield"]["R@100"]/12:8.3f}',
                              s5=f'{cqadupstack_sums["splade-v3"]["nDCG@10"]/12:8.3f}',
                              s6=f'{cqadupstack_sums["splade-v3"]["R@100"]/12:8.3f}',
-                             s7=f'{cqadupstack_sums["slideon-pytorch"]["nDCG@10"]/12:8.3f}',
-                             s8=f'{cqadupstack_sums["slideon-pytorch"]["R@100"]/12:8.3f}',
-                             s9=f'{cqadupstack_sums["bge-base-en-v1.5.faiss"]["nDCG@10"]/12:8.3f}',
-                             s10=f'{cqadupstack_sums["bge-base-en-v1.5.faiss"]["R@100"]/12:8.3f}',
+                             s7=f'{cqadupstack_sums["sparseup-v2"]["nDCG@10"]/12:8.3f}',
+                             s8=f'{cqadupstack_sums["sparseup-v2"]["R@100"]/12:8.3f}',
+                             s9=f'{cqadupstack_sums["slideon-pytorch"]["nDCG@10"]/12:8.3f}',
+                             s10=f'{cqadupstack_sums["slideon-pytorch"]["R@100"]/12:8.3f}',
+                             s11=f'{cqadupstack_sums["bge-base-en-v1.5.faiss"]["nDCG@10"]/12:8.3f}',
+                             s12=f'{cqadupstack_sums["bge-base-en-v1.5.faiss"]["R@100"]/12:8.3f}',
 
                              cmd1=cqa_commands["bm25-flat"],
                              cmd2=cqa_commands["bm25-multifield"],
                              cmd3=cqa_commands["splade-v3"],
-                             cmd4=cqa_commands["slideon-pytorch"],
-                             cmd5=cqa_commands["bge-base-en-v1.5.faiss"],
+                             cmd4=cqa_commands["sparseup-v2"],
+                             cmd5=cqa_commands["slideon-pytorch"],
+                             cmd6=cqa_commands["bge-base-en-v1.5.faiss"],
 
                              eval_cmd1=cqa_eval_commands["bm25-flat"].rstrip(),
                              eval_cmd2=cqa_eval_commands["bm25-multifield"].rstrip(),
                              eval_cmd3=cqa_eval_commands["splade-v3"].rstrip(),
-                             eval_cmd4=cqa_eval_commands["slideon-pytorch"].rstrip(),
-                             eval_cmd5=cqa_eval_commands["bge-base-en-v1.5.faiss"].rstrip())
+                             eval_cmd4=cqa_eval_commands["sparseup-v2"].rstrip(),
+                             eval_cmd5=cqa_eval_commands["slideon-pytorch"].rstrip(),
+                             eval_cmd6=cqa_eval_commands["bge-base-en-v1.5.faiss"].rstrip())
                     main_rows.append(cqa_row)
                     row_cnt += 1
                 main_rows.append(s)
@@ -225,7 +200,7 @@ def generate_report(args):
         # using its subset mean. Average reference scores before display rounding.
         main_datasets = [dataset for dataset in beir_keys if not dataset.startswith('cqadupstack-')]
         cqa_datasets = [dataset for dataset in beir_keys if dataset.startswith('cqadupstack-')]
-        report_models = ['bm25-flat', 'bm25-multifield', 'splade-v3', 'slideon-pytorch', 'bge-base-en-v1.5.faiss']
+        report_models = ['bm25-flat', 'bm25-multifield', 'splade-v3', 'sparseup-v2', 'slideon-pytorch', 'bge-base-en-v1.5.faiss']
         averages = {}
         cqa_averages = {}
         for i, model in enumerate(report_models):
@@ -246,165 +221,53 @@ def generate_report(args):
                 title='Pyserini: BEIR', main_rows=main_rows, cqa_rows=cqa_rows, avg_row=avg_row, cqa_avg_row=cqa_avg_row))
 
 
-def print_summary(table, conditions):
-    if not table:
-        print('No matching datasets.')
-        return
+def get_run_command(collection, condition, topic_set, directory=''):
+    dataset = topic_set['dataset']
+    runfile = os.path.join(directory, f'run.{collection}.{condition["name"]}.{dataset}.txt')
+    command = Template(condition['command']).substitute(
+        RETRIEVAL_DEFAULTS,
+        dataset=dataset,
+        topics=quote(topic_set['topic_key']),
+        output=quote(runfile),
+        query_prefix=topic_set.get('query_prefix', '""'))
 
-    columns = [(name, metric) for name in conditions for metric in metrics]
-
-    def average(rows):
-        return {key: mean(row[key] for row in rows) for key in columns if all(key in row for row in rows)}
-
-    def print_row(label, row):
-        values = (f'{row[key]:10.4f}' if key in row else f'{"-":>10}' for key in columns)
-        print(f'{label:25}' + ''.join(values))
-
-    group_width = 10 * len(metrics)
-    print(' ' * 25 + ''.join(f'{name:^{group_width}}' for name in conditions))
-    print(f'{"Dataset":25}' + ''.join(f'{metric:>10}' for _, metric in columns))
-
-    # Each top-level collection contributes once, including the mean of the CQADupStack subsets.
-    cqa = {name: row for name, row in table.items() if name.startswith('cqadupstack-')}
-    main_rows = table
-    if len(cqa) > 1:
-        cqa_mean = average(cqa.values())
-        main_rows = {}
-        for name, row in table.items():
-            if name in cqa:
-                main_rows['cqa'] = cqa_mean
-            else:
-                main_rows[name] = row
-
-    for name, row in main_rows.items():
-        print_row(name, row)
-    if len(main_rows) > 1:
-        print_row('avg', average(main_rows.values()))
-
-    if len(cqa) > 1:
-        print()
-        for name, row in cqa.items():
-            print_row(name, row)
-        print_row('avg', cqa_mean)
-
-
-def run_conditions(args):
-    start = time.time()
-
-    table = defaultdict(dict)
-    selected_conditions = []
-
-    with importlib.resources.files('pyserini.2cr').joinpath('beir.yaml').open('r') as f:
-        yaml_data = yaml.safe_load(f)
-        for condition in yaml_data['conditions']:
-            name = condition['name']
-            cmd_template = condition['command']
-
-            if not args.all and args.condition != name:
-                continue
-            selected_conditions.append(name)
-            print(f'condition {name}:')
-
-            for datasets in condition['datasets']:
-                dataset = datasets['dataset']
-                query_prefix = '""'
-                if name == 'bge-base-en-v1.5.faiss' and dataset not in ['quora', 'arguana']:
-                    query_prefix = '"Represent this sentence for searching relevant passages:"'
-                if args.dataset and args.dataset != dataset:
-                    continue
-
-                print(f'  - dataset: {dataset}')
-
-                runfile = os.path.join(args.directory, f'run.beir.{name}.{dataset}.txt')
-                cmd = Template(cmd_template).substitute(dataset=dataset, output=runfile,
-                                                        sparse_threads=sparse_threads, sparse_batch_size=sparse_batch_size,
-                                                        dense_threads=dense_threads, dense_batch_size=dense_batch_size, query_prefix=query_prefix)
-                
-                if args.display_commands:
-                    print(f'\n```bash\n{format_run_command(cmd)}\n```\n')
-
-                if not os.path.exists(runfile) and not args.dry_run:
-                    run_command(cmd, capture_output=False)
-
-                row = table[dataset]
-                for expected in datasets['scores']:
-                    for metric in expected:
-                        if not args.skip_eval and not args.dry_run:
-                            if not os.path.exists(runfile):
-                                continue
-
-                            score = float(run_eval_and_return_metric(metric, f'beir-v1.0.0-{dataset}-test',
-                                trec_eval_metric_definitions[metric], runfile, display_command=args.display_commands))
-
-                            expected_score = float(expected[metric])
-                            status = compare_reproduction_score(score, expected_score)
-                            result = format_reproduction_status(status, expected_score)
-                            print(f'      {metric:7}: {score:.4f} {result}')
-
-                            row[name, metric] = score
-                        else:
-                            row[name, metric] = float(expected[metric])
-                    print()
-
-            print()
-
-    print('Configured scores' if args.dry_run or args.skip_eval else 'Evaluated scores')
-    print_summary(table, selected_conditions)
-
-    end = time.time()
-    start_str = datetime.fromtimestamp(start, tz=UTC).strftime('%Y-%m-%d %H:%M:%S')
-    end_str = datetime.fromtimestamp(end, tz=UTC).strftime('%Y-%m-%d %H:%M:%S')
-
-    print('\n')
-    print(f'Start time: {start_str}')
-    print(f'End time: {end_str}')
-    print(f'Total elapsed time: {end - start:.0f}s ~{(end - start)/3600:.1f}hr')
+    return runfile, command
 
 
 if __name__ == '__main__':
-    parser = argparse.ArgumentParser(description='Generate regression matrix for BeIR corpora.')
-    # To list all conditions/datasets
-    parser.add_argument('--list-conditions', action='store_true', default=False, help='List available conditions.')
-    parser.add_argument('--list-datasets', action='store_true', default=False, help='List available datasets.')
-    # For generating reports
+    parser = argparse.ArgumentParser(description='Run reproductions for BEIR.')
     parser.add_argument('--generate-report', action='store_true', default=False, help='Generate report.')
     parser.add_argument('--output', type=str, help='File to store report.', required=False)
-    # For actually running the experimental conditions
+    parser.add_argument('--list-conditions', action='store_true', default=False, help='List available conditions.')
     parser.add_argument('--all', action='store_true', default=False, help='Run all conditions.')
     parser.add_argument('--condition', type=str, help='Condition to run.', required=False)
-    parser.add_argument('--dataset', type=str, help='Dataset to run.', required=False)
     parser.add_argument('--directory', type=str, help='Base directory.', default='', required=False)
-    parser.add_argument('--dry-run', action='store_true', default=False, help='Print out commands but do not execute.')
-    parser.add_argument('--skip-eval', action='store_true', default=False, help='Skip running trec_eval.')
-    parser.add_argument('--display-commands', action='store_true', default=False, help='Display command.')
+    parser.add_argument('--dry-run', action='store_true', default=False, help='Show expected scores without executing retrieval or evaluation.')
+    parser.add_argument('--print-commands', action='store_true', default=False, help='Print retrieval and evaluation commands.')
     args = parser.parse_args()
-
-    if args.list_conditions:
-        list_conditions()
-        sys.exit()
-    
-    if args.list_datasets:
-        list_datasets()
-        sys.exit()
 
     if args.generate_report:
         if not args.output:
-            print('Must specify report filename with --output.')
-            sys.exit()
+            parser.error('Must specify report filename with --output.')
 
         generate_report(args)
         sys.exit()
 
-    if args.condition and args.condition not in get_condition_names():
-        print(f'Invalid condition: {args.condition}')
+    condition_names = get_condition_names('beir.yaml')
+
+    if args.list_conditions:
+        print('\n'.join(condition_names))
         sys.exit()
 
     if not args.all and not args.condition:
-        print('Must specify a specific condition using --condition or use --all to run all conditions.')
-        sys.exit()
-        
-    if args.all and (args.condition or args.dataset):
-        print('Specifying --all will run all conditions and datasets')
-        sys.exit()
+        parser.error('Must specify --condition or --all.')
 
-    run_conditions(args)
+    if args.condition and args.condition not in condition_names:
+        parser.error(f'Unknown condition: {args.condition}')
+
+    if args.all and args.condition:
+        parser.error('Specify either --all or --condition.')
+
+    run_conditions('beir', get_run_command,
+                   condition=args.condition, directory=args.directory,
+                   dry_run=args.dry_run, print_commands=args.print_commands)

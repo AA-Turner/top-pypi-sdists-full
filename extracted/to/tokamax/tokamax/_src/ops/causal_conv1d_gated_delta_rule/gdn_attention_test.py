@@ -505,7 +505,7 @@ class GDNAttentionTest(parameterized.TestCase):
       chunked_kwargs["num_spec_tokens"] = num_spec_tokens
     new_states_chunked, output_chunked = gdn_attention_jitted(
         states=(conv_state, recurrent_state),
-        **chunked_kwargs,
+        **chunked_kwargs,  # pyrefly: ignore[bad-argument-type]. # https://github.com/jax-ml/jax/pull/14688
     )
 
     # Compare results
@@ -2280,6 +2280,113 @@ class GDNAttentionTest(parameterized.TestCase):
       )
       self.assertEqual(vmem_declared, total_declared)
 
+  def test_vmem_estimate_aligns_chunk_sz_to_num_lanes(self):
+    d_k, d_v, num_lanes = 128, 128, 128
+    limit_w1 = config.GDNConfig.get_vmem_limit_bytes(
+        1, vmem_capacity_bytes=64 * 1024 * 1024
+    )
+    # KDA does not tile value heads, so 48-head KDA with float32 state crosses
+    # the 51.2 MiB limit once [chunk_sz, chunk_sz] scratch pads to num_lanes
+    # (52.5 MiB vs. 48.8 MiB unaligned) and steps down from chunk=64 to 32.
+    kda_heads = 48
+    kda_conv_dim = 2 * kda_heads * d_k + kda_heads * d_v
+    est_kda_c64 = tiling.get_vmem_estimate_bytes(
+        tile_b=1,
+        chunk_sz=64,
+        n_kq=kda_heads,
+        n_v=kda_heads,
+        d_k=d_k,
+        d_v=d_v,
+        kernel_size=4,
+        act_out_bytes=2,
+        rec_state_bytes=4,
+        num_lanes=num_lanes,
+        conv_state_dim_size=kda_conv_dim,
+        attention_mode=config.AttentionMode.KDA,
+        is_2d_bf16=True,
+    )
+    self.assertGreater(est_kda_c64, limit_w1)
+    tile_kda = tiling.calculate_mixed_tile_size(
+        seq_len=64,
+        n_kq=kda_heads,
+        n_v=kda_heads,
+        d_k=d_k,
+        d_v=d_v,
+        conv_state_dim_size=kda_conv_dim,
+        act_out_dtype=jnp.dtype(jnp.bfloat16),
+        recurrent_state_dtype=jnp.dtype(jnp.float32),
+        num_lanes=num_lanes,
+        vmem_capacity_limit_bytes=limit_w1,
+        attention_mode=config.AttentionMode.KDA,
+        is_2d_bf16=True,
+    )
+    self.assertEqual(tile_kda, 32)
+
+    # 2D GDN prefill tiles value heads in 32-head groups for both float32 and
+    # 2D bfloat16 inputs, so 64-head float32-state shapes keep chunk=64 on
+    # 64 MiB VMEM instead of dropping to chunk=32.
+    n_kq, n_v = 16, 64
+    conv_dim = 2 * n_kq * d_k + n_v * d_v
+    for act_dtype, rec_dtype, is_2d_bf16 in (
+        (jnp.float32, jnp.float32, False),
+        (jnp.bfloat16, jnp.bfloat16, False),
+        (jnp.bfloat16, jnp.float32, True),
+    ):
+      with self.subTest(
+          act_dtype=act_dtype, rec_dtype=rec_dtype, is_2d_bf16=is_2d_bf16
+      ):
+        tile = tiling.calculate_mixed_tile_size(
+            seq_len=4096,
+            n_kq=n_kq,
+            n_v=n_v,
+            d_k=d_k,
+            d_v=d_v,
+            conv_state_dim_size=conv_dim,
+            act_out_dtype=jnp.dtype(act_dtype),
+            recurrent_state_dtype=jnp.dtype(rec_dtype),
+            num_lanes=num_lanes,
+            vmem_capacity_limit_bytes=limit_w1,
+            is_2d_bf16=is_2d_bf16,
+        )
+        self.assertEqual(tile, 64)
+
+    self.assertTrue(
+        tiling.uses_2d_prefill_conv(
+            is_decode=False,
+            window_size=1,
+            chunk_sz=8,
+            d_k=d_k,
+            d_v=d_v,
+            is_2d_bf16=False,
+            num_sublanes=8,
+            num_lanes=num_lanes,
+        )
+    )
+    self.assertFalse(
+        tiling.uses_2d_prefill_conv(
+            is_decode=False,
+            window_size=1,
+            chunk_sz=8,
+            d_k=d_k,
+            d_v=d_v,
+            is_2d_bf16=True,
+            num_sublanes=8,
+            num_lanes=num_lanes,
+        )
+    )
+    self.assertEqual(
+        tiling.get_head_tile_size(
+            n_kq=1, n_v=64, act_out_bytes=2, num_sublanes=8
+        ),
+        64,
+    )
+    self.assertEqual(
+        tiling.get_head_tile_size(
+            n_kq=12, n_v=48, act_out_bytes=2, num_sublanes=8
+        ),
+        48,
+    )
+
   def test_mixed_tile_size_power_of_two_and_max_cap(self):
     """Verifies power-of-two triangular_block_size and max_mixed_tile_size."""
     d_k = d_v = 128
@@ -2352,6 +2459,125 @@ class GDNAttentionTest(parameterized.TestCase):
           mixed_vmem_limit_bytes=limit_w1,
           mixed_tile_size=48,
       )
+
+  def test_mixed_tile_target_caps_fragmented_mixed_steps(self):
+    """Caps C at 64 on fragmented multi-sequence mixed batches."""
+    # Exact 255 / 256 and active_num_seqs * window_size boundaries.
+    target_cases = [
+        ("threshold_255_caps", 270, 16, 1, 64),
+        ("threshold_256_uncapped", 271, 16, 1, 128),
+        ("decode_exact_w1", 16, 16, 1, 128),
+        ("decode_plus_one_w1", 17, 16, 1, 64),
+        ("verify_exact_w4", 64, 16, 4, 128),
+        ("verify_plus_one_w4", 65, 16, 4, 64),
+        ("ragged_b248_n16", 248, 16, 1, 64),
+        ("mixed_b512_n280", 512, 280, 1, 64),
+        ("verify_w4_b384_n64", 384, 64, 4, 64),
+        ("verify_w4_b1024_n64", 1024, 64, 4, 128),
+        ("mixed_b1024_n64", 1024, 64, 1, 128),
+        ("mixed_b1024_n329", 1024, 329, 1, 128),
+        ("mixed_b2048_n32", 2048, 32, 1, 128),
+        ("lone_b256_n8_caps", 256, 8, 1, 64),
+        ("lone_b384_n8_uncapped", 384, 8, 1, 128),
+        ("lone_b768_n8_uncapped", 768, 8, 1, 128),
+        ("single_b128", 128, 1, 1, 128),
+        ("single_b256", 256, 1, 1, 128),
+        ("single_b1024", 1024, 1, 1, 128),
+        ("decode_b64_n64", 64, 64, 1, 128),
+        ("verify_w4_b256_n64", 256, 64, 4, 128),
+    ]
+    for label, b, n, w, expected in target_cases:
+      with self.subTest(label=label):
+        self.assertEqual(tiling.mixed_tile_target(b, n, w), expected, msg=label)
+
+    d_k, d_v, kernel_size = 128, 128, 4
+    bf16 = jnp.dtype(jnp.bfloat16)
+    f32 = jnp.dtype(jnp.float32)
+    vmem_64m = 64 * 1024 * 1024
+    limit_w1 = config.GDNConfig.get_vmem_limit_bytes(
+        1, vmem_capacity_bytes=vmem_64m
+    )
+    limit_w4 = config.GDNConfig.get_vmem_limit_bytes(
+        4, vmem_capacity_bytes=vmem_64m
+    )
+    tpu7_mixed_limit = config.GDNConfig.get_vmem_limit_bytes(
+        vmem_capacity_bytes=vmem_64m
+    )
+
+    # (label, n_kq, n_v, b, n, w, state_dtype, expected_mixed)
+    cases = [
+        ("tpu7_tp8_ragged_b248_n16", 2, 8, 248, 16, 1, bf16, 64),
+        ("tpu7_tp8_mixed_b512_n280", 2, 8, 512, 280, 1, bf16, 64),
+        ("tpu7_tp8_mixed_b1024_n64", 2, 8, 1024, 64, 1, bf16, 128),
+        ("tpu7_tp8_single_b1024_n1", 2, 8, 1024, 1, 1, bf16, 128),
+        ("tpu7_q38_tp4_mixed_b1024_n189", 4, 32, 1024, 189, 1, f32, 128),
+        ("tpu7_q38_tp8_mixed_b1024_n329", 2, 16, 1024, 329, 1, f32, 128),
+        ("tpu7_tp8_verify_w4_b384_n64", 2, 8, 384, 64, 4, bf16, 64),
+        ("tpu7_q38_tp4_verify_w4_b384_n64", 4, 32, 384, 64, 4, f32, 64),
+        ("tpu7_q38_tp4_verify_w4_b1024_n64", 4, 32, 1024, 64, 4, f32, 128),
+        ("tpu7_q38_tp2_vmem_cap_b8192_n1", 8, 64, 8192, 1, 1, f32, 64),
+    ]
+    for label, n_kq, n_v, b, n, w, state_dtype, expected_mixed in cases:
+      with self.subTest(label=label):
+        _, got_mixed = tiling.get_tile_sizes(
+            batch_size=b,
+            num_seqs=n,
+            padded_batch_size=b,
+            n_kq=n_kq,
+            n_v=n_v,
+            d_k=d_k,
+            d_v=d_v,
+            kernel_size=kernel_size,
+            conv_state_dim_size=2 * n_kq * d_k + n_v * d_v,
+            act_out_dtype=bf16,
+            recurrent_state_dtype=state_dtype,
+            num_lanes=128,
+            decode_vmem_limit_bytes=limit_w4 if w > 1 else limit_w1,
+            mixed_vmem_limit_bytes=tpu7_mixed_limit,
+            window_size=w,
+        )
+        self.assertEqual(got_mixed, expected_mixed, msg=label)
+
+    _, explicit_mixed = tiling.get_tile_sizes(
+        batch_size=248,
+        num_seqs=16,
+        padded_batch_size=248,
+        n_kq=2,
+        n_v=8,
+        d_k=d_k,
+        d_v=d_v,
+        kernel_size=kernel_size,
+        conv_state_dim_size=2 * 2 * d_k + 8 * d_v,
+        act_out_dtype=bf16,
+        recurrent_state_dtype=f32,
+        num_lanes=128,
+        decode_vmem_limit_bytes=limit_w1,
+        mixed_vmem_limit_bytes=tpu7_mixed_limit,
+        window_size=1,
+        mixed_tile_size=128,
+    )
+    self.assertEqual(explicit_mixed, 128)
+
+    # 384 - 63 * 4 = 132 < 256, so GDN would cap to 64; KDA must stay uncapped.
+    _, kda_mixed = tiling.get_tile_sizes(
+        batch_size=384,
+        num_seqs=64,
+        padded_batch_size=384,
+        n_kq=12,
+        n_v=12,
+        d_k=d_k,
+        d_v=d_v,
+        kernel_size=kernel_size,
+        conv_state_dim_size=2 * 12 * d_k + 12 * d_v,
+        act_out_dtype=bf16,
+        recurrent_state_dtype=f32,
+        num_lanes=128,
+        decode_vmem_limit_bytes=limit_w4,
+        mixed_vmem_limit_bytes=tpu7_mixed_limit,
+        window_size=4,
+        attention_mode=config.AttentionMode.KDA,
+    )
+    self.assertEqual(kda_mixed, 128)
 
 
 # ----------------------------------------------------------------------------
@@ -2596,8 +2822,8 @@ def _run_seam(pool, idx, kwargs, split=_SEAM_SPLIT):
   out_pool, out = wrapper.fused_conv1d_gdn(
       states=_merge(pool, split),
       state_indices=idx,
-      conv_dtype=jnp.float32,
-      recurrent_dtype=jnp.float32,
+      conv_dtype=jnp.float32,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
+      recurrent_dtype=jnp.float32,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
       **kwargs,
   )
   return _split(out_pool, pool.shape), out
@@ -2795,8 +3021,8 @@ class GdnSeamMatchesRoundTripTest(parameterized.TestCase):
       return wrapper.fused_conv1d_gdn(
           states=_merge(jnp.copy(src)),
           state_indices=jnp.zeros((n,), dtype=jnp.int32),
-          conv_dtype=jnp.float32,
-          recurrent_dtype=jnp.float32,
+          conv_dtype=jnp.float32,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
+          recurrent_dtype=jnp.float32,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
           read_offsets=jnp.full((n,), read_ckpt, dtype=jnp.int32),
           ckpt_indices=ckpt_blocks,
           num_spec_tokens=num_spec,
@@ -2832,8 +3058,8 @@ class GdnSeamMatchesRoundTripTest(parameterized.TestCase):
     out_pool, _ = wrapper.fused_conv1d_gdn(
         states=_merge(jnp.copy(pool)),
         state_indices=jnp.zeros((n,), dtype=jnp.int32),
-        conv_dtype=jnp.float32,
-        recurrent_dtype=jnp.float32,
+        conv_dtype=jnp.float32,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
+        recurrent_dtype=jnp.float32,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
         read_offsets=jnp.zeros((n,), dtype=jnp.int32),
         ckpt_indices=jnp.asarray(ckpt_blocks),
         num_spec_tokens=num_spec,
@@ -3057,8 +3283,8 @@ class GdnPooledSpecWindowsTest(parameterized.TestCase):
           states=_merge(pool, split),
           state_indices=pool_idx,
           ckpt_indices=ckpt_indices,
-          conv_dtype=jnp.float32,
-          recurrent_dtype=jnp.float32,
+          conv_dtype=jnp.float32,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
+          recurrent_dtype=jnp.float32,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
           **kwargs,
       )
       pool = _split(pool, pool_shape)
@@ -3104,8 +3330,8 @@ class GdnPooledBf16RecurrentTest(parameterized.TestCase):
     out_pool, out = wrapper.fused_conv1d_gdn(
         states=_merge(pool),
         state_indices=idx,
-        conv_dtype=jnp.float32,
-        recurrent_dtype=jnp.bfloat16,
+        conv_dtype=jnp.float32,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
+        recurrent_dtype=jnp.bfloat16,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
         **kwargs,
     )
     new_ssm, new_conv = _read_states_bf16(_split(out_pool, pool.shape), idx)
@@ -4059,7 +4285,7 @@ class HeadTiledGDNPrefillTest(parameterized.TestCase):
   def test_head_tiled_gdn_prefill_dispatches_two_groups(self):
     """Checks traced GDN compute counts so loops are not over-duplicated."""
     max_two_copy_head_tokens = (
-        wrapper._HEAD_TILE_SIZE * pltpu.get_tpu_info().num_lanes
+        tiling.HEAD_TILE_SIZE * pltpu.get_tpu_info().num_lanes
     )
     cases = (
         (16, 64, 1, jnp.bfloat16, 128, [(0, 32), (32, 64)]),
@@ -4107,9 +4333,10 @@ class HeadTiledGDNPrefillTest(parameterized.TestCase):
           self.assertEqual(aligned_flags_by_2d_out.get(True), {True})
           self.assertEqual(ba_aligned_by_2d_out.get(True), {True})
 
-  def test_head_tiled_gdn_with_2d_bf16_out(self):
+  def _assert_head_tiled_64_head_prefill_matches_ref(
+      self, *, act_dtype: jax.typing.DTypeLike, batch_size: int
+  ):
     n_kq, n_v, d_k, d_v, kernel_size = 16, 64, 128, 128, 4
-    batch_size = 256
     dim = 2 * n_kq * d_k + n_v * d_v
     rng = jax.random.key(123)
     k1, k2, k3, k4, k5, k6, k7, k8, k9 = jax.random.split(rng, 9)
@@ -4118,13 +4345,13 @@ class HeadTiledGDNPrefillTest(parameterized.TestCase):
     )
     init_rec = jax.random.normal(k9, (2, n_v, d_k, d_v), dtype=jnp.float32)
     common = dict(
-        qkv=jax.random.normal(k1, (batch_size, dim), dtype=jnp.bfloat16),
-        b=jax.random.normal(k2, (batch_size, n_v), dtype=jnp.bfloat16),
-        a=jax.random.normal(k3, (batch_size, n_v), dtype=jnp.bfloat16),
+        qkv=jax.random.normal(k1, (batch_size, dim), dtype=act_dtype),
+        b=jax.random.normal(k2, (batch_size, n_v), dtype=act_dtype),
+        a=jax.random.normal(k3, (batch_size, n_v), dtype=act_dtype),
         conv_weight=jax.random.normal(
-            k4, (dim, 1, kernel_size), dtype=jnp.bfloat16
+            k4, (dim, 1, kernel_size), dtype=act_dtype
         ),
-        conv_bias=jax.random.normal(k5, (dim,), dtype=jnp.bfloat16),
+        conv_bias=jax.random.normal(k5, (dim,), dtype=act_dtype),
         a_log=jax.random.normal(k6, (n_v,), dtype=jnp.float32),
         dt_bias=jax.random.normal(k7, (n_v,), dtype=jnp.float32),
         query_start_loc=jnp.array([0, batch_size], dtype=jnp.int32),
@@ -4144,10 +4371,20 @@ class HeadTiledGDNPrefillTest(parameterized.TestCase):
         states=(init_conv.copy(), init_rec.copy()),
         **common,
     )
-    self.assertEqual(out.dtype, jnp.bfloat16)
+    self.assertEqual(out.dtype, act_dtype)
     np.testing.assert_allclose(out, out_ref, rtol=3e-2, atol=3e-2)
     np.testing.assert_allclose(conv_out[1], conv_ref[1], rtol=2e-2, atol=2e-2)
     np.testing.assert_allclose(rec_out[1], rec_ref[1], rtol=3e-2, atol=3e-2)
+
+  def test_head_tiled_gdn_with_2d_bf16_out(self):
+    self._assert_head_tiled_64_head_prefill_matches_ref(
+        act_dtype=jnp.bfloat16, batch_size=256
+    )
+
+  def test_head_tiled_gdn_float32_64_heads_fits_chunk_64(self):
+    self._assert_head_tiled_64_head_prefill_matches_ref(
+        act_dtype=jnp.float32, batch_size=64
+    )
 
   @parameterized.named_parameters(
       dict(

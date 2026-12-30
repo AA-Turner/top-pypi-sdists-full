@@ -132,6 +132,9 @@ pub struct Parser<'a> {
     failed_command_start: (usize, usize),
 }
 
+/// Error token of an array assignment that the input ends in.
+const UNCLOSED_ARRAY: &str = "unterminated array";
+
 impl<'a> Parser<'a> {
     /// Create a new parser for the given input.
     pub fn new(input: &'a str) -> Self {
@@ -290,6 +293,20 @@ impl<'a> Parser<'a> {
         parser.parse_word(input.to_string())
     }
 
+    /// Parse an associative array key kept as source text. Reading an element
+    /// and `analyze` both use this, so they see the same substitutions.
+    pub(crate) fn parse_assoc_key(input: &str, max_depth: usize, max_fuel: usize) -> Word {
+        if input.contains(['"', '\'', '\\', '`'])
+            && let Ok(script) =
+                Parser::with_limits(&format!(": {input}"), max_depth, max_fuel).parse()
+            && let [Command::Simple(cmd)] = script.commands.as_slice()
+            && let [word] = cmd.args.as_slice()
+        {
+            return word.clone();
+        }
+        Self::parse_word_string_with_limits(input, max_depth, max_fuel)
+    }
+
     /// Indirect reparses share request work/cancellation and enclosing depth.
     pub(crate) fn parse_indirect_word(
         input: &str,
@@ -315,7 +332,10 @@ impl<'a> Parser<'a> {
     /// prompt strings (`${x@P}`, PS1), which bash expands the same way.
     pub fn parse_heredoc_body_with_limits(input: &str, max_depth: usize, max_fuel: usize) -> Word {
         let parser = Parser::with_limits(input, max_depth, max_fuel);
-        parser.parse_word(heredoc_body_escapes(input))
+        parser.parse_word(lexer::Lexer::heredoc_body_escapes(
+            input,
+            max_depth.min(HARD_MAX_AST_DEPTH),
+        ))
     }
 
     /// Prompt reparses must charge the same request budget as their caller.
@@ -327,7 +347,10 @@ impl<'a> Parser<'a> {
     ) -> Result<Word> {
         let parser =
             Parser::with_limits(input, max_depth, max_fuel).with_execution_budget(budget.clone());
-        let word = parser.parse_word(heredoc_body_escapes(input));
+        let word = parser.parse_word(lexer::Lexer::heredoc_body_escapes(
+            input,
+            max_depth.min(HARD_MAX_AST_DEPTH),
+        ));
         // Word parsing can turn child parse errors into literal text. A poisoned
         // request must still fail closed rather than continue with that fallback.
         budget.check()?;
@@ -338,6 +361,9 @@ impl<'a> Parser<'a> {
     /// (a construct that cannot continue with the current token) gets bash's
     /// wording instead of `message`; see [`Self::bash_grammar_error`].
     fn error(&self, message: impl Into<String>) -> Error {
+        if let Some(err) = self.lexer_error() {
+            return err;
+        }
         let message = message.into();
         if let Some(err) = self.bash_grammar_error(&message) {
             return err;
@@ -502,22 +528,44 @@ impl<'a> Parser<'a> {
 
     /// Check if current token is an error token and return the error if so
     fn check_error_token(&self) -> Result<()> {
-        if let Some(tokens::Token::Error(msg)) = &self.current_token {
-            // bash: `unexpected EOF while looking for matching `"'`.
-            let close = match msg.as_str() {
-                "unterminated double quote" => Some('"'),
-                "unterminated single quote" => Some('\''),
-                "unterminated subscript" => Some(']'),
-                _ => None,
-            };
-            if let Some(close) = close {
-                return Err(self.error(format!(
-                    "unexpected EOF while looking for matching `{close}'"
-                )));
+        self.lexer_error().map_or(Ok(()), Err)
+    }
+
+    /// The error of an error token.
+    fn lexer_error(&self) -> Option<Error> {
+        let Some(tokens::Token::Error(msg)) = &self.current_token else {
+            return None;
+        };
+        let close = match msg.as_str() {
+            "unterminated double quote" => '"',
+            "unterminated single quote" => '\'',
+            "unterminated subscript" => ']',
+            "unterminated command substitution" => return Some(self.unclosed_at_end(')')),
+            lexer::UNCLOSED_ARITHMETIC | lexer::UNCLOSED_GROUP | UNCLOSED_ARRAY => ')',
+            lexer::UNCLOSED_PARAMETER => '}',
+            lexer::UNCLOSED_BACKTICK => '`',
+            _ => {
+                return Some(self.error_at_token(format!("syntax error: {msg}")));
             }
-            return Err(self.error(format!("syntax error: {}", msg)));
-        }
-        Ok(())
+        };
+        Some(self.error_at_token(format!(
+            "unexpected EOF while looking for matching `{close}'"
+        )))
+    }
+
+    fn error_at_token(&self, message: String) -> Error {
+        let start = self.current_span.start;
+        Error::parse_at(message, start.line, start.column)
+    }
+
+    /// bash reads a `$( )` or `<( )` with the parser itself, which notices the
+    /// missing end on the line after the last one.
+    fn unclosed_at_end(&self, close: char) -> Error {
+        Error::parse_at(
+            format!("unexpected EOF while looking for matching `{close}'"),
+            self.lexer.position().line + usize::from(!self.input.ends_with('\n')),
+            1,
+        )
     }
 
     /// Parse the input and return the AST.
@@ -603,8 +651,8 @@ impl<'a> Parser<'a> {
         )
     }
 
-    /// Top-level command loop. Each command is stored with the line its
-    /// terminator (newline, `;`, `&` or EOF) sits on.
+    /// Top-level command loop. Each command is stored with the last line read
+    /// for it, see [`Script::command_end_lines`].
     fn parse_script_into(&mut self, commands: &mut Vec<(Command, usize)>) -> Result<()> {
         // Check if the very first token is an error
         self.check_error_token()?;
@@ -612,7 +660,13 @@ impl<'a> Parser<'a> {
         while self.current_token.is_some() {
             self.tick()?;
             self.skip_newlines()?;
-            self.check_error_token()?;
+            if let Some(err) = self.lexer_error() {
+                // The complete commands before this line still run.
+                let start = self.current_span.start;
+                self.failed_command_line = start.line;
+                self.failed_command_start = (start.offset, start.line);
+                return Err(err);
+            }
             if self.current_token.is_none() {
                 break;
             }
@@ -623,7 +677,7 @@ impl<'a> Parser<'a> {
             self.top_level_list = true;
             let parsed = self.parse_command_list()?.map(|cmd| {
                 self.top_starts.push((start_offset, start_line));
-                commands.push((*cmd, self.current_span.start.line));
+                commands.push((*cmd, self.last_line_read()));
             });
             if parsed.is_none()
                 && self.current_token.is_some()
@@ -641,6 +695,19 @@ impl<'a> Parser<'a> {
             return Err(err);
         }
         Ok(())
+    }
+
+    /// The last line read for the command that ends at the current token: its
+    /// terminator's, or that of the here-document bodies after it.
+    fn last_line_read(&self) -> usize {
+        let line = self.current_span.start.line;
+        if self.peeked_token.is_some()
+            || !matches!(self.current_token, Some(tokens::Token::Newline))
+        {
+            return line;
+        }
+        let next = self.lexer.position();
+        line.max(next.line - usize::from(next.column == 1))
     }
 
     fn advance(&mut self) {
@@ -963,6 +1030,19 @@ impl<'a> Parser<'a> {
                             fd: Some(fd),
                             fd_var: None,
                             kind: RedirectKind::DupOutput,
+                            target,
+                            heredoc_delim: None,
+                        });
+                    }
+                }
+                Some(tokens::Token::DupFdInWord(fd)) => {
+                    let fd = *fd;
+                    self.advance();
+                    if let Ok(target) = self.expect_word() {
+                        redirects.push(Redirect {
+                            fd: Some(fd),
+                            fd_var: None,
+                            kind: RedirectKind::DupInput,
                             target,
                             heredoc_delim: None,
                         });
@@ -1907,7 +1987,9 @@ impl<'a> Parser<'a> {
             }
         }
 
+        self.push_depth()?; // `time time time ...`
         let command = self.parse_pipeline()?;
+        self.pop_depth();
 
         Ok(CompoundCommand::Time(Box::new(TimeCommand {
             posix_format,
@@ -2079,6 +2161,15 @@ impl<'a> Parser<'a> {
     /// Parse arithmetic command ((expression))
     /// Parse [[ conditional expression ]]
     fn parse_conditional(&mut self) -> Result<CompoundCommand> {
+        // The source of `c[$k]` tells its quotes from those of the value.
+        let was_capturing = self.lexer.capture_raw();
+        self.lexer.set_capture_raw(true);
+        let parsed = self.parse_conditional_words();
+        self.lexer.set_capture_raw(was_capturing);
+        parsed
+    }
+
+    fn parse_conditional_words(&mut self) -> Result<CompoundCommand> {
         self.advance(); // consume '[['
 
         let mut words = Vec::new();
@@ -2224,6 +2315,20 @@ impl<'a> Parser<'a> {
                     kinds.push(CondTok::Op(")"));
                     self.advance();
                 }
+                Some(tokens::Token::DoubleLeftParen) if !saw_regex_op => {
+                    for _ in 0..2 {
+                        words.push(Word::literal("("));
+                        kinds.push(CondTok::Op("("));
+                    }
+                    self.advance();
+                }
+                Some(tokens::Token::DoubleRightParen) => {
+                    for _ in 0..2 {
+                        words.push(Word::literal(")"));
+                        kinds.push(CondTok::Op(")"));
+                    }
+                    self.advance();
+                }
                 // Inside `[[ ]]` these are string comparison operators, not
                 // redirections (bash's conditional grammar has no redirects).
                 Some(tokens::Token::RedirectIn) => {
@@ -2252,9 +2357,9 @@ impl<'a> Parser<'a> {
                     self.advance();
                 }
                 None => {
-                    return Err(crate::error::Error::parse(
-                        "unexpected end of input in [[ ]]".to_string(),
-                    ));
+                    return Err(
+                        self.error_at_token("syntax error: unexpected end of file".to_string())
+                    );
                 }
                 _ => {
                     // Any other token (`;`, `3<`, `|`) is outside the
@@ -2370,8 +2475,8 @@ impl<'a> Parser<'a> {
                     return self.parse_subshell();
                 }
                 Err(false) => {
-                    return Err(Error::parse(
-                        "unexpected end of input in arithmetic command".to_string(),
+                    return Err(self.error_at_token(
+                        "unexpected EOF while looking for matching `)'".to_string(),
                     ));
                 }
             };
@@ -2514,8 +2619,8 @@ impl<'a> Parser<'a> {
                     self.advance();
                 }
                 None => {
-                    return Err(Error::parse(
-                        "unexpected end of input in arithmetic command".to_string(),
+                    return Err(self.error_at_token(
+                        "unexpected EOF while looking for matching `)'".to_string(),
                     ));
                 }
                 _ => {
@@ -2850,15 +2955,62 @@ impl<'a> Parser<'a> {
         None
     }
 
-    /// Parse a simple command with redirections
+    /// Report `err` once the command is parsed, unless one came before.
+    fn defer_error(&self, err: Error) {
+        let first = self.deferred_error.take();
+        self.deferred_error.set(first.or(Some(err)));
+    }
+
+    /// `))` read as one token where the grammar closes two groups, as in
+    /// `(a=(1 2))` or `[[ (a && (b)) ]]`: take the first `)` and leave the
+    /// second as the current token. False if there is no `))` here.
+    fn take_half_of_double_paren(&mut self) -> bool {
+        if !matches!(self.current_token, Some(tokens::Token::DoubleRightParen)) {
+            return false;
+        }
+        self.current_token = Some(tokens::Token::RightParen);
+        self.current_span.start.offset += 1;
+        self.current_span.start.column += 1;
+        self.prev_token_end = self.current_span.start.offset;
+        true
+    }
+
     /// Collect array elements between `(` and `)` tokens into a `Vec<Word>`.
     fn collect_array_elements(&mut self) -> Vec<Word> {
         let mut elements = Vec::new();
+        // End of the element just parsed (`a=(x<(cmd) y)`).
+        let mut join_end = usize::MAX;
         loop {
+            if self.current_span.start.offset == join_end {
+                match self.join_adjacent_word(&mut elements, &mut []) {
+                    Ok(true) => {
+                        join_end = self.prev_token_end;
+                        continue;
+                    }
+                    Ok(false) => {}
+                    Err(err) => {
+                        self.defer_error(err);
+                        break;
+                    }
+                }
+            }
+            if self.take_half_of_double_paren() {
+                break;
+            }
             match &self.current_token {
                 Some(tokens::Token::RightParen) => {
                     self.advance();
                     break;
+                }
+                Some(tokens::Token::ProcessSubIn | tokens::Token::ProcessSubOut) => {
+                    match self.expect_word() {
+                        Ok(word) => elements.push(word),
+                        Err(err) => {
+                            self.defer_error(err);
+                            break;
+                        }
+                    }
+                    join_end = self.prev_token_end;
                 }
                 Some(tokens::Token::Word(elem))
                 | Some(tokens::Token::LiteralWord(elem))
@@ -2891,8 +3043,14 @@ impl<'a> Parser<'a> {
                     };
                     elements.push(self.with_raw(word));
                     self.advance();
+                    join_end = self.prev_token_end;
                 }
-                None => break,
+                None => {
+                    self.current_token = Some(tokens::Token::Error(UNCLOSED_ARRAY.to_string()));
+                    break;
+                }
+                // The caller stops at it.
+                Some(tokens::Token::Error(_)) => break,
                 // bash: `a=(1 & 2)` is a syntax error at the operator.
                 Some(
                     tokens::Token::Semicolon
@@ -2911,8 +3069,7 @@ impl<'a> Parser<'a> {
                     | tokens::Token::RedirectIn,
                 ) => {
                     let err = self.error("unexpected token");
-                    let first = self.deferred_error.take();
-                    self.deferred_error.set(first.or(Some(err)));
+                    self.defer_error(err);
                     self.advance();
                 }
                 _ => {
@@ -3018,8 +3175,7 @@ impl<'a> Parser<'a> {
             }
             if matches!(self.current_token, Some(tokens::Token::LeftParen)) {
                 let err = self.error("unexpected token");
-                let first = self.deferred_error.take();
-                self.deferred_error.set(first.or(Some(err)));
+                self.defer_error(err);
             }
             // Empty assignment: VAR=
             let mut empty = Word::literal("");
@@ -3053,11 +3209,7 @@ impl<'a> Parser<'a> {
         } else {
             let mut w = self.parse_word(value_str);
             if glob_escaped {
-                for part in &mut w.parts {
-                    if let WordPart::Literal(s) = part {
-                        *s = unescape_glob_literal(s);
-                    }
-                }
+                unescape_glob_parts(&mut w.parts);
             }
             w
         };
@@ -3158,7 +3310,7 @@ impl<'a> Parser<'a> {
                 let printed = if quoted {
                     single_quote(&eof)
                 } else {
-                    raw.to_string()
+                    eof.clone()
                 };
                 (eof, quoted, printed)
             }
@@ -3196,7 +3348,12 @@ impl<'a> Parser<'a> {
         let mut target = if quoted {
             Word::quoted_literal(content.clone())
         } else {
-            self.parse_word(heredoc_body_escapes(&content))
+            // A body expands as inside double quotes.
+            let mut body =
+                self.parse_word(lexer::Lexer::heredoc_body_escapes(&content, self.max_depth));
+            body.quoted = true;
+            body.part_quoted = Vec::new();
+            body
         };
         target.raw = Some(content);
 
@@ -3377,6 +3534,7 @@ impl<'a> Parser<'a> {
                     | tokens::Token::DupFdWord(_)
                     | tokens::Token::DupInput
                     | tokens::Token::DupFdIn(..)
+                    | tokens::Token::DupFdInWord(_)
                     | tokens::Token::DupFdClose(_)
                     | tokens::Token::RedirectFdIn(_)
                     | tokens::Token::RedirectReadWrite
@@ -3750,6 +3908,18 @@ impl<'a> Parser<'a> {
                     heredoc_delim: None,
                 });
             }
+            Some(tokens::Token::DupFdInWord(fd)) => {
+                let fd = *fd;
+                self.advance();
+                let target = self.expect_word()?;
+                redirects.push(Redirect {
+                    fd: Some(fd),
+                    fd_var: None,
+                    kind: RedirectKind::DupInput,
+                    target,
+                    heredoc_delim: None,
+                });
+            }
             Some(tokens::Token::DupInput) => {
                 let fd_var = self.pop_fd_var(words);
                 self.advance();
@@ -3874,6 +4044,7 @@ impl<'a> Parser<'a> {
                 let is_input = matches!(self.current_token, Some(tokens::Token::ProcessSubIn));
                 // Span end of the `<(` / `>(` token is exactly the start of the body.
                 let body_start_offset = self.current_span.end.offset;
+                let body_line = self.current_span.end.line;
                 let mut depth = 1;
                 let mut body_end_offset = 0;
                 // Find the end the way `$(...)` does (quote/case/heredoc
@@ -3912,19 +4083,10 @@ impl<'a> Parser<'a> {
                             depth += 1;
                             self.advance();
                         }
-                        Some(tokens::Token::Error(e)) => {
-                            let msg = e.clone();
-                            self.advance();
-                            return Err(Error::parse(format!(
-                                "lexer error in process substitution: {}",
-                                msg
-                            )));
+                        Some(tokens::Token::Error(_)) => {
+                            return Err(self.error("unexpected token"));
                         }
-                        None => {
-                            return Err(Error::parse(
-                                "unexpected end of input in process substitution".to_string(),
-                            ));
-                        }
+                        None => return Err(self.unclosed_at_end(')')),
                         _ => {
                             self.advance();
                         }
@@ -3939,28 +4101,12 @@ impl<'a> Parser<'a> {
                 // source slice instead of cloning it so nested `<(...)` cannot retain
                 // repeated near-full-size String bodies; charge body bytes because the
                 // child lexer must rescan whitespace/comments that produce no tokens.
-                if self.current_depth >= self.max_depth {
-                    return Err(Error::parse(format!(
-                        "AST nesting too deep ({} levels, max {})",
-                        self.current_depth + 1,
-                        self.max_depth
-                    )));
-                }
                 let inner_result = {
                     let cmd_src = self
                         .input
                         .get(body_start_offset..body_end_offset)
                         .unwrap_or("");
-                    let mut inner_parser = Parser::with_limits_and_timeout(
-                        cmd_src,
-                        self.max_depth,
-                        self.fuel.get(),
-                        self.timeout,
-                    );
-                    inner_parser.execution_budget = self.execution_budget.clone();
-                    inner_parser.current_depth = self.current_depth + 1;
-                    inner_parser.started_at = self.started_at;
-                    inner_parser.set_skip_backtick_defer(self.lexer.skip_backtick_defer());
+                    let mut inner_parser = self.nested_parser(cmd_src, body_line)?;
                     let mut commands = Vec::new();
                     let result = inner_parser
                         .parse_script_into(&mut commands)
@@ -4043,13 +4189,14 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// Parser for a `$(...)` body, on the heap: one lives per nesting level
-    /// while the inner script parses, so keeping it out of `parse_word`'s
-    /// frame leaves room for deep nesting (TM-DOS-044).
+    /// Parser for a `$(...)` or `<(...)` body that starts on `line`. On the
+    /// heap: one lives per nesting level while the inner script parses, so
+    /// keeping it out of `parse_word`'s frame leaves room for deep nesting
+    /// (TM-DOS-044).
     // THREAT[TM-DOS-021]: Propagate parent parser limits to child parser
     // to prevent depth limit bypass via nested command substitution.
     #[inline(never)]
-    fn nested_parser<'b>(&self, src: &'b str) -> Result<Box<Parser<'b>>> {
+    fn nested_parser<'b>(&self, src: &'b str, line: usize) -> Result<Box<Parser<'b>>> {
         if self.current_depth >= self.max_depth {
             return Err(Error::parse(format!(
                 "AST nesting too deep ({} levels, max {})",
@@ -4068,9 +4215,9 @@ impl<'a> Parser<'a> {
         parser.execution_budget = self.execution_budget.clone();
         parser.set_options(self.options.clone());
         parser.set_skip_backtick_defer(self.lexer.skip_backtick_defer());
-        // `$( )` spans count from the outer word's line, so `$LINENO` and
-        // error line numbers inside it match bash.
-        let shift = self.current_span.start.line.saturating_sub(1);
+        // Spans count from the outer script's line, so `$LINENO` and error
+        // line numbers inside the body match bash.
+        let shift = line.saturating_sub(1);
         if shift > 0 {
             parser.lexer.shift_lines(shift);
             parser.current_span.start.line += shift;
@@ -4117,14 +4264,7 @@ impl<'a> Parser<'a> {
             // Check for array length ${#arr[@]} or ${#arr[*]}
             if chars.peek() == Some(&'[') {
                 chars.next(); // consume '['
-                let mut index = String::new();
-                while let Some(&c) = chars.peek() {
-                    if c == ']' {
-                        chars.next();
-                        break;
-                    }
-                    index.push(chars.next().unwrap());
-                }
+                let index = read_subscript(chars);
                 // Consume closing }
                 if chars.peek() == Some(&'}') {
                     chars.next();
@@ -4147,7 +4287,7 @@ impl<'a> Parser<'a> {
                     push_part!(WordPart::Length(var_name));
                 }
             }
-        } else if chars.peek() == Some(&'!') {
+        } else if chars.peek() == Some(&'!') && !names_last_job(chars) {
             // Check for ${!arr[@]} or ${!arr[*]} - array indices
             // or ${!var} - indirect expansion
             chars.next(); // consume '!'
@@ -4175,14 +4315,7 @@ impl<'a> Parser<'a> {
             // Check for array indices ${!arr[@]} or ${!arr[*]}
             if chars.peek() == Some(&'[') {
                 chars.next(); // consume '['
-                let mut index = String::new();
-                while let Some(&c) = chars.peek() {
-                    if c == ']' {
-                        chars.next();
-                        break;
-                    }
-                    index.push(chars.next().unwrap());
-                }
+                let index = read_subscript(chars);
                 if chars.peek() == Some(&'}') {
                     chars.next();
                     if index == "@" || index == "*" {
@@ -4270,15 +4403,8 @@ impl<'a> Parser<'a> {
             } else {
                 // ${!prefix*} or ${!prefix@} - prefix matching
                 let suffix = self.read_brace_operand(chars);
-                // `${!ref@a}`: transform the variable `ref` names.
-                if push_indirect_transformation(
-                    parts,
-                    part_quoted,
-                    in_quoted_segment,
-                    &var_name,
-                    &suffix,
-                ) {
-                } else if suffix.ends_with('*') || suffix.ends_with('@') {
+                // `${!pre@}` lists names, `${!ref@Q}` transforms what `ref` names.
+                if suffix.ends_with('*') || suffix.ends_with('@') {
                     let full_prefix = format!("{}{}", var_name, &suffix[..suffix.len() - 1]);
                     push_part!(WordPart::PrefixMatch {
                         prefix: full_prefix,
@@ -4303,10 +4429,10 @@ impl<'a> Parser<'a> {
             }
 
             // Handle special parameters: ${@...}, ${*...}, ${-...},
-            // ${?...}, ${$...}
+            // ${?...}, ${$...}, ${!...}
             if var_name.is_empty()
                 && let Some(&c) = chars.peek()
-                && matches!(c, '@' | '*' | '-' | '?' | '$' | '#')
+                && matches!(c, '@' | '*' | '-' | '?' | '$' | '#' | '!')
             {
                 var_name.push(chars.next().unwrap());
             }
@@ -4318,15 +4444,7 @@ impl<'a> Parser<'a> {
             let had_subscript = chars.peek() == Some(&'[');
             if chars.peek() == Some(&'[') {
                 chars.next(); // consume '['
-                let mut index = String::new();
-                scan_parameter_subscript(chars, |c| index.push(c));
-                // Strip surrounding quotes from index (e.g. "foo" -> foo)
-                if index.len() >= 2
-                    && ((index.starts_with('"') && index.ends_with('"'))
-                        || (index.starts_with('\'') && index.ends_with('\'')))
-                {
-                    index = index[1..index.len() - 1].to_string();
-                }
+                let index = read_subscript(chars);
                 // After ], check for operators on array subscripts
                 if let Some(&next_c) = chars.peek() {
                     if next_c == ':' {
@@ -4559,6 +4677,10 @@ impl<'a> Parser<'a> {
                                 }
                                 continue;
                             }
+                            if ch == '$' {
+                                self.copy_nested_expansion(chars, &mut pattern);
+                                continue;
+                            }
                             if ch == '"' {
                                 in_dq = !in_dq;
                             } else if !in_dq && (ch == '/' || ch == '}') {
@@ -4590,6 +4712,10 @@ impl<'a> Parser<'a> {
                                     if let Some(n) = chars.next() {
                                         repl.push(n);
                                     }
+                                    continue;
+                                }
+                                if ch == '$' {
+                                    self.copy_nested_expansion(chars, &mut repl);
                                     continue;
                                 }
                                 if ch == '"' {
@@ -4700,21 +4826,8 @@ impl<'a> Parser<'a> {
                     }
                     '@' => {
                         chars.next();
-                        if let Some(&op) = chars.peek() {
-                            chars.next();
-                            if chars.peek() == Some(&'}') {
-                                chars.next();
-                            }
-                            push_part!(WordPart::Transformation {
-                                name: var_name,
-                                operator: op,
-                            });
-                        } else {
-                            if chars.peek() == Some(&'}') {
-                                chars.next();
-                            }
-                            push_part!(WordPart::Variable(var_name));
-                        }
+                        let operator = self.read_brace_operand(chars);
+                        push_part!(transformation_part(var_name, &operator));
                     }
                     '}' => {
                         chars.next();
@@ -4876,17 +4989,18 @@ impl<'a> Parser<'a> {
                         // permission gate as a real command name. Keep the part
                         // so the word stays non-literal, and remember the error so
                         // `parse_script` can reject the script like bash does.
-                        let nested_result = match self.nested_parser(&cmd_str) {
-                            Ok(mut parser) => {
-                                let res = parser.parse_inner();
-                                // THREAT[TM-DOS-024]: Charge parent parser for
-                                // fuel consumed inside `$(...)` so sibling
-                                // substitutions cannot each get a fresh budget.
-                                self.fuel.set(parser.fuel.get());
-                                res
-                            }
-                            Err(err) => Err(err),
-                        };
+                        let nested_result =
+                            match self.nested_parser(&cmd_str, self.current_span.start.line) {
+                                Ok(mut parser) => {
+                                    let res = parser.parse_inner();
+                                    // THREAT[TM-DOS-024]: Charge parent parser for
+                                    // fuel consumed inside `$(...)` so sibling
+                                    // substitutions cannot each get a fresh budget.
+                                    self.fuel.set(parser.fuel.get());
+                                    res
+                                }
+                                Err(err) => Err(err),
+                            };
                         match nested_result {
                             Ok(script) => {
                                 push_part!(WordPart::CommandSubstitution(script.commands));
@@ -4950,6 +5064,25 @@ impl<'a> Parser<'a> {
         )
     }
 
+    /// Copy one `$`, with all of the `${...}` or `$(...)` that it starts: the
+    /// `/`, `}` and quotes in there are not the enclosing operand's.
+    fn copy_nested_expansion(
+        &self,
+        chars: &mut std::iter::Peekable<std::str::Chars<'_>>,
+        out: &mut String,
+    ) {
+        out.extend(chars.next());
+        match chars.peek() {
+            Some('(') => copy_paren_expansion(chars, out),
+            Some('{') => {
+                out.extend(chars.next());
+                out.push_str(&self.read_brace_operand(chars));
+                out.push('}');
+            }
+            _ => {}
+        }
+    }
+
     /// Read operand for brace expansion (everything until closing brace)
     fn read_brace_operand(&self, chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> String {
         let mut operand = String::new();
@@ -4965,14 +5098,7 @@ impl<'a> Parser<'a> {
                 operand.push(chars.next().unwrap());
                 if chars.peek() == Some(&'(') {
                     // `${x:-$(echo })}`: the substitution owns its braces.
-                    operand.push(chars.next().unwrap());
-                    let mut scanner = subst_scan::SubstScanner::new();
-                    for n in chars.by_ref() {
-                        operand.push(n);
-                        if scanner.feed(n) == subst_scan::Step::Close {
-                            break;
-                        }
-                    }
+                    copy_paren_expansion(chars, &mut operand);
                 }
             } else if c == '{' {
                 depth += 1;
@@ -5215,6 +5341,123 @@ fn scan_parameter_subscript(
     None
 }
 
+/// `${!}`, `${!-x}`, `${!:0:2}`: nothing or an operator follows the `!`, so this is
+/// `$!` itself and not an indirect expansion.
+fn names_last_job(chars: &std::iter::Peekable<std::str::Chars<'_>>) -> bool {
+    matches!(
+        chars.clone().nth(1),
+        Some('}' | '-' | ':' | '=' | '+' | '?' | '%' | '/' | '^' | ',')
+    )
+}
+
+/// The text of a subscript, after its `[` was consumed, without surrounding
+/// quotes (`"foo"` is `foo`). Single quotes that hold `$x` or `$(cmd)` as
+/// plain text are kept.
+fn read_subscript(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> String {
+    let mut index = String::new();
+    scan_parameter_subscript(chars, |c| index.push(c));
+    if index.len() >= 2
+        && ((index.starts_with('"')
+            && index.ends_with('"')
+            && !index[1..index.len() - 1].contains(['\'', '\\', '"']))
+            || (index.starts_with('\'')
+                && index.ends_with('\'')
+                && !index.contains(['$', '`', '\\', '"'])))
+    {
+        index = index[1..index.len() - 1].to_string();
+    }
+    index
+}
+
+/// Copy the rest of `$(...)` or `$((...))`, after its `$` was copied.
+fn copy_paren_expansion(chars: &mut impl Iterator<Item = char>, out: &mut String) {
+    let Some(open) = chars.next() else { return };
+    out.push(open);
+    let mut arithmetic = false;
+    let mut depth = 1usize;
+    let mut scanner = subst_scan::SubstScanner::new();
+    for (i, c) in chars.by_ref().enumerate() {
+        out.push(c);
+        if i == 0 && c == '(' {
+            arithmetic = true;
+        }
+        if arithmetic {
+            // `<<` and `#` mean nothing special here.
+            match c {
+                '(' => depth += 1,
+                ')' => depth -= 1,
+                _ => {}
+            }
+            if depth == 0 {
+                break;
+            }
+        } else if scanner.feed(c) == subst_scan::Step::Close {
+            break;
+        }
+    }
+}
+
+/// Byte length of the expansion that `text` starts with (`$x`, `${...}`,
+/// `$(...)`, `$((...))`, `$'...'` or a backtick pair); 1 for a lone `$`.
+pub(crate) fn expansion_len(text: &str) -> usize {
+    let mut chars = text.chars().peekable();
+    let mut used = String::new();
+    used.extend(chars.next());
+    if used == "`" {
+        while let Some(c) = chars.next() {
+            used.push(c);
+            match c {
+                '`' => break,
+                '\\' => used.extend(chars.next()),
+                _ => {}
+            }
+        }
+        return used.len();
+    }
+    match chars.peek() {
+        Some('(') => copy_paren_expansion(&mut chars, &mut used),
+        Some('{') => {
+            let mut depth = 0usize;
+            while let Some(c) = chars.next() {
+                used.push(c);
+                match c {
+                    '\x00' | '\\' => used.extend(chars.next()),
+                    '$' if chars.peek() == Some(&'(') => {
+                        copy_paren_expansion(&mut chars, &mut used);
+                    }
+                    '{' => depth += 1,
+                    '}' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Some('\'') => {
+            used.extend(chars.next());
+            while let Some(c) = chars.next() {
+                used.push(c);
+                match c {
+                    '\'' => break,
+                    '\\' => used.extend(chars.next()),
+                    _ => {}
+                }
+            }
+        }
+        Some(c) if c.is_ascii_alphabetic() || *c == '_' => {
+            while let Some(c) = chars.next_if(|c| c.is_ascii_alphanumeric() || *c == '_') {
+                used.push(c);
+            }
+        }
+        Some('?' | '#' | '@' | '*' | '!' | '$' | '-' | '0'..='9') => used.extend(chars.next()),
+        _ => {}
+    }
+    used.len()
+}
+
 pub(crate) fn parameter_subscript_end(value: &str, open: usize) -> Option<usize> {
     let rest = value.get(open..)?.strip_prefix('[')?;
     scan_parameter_subscript(&mut rest.chars(), |_| {}).map(|used| open + 1 + used)
@@ -5241,6 +5484,11 @@ fn bad_brace_parameter(chars: &std::iter::Peekable<std::str::Chars<'_>>) -> Opti
                 // `${#}`, `${##}`, `${#-}`, ...: length of a special parameter
                 // or `$#` itself; leave these to the regular parser.
                 Some(c) if c.is_ascii_alphanumeric() || *c == '_' => true,
+                // `${#%}`, `${#:}`: an operator without its operand.
+                Some(&c @ (':' | '=' | '+' | '%' | '/' | '^' | ',' | '~')) => {
+                    it.next();
+                    return (it.peek() == Some(&'}')).then(|| format!("#{c}"));
+                }
                 _ => return None,
             }
         }
@@ -5306,33 +5554,22 @@ fn bad_substitution_text(inner: &str) -> String {
     format!("${{{shown}}}")
 }
 
-/// `${!ref@a}`: push the transformation of the variable `ref` names
-/// (`suffix` is `@a`). Out of line so `parse_word`'s frame, which recurses
-/// per `$(...)` level, holds no extra `WordPart`.
+/// The operator of `${v@op}`: `text` is everything up to the closing brace.
+fn transformation_operator(text: &str) -> Option<char> {
+    let mut chars = text.chars();
+    let op = chars.next()?;
+    (chars.next().is_none() && "QEPAKakuUL".contains(op)).then_some(op)
+}
+
+/// `${name@text}`. Anything but one known operator letter is a bad
+/// substitution (`${x@PP}`, `${x@P:-b}`), as in bash: skipping the extra text
+/// would let `@P` pass checks that look for it (L-ARITH-001).
 #[inline(never)]
-fn push_indirect_transformation(
-    parts: &mut Vec<WordPart>,
-    part_quoted: &mut Vec<bool>,
-    quoted: bool,
-    var_name: &str,
-    suffix: &str,
-) -> bool {
-    let Some(op) = suffix.strip_prefix('@') else {
-        return false;
-    };
-    let mut chars = op.chars();
-    let Some(c) = chars.next() else {
-        return false;
-    };
-    if chars.next().is_some() || !"QEPAKakuUL".contains(c) || var_name.is_empty() {
-        return false;
+fn transformation_part(name: String, text: &str) -> WordPart {
+    match transformation_operator(text) {
+        Some(operator) => WordPart::Transformation { name, operator },
+        None => WordPart::BadSubstitution(bad_substitution_text(&format!("{name}@{text}"))),
     }
-    parts.push(WordPart::Transformation {
-        name: format!("!{var_name}"),
-        operator: c,
-    });
-    part_quoted.push(quoted);
-    true
 }
 
 /// One field of `${v:offset:length}`: up to a top-level `:` (when
@@ -5362,12 +5599,16 @@ fn read_slice_field(
     field
 }
 
-/// `${##pat}` / `${###}`: `$#` followed by a pattern-removal
-/// operator, not the length of a parameter (`${##}` alone is `${#'#'}`).
+/// `${##pat}`, `${#:-x}`, `${#?x}`: `$#` followed by an operator, not the
+/// length of a parameter (`${##}` and `${#?}` alone are lengths).
 fn hash_param_with_op(chars: &std::iter::Peekable<std::str::Chars<'_>>) -> bool {
     let mut it = chars.clone();
     it.next(); // '#'
-    it.next() == Some('#') && !matches!(it.next(), Some('}') | None)
+    match it.next() {
+        Some(':' | '=' | '+' | '%' | '/' | '^' | ',' | '~') => true,
+        Some('#' | '-' | '?' | '@') => !matches!(it.next(), Some('}') | None),
+        _ => false,
+    }
 }
 
 /// After the parameter of `${...}`: whether `next` cannot start an operator.
@@ -5529,6 +5770,16 @@ fn cond_regex_literal(raw: &str) -> String {
     out
 }
 
+/// [`unescape_glob_literal`] for the literal text of a `QuotedGlobWord` that
+/// is an assigned value. Expansions keep their backslashes, which are data.
+pub(crate) fn unescape_glob_parts(parts: &mut [WordPart]) {
+    for part in parts {
+        if let WordPart::Literal(s) = part {
+            *s = unescape_glob_literal(s);
+        }
+    }
+}
+
 /// Undo the lexer's glob escaping of quoted text (`\*` -> `*`, `\\` -> `\`)
 /// for contexts that never glob.
 pub(crate) fn unescape_glob_literal(s: &str) -> String {
@@ -5537,10 +5788,7 @@ pub(crate) fn unescape_glob_literal(s: &str) -> String {
     while let Some(ch) = chars.next() {
         if ch == '\\'
             && let Some(&next) = chars.peek()
-            && matches!(
-                next,
-                '\\' | '*' | '?' | '[' | ']' | '{' | '}' | '@' | '!' | '+' | '(' | ')' | '|' | '-'
-            )
+            && Lexer::is_glob_escape_char(next)
         {
             out.push(next);
             chars.next();
@@ -5576,93 +5824,45 @@ fn split_arith_for_parts(body: &str) -> Vec<String> {
 /// surrounding blanks trimmed and double quotes removed (bash treats
 /// `(( ... ))` like `let "..."`).
 pub(crate) fn arith_exec_text(raw: &str) -> String {
-    raw.trim().chars().filter(|&c| c != '"').collect()
+    let mut rest = raw.trim();
+    let mut out = String::with_capacity(rest.len());
+    while let Some(at) = rest.find(['"', '$', '`']) {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        if let Some(unquoted) = rest.strip_prefix('"') {
+            rest = unquoted;
+            continue;
+        }
+        // An expansion keeps its own quotes: `(( $(wc -c <<<"a  b") ))`.
+        let (expansion, after) = rest.split_at(expansion_len(rest));
+        out.push_str(expansion);
+        rest = after;
+    }
+    out + rest
 }
 
-/// Backslash handling in an unquoted heredoc body, as in double quotes but
-/// without `"`: `\$`, `` \` `` and `\\` become literal characters (NUL
-/// sentinel for `parse_word`), `\<newline>` joins lines, and any other
-/// backslash is kept. Text inside `$(...)`, `${...}` and `$((...))` is copied
-/// for its own parser (only `\<newline>` is removed); backticks become
-/// `$(...)`.
-fn heredoc_body_escapes(content: &str) -> String {
-    // `\u{1e}`/`\u{1f}` are `parse_word`'s quote-boundary markers, so a body
-    // byte that spells one has to leave here behind the NUL sentinel or it is
-    // read as a marker and dropped. See `lexer::push_literal_char`.
-    if !content.contains(['\\', '`', '\u{1e}', '\u{1f}']) && !content.contains("$'") {
-        return content.to_string();
+/// `` `cmd` `` is command substitution, as `$(cmd)`; inside it `\``, `\$` and
+/// `\\` lose their backslash. The opening backtick was consumed.
+fn backtick_as_subst(
+    chars: &mut std::iter::Peekable<impl Iterator<Item = char>>,
+    out: &mut String,
+) {
+    out.push_str("$(");
+    // `` `(cmd)` `` must not read as `$((`.
+    if chars.peek() == Some(&'(') {
+        out.push(' ');
     }
-    let mut out = String::with_capacity(content.len());
-    let mut chars = content.chars().peekable();
-    while let Some(c) = chars.next() {
-        match c {
-            '\\' => match chars.peek() {
-                Some('$' | '`' | '\\') => {
-                    out.push('\x00');
-                    out.push(chars.next().unwrap_or_default());
-                }
-                Some('\n') => {
-                    chars.next();
-                }
-                _ => out.push('\\'),
-            },
-            // `$'...'` is not ANSI-C quoting in a here-document.
-            '$' if chars.peek() == Some(&'\'') => {
-                out.push('\x00');
-                out.push('$');
+    while let Some(ch) = chars.next() {
+        match ch {
+            '`' => break,
+            '\\' if matches!(chars.peek(), Some('`' | '$' | '\\')) => out.extend(chars.next()),
+            '\\' if chars.peek() == Some(&'\n') => {
+                chars.next();
             }
-            '$' if matches!(chars.peek(), Some('(' | '{')) => {
-                out.push('$');
-                let open = chars.next().unwrap_or_default();
-                out.push(open);
-                let close = if open == '(' { ')' } else { '}' };
-                let mut depth = 1usize;
-                while let Some(ch) = chars.next() {
-                    if ch == '\\' && chars.peek() == Some(&'\n') {
-                        chars.next();
-                        continue;
-                    }
-                    out.push(ch);
-                    if ch == '\\' {
-                        if let Some(n) = chars.next() {
-                            out.push(n);
-                        }
-                    } else if ch == open {
-                        depth += 1;
-                    } else if ch == close {
-                        depth -= 1;
-                        if depth == 0 {
-                            break;
-                        }
-                    }
-                }
-            }
-            // `cmd` is command substitution, as `$(cmd)`; inside it `\``,
-            // `\$` and `\\` lose their backslash.
-            '`' => {
-                out.push_str("$(");
-                while let Some(ch) = chars.next() {
-                    match ch {
-                        '`' => break,
-                        '\\' if matches!(chars.peek(), Some('`' | '$' | '\\')) => {
-                            out.push(chars.next().unwrap_or_default());
-                        }
-                        '\\' if chars.peek() == Some(&'\n') => {
-                            chars.next();
-                        }
-                        _ => out.push(ch),
-                    }
-                }
-                out.push(')');
-            }
-            '\u{1e}' | '\u{1f}' => {
-                out.push('\x00');
-                out.push(c);
-            }
-            _ => out.push(c),
+            _ => out.push(ch),
         }
     }
-    out
+    out.push(')');
 }
 
 /// One `[[ ]]` token for [`check_conditional`]: a word (with its text when
@@ -5800,6 +6000,30 @@ fn cond_term(t: &[CondTok], pos: &mut usize, depth: usize) -> std::result::Resul
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    /// THREAT[TM-DOS-165]: 326 bytes of these took 3 s, 519 took 2 GB: each
+    /// level read a longer text than the one around it.
+    #[test]
+    fn nested_extglob_groups_parse_in_time() {
+        for (open, close) in [
+            ("@(\u{1e}@($(!(.$(", "))))))"),
+            ("@(>( $(@($(", ")))))"),
+            ("!($(@($()>($(", "))))))"),
+            ("2@($(@(2$(@+", "))))"),
+        ] {
+            for tail in ["", "\"${\\)(,\t}}}}"] {
+                let script = open.repeat(24) + tail + &close.repeat(24);
+                let start = Instant::now();
+                let _ = std::thread::Builder::new()
+                    .stack_size(16 << 20)
+                    .spawn(move || Parser::new(&script).parse().is_ok())
+                    .unwrap()
+                    .join()
+                    .unwrap();
+                assert!(start.elapsed().as_secs() < 3, "{open:?} {tail:?}");
+            }
+        }
+    }
 
     #[test]
     fn parameter_subscript_consumption_preserves_escaped_and_quoted_brackets() {
@@ -6466,7 +6690,7 @@ mod tests {
         let mut parent =
             Parser::with_limits_and_timeout("echo ok", 10, 1000, Some(Duration::from_millis(1)));
         parent.started_at = Instant::now() - Duration::from_secs(1);
-        let mut child = parent.nested_parser("echo ok").unwrap();
+        let mut child = parent.nested_parser("echo ok", 1).unwrap();
         assert!(matches!(
             child.parse_inner(),
             Err(Error::ResourceLimit(LimitExceeded::ParserTimeout(_)))

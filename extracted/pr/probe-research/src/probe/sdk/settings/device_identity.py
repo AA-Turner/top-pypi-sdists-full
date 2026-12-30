@@ -215,7 +215,7 @@ def _in_container() -> bool:
     """
     from probe.foundation.identity import get_environment
 
-    return get_environment().is_container
+    return get_environment().has_runtime_mark
 
 
 def _machine_witness() -> str | None:

@@ -1,5 +1,6 @@
+import asyncio
+import inspect
 import json
-import logging
 import unittest
 from datetime import datetime
 from unittest import mock
@@ -29,7 +30,7 @@ from semanticscholar.Tldr import Tldr
 test_vcr = vcr.VCR(
     cassette_library_dir='tests/data',
     path_transformer=vcr.VCR.ensure_suffix('.yaml'),
-    record_mode=['new_episodes'],
+    record_mode='new_episodes',
     match_on=['uri', 'method', 'raw_body'],
     drop_unused_requests=True
 )
@@ -97,7 +98,7 @@ class SemanticScholarTest(unittest.TestCase):
         file = open('tests/data/Release.json', encoding='utf-8')
         data = json.loads(file.read())
         release = Release(data)
-        
+
         self.assertEqual(release.release_id, data['release_id'])
         self.assertEqual(release.readme, data['README'])
         self.assertEqual(len(release.datasets), len(data['datasets']))
@@ -695,6 +696,55 @@ class SemanticScholarTest(unittest.TestCase):
         self.assertGreater(len(log.output), 0, "Nenhum log foi capturado")
         actual_output = '\n'.join(log.output)
         self.assertEqual(actual_output, expected_output)
+
+    @mock.patch('httpx.AsyncClient.request')
+    def test_api_key_not_logged(self, mock_request):
+        mock_request.return_value = httpx.Response(
+            status_code=200, json={'offset': 0, 'data': []})
+        sch = SemanticScholar(api_key='F@k3K3y')
+        with self.assertLogs(level='DEBUG') as log:
+            sch.get_paper_authors('some-id')
+        output = '\n'.join(log.output)
+        self.assertIn("Headers: {'x-api-key': '***'}", output)
+        self.assertIn("-H 'x-api-key: ***'", output)
+        self.assertNotIn('F@k3K3y', output)
+        self.assertEqual(
+            mock_request.call_args.kwargs['headers'],
+            {'x-api-key': 'F@k3K3y'})
+
+    @mock.patch('httpx.AsyncClient.request')
+    def test_api_key_sent_by_all_methods(self, mock_request):
+        '''
+        Discovers every public method, so new ones are covered automatically.
+        '''
+        mock_request.return_value = httpx.Response(
+            status_code=200, json={'offset': 0, 'data': []})
+        for client_class in (SemanticScholar, AsyncSemanticScholar):
+            sch = client_class(api_key='F@k3K3y')
+            for name, method in inspect.getmembers(sch, inspect.ismethod):
+                if name.startswith('_'):
+                    continue
+                with self.subTest(client=client_class.__name__, method=name):
+                    mock_request.reset_mock()
+                    error = None
+                    try:
+                        result = method(*self._fake_required_args(method))
+                        if inspect.isawaitable(result):
+                            asyncio.run(result)
+                    except Exception as e:
+                        error = e
+                    self.assertTrue(
+                        mock_request.called, f'No request made: {error!r}')
+                    for call in mock_request.call_args_list:
+                        self.assertEqual(
+                            call.kwargs['headers'], {'x-api-key': 'F@k3K3y'})
+
+    @staticmethod
+    def _fake_required_args(method):
+        return [
+            ['some-id'] if 'List' in str(param.annotation) else 'some-id'
+            for param in inspect.signature(method).parameters.values()
+            if param.default is inspect.Parameter.empty]
 
     @mock.patch('httpx.AsyncClient.request')
     def test_exception_internal_server_error(self, mock_request):

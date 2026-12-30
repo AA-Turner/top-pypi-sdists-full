@@ -10,23 +10,22 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Literal, cast
 
-from mpp import Challenge, Credential
+from mpp import Challenge, Credential, _x402
 from mpp._parsing import (
     is_legacy_unicode_escaped,
     is_valid_payment_method_id,
     parse_received_authorization,
     validate_payment_method_id,
 )
+from mpp._payment_lifecycle import assert_unexpired
+from mpp._x402 import is_x402_challenge
 from mpp.errors import (
-    InvalidChallengeError,
     LegacyUnicodeEscapedChallengeError,
     NoMethodFoundError,
-    PaymentExpiredError,
     PaymentOutcomeUnknownError,
 )
 from mpp.events import CHALLENGE_RECEIVED, CREDENTIAL_CREATED, EventDispatcher
 from mpp.methods import Method as MethodDefinition
-from mpp.x402._client import is_x402_challenge, x402_credential
 
 # The runtime, offered challenges and request of the selection a transport is running, so a
 # runtime override that does not forward ``request`` still selects for the real request.
@@ -154,6 +153,15 @@ OrderChallenges = Callable[
 
 It receives the candidates in the default order and returns them in preference order; the
 client pays the first one. Returning an empty sequence rejects every offered challenge.
+"""
+
+OnChallenge = Callable[[Challenge], Awaitable[bool | None] | bool | None]
+"""Decides whether to pay the selected challenge, before its credential is created (mppx
+``onChallenge``). It may be async.
+
+Return ``False`` to decline: nothing is paid and no other offer is tried. Return ``True`` or
+``None`` to pay. What it raises propagates, and nothing is paid either. Unlike mppx's, it only
+decides: it can't supply the credential, so any other value raises ``TypeError``.
 """
 
 
@@ -317,14 +325,7 @@ class PaymentRuntime:
         if not _handles(method, challenge, request):
             raise ValueError(f"Method {method.key!r} does not accept this challenge")
         if check_expiry and challenge.expires is not None:
-            try:
-                expires = datetime.fromisoformat(challenge.expires)
-            except (TypeError, ValueError) as error:
-                raise InvalidChallengeError(challenge.id, "invalid expires") from error
-            if expires.tzinfo is None:
-                raise InvalidChallengeError(challenge.id, "invalid expires")
-            if expires <= datetime.now(UTC):
-                raise PaymentExpiredError(challenge.expires)
+            assert_unexpired(challenge.expires, challenge.id, datetime.now(UTC))
 
         payload = {
             **(event_payload or {}),
@@ -345,7 +346,7 @@ class PaymentRuntime:
             )
             if is_x402_challenge(challenge):
                 # x402 methods return the PAYMENT-SIGNATURE header value.
-                credential = x402_credential(challenge, serialized)
+                credential = _x402.client.x402_credential(challenge, serialized)
             else:
                 # A custom method may already have paid before returning legacy padding.
                 credential = parse_received_authorization(serialized)

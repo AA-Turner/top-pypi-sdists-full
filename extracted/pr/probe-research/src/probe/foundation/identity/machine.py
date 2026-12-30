@@ -32,7 +32,7 @@ def read_linux_machine_id() -> str:
     """Linux's machine-id when this process is not in a container and it is usable, else ""."""
     from probe.foundation.service_api import paths
 
-    if get_environment().is_container:
+    if get_environment().has_runtime_mark:
         return ""
     for candidate in paths.MACHINE_ID_FILES:
         try:

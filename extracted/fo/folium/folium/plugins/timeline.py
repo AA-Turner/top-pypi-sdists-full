@@ -1,15 +1,15 @@
-from typing import TextIO
+from typing import Any, Self, TextIO
 
 from branca.element import MacroElement
 
 from folium.elements import JSCSSMixin
 from folium.features import GeoJson
 from folium.folium import Map
-from folium.template import Template
-from folium.utilities import JsCode, get_bounds, remove_empty
+from folium.template import Template, _to_escaped_json
+from folium.utilities import JsCode, TypeJsonValue, get_bounds, remove_empty
 
 
-class Timeline(GeoJson):
+class Timeline(JSCSSMixin, GeoJson):
     """
     Create a layer from GeoJSON with time data to add to a map.
 
@@ -41,6 +41,15 @@ class Timeline(GeoJson):
 
         If `get_interval` is not provided, 'start' and 'end' properties are
         assumed to be present on each feature.
+
+    name : string, default None
+        The name of the Layer, as it will appear in LayerControls.
+    overlay : bool, default True
+        Adds the layer as an optional overlay (True) or the base layer (False).
+    control : bool, default True
+        Whether the Layer will be included in LayerControls.
+    show: bool, default True
+        Whether the layer will be shown on opening.
 
     Examples
     --------
@@ -86,7 +95,6 @@ class Timeline(GeoJson):
               {{ this.data|tojson }},
               {{ this.get_name() }}_options
           );
-          {{ this.get_name() }}.addTo({{ this._parent.get_name() }});
         {% endmacro %}
     """)
 
@@ -103,25 +111,42 @@ class Timeline(GeoJson):
 
     def __init__(
         self,
-        data: dict | str | TextIO,
+        data: dict[str, Any] | str | TextIO,
         get_interval: JsCode | None = None,
-        **kwargs,
+        name: str | None = None,
+        overlay: bool = True,
+        control: bool = True,
+        show: bool = True,
+        **kwargs: TypeJsonValue | JsCode,
     ):
-        super().__init__(data)
+        super().__init__(data, name=name, overlay=overlay, control=control, show=show)
         self._name = "Timeline"
+        # L.timeline only accepts a FeatureCollection
+        self.convert_to_feature_collection()
 
         if get_interval is not None:
             kwargs["get_interval"] = get_interval
 
-        self.options = remove_empty(**kwargs)
+        self.options = remove_empty(**kwargs)  # type: ignore[arg-type]
 
-    def _get_self_bounds(self):
+    def _get_self_bounds(self) -> list[list[float | None]]:
         """
         Computes the bounds of the object itself (not including it's children)
         in the form [[lat_min, lon_min], [lat_max, lon_max]].
 
         """
         return get_bounds(self.data, lonlat=True)
+
+
+def _to_timeline_time(value: str | int | float | None) -> int | float | JsCode | None:
+    """Return the number that Leaflet.timeline needs for `start` and `end`."""
+    if not isinstance(value, str):
+        return value
+    try:
+        return float(value)
+    except ValueError:
+        # A date, parsed the same way as the dates of the features.
+        return JsCode(f"new Date({_to_escaped_json(value)}).getTime()")
 
 
 class TimelineSlider(JSCSSMixin, MacroElement):
@@ -199,6 +224,9 @@ class TimelineSlider(JSCSSMixin, MacroElement):
         ),
     ]
 
+    timelines: list[Timeline]
+    options: dict[str, Any]
+
     def __init__(
         self,
         # arguments relevant to both interval and timestamp mode
@@ -211,14 +239,14 @@ class TimelineSlider(JSCSSMixin, MacroElement):
         show_ticks: bool = True,
         steps: int = 1000,
         playback_duration: int = 10000,
-        **kwargs,
+        **kwargs: TypeJsonValue | JsCode,
     ):
         super().__init__()
         self._name = "TimelineSlider"
 
         kwargs["auto_play"] = auto_play
-        kwargs["start"] = start
-        kwargs["end"] = end
+        kwargs["start"] = _to_timeline_time(start)
+        kwargs["end"] = _to_timeline_time(end)
         kwargs["enable_playback"] = enable_playback
         kwargs["enable_keyboard_controls"] = enable_keyboard_controls
         kwargs["show_ticks"] = show_ticks
@@ -229,22 +257,22 @@ class TimelineSlider(JSCSSMixin, MacroElement):
             """
             function(date) {
                 var newdate = new moment(date);
-                return newdate.format(\""""
-            + date_options
-            + """\");
+                return newdate.format("""
+            + _to_escaped_json(date_options)
+            + """);
             }
         """
         )
 
-        self.timelines: list[Timeline] = []
-        self.options = remove_empty(**kwargs)
+        self.timelines = []
+        self.options = remove_empty(**kwargs)  # type: ignore[arg-type]
 
-    def add_timelines(self, *args):
+    def add_timelines(self, *args: Timeline) -> Self:
         """Add timelines to the control"""
         self.timelines += args  # we do not check for duplicates
         return self
 
-    def render(self, **kwargs):
+    def render(self, **kwargs: Any) -> None:  # type: ignore[override]
         assert isinstance(
             self._parent, Map
         ), "TimelineSlider can only be added to a Map object."

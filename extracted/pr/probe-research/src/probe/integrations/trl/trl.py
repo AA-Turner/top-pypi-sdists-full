@@ -16,6 +16,7 @@ from typing import Any
 from probe.foundation.safe_warn import safe_warn as _diagnostics
 
 from probe.generated.records import RunType
+from probe.generated.samples import TokenCount
 
 from probe.sdk.run import trainer_facts
 
@@ -553,7 +554,7 @@ class TrlTracker:
         self.samples = run.samples.as_producer(PRODUCER)
         self.live = LiveAttempts(self.samples, reward_max=self._reward_max)
         self.floor = self._next_seal = start or self.get_step()
-        plan: dict[str, Any] = {"producers": [PRODUCER]}
+        plan: dict[str, Any] = {"producers": [PRODUCER], "token_count": TokenCount.GENERATED}
         if self._reward_max is not None:
             plan["reward_max"] = self._reward_max
         if self.max_staleness is not None:

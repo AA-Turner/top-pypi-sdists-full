@@ -5,24 +5,26 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from cayu._event_schema import private_event_linkage_value
-from cayu._validation import copy_json_value
-from cayu.approvals._recorded_decision import ApprovalDecision, recorded_approval_decision
+from cayu.approvals._recorded_decision import (
+    APPROVAL_DECISION_EVENT_TYPES,
+    ApprovalDecision,
+    closed_approval_decision,
+    recorded_approval_decision,
+)
 from cayu.approvals.review import (
     DecidedApprovalUnavailable,
     DecidedApprovalView,
-    HumanReviewCall,
     HumanReviewContext,
     HumanReviewSource,
     build_review,
     require_review_authority,
 )
 from cayu.approvals.tools import (
-    PendingToolApproval,
+    PendingPlannedToolRun,
     PendingToolCallApproval,
-    ToolApprovalDecision,
 )
 from cayu.events import Event, EventType
-from cayu.runtime._approval_support import decided_too_late
+from cayu.runtime._approval_support import claimed_approval_decision, reviewed_calls
 from cayu.runtime._event_projection import public_event_linkage_sequence
 from cayu.runtime._recovery_coordinator import _refuse_controller_fork
 from cayu.runtime._session_abandonment import stranded_approval_denial
@@ -32,18 +34,9 @@ from cayu.sessions._pending_tool_round import PENDING_TOOL_ROUND_CHECKPOINT_KEY,
 from cayu.sessions.event_queries import EventQuery
 
 if TYPE_CHECKING:
-    from datetime import datetime
-
     from cayu.applications import CayuApp
-    from cayu.sessions._pending_approval_reader import ApprovalResolutionIntent
     from cayu.sessions.store import SessionStore
 
-_DECISIONS = (
-    EventType.SESSION_RESUMED,
-    EventType.TOOL_CALL_APPROVED,
-    EventType.TOOL_CALL_APPROVAL_DENIED,
-    EventType.TOOL_CALL_APPROVAL_EXPIRED,
-)
 _ENDS = (EventType.TOOL_CALL_COMPLETED, EventType.TOOL_CALL_FAILED, EventType.TOOL_CALL_BLOCKED)
 
 
@@ -108,7 +101,7 @@ async def _inspect(
         )
         if claim is None:
             return unavailable("still_open")
-        claimed = _claimed_decision(waiting, claim, app._clock())
+        claimed = claimed_approval_decision(waiting, claim, app._clock())
     asked, decision, changed = await _events(store, session_id, approval_id)
     # The first record of the decision wins: the claim, its events, and for a denial that
     # couldn't continue its session, the ending, written before its events.
@@ -121,18 +114,19 @@ async def _inspect(
     proposed = await _proposed_round(store, session_id, asked)
     if proposed is None:
         return unavailable("arguments_not_stored", decision=decision, changed_by_approver=changed)
-    shown = {call["tool_call_id"]: call for call in asked.payload["approval"]["tool_calls"]}
-    calls = tuple(
-        HumanReviewCall(
+    planned = {call["tool_call_id"]: call for call in asked.payload["approval"]["tool_calls"]}
+    reviewed = reviewed_calls(
+        PendingToolCallApproval(
             tool_call_id=call.tool_call_id,
             tool_name=call.tool_name,
-            on_grant=pending_approval_reader.call_on_grant(
-                PendingToolCallApproval(
-                    tool_call_id=call.tool_call_id,
-                    tool_name=call.tool_name,
-                    policy_evidence=shown[call.tool_call_id].get("policy_evidence"),
-                    policy_decision=shown[call.tool_call_id].get("policy_decision"),
-                )
+            arguments=call.arguments,
+            policy_evidence=planned[call.tool_call_id].get("policy_evidence"),
+            policy_decision=planned[call.tool_call_id].get("policy_decision"),
+            metadata=planned[call.tool_call_id].get("metadata") or {},
+            # The approval's event has them without their arguments, which nothing keeps.
+            planned_runs=tuple(
+                PendingPlannedToolRun.model_validate({**run, "arguments": {}})
+                for run in planned[call.tool_call_id].get("planned_runs", ())
             ),
         )
         for call in proposed.tool_calls
@@ -149,11 +143,8 @@ async def _inspect(
             secret_resolution_scope=(
                 "unknown" if publication is None else publication.secret_resolution_scope
             ),
-            calls=calls,
-            arguments_by_call={
-                call.tool_call_id: copy_json_value(call.arguments, "review arguments")
-                for call in proposed.tool_calls
-            },
+            calls=reviewed.calls,
+            arguments_by_call=reviewed.arguments_by_call,
             decided=True,
         ),
         session_id=session.id,
@@ -163,6 +154,10 @@ async def _inspect(
         now=app._clock(),
     )
     policy.audit(action="inspect", status=view.status)
+    calls = reviewed.calls
+    if view.status != "permitted":
+        # A tool can name a place after an argument, so a plan is withheld with the arguments.
+        calls = tuple(call.model_copy(update={"planned_runs": ()}) for call in calls)
     # Its reference is left out: nothing can be decided from this.
     return DecidedApprovalView(
         status=view.status,
@@ -191,19 +186,15 @@ async def _private_approval_id(store: SessionStore, session_id: str, approval_id
     return private or approval_id
 
 
-def _claimed_decision(
-    approval: PendingToolApproval, claim: ApprovalResolutionIntent, now: datetime
-) -> ApprovalDecision:
-    if decided_too_late(approval, claim, now):
-        return "expired"
-    return "approved" if claim.decision is ToolApprovalDecision.APPROVE else "denied"
-
-
 async def _events(store: SessionStore, session_id: str, approval_id: str) -> _Decided:
     asked, decision, changed = None, None, False
     query = EventQuery(
         session_id=session_id,
-        event_types=(EventType.TOOL_CALL_APPROVAL_REQUESTED, *_DECISIONS, *_ENDS),
+        event_types=(
+            EventType.TOOL_CALL_APPROVAL_REQUESTED,
+            *APPROVAL_DECISION_EVENT_TYPES,
+            *_ENDS,
+        ),
     )
     records = await store.query_events(query)
     while records:
@@ -219,6 +210,8 @@ async def _events(store: SessionStore, session_id: str, approval_id: str) -> _De
         decision = decision or recorded_approval_decision(event)
         changed = changed or event.payload.get(APPROVED_ARGUMENTS_TERMINAL_FIELD) is True
         changed = changed or "arguments_revision" in event.payload
+        closed = closed_approval_decision(event)
+        changed = changed or (closed is not None and closed.get("changed_by_approver") is True)
     return _Decided(asked, decision, changed)
 
 

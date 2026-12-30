@@ -58,7 +58,9 @@ fn retry_recovers_canonical_writes_after_a_later_apply_error() {
 
         // No force, lock edits, or manual relocation of the completed output.
         sync(dir.path()).assert().success();
-        let recovered = lock::load(&mars_agents::layout::Layout::project(dir.path())).unwrap();
+        let recovered = lock::load(&mars_agents::layout::Layout::project(dir.path()))
+            .unwrap()
+            .installed;
         assert!(recovered.contains_output(".mars", "agents/muse.md"));
         assert!(recovered.contains_output(".mars", "skills/craft"));
         assert!(recovered.contains_output(".codex", "skills/craft"));
@@ -199,8 +201,8 @@ fn replaced_lock_still_recovers_matching_outputs() {
     // A pull or merge replaces the lock the journal was written under.
     lock::write(
         &mars_agents::layout::Layout::project(dir.path()),
-        &lock::LockFile::empty(),
-        &Default::default(),
+        &lock::LockFile::default(),
+        &lock::SharedLock::Records(Default::default()),
     )
     .unwrap();
     sync(dir.path()).assert().success();
@@ -208,6 +210,7 @@ fn replaced_lock_still_recovers_matching_outputs() {
     assert!(
         lock::load(&mars_agents::layout::Layout::project(dir.path()))
             .unwrap()
+            .installed
             .contains_output(".mars", "agents/muse.md")
     );
 }
@@ -302,6 +305,7 @@ fn failed_repair_keeps_corrupt_lock_evidence_across_recovery_attempts() {
     assert!(
         lock::load(&mars_agents::layout::Layout::project(dir.path()))
             .unwrap()
+            .installed
             .contains_output(".mars", "agents/muse.md")
     );
 }
@@ -364,11 +368,17 @@ fn recovered_install_replaces_pending_deletion_for_the_same_path() {
         .unwrap();
     sync(dir.path()).assert().success();
     let mut previous = lock::load(&mars_agents::layout::Layout::project(dir.path())).unwrap();
-    previous.items.get_mut("agent/muse").unwrap().outputs[0].mark_pending_deletion();
+    previous
+        .installed
+        .items
+        .get_mut("agent/muse")
+        .unwrap()
+        .outputs[0]
+        .mark_pending_deletion();
     lock::write(
         &mars_agents::layout::Layout::project(dir.path()),
         &previous,
-        &previous.recorded_targets(),
+        &lock::SharedLock::Records(Box::new(previous.installed.clone())),
     )
     .unwrap();
     fs::remove_file(dir.path().join(".mars/agents/muse.md")).unwrap();
@@ -381,7 +391,9 @@ fn recovered_install_replaces_pending_deletion_for_the_same_path() {
     sync(dir.path()).assert().failure();
     fs::remove_file(dir.path().join(".mars/skills")).unwrap();
     sync(dir.path()).assert().success();
-    let recovered = lock::load(&mars_agents::layout::Layout::project(dir.path())).unwrap();
+    let recovered = lock::load(&mars_agents::layout::Layout::project(dir.path()))
+        .unwrap()
+        .installed;
     let outputs = &recovered.items["agent/muse"].outputs;
     assert_eq!(outputs.len(), 1);
     assert!(outputs[0].installed_checksum().is_some());
@@ -397,7 +409,7 @@ fn an_edited_lock_cannot_have_a_sync_remove_the_recovery_journal() {
         let dir = interrupted_package();
         fs::remove_file(dir.path().join(".mars/skills")).unwrap();
         sync(dir.path()).assert().success();
-        let lock_path = dir.path().join("mars.lock");
+        let lock_path = dir.path().join(".mars/machine.lock");
         let edited = fs::read_to_string(&lock_path)
             .unwrap()
             .replace("agents/muse.md", reserved);
@@ -470,7 +482,9 @@ fn recovery_survives_multiple_failures_and_source_changes() {
         fs::read_to_string(dir.path().join(".mars/agents/muse.md")).unwrap(),
         "---\n---\n# Revised\n"
     );
-    let lock = lock::load(&mars_agents::layout::Layout::project(dir.path())).unwrap();
+    let lock = lock::load(&mars_agents::layout::Layout::project(dir.path()))
+        .unwrap()
+        .installed;
     assert!(lock.contains_output(".mars", "agents/new.md"));
     assert!(lock.contains_output(".mars", "agents/muse.md"));
 }
@@ -485,6 +499,7 @@ fn recovered_output_is_pruned_when_source_was_removed() {
     assert!(
         !lock::load(&mars_agents::layout::Layout::project(dir.path()))
             .unwrap()
+            .installed
             .contains_output(".mars", "agents/muse.md")
     );
 }
@@ -520,7 +535,9 @@ fn interrupted_destination_move_preserves_old_claim_until_removal() {
     fs::remove_file(dir.path().join(".mars/skills")).unwrap();
     sync(dir.path()).assert().success();
     assert!(!dir.path().join(".mars/agents/old.md").exists());
-    let recovered = lock::load(&mars_agents::layout::Layout::project(dir.path())).unwrap();
+    let recovered = lock::load(&mars_agents::layout::Layout::project(dir.path()))
+        .unwrap()
+        .installed;
     assert!(recovered.contains_output(".mars", "agents/new.md"));
     assert!(!recovered.contains_output(".mars", "agents/old.md"));
     let bytes = fs::read(dir.path().join("mars.lock")).unwrap();
@@ -567,7 +584,9 @@ fn repeated_interrupted_destination_moves_keep_every_uncommitted_path_owned() {
         }
         fs::remove_file(dir.path().join(".mars/skills")).unwrap();
         sync(dir.path()).assert().success();
-        let recovered = lock::load(&mars_agents::layout::Layout::project(dir.path())).unwrap();
+        let recovered = lock::load(&mars_agents::layout::Layout::project(dir.path()))
+            .unwrap()
+            .installed;
         for dest in ["committed", "z-first", "a-second"] {
             assert!(!dir.path().join(format!(".mars/agents/{dest}.md")).exists());
             assert!(!recovered.contains_output(".mars", &format!("agents/{dest}.md")));
@@ -632,7 +651,9 @@ fn interrupted_move_keeps_native_agent_on_the_first_successful_retry() {
         );
         assert!(fs::read_to_string(&native).unwrap().contains(expected));
         assert!(!dir.path().join(".mars/agents/old.md").exists());
-        let recovered = lock::load(&mars_agents::layout::Layout::project(dir.path())).unwrap();
+        let recovered = lock::load(&mars_agents::layout::Layout::project(dir.path()))
+            .unwrap()
+            .installed;
         assert!(recovered.contains_output(".mars", "agents/muse.md"));
         assert!(recovered.contains_output(".claude", "agents/muse.md"));
         assert!(!recovered.contains_output(".mars", "agents/old.md"));

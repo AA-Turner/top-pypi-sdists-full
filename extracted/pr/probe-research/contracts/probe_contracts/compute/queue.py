@@ -64,8 +64,9 @@ _AcceleratorCount = Annotated[float, Field(ge=0, le=MAX_JOB_COUNT, allow_inf_nan
 _ScopeName = Annotated[str, StringConstraints(min_length=1, max_length=253), NoNul]
 
 
+# Each has one variant in app/compute/queues/schedulers/.
 class SchedulerKind(StrEnum):
-    """The scheduler whose queue a report reads. Each has one variant in `app/compute/queues/schedulers/`."""
+    """The scheduler whose queue a report reads."""
 
     SLURM = "slurm"
     KUBERNETES = "kubernetes"

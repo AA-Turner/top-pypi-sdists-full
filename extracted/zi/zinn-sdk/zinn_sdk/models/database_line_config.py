@@ -39,6 +39,12 @@ class DatabaseLineConfig:
             engine_version (str | Unset): The engine major (`"18"`, `"8.4"`). Omitted resolves to the newest we offer for
                 that engine, excluding any past-end-of-life carve-out, and the resolved value is pinned onto the line so the
                 invoice and the built cluster agree.
+            attach_to_app (UUID | Unset): Optional. The id of a Zinn® Deploy app of the same organisation. When the database
+                is ready, the platform connects the app to it by itself: it stores the address as a secret (`DATABASE_URL`,
+                `REDIS_URL` for Redis, `MYSQL_URL` for a MySQL database when `DATABASE_URL` is taken) and starts a new release.
+                A name the app already uses is never replaced, and a new PostgreSQL is not connected to an app that has a free
+                database; connect it by hand then. The buyer needs the rights that `POST /v1/containers/{appId}/databases` asks
+                for, else the answer is a `404`.
     """
 
     read_copy_of: UUID | Unset = UNSET
@@ -46,6 +52,7 @@ class DatabaseLineConfig:
     size: str | Unset = UNSET
     engine: DatabaseLineConfigEngine | Unset = UNSET
     engine_version: str | Unset = UNSET
+    attach_to_app: UUID | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -63,6 +70,10 @@ class DatabaseLineConfig:
 
         engine_version = self.engine_version
 
+        attach_to_app: str | Unset = UNSET
+        if not isinstance(self.attach_to_app, Unset):
+            attach_to_app = str(self.attach_to_app)
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update({})
@@ -76,6 +87,8 @@ class DatabaseLineConfig:
             field_dict["engine"] = engine
         if engine_version is not UNSET:
             field_dict["engine_version"] = engine_version
+        if attach_to_app is not UNSET:
+            field_dict["attach_to_app"] = attach_to_app
 
         return field_dict
 
@@ -102,12 +115,20 @@ class DatabaseLineConfig:
 
         engine_version = d.pop("engine_version", UNSET)
 
+        _attach_to_app = d.pop("attach_to_app", UNSET)
+        attach_to_app: UUID | Unset
+        if isinstance(_attach_to_app, Unset):
+            attach_to_app = UNSET
+        else:
+            attach_to_app = UUID(_attach_to_app)
+
         database_line_config = cls(
             read_copy_of=read_copy_of,
             label=label,
             size=size,
             engine=engine,
             engine_version=engine_version,
+            attach_to_app=attach_to_app,
         )
 
         database_line_config.additional_properties = d

@@ -24,6 +24,7 @@ import contextlib
 import contextvars
 import copy
 import fnmatch
+import functools
 import json
 import logging
 import os
@@ -2033,10 +2034,20 @@ def _current_draining(tg_arn):
     return [t for t, _ in kept]
 
 
+def _target_tls_context(alpn=None):
+    """"The load balancer does not validate these certificates": self-signed or expired ones serve."""
+    context = ssl.create_default_context()
+    context.check_hostname = False
+    context.verify_mode = ssl.CERT_NONE
+    if alpn:
+        context.set_alpn_protocols(alpn)
+    return context
+
+
 def _probed(tg):
     """Health checks MiniStack runs itself: HTTP and HTTPS ones on instance and ip targets."""
     return (tg.get("HealthCheckEnabled", True) and tg.get("TargetType", "instance") in ("instance", "ip")
-            and tg.get("HealthCheckProtocol") in ("HTTP", "HTTPS") and tg.get("ProtocolVersion") != "GRPC")
+            and tg.get("HealthCheckProtocol") in ("HTTP", "HTTPS"))
 
 
 def _health_port(tg, target):
@@ -2052,17 +2063,54 @@ def _code_matches(code, matcher):
     return False
 
 
+def _h2_probe(tg, host, port, timeout, grpc):
+    """One health check over HTTP/2, as the eu-north-1 captures show it: (HTTP status, grpc-status of the response
+    headers, 0 when they carry none; trailers are not read)."""
+    https = tg.get("HealthCheckProtocol") == "HTTPS"
+    fields = [(":method", "POST" if grpc else "GET"), (":scheme", "https" if https else "http"),
+              (":path", tg.get("HealthCheckPath") or ("/AWS.ALB/healthcheck" if grpc else "/")), ("host", "AWSALB")]
+    if grpc:
+        fields += [("content-length", "5"), ("te", "trailers"), ("user-agent", "ELB-HealthChecker/2.0"),
+                   ("content-type", "application/grpc")]
+    else:
+        fields.append(("user-agent", "ELB-HealthChecker/2.0"))
+    fields.append(("accept-encoding", "gzip, compressed"))
+
+    async def check():
+        exchange = await _H2Exchange.open(host, port, https, timeout)
+        try:
+            headers = dict((await exchange.request(fields, b"\x00" * 5 if grpc else b"", timeout)).headers)
+        finally:
+            exchange.close()
+        code = headers.get("grpc-status", "0")
+        return int(headers[":status"]), (int(code) if code.isdigit() else None)
+
+    return asyncio.run(asyncio.wait_for(check(), timeout))
+
+
 def _probe(tg, target):
     """One health check: None when it passes, else (reason, description)."""
     import http.client
 
+    version = tg.get("ProtocolVersion")
+    if version in ("GRPC", "HTTP2"):
+        try:
+            status, code = _h2_probe(tg, str(target["Id"]), int(_health_port(tg, target)),
+                                     float(tg.get("HealthCheckTimeoutSeconds") or 5), version == "GRPC")
+        except TimeoutError:
+            return _TIMED_OUT
+        except Exception:
+            return _FAILED
+        if version == "GRPC":
+            return None if code is not None and _code_matches(code, (tg.get("Matcher") or {}).get("GrpcCode") or "12") \
+                else _FAILED
+        if _code_matches(status, (tg.get("Matcher") or {}).get("HttpCode")):
+            return None
+        return "Target.ResponseCodeMismatch", f"Health checks failed with these codes: [{status}]"
     timeout = float(tg.get("HealthCheckTimeoutSeconds") or 5)
     host, port = str(target["Id"]), int(_health_port(tg, target))
     if tg.get("HealthCheckProtocol") == "HTTPS":
-        context = ssl.create_default_context()
-        context.check_hostname = False
-        context.verify_mode = ssl.CERT_NONE
-        conn = http.client.HTTPSConnection(host, port, timeout=timeout, context=context)
+        conn = http.client.HTTPSConnection(host, port, timeout=timeout, context=_target_tls_context())
     else:
         conn = http.client.HTTPConnection(host, port, timeout=timeout)
     try:
@@ -3277,8 +3325,145 @@ async def _await_http_disconnect(receive) -> None:
     """Resolve when the ASGI client goes away."""
     while True:
         message = await receive()
-        if message.get("type") == "http.disconnect":
+        if message.get("type", "").endswith(".disconnect"):
             return
+
+
+websocket_upgrade = contextvars.ContextVar("alb_websocket_upgrade", default=None)
+
+
+def _target_connect_error(host, port, error):
+    return (502, {"Content-Type": "application/json"},
+            json.dumps({"message": f"Target {host}:{port} connect error: {error}"}).encode())
+
+
+def _target_response_headers(fields, dropped=()):
+    """A target's response headers by lowercase name, a repeated one as a list, with the load balancer's own Date."""
+    out = {}
+    for name, value in fields:
+        if (name := name.lower()) not in dropped:
+            out.setdefault(name, []).append(value)
+    out = {name: values[0] if len(values) == 1 else values for name, values in out.items()}
+    out["date"] = formatdate(usegmt=True)
+    return out
+
+
+async def _open_websocket_target(host, port, context, target_path, headers):
+    """Send a WebSocket upgrade to an instance/ip target and return its answer, a 101 with the session to relay."""
+    import h11
+
+    from ministack.core.responses import StreamingResponse
+
+    conn = h11.Connection(h11.CLIENT)
+    writer = None
+    try:
+        fields = [("connection", "upgrade")]
+        for name, value in headers.items():
+            if name == "host" or name.startswith(("x-forwarded-", "x-amzn-")):
+                fields.append((name, value.encode("latin-1")))
+            elif name != "sec-websocket-extensions":
+                fields += [(k, v) for k, v in websocket_upgrade.get() if k.decode("latin-1").lower() == name]
+        reader, writer = await asyncio.wait_for(
+            asyncio.open_connection(host, port, ssl=context), TARGET_CONNECT_TIMEOUT)
+        writer.write(conn.send(h11.Request(method="GET", target=target_path, headers=fields)))
+        writer.write(conn.send(h11.EndOfMessage()))
+        status = 100
+        while status < 200 and status != 101:
+            answer = await asyncio.wait_for(_h11_next(conn, reader), TARGET_IDLE_TIMEOUT)
+            status = answer.status_code
+    except BaseException as e:
+        if writer:
+            writer.close()
+        if not isinstance(e, Exception):
+            raise
+        return _target_connect_error(host, port, e)
+
+    dropped = {"connection", "transfer-encoding"} | ({"upgrade", "sec-websocket-accept"} if status == 101 else set())
+    out_headers = _target_response_headers(
+        ((name.decode("latin-1"), value.decode("latin-1")) for name, value in answer.headers), dropped)
+    if status == 101:
+        return status, out_headers, StreamingResponse(
+            functools.partial(_relay_websocket, reader, writer, conn.trailing_data[0]))
+
+    async def _stream(send, receive):
+        async def body():
+            await send({"type": "http.response.body", "body": b"", "more_body": True})
+            with contextlib.suppress(h11.RemoteProtocolError, OSError, asyncio.TimeoutError):
+                while isinstance(
+                        event := await asyncio.wait_for(_h11_next(conn, reader), TARGET_IDLE_TIMEOUT), h11.Data):
+                    await send({"type": "http.response.body", "body": bytes(event.data), "more_body": True})
+                await send({"type": "http.response.body", "body": b"", "more_body": False})
+
+        tasks = [asyncio.create_task(body()), asyncio.create_task(_await_http_disconnect(receive))]
+        try:
+            await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for task in tasks:
+                task.cancel()
+            writer.close()
+
+    return status, out_headers, StreamingResponse(_stream)
+
+
+async def _relay_websocket(reader, writer, received, send, receive):
+    """Carry one WebSocket session between the client (ASGI messages) and the target that answered 101."""
+    from wsproto.connection import Connection, ConnectionType
+    from wsproto.events import CloseConnection, Message, Ping, TextMessage
+
+    ws = Connection(ConnectionType.CLIENT, trailing_data=received)
+
+    async def client_to_target():
+        while (message := await receive())["type"] == "websocket.receive":
+            data = message.get("text")
+            writer.write(ws.send(Message(data=message["bytes"] if data is None else data)))
+            stalled = loop.call_later(TARGET_IDLE_TIMEOUT, writer.transport.abort)
+            await writer.drain()
+            stalled.cancel()
+        writer.write(ws.send(CloseConnection(code=1000)))
+
+    async def target_to_client():
+        parts = []
+        while True:
+            for event in ws.events():
+                if isinstance(event, Message):
+                    parts.append(event.data)
+                    if event.message_finished:
+                        kind, empty = ("text", "") if isinstance(event, TextMessage) else ("bytes", b"")
+                        await send({"type": "websocket.send", kind: empty.join(parts)})
+                        parts = []
+                elif isinstance(event, Ping):
+                    writer.write(ws.send(event.response()))
+                elif isinstance(event, CloseConnection):
+                    return event.code, event.reason
+            chunk = await reader.read(65536)
+            if not chunk:
+                return None
+            ws.receive_data(chunk)
+
+    loop = asyncio.get_running_loop()
+    client, target = asyncio.create_task(client_to_target()), asyncio.create_task(target_to_client())
+    target.add_done_callback(lambda task: task.cancelled() or task.exception())
+    try:
+        await asyncio.wait((client, target), return_when=asyncio.FIRST_COMPLETED)
+        client.cancel()
+        await asyncio.wait((client,))
+        if not client.cancelled() and not client.exception():
+            await asyncio.wait((target,), timeout=TARGET_IDLE_TIMEOUT)
+            return
+        closed = target.result() if target.done() and not target.exception() else None
+        code, reason = closed or (1001, None)
+        await send({"type": "websocket.close", "code": code, "reason": reason})
+        leaving = asyncio.create_task(_await_http_disconnect(receive))
+        loop.call_later(2 * TARGET_IDLE_TIMEOUT, leaving.cancel)
+        if closed:
+            await asyncio.wait((leaving,), timeout=TARGET_IDLE_TIMEOUT)
+            if leaving.done():
+                writer.write(ws.send(CloseConnection(code=code, reason=reason)))
+    finally:
+        client.cancel()
+        target.cancel()
+        writer.close()
+        loop.call_later(TARGET_IDLE_TIMEOUT, writer.transport.abort)
 
 
 async def _proxy_http_target(target, tg, method, path, headers, body, query_params, raw_query_string=None):
@@ -3312,13 +3497,10 @@ async def _proxy_http_target(target, tg, method, path, headers, body, query_para
     # https://docs.aws.amazon.com/elasticloadbalancing/latest/application/load-balancer-troubleshooting.html#http-504-issues
     from ministack.core.responses import StreamingResponse
 
-    if str(tg.get("Protocol") or "").upper() == "HTTPS":
-        # "The load balancer does not validate these certificates": self-signed or expired ones serve.
-        import ssl
-
-        context = ssl.create_default_context()
-        context.check_hostname = False
-        context.verify_mode = ssl.CERT_NONE
+    context = _target_tls_context() if str(tg.get("Protocol") or "").upper() == "HTTPS" else None
+    if websocket_upgrade.get() is not None:
+        return await _open_websocket_target(host, port, context, target_path, fwd)
+    if context:
         conn = http.client.HTTPSConnection(host, port, timeout=TARGET_CONNECT_TIMEOUT, context=context)
     else:
         conn = http.client.HTTPConnection(host, port, timeout=TARGET_CONNECT_TIMEOUT)
@@ -3346,18 +3528,10 @@ async def _proxy_http_target(target, tg, method, path, headers, body, query_para
         opening.add_done_callback(lambda _: conn.close())
         raise
     if resp is None:
-        return (502, {"Content-Type": "application/json"},
-                json.dumps({"message": f"Target {host}:{port} connect error: {err}"}).encode())
+        return _target_connect_error(host, port, err)
 
-    # Header names are case-insensitive; repeated fields must reach ASGI as
-    # separate values, especially Set-Cookie whose Expires can contain commas.
-    out_headers = {}
-    for name, value in resp.getheaders():
-        out_headers.setdefault(name.lower(), []).append(value)
-    out_headers = {name: values[0] if len(values) == 1 else values
-                   for name, values in out_headers.items()}
-    # The load balancer writes its own Date in place of the target's.
-    out_headers["date"] = formatdate(usegmt=True)
+    # Repeated fields reach ASGI as separate values, especially Set-Cookie whose Expires can contain commas.
+    out_headers = _target_response_headers(resp.getheaders())
     status = resp.status
 
     async def _stream(send, receive):
@@ -3407,11 +3581,66 @@ _H2_DROPPED = frozenset(("connection", "keep-alive", "proxy-connection", "transf
                          "content-length", "host"))
 
 
+class _H2Exchange:
+    """One HTTP/2 request on a fresh connection to a target (TLS with ALPN h2, else prior knowledge)."""
+
+    def __init__(self, reader, writer):
+        import h2.config
+        import h2.connection
+
+        self.reader, self.writer = reader, writer
+        self.conn = h2.connection.H2Connection(h2.config.H2Configuration(client_side=True, header_encoding="utf-8"))
+        self.conn.initiate_connection()
+        self.stream_id, self.pending, self.events = None, b"", []
+
+    @classmethod
+    async def open(cls, host, port, tls, timeout):
+        context = _target_tls_context(["h2"]) if tls else None
+        return cls(*await asyncio.wait_for(asyncio.open_connection(host, port, ssl=context), timeout))
+
+    async def next_events(self, timeout):
+        """Send what the window allows of the request body, then read the target's next frames."""
+        while self.pending:
+            room = min(self.conn.local_flow_control_window(self.stream_id), self.conn.max_outbound_frame_size)
+            if room <= 0:
+                break
+            self.conn.send_data(self.stream_id, self.pending[:room], end_stream=len(self.pending) <= room)
+            self.pending = self.pending[room:]
+        await self._flush()
+        chunk = await asyncio.wait_for(self.reader.read(65536), timeout)
+        if not chunk:
+            raise ConnectionError("target closed the connection")
+        self.events.extend(self.conn.receive_data(chunk))
+        await self._flush()
+
+    async def request(self, fields, data, timeout):
+        """Send the request; returns its ResponseReceived event, leaving later events in ``events``."""
+        import h2.events
+
+        self.stream_id = self.conn.get_next_available_stream_id()
+        self.conn.send_headers(self.stream_id, fields, end_stream=not data)
+        self.pending = data
+        while True:
+            if not self.events:
+                await self.next_events(timeout)
+            event = self.events.pop(0)
+            if isinstance(event, h2.events.ResponseReceived) and event.stream_id == self.stream_id:
+                return event
+            if isinstance(event, (h2.events.StreamReset, h2.events.ConnectionTerminated)):
+                raise ConnectionError(f"target ended the stream: {event}")
+
+    async def _flush(self):
+        self.writer.write(self.conn.data_to_send())
+        await self.writer.drain()
+
+    def close(self):
+        with contextlib.suppress(Exception):
+            self.writer.close()
+
+
 async def _proxy_h2_target(target, tg, method, path, headers, body, query_params, raw_query_string=None):
     """Forward over HTTP/2 (TLS with ALPN h2 for an HTTPS target group, else prior knowledge), relaying the
     response headers, body and trailers, where gRPC sends grpc-status."""
-    import h2.config
-    import h2.connection
     import h2.events
 
     from ministack.core.responses import StreamingResponse
@@ -3422,21 +3651,12 @@ async def _proxy_h2_target(target, tg, method, path, headers, body, query_params
         raw_query_string = urlencode({k: (v if isinstance(v, list) else [v])
                                       for k, v in (query_params or {}).items()}, doseq=True)
     tls = str(tg.get("Protocol") or "").upper() == "HTTPS"
-    context = None
-    if tls:
-        context = ssl.create_default_context()
-        context.check_hostname = False
-        context.verify_mode = ssl.CERT_NONE
-        context.set_alpn_protocols(["h2"])
     try:
-        reader, writer = await asyncio.wait_for(asyncio.open_connection(host, port, ssl=context),
-                                                TARGET_CONNECT_TIMEOUT)
+        exchange = await _H2Exchange.open(host, port, tls, TARGET_CONNECT_TIMEOUT)
     except Exception as e:
         return (502, {"Content-Type": "application/json"},
                 json.dumps({"message": f"Target {host}:{port} connect error: {e}"}).encode())
 
-    conn = h2.connection.H2Connection(h2.config.H2Configuration(client_side=True, header_encoding="utf-8"))
-    conn.initiate_connection()
     lowered = {k.lower(): v for k, v in (headers or {}).items()}
     fields = [(":method", method.upper()), (":scheme", "https" if tls else "http"),
               (":authority", lowered.get("host") or f"{host}:{port}"),
@@ -3447,49 +3667,13 @@ async def _proxy_h2_target(target, tg, method, path, headers, body, query_params
         for item in value if isinstance(value, list) else [value]:
             fields.append((name, str(item)))
     data = body if isinstance(body, (bytes, bytearray)) else (body.encode() if body else b"")
-    stream_id = conn.get_next_available_stream_id()
-    conn.send_headers(stream_id, fields, end_stream=not data)
-    pending = bytes(data)
-    events = []
-
-    async def flush():
-        writer.write(conn.data_to_send())
-        await writer.drain()
-
-    async def next_events():
-        """Send what the window allows of the request body, then read the target's next frames."""
-        nonlocal pending
-        while pending:
-            room = min(conn.local_flow_control_window(stream_id), conn.max_outbound_frame_size)
-            if room <= 0:
-                break
-            conn.send_data(stream_id, pending[:room], end_stream=len(pending) <= room)
-            pending = pending[room:]
-        await flush()
-        chunk = await asyncio.wait_for(reader.read(65536), TARGET_IDLE_TIMEOUT)
-        if not chunk:
-            raise ConnectionError("target closed the connection")
-        events.extend(conn.receive_data(chunk))
-        await flush()
-
-    def close():
-        with contextlib.suppress(Exception):
-            writer.close()
-
     try:
-        response = None
-        while response is None:
-            if not events:
-                await next_events()
-            event = events.pop(0)
-            if isinstance(event, h2.events.ResponseReceived) and event.stream_id == stream_id:
-                response = event
-            elif isinstance(event, (h2.events.StreamReset, h2.events.ConnectionTerminated)):
-                raise ConnectionError(f"target ended the stream: {event}")
+        response = await exchange.request(fields, bytes(data), TARGET_IDLE_TIMEOUT)
     except Exception as e:
-        close()
+        exchange.close()
         return (502, {"Content-Type": "application/json"},
                 json.dumps({"message": f"Target {host}:{port} error: {e}"}).encode())
+    stream_id, events = exchange.stream_id, exchange.events
 
     status = int(dict(response.headers).get(":status", "502"))
     out_headers = {}
@@ -3507,7 +3691,7 @@ async def _proxy_h2_target(target, tg, method, path, headers, body, query_params
         try:
             while not complete:
                 if not events:
-                    reading = asyncio.create_task(next_events())
+                    reading = asyncio.create_task(exchange.next_events(TARGET_IDLE_TIMEOUT))
                     done, _ = await asyncio.wait({reading, disconnected}, return_when=asyncio.FIRST_COMPLETED)
                     if disconnected in done:
                         reading.cancel()
@@ -3518,7 +3702,7 @@ async def _proxy_h2_target(target, tg, method, path, headers, body, query_params
                 if getattr(event, "stream_id", stream_id) != stream_id:
                     continue
                 if isinstance(event, h2.events.DataReceived):
-                    conn.acknowledge_received_data(event.flow_controlled_length, stream_id)
+                    exchange.conn.acknowledge_received_data(event.flow_controlled_length, stream_id)
                     if event.data:
                         await send({"type": "http.response.body", "body": event.data, "more_body": True})
                 elif isinstance(event, h2.events.TrailersReceived):
@@ -3532,7 +3716,7 @@ async def _proxy_h2_target(target, tg, method, path, headers, body, query_params
             return
         finally:
             disconnected.cancel()
-            close()
+            exchange.close()
         await send({"type": "http.response.body", "body": b"", "more_body": False})
         await send({"type": "http.response.trailers", "more_trailers": False,
                     "headers": [(k.encode(), v.encode()) for k, v in trailers]})

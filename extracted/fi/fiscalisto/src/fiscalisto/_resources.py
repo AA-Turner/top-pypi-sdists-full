@@ -430,6 +430,7 @@ if TYPE_CHECKING:
         GetSatDeclarationCalendarParams,
         GetSatIncomeParams,
         GetSatInvoiceSummaryParams,
+        GetSatPayrollParams,
         GetSatRiskCheckParams,
         GetScheduleSettingsParams,
         GetSettlementWithholdingsParams,
@@ -608,6 +609,7 @@ if TYPE_CHECKING:
         ListRulesParams,
         ListSalesOrdersParams,
         ListSandboxesParams,
+        ListSatCancellationsParams,
         ListSatDeclarationsParams,
         ListSatDownloadsParams,
         ListSatFindingCounterpartiesParams,
@@ -763,7 +765,9 @@ if TYPE_CHECKING:
         RecurringInvoice,
         RecurringInvoiceInpc,
         ReferClimateTraumaticEventParams,
+        RefreshSatCancellationsParams,
         RefreshSatDeclarationsParams,
+        RefreshSatViewersParams,
         RejectApprovalRequestParams,
         RejectPortalSupplierBankAccountParams,
         RejectPortalSupplierRequirementParams,
@@ -824,6 +828,7 @@ if TYPE_CHECKING:
         Sandbox,
         SandboxList,
         SatAnnualPreload,
+        SatCancellation,
         SatCatalogEntryList,
         SatDeclaration,
         SatDeclarationCalendar,
@@ -837,6 +842,7 @@ if TYPE_CHECKING:
         SatListCheck,
         SatListCheckList,
         SatMailboxMessage,
+        SatPayroll,
         SatRefresh,
         SatRetention,
         SatReview,
@@ -15506,6 +15512,51 @@ class SatInvoicesResource:
         return result
 
 
+class SatCancellationsResource:
+    """Descargas del SAT: fiscalisto.sat_cancellations."""
+
+    def __init__(self, client: Core) -> None:
+        self._client = client
+
+    def refresh(
+        self,
+        params: RefreshSatCancellationsParams | None = None,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> SatRefresh:
+        """Consultar los CFDI cancelados de un emisor en el SAT
+
+        Le pide al SAT, con la e.firma guardada del emisor, la lista de los CFDI cancelados que emitió y la de los que recibió; llegan a GET /v1/sat_cancellations, y las facturas guardadas que aparecen ahí quedan como canceladas. En producción usa 1 timbre por las dos listas. Contesta 202 en cuanto la acepta (status processing). El SAT suele tardar de minutos a horas, y hasta 72: sat_refresh.completed o sat_refresh.failed dicen cómo terminó, y GET /v1/sat_refreshes/{id} también. Su timbre se aparta al aceptarla (sin timbres contesta 402 de inmediato), se usa cuando llegan las dos listas y regresa si falla alguna. Hay una consulta a la vez por emisor: mientras sigue en proceso, o antes de 10 minutos de la anterior, contesta sat_refresh_too_soon sin usar timbres. En pruebas no se le pregunta al SAT: deja un CFDI recibido cancelado de ejemplo al instante.
+
+        POST /v1/sat_cancellations/refresh
+        https://fiscalisto.com/docs/api/referencia/descargas-del-sat/refresh-sat-cancellations
+        """
+        result: SatRefresh = self._client.request(
+            "POST", "/v1/sat_cancellations/refresh", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def list(
+        self,
+        params: ListSatCancellationsParams | None = None,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> ListObject[SatCancellation]:
+        """Listar CFDI cancelados en el SAT
+
+        Los CFDI que el emisor recibió o emitió y que el SAT reporta como cancelados, del detectado más recientemente al más antiguo, también los que no tienen XML en Fiscalisto. Fiscalisto le pide esa lista al SAT una vez por semana con la e.firma guardada, sin timbres; para tenerla al día, pídala con POST /v1/sat_cancellations/refresh. Abarca los CFDI emitidos desde el ejercicio más antiguo que aún se puede cancelar. Leerla no usa timbres.
+
+        GET /v1/sat_cancellations
+        https://fiscalisto.com/docs/api/referencia/descargas-del-sat/list-sat-cancellations
+        """
+        return self._client.list("/v1/sat_cancellations", params, timeout=timeout, max_retries=max_retries, expand=expand)
+
+
 class SatRetentionsResource:
     """Descargas del SAT: fiscalisto.sat_retentions."""
 
@@ -16334,7 +16385,7 @@ class SatDeclarationsResource:
     ) -> SatRefresh:
         """Consultar las declaraciones de un emisor en el SAT
 
-        Entra al SAT con la e.firma guardada del emisor y trae las declaraciones que presentó: provisionales o definitivas (desde 2022), la anual de persona moral (desde 2019) y las del servicio anterior Declaraciones y pagos, con su PDF, su acuse y sus cifras. La primera consulta trae todos los años que el SAT conserva; las siguientes, este año y el anterior. Solo consulta: nunca presenta ni firma nada. En producción usa 1 timbre por consulta y se puede hacer una vez cada 10 minutos por emisor. Contesta 202 en cuanto la acepta (status processing) y consulta al SAT en segundo plano: sat_refresh.completed o sat_refresh.failed dicen cómo terminó, y GET /v1/sat_refreshes/{id} también. Su timbre se aparta al aceptarla (sin timbres contesta 402 de inmediato), se usa cuando el SAT contesta y regresa si no contesta. Si al terminar queda algo por bajar (result.pending), sigue solo en la siguiente hora sin otro timbre. En pruebas no se le pregunta al SAT: trae declaraciones de ejemplo al instante (la consulta ya viene completed y también llega sat_refresh.completed).
+        Entra al SAT con la e.firma guardada del emisor y trae las declaraciones que presentó: provisionales o definitivas (desde 2022), la anual de persona moral (desde 2019) y las del servicio anterior Declaraciones y pagos, con su PDF, su acuse y sus cifras. La primera consulta trae todos los años que el SAT conserva; las siguientes, este año y el anterior. Solo consulta: nunca presenta ni firma nada. Los visores del SAT (ingresos, nómina y precarga de la anual) se piden aparte, con POST /v1/sat_viewers/refresh. En producción usa 1 timbre por consulta y se puede hacer una vez cada 10 minutos por emisor. Contesta 202 en cuanto la acepta (status processing) y consulta al SAT en segundo plano: sat_refresh.completed o sat_refresh.failed dicen cómo terminó, y GET /v1/sat_refreshes/{id} también. Su timbre se aparta al aceptarla (sin timbres contesta 402 de inmediato), se usa cuando el SAT contesta y regresa si no contesta. Si al terminar queda algo por bajar (result.pending), sigue solo en la siguiente hora sin otro timbre. En pruebas no se le pregunta al SAT: trae declaraciones de ejemplo al instante (la consulta ya viene completed y también llega sat_refresh.completed).
 
         POST /v1/sat_declarations/refresh
         https://fiscalisto.com/docs/api/referencia/declaraciones-del-sat/refresh-sat-declarations
@@ -16391,7 +16442,7 @@ class SatDeclarationsResource:
     ) -> SatAnnualPreload:
         """Ver la precarga de la anual de una persona física
 
-        Lo que el SAT precargará en la declaración anual de un emisor persona física, de sus visores: los sueldos o asimilados y el ISR que le retuvieron, por patrón, y las deducciones personales que toma de sus facturas, con las que podrían deducirse y no toma, y por qué. Se lee con la e.firma en cada consulta (POST /v1/sat_declarations/refresh), del ejercicio anterior y del actual; no usa timbres. Un emisor persona moral recibe parameter_invalid.
+        Lo que el SAT precargará en la declaración anual de un emisor persona física, de sus visores: los sueldos o asimilados y el ISR que le retuvieron, por patrón, y las deducciones personales que toma de sus facturas, con las que podrían deducirse y no toma, y por qué. Trae lo que leyó la última consulta de visores (POST /v1/sat_viewers/refresh), del ejercicio anterior y del actual; leerlo no usa timbres. Un emisor persona moral recibe parameter_invalid.
 
         GET /v1/sat_declarations/annual_preload
         https://fiscalisto.com/docs/api/referencia/declaraciones-del-sat/get-sat-annual-preload
@@ -16411,13 +16462,33 @@ class SatDeclarationsResource:
     ) -> SatIncome:
         """Ver los ingresos de una persona moral según el SAT
 
-        Lo que el SAT suma de los CFDI de ingreso que el emisor emitió, mes por mes, de su visor de ingresos: subtotal, descuentos y cuántos están vigentes y cancelados. Solo las cifras del SAT, sin compararlas con las facturas guardadas. Se lee con la e.firma en una consulta (POST /v1/sat_declarations/refresh), a lo más una vez cada 5 días; no usa timbres. Hoy el SAT lo ofrece al régimen general de personas morales (601): status dice si hay cifras. Un emisor persona física recibe parameter_invalid.
+        Lo que el SAT suma de los CFDI de ingreso que el emisor emitió, mes por mes, de su visor de ingresos: subtotal, descuentos y cuántos están vigentes y cancelados. Solo las cifras del SAT, sin compararlas con las facturas guardadas. Trae lo que leyó la última consulta de visores (POST /v1/sat_viewers/refresh); leerlo no usa timbres. Hoy el SAT lo ofrece al régimen general de personas morales (601): status dice si hay cifras. Un emisor persona física recibe parameter_invalid.
 
         GET /v1/sat_declarations/income
         https://fiscalisto.com/docs/api/referencia/declaraciones-del-sat/get-sat-income
         """
         result: SatIncome = self._client.request(
             "GET", "/v1/sat_declarations/income", query=params, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def payroll(
+        self,
+        params: GetSatPayrollParams | None = None,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> SatPayroll:
+        """Ver la nómina de un patrón según el SAT
+
+        Lo que el SAT suma de los recibos de nómina que el emisor timbró como patrón, mes por mes, de su visor de nómina: lo pagado, los trabajadores y el ISR retenido en los recibos junto al que enteró en sus declaraciones. Sueldos y asimilados van por separado. Solo las cifras del SAT, sin compararlas con los recibos guardados. Trae lo que leyó la última consulta de visores (POST /v1/sat_viewers/refresh), del ejercicio anterior y del actual; leerlo no usa timbres.
+
+        GET /v1/sat_declarations/payroll
+        https://fiscalisto.com/docs/api/referencia/declaraciones-del-sat/get-sat-payroll
+        """
+        result: SatPayroll = self._client.request(
+            "GET", "/v1/sat_declarations/payroll", query=params, timeout=timeout, max_retries=max_retries, expand=expand
         )
         return result
 
@@ -16518,6 +16589,34 @@ class SatDeclarationsResource:
         return result
 
 
+class SatViewersResource:
+    """Declaraciones del SAT: fiscalisto.sat_viewers."""
+
+    def __init__(self, client: Core) -> None:
+        self._client = client
+
+    def refresh(
+        self,
+        params: RefreshSatViewersParams | None = None,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> SatRefresh:
+        """Consultar los visores de un emisor en el SAT
+
+        Entra al SAT con la e.firma guardada del emisor y lee sus visores: en una persona moral, el de ingresos y el de nómina del patrón; en una persona física, los de deducciones personales, nómina del trabajador y nómina del patrón. result.viewers dice cuáles trajeron cifras, y cada uno se lee sin timbres: income en GET /v1/sat_declarations/income, payroll en GET /v1/sat_declarations/payroll y annual_preload en GET /v1/sat_declarations/annual_preload. En producción usa 1 timbre por todos y se lee una vez al día por emisor: si la pide otra vez el mismo día (hora de la Ciudad de México), contesta la misma consulta sin usar otro timbre ni avisar de nuevo. Contesta 202 en cuanto la acepta (status processing) y termina en unos minutos: sat_refresh.completed o sat_refresh.failed dicen cómo, y GET /v1/sat_refreshes/{id} también. Su timbre se aparta al aceptarla (sin timbres contesta 402 de inmediato) y regresa si algún visor no contesta o si ninguno tiene cifras de ese RFC. Cuando el SAT no contesta puede pedirla otra vez a los 10 minutos; antes responde sat_refresh_too_soon. En pruebas no se le pregunta al SAT: trae cifras de ejemplo al instante.
+
+        POST /v1/sat_viewers/refresh
+        https://fiscalisto.com/docs/api/referencia/declaraciones-del-sat/refresh-sat-viewers
+        """
+        result: SatRefresh = self._client.request(
+            "POST", "/v1/sat_viewers/refresh", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+
 class SatRefreshesResource:
     """Declaraciones del SAT: fiscalisto.sat_refreshes."""
 
@@ -16534,7 +16633,7 @@ class SatRefreshesResource:
     ) -> ListObject[SatRefresh]:
         """Listar consultas al SAT
 
-        Las consultas al SAT que pidió (declaraciones, opinión de cumplimiento, constancia y buzón), de la más reciente a la más antigua, con cómo van. No usa timbres.
+        Las consultas al SAT que pidió (declaraciones, opinión de cumplimiento, constancia, buzón, CFDI cancelados y visores), de la más reciente a la más antigua, con cómo van. No usa timbres.
 
         GET /v1/sat_refreshes
         https://fiscalisto.com/docs/api/referencia/declaraciones-del-sat/list-sat-refreshes
@@ -21492,7 +21591,7 @@ class EventsResource:
     ) -> ListObject[Event]:
         """Listar eventos
 
-        Los de los últimos 30 días, los más recientes primero. Para leer hacia adelante sin perder ninguno (lo que llegó después del último que procesó), mande ending_before con ese evento y repita con el primero de data mientras has_more sea true. Los eventos purchase_order.* incluyen importes y solo se muestran con lectura de órdenes y acceso a los costos de todas las sucursales del RFC.
+        Los de los últimos 30 días, los más recientes primero. Para leer hacia adelante sin perder ninguno (lo que llegó después del último que procesó), mande ending_before con ese evento y repita con el primero de data mientras has_more sea true. Los eventos purchase_order.* incluyen importes y solo se muestran con lectura de órdenes y acceso a los costos de todas las sucursales del RFC. Una llave limitada a algunos emisores ve solo los de sus emisores.
 
         GET /v1/events
         https://fiscalisto.com/docs/api/referencia/eventos/list-events
@@ -22211,6 +22310,11 @@ class FiscalistoApi(Core):
         return SatInvoicesResource(self)
 
     @cached_property
+    def sat_cancellations(self) -> SatCancellationsResource:
+        """Descargas del SAT."""
+        return SatCancellationsResource(self)
+
+    @cached_property
     def sat_retentions(self) -> SatRetentionsResource:
         """Descargas del SAT."""
         return SatRetentionsResource(self)
@@ -22259,6 +22363,11 @@ class FiscalistoApi(Core):
     def sat_declarations(self) -> SatDeclarationsResource:
         """Declaraciones del SAT."""
         return SatDeclarationsResource(self)
+
+    @cached_property
+    def sat_viewers(self) -> SatViewersResource:
+        """Declaraciones del SAT."""
+        return SatViewersResource(self)
 
     @cached_property
     def sat_refreshes(self) -> SatRefreshesResource:

@@ -11,6 +11,8 @@ Benchmark coverage for the same functions lives in
 spiceypy/benchmarks/test_cyice.py.
 """
 
+import ctypes
+
 import numpy as np
 import numpy.testing as npt
 import pytest
@@ -18,11 +20,23 @@ import pytest
 import spiceypy as spice
 from spiceypy import cyice
 from spiceypy.utils.exceptions import (
+    NotFoundError,
+    SpiceARRAYTOOSMALL,
+    SpiceBADARRAYSIZE,
+    SpiceBADPRIORITYSPEC,
+    SpiceBOUNDARYTOOBIG,
     SpiceEMPTYSTRING,
     SpiceIDCODENOTFOUND,
+    SpiceINDEXOUTOFRANGE,
+    SpiceINVALIDCOUNT,
     SpiceKERNELVARNOTFOUND,
     SpiceORBITDECAY,
+    SpicePOINTNOTINSEGMENT,
+    SpicePOINTNOTONSURFACE,
+    SpiceSTRINGTOOSHORT,
+    SpiceTYPEMISMATCH,
     SpiceVALUEOUTOFRANGE,
+    SpiceWINDOWEXCESS,
 )
 from spiceypy.tests.gettestkernels import (
     download_kernels,
@@ -154,6 +168,33 @@ def test_getelm_vector_int_dtypes(function, frstyr, load_core_kernels):
     npt.assert_array_equal(elems, np.repeat(expected_elems[None, :], 3, axis=0))
 
 
+# getelm_c has no row-count argument and always reads two lines, so anything
+# other than a pair must be rejected before CSPICE reads past the buffer
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        pytest.param(tle_lines[:0], id="0_lines"),
+        pytest.param(tle_lines[:1], id="1_line"),
+        pytest.param(np.append(tle_lines, tle_lines[0]), id="3_lines"),
+    ],
+)
+def test_getelm_s_requires_line_pair(lines):
+    with pytest.raises(ValueError, match="exactly 2 TLE lines"):
+        cyice.getelm_s(2019, lines)
+
+
+def test_getelm_v_requires_line_pairs():
+    with pytest.raises(ValueError, match="exactly 2 TLE lines"):
+        cyice.getelm_v(np.full(2, 2019), np.array([[tle_lines[0]]] * 2))
+
+
+def test_getelm_v_requires_matching_lengths():
+    with pytest.raises(ValueError, match="lengths must match"):
+        cyice.getelm_v(np.full(3, 2019), np.array([tle_lines] * 2))
+
+
 @pytest.mark.parametrize("function", [cyice.xfmsta_v, cyice.xfmsta])
 @pytest.mark.parametrize("writable", [False, True])
 def test_xfmsta_batch_preserves_input_states(function, writable):
@@ -228,6 +269,8 @@ string_v_calls = [
     pytest.param(lambda arr: cyice.utc2et_v(arr), id="utc2et_v"),
     pytest.param(lambda arr: cyice.scencd_v(-32, arr), id="scencd_v"),
     pytest.param(lambda arr: cyice.scs2e_v(-32, arr), id="scs2e_v"),
+    pytest.param(lambda arr: cyice.bodn2c_v(arr), id="bodn2c_v"),
+    pytest.param(lambda arr: cyice.cnmfrm_v(arr), id="cnmfrm_v"),
 ]
 
 
@@ -552,6 +595,7 @@ array_like_calls = [
     pytest.param(lambda ctor: cyice.cyllat_v(ctor([1, 2]), ctor([0, 1]), ctor([3, 4])), id="cyllat_v"),
     pytest.param(lambda ctor: cyice.etcal(ctor([0, 3600])), id="etcal"),
     pytest.param(lambda ctor: cyice.spkpos_v("MOON", ctor([0, 3600]), "J2000", "NONE", "EARTH"), id="spkpos_v"),
+    pytest.param(lambda ctor: cyice.pxfrm2("IAU_EARTH", "J2000", ctor([0, 3600]), ctor([60, 7200])), id="pxfrm2"),
 ]
 
 
@@ -576,3 +620,927 @@ def test_rejects_non_float64_array_inputs(call, ctor, load_core_kernels):
 def test_array_input_wrong_ndim():
     with pytest.raises(ValueError, match="expected a 1-D array, got 2-D"):
         cyice.reclat_s(np.ones((1, 3)))
+
+
+# output-length guards: with a length below 2 (or an empty option) CSPICE
+# returns without writing the output string, which was then read unterminated
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        pytest.param(lambda: cyice.getmsg("SHORT", 1), id="getmsg"),
+        pytest.param(lambda: cyice.qcktrc(1), id="qcktrc"),
+    ],
+)
+def test_string_output_length_must_hold_a_character(call):
+    with pytest.raises(ValueError, match="at least 2"):
+        call()
+
+
+@pytest.mark.parametrize("option", ["", "NOTAREALOPTION"])
+def test_getmsg_unwritten_output_is_empty(option):
+    # getmsg_c signals an error and leaves msg untouched for these options;
+    # the reset is left to the autouse clear_kernel_pool_and_reset fixture
+    assert cyice.getmsg(option, 100) == ""
+
+
+# body name/ID mapping and kernel pool fetches
+
+
+@pytest.mark.parametrize("ctor", string_scalar_ctors)
+def test_bodn2c_scalar_dispatch(ctor, load_core_kernels):
+    code = cyice.bodn2c(ctor("EARTH"))
+    assert isinstance(code, int)
+    assert code == 399
+
+
+@pytest.mark.parametrize(
+    "ctor",
+    [
+        pytest.param(int, id="py_int"),
+        pytest.param(np.int32, id="np_int32"),
+        pytest.param(np.int64, id="np_int64"),
+        pytest.param(lambda x: np.array(x, dtype=np.int64), id="ndarray_0d_i8"),
+    ],
+)
+def test_bodc2n_scalar_dispatch(ctor, load_core_kernels):
+    name = cyice.bodc2n(ctor(399))
+    assert isinstance(name, str)
+    assert name == "EARTH"
+
+
+@pytest.mark.parametrize(
+    "ctor",
+    [
+        pytest.param(lambda a: np.asarray(a, dtype=np.int32), id="int32"),
+        pytest.param(lambda a: np.asarray(a, dtype=np.int64), id="int64"),
+        pytest.param(list, id="int-list"),
+        pytest.param(lambda a: np.repeat(np.asarray(a)[:, None], 2, axis=1)[:, 0], id="strided"),
+    ],
+)
+def test_bodc2n_v_accepts_int_array_likes(ctor, load_core_kernels):
+    npt.assert_array_equal(cyice.bodc2n_v(ctor([399, 499])), ["EARTH", "MARS"])
+
+
+not_found_calls = [
+    pytest.param(lambda: cyice.bodn2c_s("NOTABODY"), id="bodn2c_s"),
+    pytest.param(lambda: cyice.bodn2c(np.array(["EARTH", "NOTABODY"])), id="bodn2c_v"),
+    pytest.param(lambda: cyice.bodc2n_s(-999999), id="bodc2n_s"),
+    pytest.param(lambda: cyice.bodc2n(np.array([399, -999999])), id="bodc2n_v"),
+    pytest.param(lambda: cyice.gcpool("NOT_IN_POOL", 0, 1), id="gcpool"),
+    pytest.param(lambda: cyice.gdpool("NOT_IN_POOL", 0, 1), id="gdpool"),
+    pytest.param(lambda: cyice.gipool("NOT_IN_POOL", 0, 1), id="gipool"),
+]
+
+
+@pytest.mark.parametrize("call", not_found_calls)
+def test_not_found_raises(call, load_core_kernels):
+    with pytest.raises(NotFoundError):
+        call()
+    assert not spice.failed()
+
+
+def test_bod_and_pool_found_flags(load_core_kernels, monkeypatch):
+    # found flags are written by CSPICE as 4 byte SpiceBooleans; the _v
+    # functions must size their buffers for that and hand them back as uint8
+    monkeypatch.setattr(spice.config, "catch_false_founds", False)
+    codes, found = cyice.bodn2c_v(np.array(["EARTH", "NOTABODY", "MARS"]))
+    assert found.dtype == np.uint8
+    npt.assert_array_equal(found, [1, 0, 1])
+    assert (codes[0], codes[2]) == (399, 499)
+    names, found = cyice.bodc2n_v(np.array([399, -999999, 499]))
+    assert found.dtype == np.uint8
+    npt.assert_array_equal(found, [1, 0, 1])
+    npt.assert_array_equal(names, ["EARTH", "", "MARS"])
+    assert cyice.bodn2c_s("NOTABODY")[1] is False
+    assert cyice.bodc2n_s(-999999) == ("", False)
+    values, found = cyice.gdpool("NOT_IN_POOL", 0, 5)
+    assert found is False
+    assert values.shape == (0,)
+    cvals, found = cyice.gcpool("NOT_IN_POOL", 0, 5)
+    assert found is False
+    assert cvals.shape == (0,)
+
+
+# size arguments CSPICE rejects: the output buffers still get at least one
+# element, so CSPICE signals its own error instead of being handed a pointer
+# to an empty or negative-sized allocation
+
+size_error_calls = [
+    pytest.param(lambda: cyice.gdpool("PD_TEST", 0, 0), SpiceBADARRAYSIZE, id="gdpool-room"),
+    pytest.param(lambda: cyice.gipool("PI_TEST", 0, -1), SpiceBADARRAYSIZE, id="gipool-room"),
+    pytest.param(lambda: cyice.gcpool("PC_TEST", 0, 0), SpiceBADARRAYSIZE, id="gcpool-room"),
+    pytest.param(lambda: cyice.gcpool("PC_TEST", 0, 5, 1), SpiceSTRINGTOOSHORT, id="gcpool-lenout"),
+    pytest.param(lambda: cyice.bodc2n_s(399, 1), SpiceSTRINGTOOSHORT, id="bodc2n_s-lenout"),
+    pytest.param(lambda: cyice.bodc2n_v(np.array([399]), 0), SpiceSTRINGTOOSHORT, id="bodc2n_v-lenout"),
+    pytest.param(lambda: cyice.bodvrd("EARTH", "RADII", 2), SpiceARRAYTOOSMALL, id="bodvrd-maxn"),
+    pytest.param(lambda: cyice.bodvrd("EARTH", "RADII", 0), SpiceARRAYTOOSMALL, id="bodvrd-maxn0"),
+]
+
+
+@pytest.mark.parametrize("call, error", size_error_calls)
+def test_size_arguments_signal_spice_errors(call, error, load_core_kernels):
+    spice.pdpool("PD_TEST", [1.0, 2.0])
+    spice.pipool("PI_TEST", [1, 2])
+    spice.pcpool("PC_TEST", ["a", "b"])
+    with pytest.raises(error):
+        call()
+    assert not spice.failed()
+
+
+def test_bodvrd_values_trimmed_to_dim(load_core_kernels):
+    # unlike the ctypes version, which returns all maxn slots, only the dim
+    # values CSPICE wrote are returned
+    dim, values = cyice.bodvrd("EARTH", "RADII", 10)
+    assert dim == 3
+    npt.assert_array_equal(values, spice.bodvrd("EARTH", "RADII", 3)[1])
+
+
+def test_pool_start_past_end_returns_empty():
+    spice.pdpool("PD_TEST", [1.0, 2.0])
+    spice.pcpool("PC_TEST", ["a", "b"])
+    assert cyice.gdpool("PD_TEST", 5, 5).shape == (0,)
+    assert cyice.gcpool("PC_TEST", 5, 5).shape == (0,)
+
+
+def test_output_strings_truncated_to_lenout(load_core_kernels):
+    assert cyice.bodc2n_s(0, 4) == "SOL"
+    npt.assert_array_equal(cyice.bodc2n_v(np.array([399, 0]), 3), ["EA", "SO"])
+    spice.pcpool("PC_TEST", ["abcdef"])
+    npt.assert_array_equal(cyice.gcpool("PC_TEST", 0, 1, 4), ["abc"])
+
+
+def test_gcpool_returns_string_array():
+    # like the other cyice string outputs, a NumPy unicode array rather than
+    # the list the ctypes version returns
+    spice.pcpool("PC_TEST", ["a", "bb", "ccc  "])
+    cvals = cyice.gcpool("PC_TEST", 0, 5)
+    assert isinstance(cvals, np.ndarray)
+    assert cvals.dtype.kind == "U"
+    npt.assert_array_equal(cvals, spice.gcpool("PC_TEST", 0, 5))
+
+
+# string _v conversions: inputs are copied into a C char buffer and outputs
+# filled from one, without per-element Python objects; every array form a
+# user might pass must give the same result as looping the _s function
+
+string_input_funcs = [
+    pytest.param(cyice.str2et_v, cyice.str2et_s, ["2004 DEC 01 15:04:11", "Jan 1, 2000 12:00"], id="str2et_v"),
+    pytest.param(cyice.utc2et_v, cyice.utc2et_s, ["2004 DEC 01 15:04:11", "Jan 1, 2000 12:00"], id="utc2et_v"),
+    pytest.param(lambda a: cyice.scencd_v(-32, a), lambda s: cyice.scencd_s(-32, s), ["2/20538:39:768", "2/20538:41:768"], id="scencd_v"),
+    pytest.param(lambda a: cyice.scs2e_v(-32, a), lambda s: cyice.scs2e_s(-32, s), ["2/20538:39:768", "2/20538:41:768"], id="scs2e_v"),
+    pytest.param(cyice.bodn2c_v, cyice.bodn2c_s, ["SOLAR SYSTEM BARYCENTER", "MARS"], id="bodn2c_v"),
+]
+
+string_array_ctors = [
+    pytest.param(lambda v: np.array(v), id="U"),
+    pytest.param(lambda v: np.array(v, dtype=f">U{max(map(len, v))}"), id="U-byteswapped"),
+    pytest.param(lambda v: np.array([s.encode("ascii") for s in v]), id="S"),
+    pytest.param(lambda v: np.array(v, dtype=object), id="object-str"),
+    pytest.param(lambda v: np.array([v[0], v[1].encode("ascii")], dtype=object), id="object-mixed"),
+    pytest.param(lambda v: np.array(v[::-1])[::-1], id="U-reversed"),
+    pytest.param(lambda v: np.repeat(np.array(v)[:, None], 2, axis=1)[:, 0], id="U-strided"),
+    pytest.param(lambda v: np.array([s + "   " for s in v]), id="U-trailing-spaces"),
+]
+
+
+@pytest.mark.parametrize("ctor", string_array_ctors)
+@pytest.mark.parametrize("vfunc, sfunc, values", string_input_funcs)
+def test_string_input_v_array_forms(vfunc, sfunc, values, ctor, load_voyager_kernels):
+    result = vfunc(ctor(values))
+    npt.assert_array_equal(result, [sfunc(v) for v in values])
+
+
+@pytest.mark.parametrize("vfunc, sfunc, values", string_input_funcs)
+def test_string_input_v_empty(vfunc, sfunc, values, load_voyager_kernels):
+    assert vfunc(np.array([], dtype=str)).shape == (0,)
+
+
+@pytest.mark.parametrize(
+    "arr",
+    [
+        pytest.param(np.array(["2004 DEC 01", "2004 D\u00c9C 01"]), id="U"),
+        pytest.param(np.array(["2004 DEC 01", "2004 D\u00c9C 01"], dtype=object), id="object"),
+    ],
+)
+def test_string_input_v_rejects_non_ascii(arr, load_core_kernels):
+    with pytest.raises(UnicodeEncodeError):
+        cyice.str2et_v(arr)
+    assert not spice.failed()
+
+
+@pytest.mark.parametrize(
+    "arr",
+    [
+        pytest.param(np.array([1.0, 2.0]), id="float"),
+        pytest.param(np.array(["2004 DEC 01", 5], dtype=object), id="object-int"),
+    ],
+)
+def test_string_input_v_rejects_non_strings(arr, load_core_kernels):
+    with pytest.raises(TypeError):
+        cyice.str2et_v(arr)
+
+
+def test_getelm_accepts_object_lines(load_core_kernels):
+    tle = [
+        "1 18123U 87 53  A 87324.61041692 -.00000023  00000-0 -75103-5 0 00675",
+        "2 18123  98.8296 152.0074 0014950 168.7820 191.3688 14.12912554 21686",
+    ]
+    expected = cyice.getelm_s(1950, np.array(tle))
+    actual = cyice.getelm_s(1950, np.array(tle, dtype=object))
+    assert actual[0] == expected[0]
+    npt.assert_array_equal(actual[1], expected[1])
+
+
+def test_getelm_rejects_overlong_lines(load_core_kernels):
+    with pytest.raises(ValueError, match="too long"):
+        cyice.getelm_s(1950, np.array(["1" * 80, "2" * 80]))
+
+
+# (vectorized call, scalar call, inputs, output dtype width) for each string
+# output _v function; the output dtype width is part of the API and unchanged
+string_output_funcs = [
+    pytest.param(cyice.etcal_v, cyice.etcal_s, [0.0, -1e11], 64, id="etcal_v"),
+    pytest.param(lambda e: cyice.et2utc_v(e, "C", 3), lambda e: cyice.et2utc_s(e, "C", 3), [0.0, 1e8], 64, id="et2utc_v"),
+    pytest.param(lambda e: cyice.timout_v(e, "YYYY Mon DD HR:MN:SC.### ::RND"), lambda e: cyice.timout_s(e, "YYYY Mon DD HR:MN:SC.### ::RND"), [0.0, 1e8], 64, id="timout_v"),
+    pytest.param(lambda e: cyice.sce2s_v(-32, e), lambda e: cyice.sce2s_s(-32, e), [-6.5e8, -6.4e8], 256, id="sce2s_v"),
+    pytest.param(lambda c: cyice.scdecd_v(-32, c), lambda c: cyice.scdecd_s(-32, c), [985327950.0, 985327960.0], 256, id="scdecd_v"),
+    pytest.param(cyice.bodc2n_v, cyice.bodc2n_s, [0, 399], 256, id="bodc2n_v"),
+]
+
+
+@pytest.mark.parametrize("vfunc, sfunc, values, width", string_output_funcs)
+def test_string_output_v_matches_scalar(vfunc, sfunc, values, width, load_voyager_kernels):
+    result = vfunc(np.array(values))
+    assert result.dtype == np.dtype(("U", width))
+    npt.assert_array_equal(result, [sfunc(v) for v in values])
+
+
+def test_et2lst_v_string_outputs_match_scalar(load_core_kernels):
+    ets = np.array([cyice.str2et("2004 may 17 16:30:00"), cyice.str2et("2004 may 17 04:30:00")])
+    lon = 281.49521300000004 * spice.rpd()
+    *_, times, ampms = cyice.et2lst_v(ets, 399, lon, "planetocentric")
+    assert times.dtype == ampms.dtype == np.dtype(("U", 64))
+    for et, time, ampm in zip(ets, times, ampms):
+        assert (time, ampm) == cyice.et2lst_s(et, 399, lon, "planetocentric")[3:]
+
+
+# frames and instrument parameters
+
+
+@pytest.mark.parametrize("ctor", numeric_scalar_ctors)
+def test_pxfrm2_scalar_dispatch(ctor, load_core_kernels):
+    rot = cyice.pxfrm2("IAU_EARTH", "J2000", ctor(0.0), ctor(3600.0))
+    assert rot.shape == (3, 3)
+    npt.assert_array_equal(rot, cyice.pxfrm2_s("IAU_EARTH", "J2000", 0.0, 3600.0))
+
+
+def test_pxfrm2_v_requires_matching_lengths(load_core_kernels):
+    with pytest.raises(ValueError, match="lengths must match"):
+        cyice.pxfrm2_v("IAU_EARTH", "J2000", np.zeros(3), np.zeros(2))
+
+
+def test_pxfrm2_v_accepts_readonly_inputs(load_core_kernels):
+    ets = np.array([0.0, 3600.0])
+    ro = ets.copy()
+    ro.flags.writeable = False
+    npt.assert_array_equal(
+        cyice.pxfrm2_v("IAU_EARTH", "J2000", ro, ro + 60.0),
+        cyice.pxfrm2_v("IAU_EARTH", "J2000", ets, ets + 60.0),
+    )
+
+
+@pytest.mark.parametrize("ctor", string_scalar_ctors)
+def test_cnmfrm_scalar_dispatch(ctor, load_core_kernels):
+    assert cyice.cnmfrm(ctor("IO")) == (10023, "IAU_IO")
+
+
+@pytest.mark.parametrize(
+    "ctor",
+    [
+        pytest.param(int, id="py_int"),
+        pytest.param(np.int64, id="np_int64"),
+        pytest.param(lambda x: np.array(x, dtype=np.int64), id="ndarray_0d_i8"),
+    ],
+)
+def test_cidfrm_scalar_dispatch(ctor, load_core_kernels):
+    assert cyice.cidfrm(ctor(501)) == (10023, "IAU_IO")
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        pytest.param(lambda: cyice.cidfrm_s(-999999), id="cidfrm_s"),
+        pytest.param(lambda: cyice.cidfrm(np.array([501, -999999])), id="cidfrm_v"),
+        pytest.param(lambda: cyice.cnmfrm_s("NOTABODY"), id="cnmfrm_s"),
+        pytest.param(lambda: cyice.cnmfrm(np.array(["IO", "NOTABODY"])), id="cnmfrm_v"),
+    ],
+)
+def test_frame_lookup_not_found_raises(call, load_core_kernels):
+    with pytest.raises(NotFoundError):
+        call()
+    assert not spice.failed()
+
+
+def test_frame_lookup_found_flags(load_core_kernels, monkeypatch):
+    monkeypatch.setattr(spice.config, "catch_false_founds", False)
+    frcodes, frnames, found = cyice.cidfrm_v(np.array([501, -999999, 399]))
+    assert found.dtype == np.uint8
+    npt.assert_array_equal(found, [1, 0, 1])
+    npt.assert_array_equal(frcodes, [10023, 0, 10013])
+    npt.assert_array_equal(frnames, ["IAU_IO", "", "IAU_EARTH"])
+    frcodes, frnames, found = cyice.cnmfrm_v(np.array(["IO", "NOTABODY", "EARTH"]))
+    npt.assert_array_equal(found, [1, 0, 1])
+    npt.assert_array_equal(frcodes, [10023, 0, 10013])
+    # cnmfrm_c leaves its IAU_<name> guess in frname when the lookup fails,
+    # so a not-found name is whatever CSPICE (and the ctypes wrapper) gives
+    npt.assert_array_equal(frnames, ["IAU_IO", spice.cnmfrm("NOTABODY")[1], "IAU_EARTH"])
+    assert cyice.cidfrm_s(-999999) == spice.cidfrm(-999999) == (0, "", False)
+    assert cyice.cnmfrm_s("NOTABODY") == spice.cnmfrm("NOTABODY")
+
+
+def test_bodfnd_empty_item_raises(load_core_kernels):
+    with pytest.raises(SpiceEMPTYSTRING):
+        cyice.bodfnd(599, "")
+    assert not spice.failed()
+
+
+# instrument kernels for getfov/getfvn: -999004 lists its boundary corners,
+# -999005 uses the ANGLES specification, where getfov computes four vectors
+# itself and must check room before writing them
+FOV_IK = """\\begindata
+INS-999004_FOV_SHAPE            = 'POLYGON'
+INS-999004_FOV_FRAME            = 'SC999_INST004'
+INS-999004_BORESIGHT            = (  0.0,  1.0,  0.0 )
+INS-999004_FOV_BOUNDARY_CORNERS = (  0.0,  0.8,  0.5,
+                                     0.4,  0.8, -0.2,
+                                    -0.4,  0.8, -0.2 )
+INS-999005_FOV_SHAPE            = 'RECTANGLE'
+INS-999005_FOV_FRAME            = 'SC999_INST005'
+INS-999005_BORESIGHT            = (  0.0,  0.0,  1.0 )
+INS-999005_FOV_CLASS_SPEC       = 'ANGLES'
+INS-999005_FOV_REF_VECTOR       = (  1.0,  0.0,  0.0 )
+INS-999005_FOV_REF_ANGLE        = (  1.0 )
+INS-999005_FOV_CROSS_ANGLE      = (  2.0 )
+INS-999005_FOV_ANGLE_UNITS      = 'DEGREES'
+NAIF_BODY_CODE                 += ( -999004, -999005 )
+NAIF_BODY_NAME                 += ( 'SC999_INST004', 'SC999_INST005' )
+\\begintext
+"""
+
+
+@pytest.fixture
+def load_fov_ik(tmp_path):
+    kernel = tmp_path / "fov_test.ti"
+    kernel.write_text(FOV_IK)
+    spice.furnsh(str(kernel))
+    yield
+    spice.unload(str(kernel))
+
+
+@pytest.mark.parametrize("instid, n", [(-999004, 3), (-999005, 4)])
+def test_getfov_matches_ctypes(instid, n, load_fov_ik):
+    for room in (n, n + 10):
+        shape, frame, bsight, count, bounds = cyice.getfov(instid, room)
+        e_shape, e_frame, e_bsight, e_count, e_bounds = spice.getfov(instid, room)
+        assert (shape, frame, count) == (e_shape, e_frame, e_count) == (shape, frame, n)
+        npt.assert_array_equal(bsight, e_bsight)
+        assert bounds.shape == (n, 3)
+        npt.assert_array_equal(bounds, e_bounds)
+    name = f"SC999_INST00{-instid - 999000}"
+    npt.assert_array_equal(cyice.getfvn(name, n)[4], cyice.getfov(instid, n)[4])
+
+
+# room and string lengths CSPICE rejects: outputs still get at least one
+# element, and CSPICE signals before writing more than room vectors
+
+fov_size_error_calls = [
+    pytest.param(lambda: cyice.getfov(-999004, 2), SpiceBOUNDARYTOOBIG, id="corners-room-short"),
+    pytest.param(lambda: cyice.getfov(-999005, 3), SpiceBOUNDARYTOOBIG, id="angles-room-short"),
+    pytest.param(lambda: cyice.getfov(-999005, 0), SpiceBOUNDARYTOOBIG, id="angles-room-0"),
+    pytest.param(lambda: cyice.getfov(-999004, -1), SpiceBOUNDARYTOOBIG, id="corners-room-negative"),
+    pytest.param(lambda: cyice.getfov(-999004, 4, 1), SpiceSTRINGTOOSHORT, id="shapelen"),
+    pytest.param(lambda: cyice.getfvn("SC999_INST004", 4, 32, 0), SpiceSTRINGTOOSHORT, id="getfvn-framelen"),
+    pytest.param(lambda: cyice.cidfrm_s(501, 1), SpiceSTRINGTOOSHORT, id="cidfrm_s-lenout"),
+    pytest.param(lambda: cyice.cidfrm_v(np.array([501]), 0), SpiceSTRINGTOOSHORT, id="cidfrm_v-lenout"),
+    pytest.param(lambda: cyice.cnmfrm_s("IO", 1), SpiceSTRINGTOOSHORT, id="cnmfrm_s-lenout"),
+    pytest.param(lambda: cyice.cnmfrm_v(np.array(["IO"]), -3), SpiceSTRINGTOOSHORT, id="cnmfrm_v-lenout"),
+]
+
+
+@pytest.mark.parametrize("call, error", fov_size_error_calls)
+def test_fov_and_frame_size_errors(call, error, load_core_kernels, load_fov_ik):
+    with pytest.raises(error):
+        call()
+    assert not spice.failed()
+
+
+def test_frame_names_truncated_to_lenout(load_core_kernels, monkeypatch):
+    assert cyice.cidfrm_s(501, 4) == spice.cidfrm(501, 4) == (10023, "IAU")
+    frcodes, frnames = cyice.cidfrm_v(np.array([501, 399]), 5)
+    npt.assert_array_equal(frnames, ["IAU_", "IAU_"])
+    # cnmfrm_c looks up its IAU_<name> guess in the frname buffer itself, so
+    # a short lenout truncates the guess and the lookup fails, as in ctypes
+    monkeypatch.setattr(spice.config, "catch_false_founds", False)
+    expected = spice.cnmfrm("IO", 5)
+    assert expected[2] is False
+    assert cyice.cnmfrm_s("IO", 5) == expected
+    frcodes, frnames, found = cyice.cnmfrm_v(np.array(["IO"]), 5)
+    assert (frcodes[0], frnames[0], bool(found[0])) == expected
+
+
+# surfaces: names and codes, and DSK-based points, normals and intercepts
+
+SURFACE_NAMES_KERNEL = """\\begindata
+NAIF_SURFACE_NAME += ( 'MGS MOLA  64 pixel/deg',
+                       'MGS MOLA 128 pixel/deg',
+                       'PHOBOS GASKELL Q512'     )
+NAIF_SURFACE_CODE += (   1,   2,    1 )
+NAIF_SURFACE_BODY += ( 499, 499,  401 )
+\\begintext
+"""
+
+
+@pytest.fixture
+def load_surface_names(tmp_path):
+    spice.furnsh(CoreKernels.testMetaKernel)
+    kernel = tmp_path / "surface_names.tm"
+    kernel.write_text(SURFACE_NAMES_KERNEL)
+    spice.furnsh(str(kernel))
+    yield
+    spice.unload(str(kernel))
+
+
+@pytest.fixture
+def load_phobos_dsk():
+    spice.furnsh(CoreKernels.testMetaKernel)
+    spice.furnsh(ExtraKernels.phobosDsk)
+
+
+surface_name_calls = [
+    pytest.param(lambda m: m.srfc2s(99, 499), id="srfc2s"),
+    pytest.param(lambda m: m.srfcss(99, "MARS"), id="srfcss"),
+    pytest.param(lambda m: m.srfs2c("NOT A SURFACE", "MARS"), id="srfs2c"),
+    pytest.param(lambda m: m.srfscc("NOT A SURFACE", 499), id="srfscc"),
+]
+
+
+@pytest.mark.parametrize("call", surface_name_calls)
+def test_surface_lookup_not_found(call, load_surface_names, monkeypatch):
+    with pytest.raises(NotFoundError):
+        call(cyice)
+    assert not spice.failed()
+    # with the check off, the result and flag match ctypes
+    monkeypatch.setattr(spice.config, "catch_false_founds", False)
+    res = call(cyice)
+    assert res == call(spice)
+    assert res[1] is False
+
+
+def test_surface_code_to_string_unknown_code(load_surface_names, monkeypatch):
+    # srfc2s/srfcss return the code as a string when no name is known
+    monkeypatch.setattr(spice.config, "catch_false_founds", False)
+    assert cyice.srfc2s(99, 499) == ("99", False)
+    assert cyice.srfcss(99, "MARS") == ("99", False)
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        pytest.param(lambda m: m.srfc2s(1, 499, 5), id="srfc2s"),
+        pytest.param(lambda m: m.srfcss(1, "MARS", 5), id="srfcss"),
+    ],
+)
+def test_surface_names_truncated_to_srflen(call, load_surface_names):
+    res = call(cyice)
+    assert res == call(spice)
+    assert len(res) <= 4
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        pytest.param(lambda: cyice.srfc2s(1, 499, 1), id="srfc2s-1"),
+        pytest.param(lambda: cyice.srfc2s(1, 499, 0), id="srfc2s-0"),
+        pytest.param(lambda: cyice.srfcss(1, "MARS", -3), id="srfcss-negative"),
+    ],
+)
+def test_surface_srflen_too_short(call, load_surface_names):
+    with pytest.raises(SpiceSTRINGTOOSHORT):
+        call()
+    assert not spice.failed()
+
+
+def _rays(n=8):
+    lons = np.linspace(0.0, 6.0, n)
+    vtx = np.array([spice.latrec(1.0e4, lon, 0.1) for lon in lons])
+    return vtx, -vtx
+
+
+@pytest.mark.parametrize(
+    "form",
+    [
+        pytest.param(lambda a: a, id="ndarray"),
+        pytest.param(lambda a: a.tolist(), id="list"),
+        pytest.param(lambda a: np.asfortranarray(a), id="fortran"),
+        pytest.param(lambda a: np.repeat(a, 2, axis=0)[::2], id="strided"),
+        # broadcast_to with the same shape gives a read-only view
+        pytest.param(lambda a: np.broadcast_to(a, a.shape), id="readonly"),
+    ],
+)
+def test_dsk_point_functions_accept_array_forms(form, load_phobos_dsk):
+    lon, lat = np.meshgrid(np.linspace(-3.0, 3.0, 4), np.linspace(-1.2, 1.2, 3))
+    lonlat = np.column_stack([lon.ravel(), lat.ravel()])
+    pts = cyice.latsrf("DSK/UNPRIORITIZED", "PHOBOS", 0.0, "IAU_PHOBOS", form(lonlat))
+    npt.assert_array_equal(pts, spice.latsrf("DSK/UNPRIORITIZED", "PHOBOS", 0.0, "IAU_PHOBOS", lonlat))
+    nrm = cyice.srfnrm("DSK/UNPRIORITIZED", "PHOBOS", 0.0, "IAU_PHOBOS", form(pts))
+    npt.assert_array_equal(nrm, spice.srfnrm("DSK/UNPRIORITIZED", "PHOBOS", 0.0, "IAU_PHOBOS", pts))
+    vtx, dirs = _rays()
+    xpt, found = cyice.dskxv(False, "PHOBOS", [], 0.0, "IAU_PHOBOS", form(vtx), form(dirs))
+    e_xpt, e_found = spice.dskxv(False, "PHOBOS", [], 0.0, "IAU_PHOBOS", vtx, dirs)
+    npt.assert_array_equal(xpt, e_xpt)
+    npt.assert_array_equal(found, e_found)
+
+
+bad_shape_calls = [
+    pytest.param(lambda: cyice.latsrf("ELLIPSOID", "PHOBOS", 0.0, "IAU_PHOBOS", np.zeros((2, 3))), ValueError, id="latsrf-dim"),
+    pytest.param(lambda: cyice.latsrf("ELLIPSOID", "PHOBOS", 0.0, "IAU_PHOBOS", np.zeros(2)), ValueError, id="latsrf-1d"),
+    pytest.param(lambda: cyice.latsrf("ELLIPSOID", "PHOBOS", 0.0, "IAU_PHOBOS", np.zeros((2, 2), dtype=np.int64)), TypeError, id="latsrf-int"),
+    pytest.param(lambda: cyice.srfnrm("ELLIPSOID", "PHOBOS", 0.0, "IAU_PHOBOS", np.zeros((2, 2))), ValueError, id="srfnrm-dim"),
+    pytest.param(lambda: cyice.srfnrm("ELLIPSOID", "PHOBOS", 0.0, "IAU_PHOBOS", np.zeros(3)), ValueError, id="srfnrm-1d"),
+    pytest.param(lambda: cyice.dskxv(False, "PHOBOS", [], 0.0, "IAU_PHOBOS", np.ones((2, 3)), np.ones((3, 3))), ValueError, id="dskxv-lengths"),
+    pytest.param(lambda: cyice.dskxv(False, "PHOBOS", [], 0.0, "IAU_PHOBOS", np.ones((2, 3)), np.ones((2, 2))), ValueError, id="dskxv-dir-dim"),
+    pytest.param(lambda: cyice.dskxv(False, "PHOBOS", [], 0.0, "IAU_PHOBOS", np.ones((2, 4)), np.ones((2, 3))), ValueError, id="dskxv-vtx-dim"),
+    pytest.param(lambda: cyice.dskxv(False, "PHOBOS", [1.5], 0.0, "IAU_PHOBOS", np.ones((1, 3)), np.ones((1, 3))), TypeError, id="dskxv-float-srflst"),
+    pytest.param(lambda: cyice.dskxv(False, "PHOBOS", [[1]], 0.0, "IAU_PHOBOS", np.ones((1, 3)), np.ones((1, 3))), ValueError, id="dskxv-2d-srflst"),
+]
+
+
+@pytest.mark.parametrize("call, error", bad_shape_calls)
+def test_dsk_point_functions_reject_bad_shapes(call, error, load_phobos_dsk):
+    # checked before any pointer reaches CSPICE, which reads a fixed number
+    # of doubles per point or ray
+    with pytest.raises(error):
+        call()
+    assert not spice.failed()
+
+
+def test_latsrf_srfnrm_empty_inputs(load_phobos_dsk):
+    pts = cyice.latsrf("DSK/UNPRIORITIZED", "PHOBOS", 0.0, "IAU_PHOBOS", np.zeros((0, 2)))
+    assert pts.shape == (0, 3)
+    nrm = cyice.srfnrm("DSK/UNPRIORITIZED", "PHOBOS", 0.0, "IAU_PHOBOS", np.zeros((0, 3)))
+    assert nrm.shape == (0, 3)
+    assert not spice.failed()
+
+
+def test_dskxv_no_rays_signals_invalid_count(load_phobos_dsk):
+    with pytest.raises(SpiceINVALIDCOUNT):
+        cyice.dskxv(False, "PHOBOS", [], 0.0, "IAU_PHOBOS", np.zeros((0, 3)), np.zeros((0, 3)))
+    assert not spice.failed()
+
+
+def test_srfnrm_point_off_surface(load_phobos_dsk):
+    off = np.array([[100.0, 0.0, 0.0]])
+    with pytest.raises(SpicePOINTNOTONSURFACE):
+        cyice.srfnrm("ELLIPSOID", "PHOBOS", 0.0, "IAU_PHOBOS", off)
+    assert not spice.failed()
+    # with DSK data, a point outside every segment is a different error
+    with pytest.raises(SpicePOINTNOTINSEGMENT):
+        cyice.srfnrm("DSK/UNPRIORITIZED", "PHOBOS", 0.0, "IAU_PHOBOS", off)
+    assert not spice.failed()
+
+
+@pytest.mark.parametrize(
+    "make_srflst",
+    [
+        pytest.param(lambda s: [], id="empty-list"),
+        pytest.param(lambda s: np.array([], dtype=np.int64), id="empty-int64"),
+        pytest.param(lambda s: [s], id="list"),
+        pytest.param(lambda s: np.array([s], dtype=np.int64), id="int64"),
+    ],
+)
+def test_dskxv_surface_lists(make_srflst, load_phobos_dsk):
+    handle = spice.kdata(0, "DSK")[3]
+    srflst = make_srflst(spice.dskgd(handle, spice.dlabfs(handle)).surfce)
+    vtx, dirs = _rays()
+    xpt, found = cyice.dskxv(False, "PHOBOS", srflst, 0.0, "IAU_PHOBOS", vtx, dirs)
+    e_xpt, e_found = spice.dskxv(False, "PHOBOS", list(srflst), 0.0, "IAU_PHOBOS", vtx, dirs)
+    npt.assert_array_equal(xpt, e_xpt)
+    npt.assert_array_equal(found, e_found)
+    assert found.dtype == np.uint8 and np.all(found)
+
+
+def test_dskxv_misses(load_phobos_dsk):
+    # rays pointing away from the body miss; their intercepts are zeros
+    vtx, dirs = _rays(4)
+    dirs[1] = -dirs[1]
+    dirs[3] = -dirs[3]
+    xpt, found = cyice.dskxv(False, "PHOBOS", [], 0.0, "IAU_PHOBOS", vtx, dirs)
+    npt.assert_array_equal(found, [1, 0, 1, 0])
+    npt.assert_array_equal(found, spice.dskxv(False, "PHOBOS", [], 0.0, "IAU_PHOBOS", vtx, dirs)[1])
+    npt.assert_array_equal(xpt[[1, 3]], np.zeros((2, 3)))
+
+
+# DSK type 2 segment data and dskxsi, which pass DLA/DSK descriptors
+
+
+@pytest.fixture
+def phobos_dla(load_phobos_dsk):
+    # handle and DLA descriptor of the Phobos DSK segment
+    handle = spice.kdata(0, "DSK")[3]
+    return handle, spice.dlabfs(handle)
+
+
+class _LongerDLADescr(spice.stypes.SpiceDLADescr):
+    _fields_ = [("extra", ctypes.c_int)]
+
+
+dla_input_calls = [
+    pytest.param(lambda h, d: cyice.dskz02(h, d), id="dskz02"),
+    pytest.param(lambda h, d: cyice.dskp02(h, d, 1, 1), id="dskp02"),
+    pytest.param(lambda h, d: cyice.dskv02(h, d, 1, 1), id="dskv02"),
+]
+
+
+@pytest.mark.parametrize("call", dla_input_calls)
+@pytest.mark.parametrize(
+    "bad, error",
+    [
+        pytest.param(lambda d: bytes(d), TypeError, id="bytes"),
+        pytest.param(lambda d: d.bwdptr, TypeError, id="int"),
+        pytest.param(lambda d: spice.stypes.SpiceDSKDescr(), TypeError, id="dskdescr"),
+        pytest.param(lambda d: _LongerDLADescr(), TypeError, id="subclass-fields"),
+    ],
+)
+def test_dla_descriptor_inputs_checked(call, bad, error, phobos_dla):
+    # only a ctypes SpiceDLADescr, whose size cyice checks on import, is handed
+    # to CSPICE; a subclass that adds fields is refused
+    handle, dladsc = phobos_dla
+    with pytest.raises(error):
+        call(handle, bad(dladsc))
+    assert not spice.failed()
+
+
+@pytest.mark.parametrize(
+    "call, error",
+    [
+        pytest.param(lambda h, d: cyice.dskp02(h, d, 1, 0), SpiceVALUEOUTOFRANGE, id="dskp02-room-0"),
+        pytest.param(lambda h, d: cyice.dskv02(h, d, 1, -1), SpiceVALUEOUTOFRANGE, id="dskv02-room-negative"),
+        pytest.param(lambda h, d: cyice.dskp02(h, d, 0, 1), SpiceINDEXOUTOFRANGE, id="dskp02-start-0"),
+        pytest.param(lambda h, d: cyice.dskv02(h, d, 423, 1), SpiceINDEXOUTOFRANGE, id="dskv02-start-past-end"),
+    ],
+)
+def test_dsk02_room_and_start_signal_spice_errors(call, error, phobos_dla):
+    handle, dladsc = phobos_dla
+    with pytest.raises(error):
+        call(handle, dladsc)
+    assert not spice.failed()
+
+
+def test_dsk02_outputs_trimmed_to_count(phobos_dla):
+    # unlike the ctypes dskv02, which returns all room rows, both functions
+    # return only the n rows CSPICE wrote
+    handle, dladsc = phobos_dla
+    nv, nplates = cyice.dskz02(handle, dladsc)
+    vrtces = cyice.dskv02(handle, dladsc, nv - 1, 10)
+    assert vrtces.shape == (2, 3)
+    npt.assert_array_equal(vrtces, spice.dskv02(handle, dladsc, nv - 1, 10)[:2])
+    plates = cyice.dskp02(handle, dladsc, nplates, 10)
+    assert plates.shape == (1, 3)
+    npt.assert_array_equal(plates, spice.dskp02(handle, dladsc, nplates, 10))
+
+
+@pytest.mark.parametrize(
+    "srflst",
+    [
+        pytest.param([], id="empty"),
+        pytest.param(np.array([], dtype=np.int64), id="empty-int64"),
+        pytest.param("surface", id="surface-id"),
+    ],
+)
+def test_dskxsi_matches_ctypes(srflst, phobos_dla):
+    handle, dladsc = phobos_dla
+    if isinstance(srflst, str):
+        srflst = [spice.dskgd(handle, dladsc).surfce]
+    vertex = spice.latrec(1.0e10, 0.3, 0.2)
+    raydir = spice.vminus(vertex)
+    res = cyice.dskxsi(False, "PHOBOS", srflst, 0.0, "IAU_PHOBOS", vertex, raydir)
+    expected = spice.dskxsi(False, "PHOBOS", list(srflst), 0.0, "IAU_PHOBOS", vertex, raydir)
+    npt.assert_array_equal(res[0], expected[0])
+    assert res[1] == expected[1] == handle
+    # descriptors come back as the ctypes types, with identical contents
+    assert type(res[2]) is spice.stypes.SpiceDLADescr
+    assert type(res[3]) is spice.stypes.SpiceDSKDescr
+    assert bytes(res[2]) == bytes(expected[2]) == bytes(dladsc)
+    assert bytes(res[3]) == bytes(expected[3]) == bytes(spice.dskgd(handle, dladsc))
+    npt.assert_array_equal(res[4], expected[4])
+    npt.assert_array_equal(res[5], expected[5])
+    # and they feed straight back into both the cyice and ctypes functions
+    assert cyice.dskz02(res[1], res[2]) == spice.dskz02(res[1], res[2])
+
+
+def test_dskxsi_miss(load_phobos_dsk, monkeypatch):
+    vertex = spice.latrec(1.0e10, 0.0, 0.0)
+    with pytest.raises(NotFoundError):
+        cyice.dskxsi(False, "PHOBOS", [], 0.0, "IAU_PHOBOS", vertex, vertex)
+    assert not spice.failed()
+    monkeypatch.setattr(spice.config, "catch_false_founds", False)
+    res = cyice.dskxsi(False, "PHOBOS", [], 0.0, "IAU_PHOBOS", vertex, vertex)
+    assert res[-1] is False
+    assert res[-1] == spice.dskxsi(False, "PHOBOS", [], 0.0, "IAU_PHOBOS", vertex, vertex)[-1]
+
+
+@pytest.mark.parametrize(
+    "call, error",
+    [
+        pytest.param(lambda v: cyice.dskxsi(False, "PHOBOS", [], 0.0, "IAU_PHOBOS", v[:2], -v), ValueError, id="vertex-short"),
+        pytest.param(lambda v: cyice.dskxsi(False, "PHOBOS", [], 0.0, "IAU_PHOBOS", v, np.append(-v, 0.0)), ValueError, id="raydir-long"),
+        pytest.param(lambda v: cyice.dskxsi(False, "PHOBOS", [], 0.0, "IAU_PHOBOS", v.reshape(1, 3), -v), ValueError, id="vertex-2d"),
+        pytest.param(lambda v: cyice.dskxsi(False, "PHOBOS", [[1]], 0.0, "IAU_PHOBOS", v, -v), ValueError, id="srflst-2d"),
+        pytest.param(lambda v: cyice.dskxsi(True, "PHOBOS", [], 0.0, "IAU_PHOBOS", v, -v), SpiceBADPRIORITYSPEC, id="pri"),
+    ],
+)
+def test_dskxsi_bad_inputs(call, error, load_phobos_dsk):
+    with pytest.raises(error):
+        call(np.array(spice.latrec(1.0e10, 0.0, 0.0)))
+    assert not spice.failed()
+
+
+# descriptors built by hand from the Phobos segment's known values. Every
+# field is set or read by name on the ctypes side and at its CSPICE header
+# offset on the C side, so these only pass if the two layouts agree field
+# for field on the platform under test
+
+PHOBOS_DLA_FIELDS = dict(
+    _bwdptr=-1, _fwdptr=-1, _ibase=11, _isize=8977, _dbase=0, _dsize=1300, _cbase=0, _csize=0
+)
+
+
+def test_hand_built_dla_descriptor_input(phobos_dla):
+    handle, dladsc = phobos_dla
+    built = spice.stypes.SpiceDLADescr(**PHOBOS_DLA_FIELDS)
+    assert cyice.dskz02(handle, built) == (422, 840)
+    npt.assert_array_equal(cyice.dskp02(handle, built, 1, 840), spice.dskp02(handle, dladsc, 1, 840))
+    npt.assert_array_equal(cyice.dskv02(handle, built, 1, 422), spice.dskv02(handle, dladsc, 1, 422))
+
+
+def test_hand_built_descriptors_match_dskxsi_output(load_phobos_dsk):
+    vertex = spice.latrec(1.0e10, 0.0, 0.0)
+    _, _, dladsc, dskdsc, _, _ = cyice.dskxsi(False, "PHOBOS", [], 0.0, "IAU_PHOBOS", vertex, spice.vminus(vertex))
+    assert bytes(dladsc) == bytes(spice.stypes.SpiceDLADescr(**PHOBOS_DLA_FIELDS))
+    # the radius bounds and time span are written with repr precision, so they
+    # round-trip exactly; corpar is left at its default, all zeros, as it is
+    # for this segment
+    built = spice.stypes.SpiceDSKDescr(
+        _surfce=401,
+        _center=401,
+        _dclass=1,
+        _dtype=2,
+        _frmcde=10021,
+        _corsys=1,
+        _co1min=-np.pi,
+        _co1max=np.pi,
+        _co2min=-np.pi / 2,
+        _co2max=np.pi / 2,
+        _co3min=8.181895873588292,
+        _co3max=13.89340000000111,
+        _start=-1577879958.8160586,
+        _stop=1577880069.1839132,
+    )
+    assert bytes(dskdsc) == bytes(built)
+
+
+coverage_calls = [
+    pytest.param(cyice.spkcov, (CoreKernels.spk, 1), id="spkcov"),
+    pytest.param(cyice.pckcov, (ExtraKernels.earthHighPerPck, 3000), id="pckcov"),
+    pytest.param(
+        cyice.ckcov,
+        (CassiniKernels.cassCk, -82000, False, "INTERVAL", 0.0, "SCLK"),
+        id="ckcov",
+    ),
+]
+
+
+@pytest.mark.parametrize("func, args", coverage_calls)
+def test_coverage_window_unioned_in_place(func, args):
+    # as in the ctypes API, a cover cell passed in is updated in place, keeping
+    # what it held, and returned; a ctypes window function reads it afterwards
+    spice.furnsh(CassiniKernels.cassSclk)
+    cover = spice.cell_double(20)
+    spice.wninsd(0.0, 1.0, cover)
+    assert func(*args, cover) is cover
+    expected = spice.wnunid(getattr(spice, func.__name__)(*args), spice.cell_double(20))
+    spice.wninsd(0.0, 1.0, expected)
+    assert list(cover) == list(expected)
+    assert spice.wncard(cover) == spice.wncard(expected)
+
+
+@pytest.mark.parametrize(
+    "func, args",
+    [
+        pytest.param(cyice.spkobj, (CoreKernels.spk,), id="spkobj"),
+        pytest.param(cyice.ckobj, (CassiniKernels.cassCk,), id="ckobj"),
+        pytest.param(cyice.pckfrm, (ExtraKernels.earthHighPerPck,), id="pckfrm"),
+        pytest.param(cyice.dskobj, (ExtraKernels.phobosDsk,), id="dskobj"),
+        pytest.param(cyice.dsksrf, (ExtraKernels.phobosDsk, 401), id="dsksrf"),
+    ],
+)
+def test_id_set_added_to_in_place(func, args):
+    # ID codes are added to a passed int cell, kept a sorted set, and returned
+    ids = spice.cell_int(100)
+    spice.insrti(-1, ids)
+    assert func(*args, ids) is ids
+    expected = getattr(spice, func.__name__)(*args)
+    assert list(ids) == sorted({-1, *expected})
+
+
+class _LongerSpiceCell(spice.stypes.SpiceCell):
+    _fields_ = [("extra", ctypes.c_int)]
+
+
+@pytest.mark.parametrize(
+    "make_cover, error",
+    [
+        pytest.param(lambda: [], TypeError, id="list"),
+        pytest.param(lambda: spice.stypes.SpiceDLADescr(), TypeError, id="dladescr"),
+        pytest.param(lambda: _LongerSpiceCell(), TypeError, id="subclass-fields"),
+        pytest.param(lambda: spice.cell_int(10), SpiceTYPEMISMATCH, id="int-cell"),
+    ],
+)
+def test_cell_inputs_checked(make_cover, error):
+    # anything but a ctypes SpiceCell is refused before CSPICE is called; for a
+    # cell of the wrong type, CSPICE signals its own error. A too small cell is
+    # left out: spkcov_c signals SPICE(WINDOWEXCESS) with the SPK still open
+    with pytest.raises(error):
+        cyice.spkcov(CoreKernels.spk, 1, make_cover())
+    spice.reset()
+
+
+def test_cell_subclass_input():
+    # the support_types Cell_Double subclass adds no fields, so it is accepted
+    cover = cyice.spkcov(CoreKernels.spk, 1, spice.stypes.Cell_Double(10))
+    assert list(cover) == list(spice.spkcov(CoreKernels.spk, 1))
+
+
+# the gfdist search of the ctypes test_gfdist: 2007 JAN 01 to APR 01 TDB
+gfdist_args = ("moon", "none", "earth", ">", 400000.0, 0.0, 86400.0, 1000)
+gfdist_span = (220881600.0, 228657600.0)
+
+
+def test_gf_result_emptied_and_refilled(load_core_kernels):
+    # unlike the coverage functions, a GF search empties a result window passed
+    # in before filling it, and returns it
+    cnfine = spice.cell_double(2)
+    spice.wninsd(*gfdist_span, cnfine)
+    result = spice.cell_double(20)
+    spice.wninsd(0.0, 1.0, result)
+    assert cyice.gfdist(*gfdist_args, cnfine, result) is result
+    assert list(result) == list(spice.gfdist(*gfdist_args, cnfine))
+    assert list(cnfine) == list(gfdist_span)
+
+
+@pytest.mark.parametrize(
+    "make_cnfine, make_result, error",
+    [
+        pytest.param(lambda: [], None, TypeError, id="cnfine-list"),
+        pytest.param(lambda: spice.cell_int(2), None, SpiceTYPEMISMATCH, id="cnfine-int-cell"),
+        pytest.param(None, lambda: spice.cell_int(20), SpiceTYPEMISMATCH, id="result-int-cell"),
+        pytest.param(None, lambda: spice.cell_double(2), SpiceWINDOWEXCESS, id="result-too-small"),
+    ],
+)
+def test_gf_windows_checked(load_core_kernels, make_cnfine, make_result, error):
+    # the confinement window must be a double cell, and a result window one
+    # with room for every interval found; None stands for a valid window
+    if make_cnfine is None:
+        cnfine = spice.cell_double(2)
+        spice.wninsd(*gfdist_span, cnfine)
+    else:
+        cnfine = make_cnfine()
+    result = None if make_result is None else make_result()
+    with pytest.raises(error):
+        cyice.gfdist(*gfdist_args, cnfine, result)
+
+
+@pytest.mark.parametrize(
+    "func, args",
+    [
+        pytest.param(
+            cyice.gfilum,
+            ("Ellipsoid", "INCIDENCE", "Mars", "Sun", "iau_mars", "CN+S", "PHOBOS", [1.0, 0.0], "<", 1.0, 0.0, 60.0, 100),
+            id="gfilum",
+        ),
+        pytest.param(cyice.gfrfov, ("CASSINI_ISS_WAC", [1.0, 0.0], "J2000", "NONE", "Cassini", 10.0), id="gfrfov"),
+        pytest.param(
+            cyice.gfsntc,
+            ("EARTH", "IAU_EARTH", "Ellipsoid", "NONE", "SUN", "J2000", [1.0, 0.0], "LATITUDINAL", "LATITUDE", "=", 0.0, 0.0, 60.0, 100),
+            id="gfsntc",
+        ),
+    ],
+)
+def test_gf_vector_input_checked(func, args):
+    # a 3-vector input of the wrong length is refused before CSPICE reads it
+    cnfine = spice.cell_double(2)
+    spice.wninsd(*gfdist_span, cnfine)
+    with pytest.raises(ValueError, match="3 elements"):
+        func(*args, cnfine)

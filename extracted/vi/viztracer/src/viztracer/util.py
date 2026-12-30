@@ -2,11 +2,15 @@
 # For details: https://github.com/gaogaotiantian/viztracer/blob/master/NOTICE.txt
 
 
+import contextlib
 import datetime
 import errno
 import os
 import re
 import sys
+from collections.abc import Iterator
+from types import FrameType
+from typing import IO, Any, Callable, Literal, Sequence
 
 # Windows macros
 STILL_ACTIVE = 0x103
@@ -14,23 +18,15 @@ ERROR_ACCESS_DENIED = 0x5
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 
 
-def size_fmt(num: int | float, suffix: str = 'B') -> str:
-    for unit in ['', 'Ki', 'Mi', 'Gi']:
-        if abs(num) < 1024.0:
-            return f"{num:3.1f}{unit}{suffix}"
-        num /= 1024.0
-    return f"{num:.1f}{'Ti'}{suffix}"
-
-
 class _bcolors:
-    HEADER = '\033[95m'
-    OKBLUE = '\033[94m'
-    OKGREEN = '\033[92m'
-    WARNING = '\033[93m'
-    FAIL = '\033[91m'
-    ENDC = '\033[0m'
-    BOLD = '\033[1m'
-    UNDERLINE = '\033[4m'
+    HEADER = "\033[95m"
+    OKBLUE = "\033[94m"
+    OKGREEN = "\033[92m"
+    WARNING = "\033[93m"
+    FAIL = "\033[91m"
+    ENDC = "\033[0m"
+    BOLD = "\033[1m"
+    UNDERLINE = "\033[4m"
 
 
 bcolors = _bcolors()
@@ -44,22 +40,103 @@ if sys.platform == "win32":
         # https://stackoverflow.com/questions/36760127/...
         # how-to-use-the-new-support-for-ansi-escape-sequences-in-the-windows-10-console
         from ctypes import windll
+
         kernel32 = windll.kernel32
         kernel32.SetConsoleMode(kernel32.GetStdHandle(-11), 7)
     except Exception:  # pragma: no cover
         color_support = False
 
 
-def color_print(color, s: str, **kwargs) -> None:
+def safe_print(*args: Any, **kwargs: Any) -> None:
+    # A status message should never stop us from saving the trace,
+    # even if the traced program closed or broke stdout
+    try:
+        print(*args, **kwargs)
+    except (OSError, ValueError):
+        pass
+
+
+def color_print(
+    color: Literal["HEADER", "OKBLUE", "OKGREEN", "WARNING", "FAIL"],
+    s: str,
+    **kwargs: Any,
+) -> None:
     if color_support:
-        print(bcolors.__getattribute__(color) + s + bcolors.ENDC, **kwargs)
+        safe_print(bcolors.__getattribute__(color) + s + bcolors.ENDC, **kwargs)
     else:  # pragma: no cover
-        print(s)
+        safe_print(s)
 
 
-def same_line_print(s: str, width: int = 80, **kwargs) -> None:
-    print(f"\r{'':<{width}}", end="")  # clear the line
-    print(f"\r{s}", end="", **kwargs)
+_same_line_print_end = ""
+
+
+def set_same_line_print_end(end: str) -> None:
+    global _same_line_print_end
+    _same_line_print_end = end
+
+
+def same_line_print(s: str, width: int = 80, **kwargs: Any) -> None:
+    safe_print(f"\r{'':<{width}}", end="")  # clear the line
+    safe_print(f"\r{s}", end=_same_line_print_end, flush=True, **kwargs)
+
+
+def print_report_messages(
+    messages: list[tuple[str, dict[str, Any]]], verbose: int
+) -> None:
+    # messages are (type, args) with the types handled below
+    if verbose > 0:
+        same_line_print("")
+        for msg_type, msg_args in messages:
+            if msg_type == "overflow":
+                safe_print("")
+                color_print(
+                    "WARNING",
+                    (
+                        "Circular buffer is full, you lost some early data, "
+                        "but you still have the most recent data."
+                    ),
+                )
+                color_print(
+                    "WARNING",
+                    '    If you need more buffer, use "viztracer --tracer_entries <entry_number>"',
+                )
+                color_print(
+                    "WARNING",
+                    "    Or, you can try the filter options to filter out some data you don't need",
+                )
+                color_print("WARNING", "    use --quiet to shut me up")
+                safe_print("")
+            elif msg_type == "total_entries":
+                safe_print(f"Total Entries: {msg_args['total_entries']}")
+            elif msg_type == "view_command":
+                report_abspath = os.path.abspath(msg_args["output_file"])
+                safe_print("Use the following command to open the report:")
+                if " " in report_abspath:
+                    color_print("OKGREEN", f'vizviewer "{report_abspath}"')
+                else:
+                    color_print("OKGREEN", f"vizviewer {report_abspath}")
+            elif msg_type == "invalid_json":
+                safe_print("")
+                color_print(
+                    "WARNING",
+                    "Found and ignored invalid json file, you may lost some process data.",
+                )
+                color_print("WARNING", "Invalid json file:")
+                for msg in msg_args["paths"]:
+                    color_print("WARNING", f"    {msg}")
+                safe_print("")
+
+
+def check_report_name(output_file: Any) -> None:
+    if not isinstance(output_file, str):
+        raise ValueError("output_file should be a string")
+    if output_file.endswith(".html"):
+        raise ValueError(
+            "Only json and gz are supported. HTML output was removed in 2.0, "
+            "save a .json or .json.gz file and open it with vizviewer"
+        )
+    if not output_file.endswith((".json", ".gz")):
+        raise ValueError("Only json and gz are supported")
 
 
 def unique_file_name(exec_name: str) -> str:
@@ -70,12 +147,14 @@ def unique_file_name(exec_name: str) -> str:
     filename = filename.split(".")[0]
 
     d = datetime.datetime.now()
-    return "_".join([
-        f"{filename}",
-        f"{d.year}{d.month:02d}{d.day:02d}",
-        f"{d.hour:02d}{d.minute:02d}{d.second:02d}",
-        f"{os.getpid()}.json"
-    ])
+    return "_".join(
+        [
+            f"{filename}",
+            f"{d.year}{d.month:02d}{d.day:02d}",
+            f"{d.hour:02d}{d.minute:02d}{d.second:02d}",
+            f"{os.getpid()}.json",
+        ]
+    )
 
 
 def compare_version(ver1: str, ver2: str) -> int:
@@ -99,9 +178,8 @@ def time_str_to_us(t_s: str) -> float:
     # t_s is a string representing a time
     # Should be [0-9\.]+([mun]?s)?
     #   ex. 300ns 23.5 .2ms
-    # (This is not a perfect match, but enough for us to duck parse)
     # We need to convert it to us
-    m = re.match(r"([0-9\.]+)([mun]?s)?", t_s)
+    m = re.fullmatch(r"([0-9\.]+)([mun]?s)?", t_s)
     if m:
         try:
             val = float(m.group(1))
@@ -120,9 +198,8 @@ def time_str_to_us(t_s: str) -> float:
 
 
 # https://github.com/giampaolo/psutil
-def pid_exists(pid):
-    """Check whether pid exists in the current process table.
-    """
+def pid_exists(pid: int) -> bool:
+    """Check whether pid exists in the current process table."""
     if pid < 0:
         return False
     if pid == 0:
@@ -132,10 +209,11 @@ def pid_exists(pid):
         # to know that in a portable fashion.
         # On Windows, 0 is an idle process buw we don't need to
         # check it here
-        raise ValueError('invalid PID 0')
+        raise ValueError("invalid PID 0")
     if sys.platform == "win32":
         # Windows
         import ctypes
+
         kernel32 = ctypes.windll.kernel32
 
         process = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid)
@@ -143,14 +221,14 @@ def pid_exists(pid):
             if kernel32.GetLastError() == ERROR_ACCESS_DENIED:
                 # Access is denied, which means there's a process.
                 # Usually it's impossible to run here in viztracer.
-                return True     # pragma: no cover
+                return True  # pragma: no cover
             else:
                 return False
 
         exit_code = ctypes.c_ulong()
         out = kernel32.GetExitCodeProcess(process, ctypes.byref(exit_code))
         kernel32.CloseHandle(process)
-        # nonzero return value means the funtion succeeds
+        # nonzero return value means the function succeeds
         if out:
             if exit_code.value == STILL_ACTIVE:
                 # According to documents of GetExitCodeProcess.
@@ -163,12 +241,12 @@ def pid_exists(pid):
                 return True
             else:
                 return False
-        else:   # pragma: no cover
+        else:  # pragma: no cover
             if kernel32.GetLastError() == ERROR_ACCESS_DENIED:
                 # Access is denied, which means there's a process.
                 # Usually it's impossible to run here in viztracer.
                 return True
-        return False    # pragma: no cover
+        return False  # pragma: no cover
     else:
         # UNIX
         try:
@@ -188,9 +266,42 @@ def pid_exists(pid):
             return True
 
 
-def frame_stack_has_func(frame, funcs):
+def frame_stack_has_func(
+    frame: FrameType | None, funcs: Sequence[Callable[..., Any]]
+) -> bool:
+    # Whether any of the python functions is running in the stack of frame
     while frame:
         if any(frame.f_code == func.__code__ for func in funcs):
             return True
         frame = frame.f_back
     return False
+
+
+@contextlib.contextmanager
+def replace_file(path: str, mode: int = 0o666) -> Iterator[IO[bytes]]:
+    """Open a new file that takes the place of `path` when the block ends.
+
+    If the block fails, `path` stays as it was. As with `open`, the umask
+    applies to `mode`, and a symlink is followed.
+    """
+    path = os.path.realpath(path)
+    tmp = f"{path}.{os.getpid()}.tmp"
+    f = open(tmp, "xb", opener=lambda name, flags: os.open(name, flags, mode))
+    try:
+        with f:
+            yield f
+        os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
+
+
+def format_size(n: float) -> str:
+    if n < 1024:
+        return f"{n} bytes"
+    for unit in ("KiB", "MiB", "GiB"):
+        n /= 1024
+        if n < 1024:
+            break
+    return f"{n:.1f} {unit}"

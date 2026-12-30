@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import AsyncGenerator, Awaitable, Callable
-from typing import Any, Protocol
+from dataclasses import replace
+from typing import TYPE_CHECKING, Any, Protocol
 
 from cayu.context.structured_output import (
     StructuredOutputStrategy,
@@ -15,18 +16,28 @@ from cayu.execution_profiles import (
     ExecutionProfileIdentity,
     unavailable_execution_profile_components,
 )
+from cayu.runtime import _queued_dispatch_fit as dispatch_fit
 from cayu.runtime import _runtime_records as runtime_records
 from cayu.runtime._checkpoint_store import load_runtime_session_checkpoint_snapshot
 from cayu.runtime._delegated_event_stream import _close_delegated_event_stream
-from cayu.runtime._durable_subagents import durable_subagent_worker_incompatible
+from cayu.runtime._durable_subagents import is_durable_subagent_worker_incompatible
+from cayu.runtime._queued_dispatch_fit import only_cayu_changed
 from cayu.runtime._task_store_operation_boundary import raise_task_store_operation_failure
+from cayu.runtime.public_authority import (
+    PublicSessionAliasNotFound,
+    parse_public_authority_alias,
+)
 from cayu.sessions import _pending_tool_round_reader as pending_round_reader
+from cayu.sessions._abandonment_checkpoint import (
+    ABANDONED_SESSION_CHECKPOINT_KEY,
+    next_session_of,
+)
 from cayu.sessions._execution_profile_checkpoint import (
     active_invocation_execution_profile_from_checkpoint,
-    active_invocation_execution_profile_is_released,
     active_invocation_execution_profile_matches_session_epoch,
     execution_profile_from_session_metadata,
 )
+from cayu.sessions._model_failover import ModelTarget
 from cayu.sessions._model_stage import ActiveModelCompletionStage
 from cayu.sessions._terminal_evidence import (
     SESSION_RUN_OPERATION_ID_PAYLOAD_KEY,
@@ -40,8 +51,10 @@ from cayu.sessions._terminal_evidence import (
 from cayu.sessions.authority import SessionRunFenced
 from cayu.sessions.event_queries import EventQuery
 from cayu.sessions.forks import session_fork_profile_relationship
+from cayu.sessions.invocation import SessionExecutionSource
 from cayu.sessions.records import (
     Session,
+    SessionClosedConflict,
     SessionStatus,
     _queued_dispatch_session_instance_fingerprint,
 )
@@ -55,11 +68,19 @@ from cayu.tasks.dispatch import (
     _new_queued_dispatch_envelope,
     _QueuedDispatchAuthorityRejected,
     _QueuedDispatchEnvelope,
+    _QueuedDispatchNeedsAnotherWorker,
+    _QueuedDispatchSessionGone,
     _QueuedDispatchSettlement,
     _QueuedDispatchSettlementState,
     copy_dispatch_request,
 )
+from cayu.tools.exposure import resolve_tool_capability_ceiling
 from cayu.vaults.redaction import SecretRedactor
+
+if TYPE_CHECKING:
+    # Reading how a dispatch ended needs no controller, so these stay out of its imports.
+    from cayu.runtime._execution_profile_classification import ExecutionProfileClassifier
+    from cayu.runtime._session_preparation import SessionPreparation
 
 
 class QueuedDispatchEngine(Protocol):
@@ -81,6 +102,12 @@ class QueuedDispatchEngine(Protocol):
         source_profile: ExecutionProfileIdentity,
         request: DispatchRequest,
     ) -> ExecutionProfileIdentity: ...
+
+    @property
+    def _profile_classifier(self) -> ExecutionProfileClassifier: ...
+
+    @property
+    def _session_preparation(self) -> SessionPreparation: ...
 
 
 class QueuedDispatchSubagents(Protocol):
@@ -145,6 +172,7 @@ class QueuedDispatchCoordinator:
         load_model_completion: Callable[[Session], Awaitable[ActiveModelCompletionStage | None]],
         run: Callable[[RunRequest], AsyncGenerator[Event, None]],
         dispatch: QueuedDispatchExecution,
+        project_session_id: Callable[[str], str] | None = None,
     ) -> None:
         self._get_session_store = get_session_store
         self._runtime_store = runtime_session_store
@@ -161,6 +189,9 @@ class QueuedDispatchCoordinator:
         self._load_model_completion = load_model_completion
         self._run = run
         self._dispatch = dispatch
+        self._project_session_id: Callable[[str], str] = (
+            (lambda value: value) if project_session_id is None else project_session_id
+        )
 
     @property
     def session_store(self) -> SessionStore:
@@ -239,16 +270,7 @@ class QueuedDispatchCoordinator:
             ) from None
         session, checkpoint = await self._load_session_snapshot(private_session_id)
         active_profile = active_invocation_execution_profile_from_checkpoint(checkpoint)
-        pending_tool_round = pending_round_reader.pending_tool_round_from_checkpoint(
-            checkpoint,
-            redactor=self._redactor,
-            consume_on_rejection=True,
-            runtime_session=session,
-        )
-        pending_model_completion = await self._load_model_completion(session)
-        continues_active_invocation = (
-            pending_tool_round is not None or pending_model_completion is not None
-        )
+        continues_active_invocation = await self._continues_a_turn(session, checkpoint)
         if active_profile is not None:
             if not active_invocation_execution_profile_matches_session_epoch(
                 active_profile,
@@ -258,17 +280,6 @@ class QueuedDispatchCoordinator:
                 raise RuntimeError(
                     "Active invocation execution profile conflicts with the session epoch."
                 )
-            if (
-                active_invocation_execution_profile_is_released(
-                    active_profile,
-                    session_id=session.id,
-                    run_epoch=session.run_epoch,
-                )
-                and not continues_active_invocation
-            ):
-                source_profile = execution_profile_from_session_metadata(session.metadata)
-            else:
-                source_profile = active_profile.profile
         else:
             if continues_active_invocation:
                 raise RuntimeError(
@@ -278,7 +289,9 @@ class QueuedDispatchCoordinator:
                 raise RuntimeError(
                     "A live session has no durable active invocation execution profile."
                 )
-            source_profile = execution_profile_from_session_metadata(session.metadata)
+        source_profile = dispatch_fit.session_profile(
+            session, active_profile, continues=continues_active_invocation
+        )
         durable_request = self._redact_request(request)
         if durable_request.failover is not None or source_profile.model_failover is not None:
             self.session_store._require_model_failover_stage_protocol()
@@ -293,13 +306,26 @@ class QueuedDispatchCoordinator:
                     "recovery is pending."
                 )
             source_profile = execution_profile_from_session_metadata(session.metadata)
-        required_profile = source_profile
-        if not continues_active_invocation:
-            required_profile = self._engine._queued_dispatch_required_profile(
-                session=session,
-                source_profile=source_profile,
-                request=durable_request,
-            )
+        required_profile = self._engine._queued_dispatch_required_profile(
+            session=session,
+            source_profile=source_profile,
+            request=durable_request,
+        )
+        if continues_active_invocation and not dispatch_fit.differs_by_request(
+            durable_request, source_profile, required_profile
+        ):
+            # Whoever runs the turn can run this after it, whatever else the sender has.
+            required_profile = source_profile
+        registered_agent = self._get_agent(session.agent_name)
+        self._engine._session_preparation._prepare_targeted_tool_grants(
+            durable_request.tool_grants,
+            registered_agent=registered_agent,
+            capability_ceiling=resolve_tool_capability_ceiling(
+                durable_request.tool_capability_ceiling,
+                registered_agent.tool_capabilities,
+                maximum=session.tool_capability_ceiling,
+            ),
+        )
         unavailable = set(unavailable_execution_profile_components(source_profile))
         unavailable.update(unavailable_execution_profile_components(required_profile))
         if unavailable:
@@ -397,7 +423,7 @@ class QueuedDispatchCoordinator:
             raise RuntimeError(
                 "Queued dispatch task status conflicts with its exact terminal event."
             )
-        private_session_id, _ = await self._resolve_session(envelope.request.session_id)
+        private_session_id, _ = await self._resolve_dispatched_session(envelope)
         if receipt is not None:
             if type(receipt) is not QueuedDispatchTerminalReceipt:
                 raise TypeError("Queued dispatch acknowledgement receipt has an invalid type.")
@@ -527,14 +553,64 @@ class QueuedDispatchCoordinator:
             raise _QueuedDispatchAuthorityRejected(
                 "Queued dispatch terminal profile predates its ownership epoch."
             )
-        if (
-            active_profile.run_epoch == terminal_run_epoch
-            and active_profile.profile != envelope.required_profile
+        if active_profile.run_epoch == terminal_run_epoch and not (
+            only_cayu_changed(envelope.required_profile, active_profile.profile)
+            # It continued the turn that ran when it was sent.
+            or only_cayu_changed(envelope.source_profile, active_profile.profile)
         ):
             raise _QueuedDispatchAuthorityRejected(
                 "Queued dispatch terminal profile conflicts with its envelope."
             )
         return session.run_epoch > terminal_run_epoch
+
+    async def _resolve_dispatched_session(
+        self, envelope: _QueuedDispatchEnvelope
+    ) -> tuple[str, str | None]:
+        """The session of a queued dispatch, also when its public alias no longer resolves."""
+
+        try:
+            return await self._resolve_session(envelope.request.session_id)
+        except PublicSessionAliasNotFound as exc:
+            # The run may have ended already. Until the queue has acknowledged that, the store
+            # keeps a receipt with the session's own id, and doesn't delete the session.
+            if (session_id := await self._session_that_ran(envelope)) is not None:
+                return session_id, session_id
+            # The store answers the same for an alias of a key that isn't accepted now. The
+            # session may still be there, so that proves nothing.
+            codec = self.session_store.public_authority_alias_codec
+            alias = parse_public_authority_alias(envelope.request.session_id)
+            if alias is None:
+                raise
+            if codec is None or alias.key_id not in codec.keyring.key_ids:
+                raise _QueuedDispatchNeedsAnotherWorker(
+                    f"The key {alias.key_id!r} of its session's public alias is not accepted.",
+                    None,
+                    exc,
+                    alias_key=alias.key_id,
+                ) from exc
+            raise _QueuedDispatchSessionGone(
+                "No session is registered under the public alias that this queued dispatch names."
+            ) from exc
+
+    async def _session_that_ran(self, envelope: _QueuedDispatchEnvelope) -> str | None:
+        """Find a dispatch whose run ended among the runs the queue has not acknowledged."""
+
+        query = QueuedDispatchTerminalReceiptQuery()
+        while True:
+            receipts = await self.list_terminal_receipts(query)
+            for receipt in receipts:
+                if (receipt.queue_task_id, receipt.operation_id, receipt.terminal_event_id) == (
+                    envelope.queue_task_id,
+                    envelope.dispatch_operation_id,
+                    envelope.terminal_event_id,
+                ):
+                    return receipt.session_id
+            if len(receipts) < query.limit:
+                return None
+            query = QueuedDispatchTerminalReceiptQuery(
+                after_session_id=receipts[-1].session_id,
+                after_operation_id=receipts[-1].operation_id,
+            )
 
     async def settlement_state(
         self,
@@ -545,7 +621,13 @@ class QueuedDispatchCoordinator:
         envelope = _copy_queued_dispatch_envelope(envelope)
         if envelope.operation_kind == "prepared_subagent":
             await self._subagents.require_prepared_subagent_parent_authority(envelope)
-        private_session_id, _ = await self._resolve_session(envelope.request.session_id)
+        private_session_id, _ = await self._resolve_dispatched_session(envelope)
+        settlement = await self._settlement_in(private_session_id, envelope)
+        return replace(settlement, session_id=private_session_id)
+
+    async def _settlement_in(
+        self, private_session_id: str, envelope: _QueuedDispatchEnvelope
+    ) -> _QueuedDispatchSettlement:
         terminal_event = await self._load_terminal_event(
             private_session_id=private_session_id,
             envelope=envelope,
@@ -555,7 +637,7 @@ class QueuedDispatchCoordinator:
         try:
             session, checkpoint = await self._load_session_snapshot(private_session_id)
         except KeyError as exc:
-            raise _QueuedDispatchAuthorityRejected(
+            raise _QueuedDispatchSessionGone(
                 "Queued dispatch target session no longer exists."
             ) from exc
         if (
@@ -683,7 +765,7 @@ class QueuedDispatchCoordinator:
         (
             private_session_id,
             store_resolved_session_id,
-        ) = await self._resolve_session(request.session_id)
+        ) = await self._resolve_dispatched_session(envelope)
         try:
             session, checkpoint = await self._load_session_snapshot(private_session_id)
         except KeyError as exc:
@@ -714,50 +796,142 @@ class QueuedDispatchCoordinator:
                 )
             yield await self._project_event(replay_event)
             return
+        if (
+            session.parent_session_id is not None
+            and session.invocation.source is not SessionExecutionSource.FORK
+            and not (
+                isinstance(checkpoint, dict) and ABANDONED_SESSION_CHECKPOINT_KEY in checkpoint
+            )
+        ):
+            await self._require_ancestors_not_closed(session)
+        # A refusal leaves nothing behind, so the session is still as it was loaded here.
+        # Whoever leaves the dispatch to others tries it again when the session has changed.
+        admitted = False
         try:
             self._get_agent(session.agent_name)
-            self._get_provider(
-                request.target.provider_name
-                if request.target is not None
-                else session.provider_name
-            )
+            target = request.target
+            self._get_provider(session.provider_name if target is None else target.provider_name)
             if envelope.required_profile.model_failover is not None:
                 for candidate in envelope.required_profile.model_failover.plan.candidates:
                     self._get_provider(candidate.provider_name)
             self._get_environment(session.environment_name)
-        except KeyError as exc:
             if envelope.operation_kind == "prepared_subagent":
-                raise durable_subagent_worker_incompatible() from exc
-            raise _QueuedDispatchAuthorityRejected(
-                "Queued dispatch required runtime component is unavailable."
-            ) from exc
-
-        if envelope.operation_kind == "prepared_subagent":
-            run_request = self._subagents.prepare_queued_child_run(
-                envelope=envelope,
-                session=session,
-                checkpoint=checkpoint,
-            )
-            stream = self._run(run_request)
+                stream = self._run(
+                    self._subagents.prepare_queued_child_run(
+                        envelope=envelope, session=session, checkpoint=checkpoint
+                    )
+                )
+            else:
+                stream = self._dispatch(
+                    request.model_copy(update={"session_id": private_session_id}, deep=True),
+                    store_resolved_session_id=store_resolved_session_id,
+                    source_execution_profile=envelope.source_profile,
+                    required_execution_profile=envelope.required_profile,
+                    required_session_instance_fingerprint=(envelope.session_instance_fingerprint),
+                    dispatch_operation_id=envelope.dispatch_operation_id,
+                    dispatch_terminal_event_id=envelope.terminal_event_id,
+                    queue_task_id=envelope.queue_task_id,
+                )
             async with _close_delegated_event_stream(stream) as owned_stream:
                 async for event in owned_stream:
+                    admitted = True
                     yield await self._project_event(event)
-            return
+        except Exception as exc:
+            if admitted:
+                raise
+            if envelope.operation_kind == "prepared_subagent":
+                lacks = "The child was prepared for another execution profile."
+                if not is_durable_subagent_worker_incompatible(exc):
+                    lacks = dispatch_fit.lacks(exc)
+            else:
+                lacks = dispatch_fit.lacks(exc)
+                if lacks and not await self._another_worker_could(envelope, session, checkpoint):
+                    raise
+            if lacks is None:
+                raise
+            raise _QueuedDispatchNeedsAnotherWorker(lacks, session, exc) from exc
 
-        private_request = request.model_copy(
-            update={"session_id": private_session_id},
-            deep=True,
+    def _expose_session_id(self, session_id: str) -> str:
+        try:
+            return self._project_session_id(session_id)
+        except RuntimeError:
+            return self._redactor.redact_text(session_id)
+
+    async def _require_ancestors_not_closed(self, session: Session) -> None:
+        """Refuse a queued dispatch when a non-fork ancestor was closed for good."""
+
+        seen: set[str] = {session.id}
+        current_id = session.parent_session_id
+        while current_id is not None and current_id not in seen:
+            seen.add(current_id)
+            ancestor = await self._runtime_store.load(current_id)
+            if ancestor is None:
+                return
+            ancestor_checkpoint = await self._runtime_store.load_checkpoint(current_id)
+            if (
+                isinstance(ancestor_checkpoint, dict)
+                and ABANDONED_SESSION_CHECKPOINT_KEY in ancestor_checkpoint
+            ):
+                public_ancestor = self._expose_session_id(ancestor.id)
+                following = next_session_of(ancestor_checkpoint[ABANDONED_SESSION_CHECKPOINT_KEY])
+                if following is not None:
+                    public_following = self._expose_session_id(following)
+                    raise SessionClosedConflict(
+                        f"Ancestor session {public_ancestor!r} is closed for good: "
+                        f"its work goes on in session {public_following!r}. "
+                        "Resume this session by hand or fork it instead."
+                    )
+                raise SessionClosedConflict(
+                    f"Ancestor session {public_ancestor!r} is closed for good. "
+                    "Resume this session by hand or fork it instead."
+                )
+            if ancestor.invocation.source is SessionExecutionSource.FORK:
+                return
+            current_id = ancestor.parent_session_id
+
+    async def _another_worker_could(
+        self,
+        envelope: _QueuedDispatchEnvelope,
+        session: Session,
+        checkpoint: dict[str, Any] | None,
+    ) -> bool:
+        request = envelope.request
+        continues = await self._continues_a_turn(session, checkpoint)
+        target = request.target or ModelTarget(
+            provider_name=session.provider_name, model=session.model
         )
-        stream = self._dispatch(
-            private_request,
-            store_resolved_session_id=store_resolved_session_id,
-            source_execution_profile=envelope.source_profile,
-            required_execution_profile=envelope.required_profile,
-            required_session_instance_fingerprint=(envelope.session_instance_fingerprint),
-            dispatch_operation_id=envelope.dispatch_operation_id,
-            dispatch_terminal_event_id=envelope.terminal_event_id,
-            queue_task_id=envelope.queue_task_id,
+        return dispatch_fit.another_worker_could(
+            request,
+            session=dispatch_fit.session_profile(
+                session,
+                active_invocation_execution_profile_from_checkpoint(checkpoint),
+                continues=continues,
+            ),
+            kept_tools=session.tool_capability_ceiling.tool_names,
+            sent_from=envelope.source_profile,
+            sent=envelope.required_profile,
+            continues=continues,
+            exact_fork=(
+                envelope.exact_fork_source_state_sha256 is not None and session.run_epoch == 0
+            ),
+            target_changed=(target.provider_name, target.model)
+            != (session.provider_name, session.model),
+            make=lambda: self._engine._queued_dispatch_required_profile(
+                session=session, source_profile=envelope.source_profile, request=request
+            ),
+            upgrades=lambda: dispatch_fit.upgrade_rule(
+                self._engine._profile_classifier, self._get_provider(target.provider_name)
+            ),
         )
-        async with _close_delegated_event_stream(stream) as owned_stream:
-            async for event in owned_stream:
-                yield await self._project_event(event)
+
+    async def _continues_a_turn(self, session: Session, checkpoint: dict[str, Any] | None) -> bool:
+        return (
+            pending_round_reader.pending_tool_round_from_checkpoint(
+                checkpoint,
+                redactor=self._redactor,
+                consume_on_rejection=True,
+                runtime_session=session,
+            )
+            is not None
+            or await self._load_model_completion(session) is not None
+        )

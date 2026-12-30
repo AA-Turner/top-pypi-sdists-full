@@ -20,12 +20,15 @@ if typing.TYPE_CHECKING:
     from .collab_agents.client import AsyncCollabAgentsClient, CollabAgentsClient
     from .computer.client import AsyncComputerClient, ComputerClient
     from .connectors.client import AsyncConnectorsClient, ConnectorsClient
+    from .dashboards.client import AsyncDashboardsClient, DashboardsClient
     from .databases.client import AsyncDatabasesClient, DatabasesClient
     from .favorites.client import AsyncFavoritesClient, FavoritesClient
+    from .grids.client import AsyncGridsClient, GridsClient
     from .lakehouse_namespaces.client import AsyncLakehouseNamespacesClient, LakehouseNamespacesClient
     from .mcp_servers.client import AsyncMcpServersClient, McpServersClient
     from .meetings.client import AsyncMeetingsClient, MeetingsClient
     from .notebooks.client import AsyncNotebooksClient, NotebooksClient
+    from .pull_requests.client import AsyncPullRequestsClient, PullRequestsClient
     from .query.client import AsyncQueryClient, QueryClient
     from .recents.client import AsyncRecentsClient, RecentsClient
     from .semantic_model.client import AsyncSemanticModelClient, SemanticModelClient
@@ -118,8 +121,11 @@ class BaseAthena:
         self._bundles: typing.Optional[BundlesClient] = None
         self._collab_agents: typing.Optional[CollabAgentsClient] = None
         self._computer: typing.Optional[ComputerClient] = None
+        self._pull_requests: typing.Optional[PullRequestsClient] = None
         self._connectors: typing.Optional[ConnectorsClient] = None
+        self._dashboards: typing.Optional[DashboardsClient] = None
         self._databases: typing.Optional[DatabasesClient] = None
+        self._grids: typing.Optional[GridsClient] = None
         self._lakehouse_namespaces: typing.Optional[LakehouseNamespacesClient] = None
         self._mcp_servers: typing.Optional[McpServersClient] = None
         self._users: typing.Optional[UsersClient] = None
@@ -200,6 +206,14 @@ class BaseAthena:
         return self._computer
 
     @property
+    def pull_requests(self):
+        if self._pull_requests is None:
+            from .pull_requests.client import PullRequestsClient  # noqa: E402
+
+            self._pull_requests = PullRequestsClient(client_wrapper=self._client_wrapper)
+        return self._pull_requests
+
+    @property
     def connectors(self):
         if self._connectors is None:
             from .connectors.client import ConnectorsClient  # noqa: E402
@@ -208,12 +222,28 @@ class BaseAthena:
         return self._connectors
 
     @property
+    def dashboards(self):
+        if self._dashboards is None:
+            from .dashboards.client import DashboardsClient  # noqa: E402
+
+            self._dashboards = DashboardsClient(client_wrapper=self._client_wrapper)
+        return self._dashboards
+
+    @property
     def databases(self):
         if self._databases is None:
             from .databases.client import DatabasesClient  # noqa: E402
 
             self._databases = DatabasesClient(client_wrapper=self._client_wrapper)
         return self._databases
+
+    @property
+    def grids(self):
+        if self._grids is None:
+            from .grids.client import GridsClient  # noqa: E402
+
+            self._grids = GridsClient(client_wrapper=self._client_wrapper)
+        return self._grids
 
     @property
     def lakehouse_namespaces(self):
@@ -409,8 +439,11 @@ class AsyncBaseAthena:
         self._bundles: typing.Optional[AsyncBundlesClient] = None
         self._collab_agents: typing.Optional[AsyncCollabAgentsClient] = None
         self._computer: typing.Optional[AsyncComputerClient] = None
+        self._pull_requests: typing.Optional[AsyncPullRequestsClient] = None
         self._connectors: typing.Optional[AsyncConnectorsClient] = None
+        self._dashboards: typing.Optional[AsyncDashboardsClient] = None
         self._databases: typing.Optional[AsyncDatabasesClient] = None
+        self._grids: typing.Optional[AsyncGridsClient] = None
         self._lakehouse_namespaces: typing.Optional[AsyncLakehouseNamespacesClient] = None
         self._mcp_servers: typing.Optional[AsyncMcpServersClient] = None
         self._users: typing.Optional[AsyncUsersClient] = None
@@ -491,6 +524,14 @@ class AsyncBaseAthena:
         return self._computer
 
     @property
+    def pull_requests(self):
+        if self._pull_requests is None:
+            from .pull_requests.client import AsyncPullRequestsClient  # noqa: E402
+
+            self._pull_requests = AsyncPullRequestsClient(client_wrapper=self._client_wrapper)
+        return self._pull_requests
+
+    @property
     def connectors(self):
         if self._connectors is None:
             from .connectors.client import AsyncConnectorsClient  # noqa: E402
@@ -499,12 +540,28 @@ class AsyncBaseAthena:
         return self._connectors
 
     @property
+    def dashboards(self):
+        if self._dashboards is None:
+            from .dashboards.client import AsyncDashboardsClient  # noqa: E402
+
+            self._dashboards = AsyncDashboardsClient(client_wrapper=self._client_wrapper)
+        return self._dashboards
+
+    @property
     def databases(self):
         if self._databases is None:
             from .databases.client import AsyncDatabasesClient  # noqa: E402
 
             self._databases = AsyncDatabasesClient(client_wrapper=self._client_wrapper)
         return self._databases
+
+    @property
+    def grids(self):
+        if self._grids is None:
+            from .grids.client import AsyncGridsClient  # noqa: E402
+
+            self._grids = AsyncGridsClient(client_wrapper=self._client_wrapper)
+        return self._grids
 
     @property
     def lakehouse_namespaces(self):

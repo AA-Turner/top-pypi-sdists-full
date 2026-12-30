@@ -438,7 +438,7 @@ def _refuse_join_without_token(client: Client, run_id: str) -> None:
     settings = getattr(getattr(client, "transport", None), "settings", None) or getattr(client, "settings", None)
     if not callable(getattr(settings, "get_api_bearer", None)) or settings.get_api_bearer():
         return
-    if getattr(settings, "credential_conflict", None):
+    if getattr(settings, "credential_conflict", None) or getattr(settings, "foreign_key", None):
         return
     raise errors.AuthError(
         f"this job has PROBE_RUN_ID={run_id} but no token: launch it with `probe exec --name \"<title>\" --job-token -- <launcher>` "

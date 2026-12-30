@@ -649,13 +649,11 @@ class CmpndGEPACallback:
                         self._tracker.best_score = tracker.finite(c.val_aggregate_score)
                         break
 
-            cmpnd_cb = self._get_cmpnd_callback()
-            if cmpnd_cb:
-                cmpnd_cb._clear_optimization_trace_state()
-
-            context.set_current_optimization_run_id(None)
-
             if not self._defer_finalize:
+                cmpnd_cb = self._get_cmpnd_callback()
+                if cmpnd_cb:
+                    cmpnd_cb._clear_optimization_trace_state()
+                context.set_current_optimization_run_id(None)
                 self._tracker.finalize()
 
             logger.info(

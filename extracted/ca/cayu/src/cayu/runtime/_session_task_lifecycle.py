@@ -518,10 +518,38 @@ class SessionTaskLifecycle:
             reason,
         )
 
+    async def _expired_completion_owner(self, session: Session, task_id: str) -> Task | None:
+        from cayu.runtime._abandoned_session_recovery import (
+            abandoned_attached_task_takeover,
+            recovered_task_matches,
+        )
+
+        if not abandoned_attached_task_takeover(session):
+            return None
+        if (
+            self.task_store is None
+            or not self.task_store.supports_attached_task_recovery_terminalization
+        ):
+            raise TaskClaimLost("The task store cannot recover an expired completion.")
+        if self.task_store.supports_exact_interrupted_task_handoffs:
+            task = await self.task_store.load_expired_interrupted_task_handoff_candidate(task_id)
+        else:
+            # The store already selected the expired owner in its page scan.
+            # Compare that snapshot here. Terminalization checks expiry atomically.
+            task = await self.task_store.load_task(task_id)
+        if (
+            task is None
+            or not recovered_task_matches(session, task)
+            or task.status_reason is not None
+        ):
+            raise TaskClaimLost("Final-tool recovery lost the expired task claim.")
+        return task
+
     async def require_continuation_task_authority(
         self,
         *,
         session_id: str,
+        final_tool_recovery: Session | None = None,
         session_instance_id: str | None,
         task_id: str | None,
         task_worker_id: str | None,
@@ -538,6 +566,12 @@ class SessionTaskLifecycle:
             return
         if task_id is None or session_instance_id is None:
             raise RuntimeError("Attached-task continuation authority is incomplete.")
+        if (
+            final_tool_recovery is not None
+            and task_worker_id is None
+            and await self._expired_completion_owner(final_tool_recovery, task_id) is not None
+        ):
+            return
         await self.require_linked_continuation_task_authority(
             task_id=task_id,
             task_worker_id=task_worker_id,
@@ -781,6 +815,22 @@ class SessionTaskLifecycle:
             decision_active_profile = active_invocation_execution_profile_from_checkpoint(
                 checkpoint
             )
+            if (
+                failure_decision.outcome is InvocationTerminalOutcome.INTERRUPTED
+                and failure_decision.task_id in (None, task.id)
+                and decision_active_profile is not None
+                and invocation_terminal_decision_matches_recovery_profile(
+                    failure_decision,
+                    session_id=session.id,
+                    session_instance_id=session.instance_id,
+                    current_run_epoch=session.run_epoch,
+                    interaction_id=decision_active_profile.interaction_id,
+                    execution_profile_fingerprint=(decision_active_profile.profile.fingerprint),
+                )
+            ):
+                # A turn that paused owes its task no failure. Its worker may be lost before
+                # it has settled the pause, and a recovery that fails is a later run.
+                return False, ()
             if (
                 decision_active_profile is None
                 or decision_active_profile.session_id != session.id
@@ -1527,6 +1577,40 @@ class SessionTaskLifecycle:
             )
         return task_id, session_instance_id, replay_events if replayed_failure else None
 
+    async def require_task_goes_on(
+        self,
+        task_id: str,
+        *,
+        session: Session,
+        task_worker_id: str | None,
+        task_handoff_id: str | None,
+        any_worker: bool,
+    ) -> None:
+        """Refuse to go on with a task that saving the files of its last turn took away.
+
+        The recovery that saved them fails the task of a turn that couldn't tell it, or gives
+        it back to be tried again. Then somebody else may have it already. Nothing of the new
+        turn is stored yet. ``any_worker`` is for a caller that doesn't say who has the task.
+        """
+
+        task = None if self.task_store is None else await self.task_store.load_task(task_id)
+        if (
+            task is None
+            or task.status is not TaskStatus.RUNNING
+            or (task.session_id, task.session_instance_id) != (session.id, session.instance_id)
+            or not (
+                any_worker
+                or (
+                    task.worker_id == task_worker_id
+                    and (task_worker_id is None or task.interrupted_handoff_id == task_handoff_id)
+                )
+            )
+        ):
+            raise TaskClaimLost(
+                "The files of the session's last turn are saved, but its task ended or was "
+                "given to somebody else meanwhile, so the new turn did not begin."
+            )
+
     async def linked_resume_task_id(
         self,
         request: ResumeRequest,
@@ -1601,6 +1685,11 @@ class SessionTaskLifecycle:
                     raise TaskClaimLost(
                         "Attached task failure replay lost its session incarnation."
                     )
+                if task_worker_id is None and await self._left_by_timed_out_wait(task):
+                    # Its failure is complete and says nothing about the session, which
+                    # goes on without a task, as after a task that completed.
+                    await self.task_store.require_unretired_task_session(session_id)
+                    return None, None
                 await self.require_linked_continuation_task_authority(
                     task_id=task.id,
                     task_worker_id=task_worker_id,
@@ -1650,6 +1739,24 @@ class SessionTaskLifecycle:
             session_instance_id=live_session.instance_id,
         )
         return task.id, live_session.instance_id
+
+    async def _left_by_timed_out_wait(self, task: Task) -> bool:
+        """Whether a failed task ended because its external wait left the session.
+
+        The wait's event proves it: the write that retires the wait appends it, after
+        the task has failed. Before that the wait still holds the session.
+        """
+        from cayu.sessions.external_waits import (
+            EXTERNAL_WAIT_TIMED_OUT_EVENT_TYPE,
+            ExternalWaitTimedOut,
+        )
+
+        if (task.error or {}).get("error") != ExternalWaitTimedOut.__name__:
+            return False
+        records = await self.session_store.query_events(
+            EventQuery(session_id=task.session_id, event_type=EXTERNAL_WAIT_TIMED_OUT_EVENT_TYPE)
+        )
+        return any(record.event.payload.get("task_id") == task.id for record in records)
 
     async def require_linked_continuation_task_authority(
         self,
@@ -1978,6 +2085,24 @@ class SessionTaskLifecycle:
                         kind=TaskTerminalKind.COMPLETED,
                     ),
                 ),
+            )
+        expired = await self._expired_completion_owner(session, task_id)
+        if expired is not None:
+            assert expired.worker_id is not None
+            return await self.task_store.recover_attached_task_completion(
+                TaskTerminalizationRequest(
+                    task_id=task_id,
+                    worker_id=expired.worker_id,
+                    claim_generation=expired.claim_generation,
+                    handoff_id=expired.interrupted_handoff_id,
+                    kind=TaskTerminalKind.COMPLETED,
+                    result=result,
+                    idempotency_key=_task_terminalization_idempotency_key(
+                        task_id=task_id, session_id=session.id, kind=TaskTerminalKind.COMPLETED
+                    ),
+                ),
+                session_id=session.id,
+                session_instance_id=session.instance_id,
             )
         return await self.task_store.complete_task(
             task_id,

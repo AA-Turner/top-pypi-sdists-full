@@ -107,6 +107,7 @@ def put(store, tid: int, kind: str, key: str, body: dict, parent=None, state=Non
                 # 'starting', and the turn it went on in was the next note's newest turn - a note and a turn more on every read, for good
                 if kind != 'turn' and parent is None and src != 'idle' and not _came_up(store, tid, kind, src): _goes_on(store, tid, n)
                 store.cx.commit()
+                if kind == 'card' and state == 'pending' or kind == 'step' and body.get('k') == 'said': _over(store, tid)
                 if kind in INPUTS: settle_rows(store, tid, kind == 'line')      # ...his line that passes a card sets it aside, in the line's own write
     # ...and A ROW PUT AGAIN AS IT STANDS WAKES NOBODY (the frozen-copy walk, 2026-12-08): the chat at rest (rest) puts its note again on every read
     # of the task, and each wake-up had the page read the task and the rail again - and that read put it again, twice a second, for good
@@ -288,7 +289,14 @@ def step(store, tid: int, sid: str, ref: str, step: dict, state=None, turns: boo
             cur = store.cx.execute('INSERT INTO chatlog (TaskId, Key, Kind, Parent, At, Src, Body, State) VALUES (?,?,?,?,?,?,?,?)',
                                    (int(tid), key, 'step', t['Id'], time.time(), f'{sid}:{ref}', json.dumps(step, default=str), state))
             store.cx.commit(); n = cur.lastrowid
+            if step.get('k') == 'said': _over(store, tid)
     return n            # ...a step is its road's news (run-tail), never a task-changed of its own
+
+
+def _over(store, tid: int) -> None:
+    "Something of the agent's was just drawn: a card above it whose press did not go is over (proposals.pass_tried)."
+    from .proposals import pass_tried
+    pass_tried(store, tid)
 
 
 def _raises(step: dict) -> bool:
@@ -1089,6 +1097,7 @@ def _own_ids(f: dict, u: dict) -> dict:
     "A trace road's ids made its run's own: `tool-0` and Codex's `item_0` begin again every run, and a message has none."
     if u.get('sessionUpdate') == 'tool_call':
         raw = str(u['toolCallId']); u['toolCallId'] = f['ids'][raw] = f"{f['run']}.{raw}"
+        if (par := (u.get('_meta') or {}).get('parentToolUseId')): u['_meta'] = {**u['_meta'], 'parentToolUseId': f['ids'].get(par, par)}
     elif u.get('sessionUpdate') == 'tool_call_update': u['toolCallId'] = f['ids'].get(str(u['toolCallId']), f"{f['run']}.{u['toolCallId']}")
     elif u.get('messageId'): u['messageId'] = f"{f['run']}.{u['messageId']}"
     return u
@@ -1104,7 +1113,9 @@ def _delta_only(u: dict) -> bool:
 def _upsert(store, tid: int, sid: str, f: dict, u: dict) -> None:
     "One update into the one thing it is of - its row patched in place, or appended where it first came. Session state is no row."
     from .acp import _text_of
+    from .acphelpers import parent_of
     kind, now, chunky = u.get('sessionUpdate'), time.time(), False
+    if kind in _MSG and parent_of(u): return            # ...a helper's words are its report's, never a line of the lead's (acphelpers)
     if kind in ('tool_call', 'tool_call_update'):
         if not (ref := str(u.get('toolCallId') or '')): return
         e = f['ents'].setdefault(ref, {'ups': []})
@@ -1163,6 +1174,9 @@ def _put(store, tid: int, sid: str, f: dict, ref: str) -> None:
         if (s := spoken(got[0])).get('k') in ('you', 'brief', 'thought'): return       # ...his lines and Taskuary's briefs are the hand-over's, never a step
         x = one_step(s)
         e['at'] = time.time()
+        # ...AND WHEN A CALL ENDED, as its row's own time says when it began: how long it took and what ran beside it are read off the two
+        if x.get('status') in ('completed', 'failed'): x['end'] = e.setdefault('end', e['at'])
+        else: e.pop('end', None)
         if e.get('j') == (j := json.dumps(x, sort_keys=True, default=str)): return
         # ...the row IS the step as it now reads: what it no longer says (an ask answered) is cleared, never left from the read before
         was, e['j'], e['keys'] = e.get('keys') or (), j, set(x)
@@ -1272,7 +1286,15 @@ def _cut(s: dict, out: str, more: str) -> dict:
         try:
             if json.loads(out).get('ok') is False: return _capped(out)
         except (ValueError, AttributeError): pass
-    return {'cut': len(out), **({'count': n} if j and (n := _count(out)) is not None else {})}
+    # ...and a helper's report by what it opens on, the line under its row (agentSteps.helperLine)
+    return {'cut': len(out), **({'count': n} if j and (n := _count(out)) is not None else {}), **({'said': w} if s.get('name') in ('Agent', 'Task') and (w := _opens(out)) else {})}
+
+
+def _opens(out: str) -> str:
+    "A report's first line of words, its marks off, never a heading over them - as the page reads a whole one (agentSteps.firstSaid)."
+    import re
+    ls = [l for l in map(str.strip, out.splitlines()) if any(c.isalnum() for c in l) and not re.match(r'```|#|\|', l)]
+    return re.sub(r'\*\*|__|`', '', re.sub(r'^([-*•]|\d+[.)])\s+', '', ls[0]))[:160] if ls else ''
 
 
 # ...AND SO IS ITS EDIT'S DIFF (2026-12-04: a turn of an AI card's agent rode with 100-250 KB - each edit its whole file before and after, as ACP
@@ -1409,7 +1431,8 @@ def detailed(turn: dict, level: str, more: str = '') -> dict:
     steps = tool_rows(turn.get('steps') or [], more if turn.get('state') not in LIVE else '')
     # ...and a finished turn's rows without what only a row at work is drawn from: its log row's kind and state, and its clock (a working line's)
     # ...nor its file where its arguments name it (the page reads it off them: chatStream.editOf)
-    if turn.get('state') not in LIVE: steps = [{k: v for k, v in s.items() if k not in _AT_WORK and not (k == 'file' and v in (s.get('args') or {}).values())}
+    # ...a call keeps when it began while its end is known: what ran beside what reads the same after the turn (agentSteps.beside)
+    if turn.get('state') not in LIVE: steps = [{k: v for k, v in s.items() if (k not in _AT_WORK or k == 'at' and s.get('end')) and not (k == 'file' and v in (s.get('args') or {}).values())}
                                                for s in steps]
     if more and any(s.get('cut') for s in steps): turn = {**turn, 'more': more}
     if level in ('steps', 'everything') and turn.get('state') not in LIVE: return {**turn, 'steps': steps, 'level': level}

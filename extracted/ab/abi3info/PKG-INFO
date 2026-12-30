@@ -1,9 +1,9 @@
 Metadata-Version: 2.4
 Name: abi3info
-Version: 2026.9.25
+Version: 2026.12.29
 Summary: A library for abi3 and other CPython API information
 Author-email: William Woodruff <william@yossarian.net>
-Requires-Python: >=3.10
+Requires-Python: >=3.11
 Description-Content-Type: text/markdown
 License-Expression: MIT
 Classifier: Development Status :: 5 - Production/Stable

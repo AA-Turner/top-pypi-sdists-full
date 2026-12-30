@@ -21,8 +21,9 @@ from inspect_ai.model._chat_message import (
 )
 from inspect_ai.model._model_output import ModelUsage
 from inspect_ai.tool._tool_call import ToolCall
+from pydantic import JsonValue, TypeAdapter, ValidationError
 
-from .detection import SUMMARY_PREFIX
+from .detection import JSON_READ_ERRORS, SUMMARY_PREFIX
 from .rollout_models import ResponseReasoning, message_content_kinds
 from .toolview import tool_view
 
@@ -327,7 +328,7 @@ def output_to_result(
         if output.startswith("{"):
             try:
                 parsed = json.loads(output)
-            except json.JSONDecodeError:
+            except JSON_READ_ERRORS:
                 parsed = None
             if (
                 isinstance(parsed, dict)
@@ -377,17 +378,23 @@ def custom_tool_call(call_id: str, name: str, tool_input: str) -> ToolCall:
     )
 
 
+_TOOL_ARGUMENTS = TypeAdapter(dict[str, JsonValue])
+
+
 def parse_arguments(arguments: str) -> dict[str, Any]:
     """Parse a function_call arguments JSON string, tolerating bad JSON."""
     if not arguments:
         return {}
     try:
         parsed = json.loads(arguments)
-    except json.JSONDecodeError:
+    except JSON_READ_ERRORS:
         return {"arguments": arguments}
-    if isinstance(parsed, dict):
-        return parsed
-    return {"arguments": parsed}
+    parsed = parsed if isinstance(parsed, dict) else {"arguments": parsed}
+    try:
+        return _TOOL_ARGUMENTS.validate_python(parsed)
+    except ValidationError:
+        # nested deeper than a tool call's arguments may be
+        return {"arguments": arguments}
 
 
 # ── usage ────────────────────────────────────────────────────────────────
@@ -434,10 +441,17 @@ def usage_from_tokens(tokens: dict[str, Any]) -> ModelUsage | None:
 # ── replacement history conversion ───────────────────────────────────────
 
 
+# What codex says a message's content is where the message is the thread's
+# base instructions (see ``message_content_kinds``)
+BASE_INSTRUCTIONS_KIND = "model.base_instructions"
+
+
 class ReplacementHistory(NamedTuple):
     """A compaction's replacement history as chat messages."""
 
     messages: list[ChatMessage]
+    base_instructions_ids: list[str]
+    """Ids of the messages codex wrote its base instructions as."""
     user_turn_starts: list[int]
     """Positions in ``messages`` where a user turn starts (see ``starts_user_turn``)."""
     encrypted: bool
@@ -463,6 +477,7 @@ def history_to_messages(
     compaction, so it can't share the id of the first.
     """
     messages: list[ChatMessage] = []
+    base_instructions_ids: list[str] = []
     user_turn_starts: list[int] = []
     encrypted = False
     # Kept call id → the function called
@@ -527,6 +542,8 @@ def history_to_messages(
             )
             if starts_user_turn(role, converted, kinds):
                 user_turn_starts.append(len(messages))
+            if BASE_INSTRUCTIONS_KIND in kinds:
+                base_instructions_ids.append(message_id)
             if role == "assistant":
                 messages.append(ChatMessageAssistant(id=message_id, content=converted))
             elif is_instruction_message(role, converted, kinds):
@@ -534,7 +551,10 @@ def history_to_messages(
             else:
                 messages.append(ChatMessageUser(id=message_id, content=converted))
     return ReplacementHistory(
-        messages=messages, user_turn_starts=user_turn_starts, encrypted=encrypted
+        messages=messages,
+        base_instructions_ids=base_instructions_ids,
+        user_turn_starts=user_turn_starts,
+        encrypted=encrypted,
     )
 
 

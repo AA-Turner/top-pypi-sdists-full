@@ -117,6 +117,12 @@ class StockDataFrameTest(TestCase):
         assert_that(len(stock["volume_delta"]), greater_than(1))
         assert_that(stock.loc[20141219]["volume_delta"], equal_to(-63383600))
 
+    def test_delta_of_delta(self):
+        stock = self.get_stock_20days()
+        expected = stock["close_delta"].diff().fillna(0.0)
+        actual = stock["close_delta_delta"]
+        assert_that(actual.tolist(), equal_to(expected.tolist()))
+
     def test_must_have_positive_int(self):
         def do():
             self._supor.get_int_positive("-54")
@@ -143,6 +149,21 @@ class StockDataFrameTest(TestCase):
         assert_that(count.loc[20110117], equal_to(1))
         assert_that(count.loc[20110113], equal_to(3))
         assert_that(count.loc[20110111], equal_to(4))
+
+    def test_column_count_skips_missing_values(self):
+        stock = wrap(pd.DataFrame({'res': [1.0, float('nan'), 0.0, 2.0]}))
+        assert_that(list(stock['res_4_c']), contains_exactly(1, 1, 1, 2))
+        assert_that(list(stock['res_4_fc']), contains_exactly(2, 1, 1, 1))
+
+    def test_column_count_skips_nullable_values(self):
+        for dtype in ('Int64', 'Float64', 'boolean', 'object'):
+            with self.subTest(dtype=dtype):
+                values = pd.Series([1, pd.NA, 0, 1], dtype=dtype)
+                stock = wrap(pd.DataFrame({'res': values}))
+                assert_that(list(stock['res_2_c']),
+                            contains_exactly(1, 1, 0, 1))
+                assert_that(list(stock['res_2_fc']),
+                            contains_exactly(1, 0, 1, 1))
 
     def test_column_delta(self):
         stock = self.get_stock_20days()
@@ -202,6 +223,35 @@ class StockDataFrameTest(TestCase):
 
         middle = stock["middle"]
         assert_that(middle[20040817], near_to(11.541))
+
+    def test_typical_price_with_amount_on_day_without_trades(self):
+        days = self._supor.index[:60]
+        halted, next_day = days[40], days[41]
+        close = self._supor["close"].loc[days[39]]
+        for no_trade in (0.0, float("nan")):
+            stock = Sdf(self._supor.loc[days].copy())
+            stock.loc[halted, ["high", "low", "close"]] = close
+            stock.loc[halted, ["volume", "amount"]] = no_trade
+
+            tp = stock["tp"]
+            assert_that(tp.loc[halted], near_to(close))
+            assert_that(tp.loc[next_day], near_to(
+                stock["amount"].loc[next_day] / stock["volume"].loc[next_day]))
+            assert_that(stock["cci"].loc[halted], near_to(-131.2469))
+            assert_that(stock["cr"].loc[next_day], near_to(103.1152))
+
+    def test_typical_price_with_nullable_inputs(self):
+        for dtype in ("Int64", "Float64", "float64"):
+            with self.subTest(dtype=dtype):
+                stock = wrap(pd.DataFrame({
+                    "close": [11, 12, 13, 14],
+                    "amount": [20, None, 30, 0],
+                    "volume": [2, 3, None, 0],
+                }, dtype=dtype))
+                close = stock["close"].copy()
+                for name in ("tp", "middle"):
+                    self.assertEqual(stock[name].tolist(), [10, 12, 13, 14])
+                    pd.testing.assert_series_equal(stock["close"], close)
 
     def test_cr(self):
         stock = self.get_stock_90days()
@@ -457,6 +507,23 @@ class StockDataFrameTest(TestCase):
         assert_that(list(down), equal_to(list(crossed < 0)))
         assert_that(list(either), equal_to(list(crossed != 0)))
         assert_that(sum(either), greater_than(0))
+
+    def test_column_cross_skips_missing_prices(self):
+        stock = wrap(pd.DataFrame({"close": [11., None, 11., 9., 11.]}))
+        assert_that(list(stock["close_x_10"]),
+                    equal_to([False, False, False, True, True]))
+        assert_that(list(stock["close_xu_10"]),
+                    equal_to([False, False, False, False, True]))
+        assert_that(list(stock["close_xd_10"]),
+                    equal_to([False, False, False, True, False]))
+
+    def test_column_cross_skips_missing_reference(self):
+        stock = wrap(pd.DataFrame({
+            "close": [11., 11., 11., 9.],
+            "open": pd.array([10., pd.NA, 10., 10.], dtype="Float64"),
+        }))
+        assert_that(list(stock["close_x_open"]),
+                    equal_to([False, False, False, True]))
 
     def test_column_sma(self):
         stock = self.get_stock_20days()
@@ -1106,6 +1173,13 @@ class StockDataFrameTest(TestCase):
             stockstats.set_dft_window("supertrend", orig)
         assert_that(st_10.tolist(), equal_to(ref.tolist()))
 
+    def test_supertrend_band_custom_window(self):
+        for band in ("ub", "lb"):
+            stock = self.get_stock_90days()
+            values = stock[f"supertrend_{band}_10"]
+            expected = stock[f"supertrend_10_{band}"]
+            assert_that(values.tolist(), equal_to(expected.tolist()))
+
     def test_ao(self):
         stock = self.get_stock_90days()
         ao = stock["ao"]
@@ -1534,10 +1608,38 @@ class StockDataFrameTest(TestCase):
         f = stock["ftr_15"]
         assert_that(f[20110128], near_to(-1.005))
 
+    def test_ftr_does_not_depend_on_price_scale(self):
+        stock = self.get_stock_90days()
+        expected = stock["ftr"]
+        cheap = wrap(pd.DataFrame(stock[["high", "low", "close"]] * 1e-6))
+        pd.testing.assert_series_equal(
+            pd.Series(cheap["ftr"]), pd.Series(expected))
+
+    def test_ftr_flat_price_is_neutral(self):
+        prices = [10.0] * 30
+        stock = wrap(pd.DataFrame(
+            {"high": prices, "low": prices, "close": prices}))
+        assert_that(list(stock["ftr"]), equal_to([0.0] * 30))
+
     def test_ftr_shorter_than_window(self):
         stock = self.get_stock().within(20110104, 20110110)
         f = stock["ftr"]
         assert_that(list(f), equal_to([0.0] * len(stock)))
+
+    def test_ftr_recovers_after_missing_prices(self):
+        for column, dtype in (("high", "float64"), ("low", "Float64")):
+            with self.subTest(column=column, dtype=dtype):
+                prices = pd.Series(range(12), dtype=dtype)
+                stock = wrap(pd.DataFrame({
+                    "high": prices + 1, "low": prices - 1, "close": prices,
+                }))
+                stock.loc[5:6, column] = float("nan")
+                ftr = stock["ftr_3"]
+                self.assertGreater(ftr.iloc[4], 0)
+                self.assertEqual(ftr.iloc[5:9].tolist(), [0.] * 4)
+                # First complete window after the gap starts from neutral.
+                self.assertAlmostEqual(ftr.iloc[9], ftr.iloc[3])
+                self.assertAlmostEqual(ftr.iloc[10], ftr.iloc[4])
 
     def test_rvgi(self):
         stock = self.get_stock_30days()
@@ -1859,6 +1961,17 @@ class DateColumnIndexTest(TestCase):
         for index_column in ('date', 'missing'):
             stock = wrap(self._data(), index_column=index_column)
             assert_that(list(stock.index), contains_exactly(0, 1, 2))
+
+    def test_non_string_column_names_are_kept(self):
+        for label in (0, pd.Timestamp('2024-01-01').date()):
+            with self.subTest(label=label):
+                data = pd.DataFrame({'Close': [1., 2., 3.], label: [4, 5, 6]})
+                stock = wrap(data)
+                assert_that(list(stock.columns),
+                            contains_exactly('close', label))
+                assert_that(list(stock[label]), contains_exactly(4, 5, 6))
+                assert_that(list(stock['close_2_sma']),
+                            contains_exactly(1.0, 1.5, 2.5))
 
     def test_multi_ticker_columns(self):
         columns = pd.MultiIndex.from_product([['Close'], ['A', 'B']])

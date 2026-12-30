@@ -12,6 +12,7 @@ from ..models.public_cart_item_kind import PublicCartItemKind
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.money_amount import MoneyAmount
     from ..models.public_cart_item_allowed_years_type_0 import PublicCartItemAllowedYearsType0
     from ..models.public_cart_item_brief_type_0 import PublicCartItemBriefType0
     from ..models.public_cart_plan_domain import PublicCartPlanDomain
@@ -85,6 +86,8 @@ class PublicCartItem:
         region (str | Unset): On a `hosting_plan` line, the data centre its sites will be placed in, as the public city
             slug `GET /v1/catalog/regions` publishes (`helsinki`); `""` when the visitor left it to us, and on every other
             kind. The checkout page shows it and changes it with `updatePublicCartItem`.
+        renew_price (MoneyAmount | None | Unset): What ONE more year of this premium name costs, in the line's currency:
+            its own renewal price, which is not its purchase price. Null on every ordinary line.
         is_premium (bool | Unset): Bound to a live per-name registrar quote rather than the TLD catalogue. The price
             holds for the availability token's TTL and is re-verified at checkout; a quote that has moved is a `409`, never
             a silent re-charge.
@@ -117,11 +120,13 @@ class PublicCartItem:
     listed_amount_minor: int | None | Unset = UNSET
     listed_currency: None | str | Unset = UNSET
     region: str | Unset = UNSET
+    renew_price: MoneyAmount | None | Unset = UNSET
     is_premium: bool | Unset = UNSET
     privacy_amount_minor: int | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.money_amount import MoneyAmount  # noqa: PLC0415
         from ..models.public_cart_item_allowed_years_type_0 import PublicCartItemAllowedYearsType0  # noqa: PLC0415
         from ..models.public_cart_item_brief_type_0 import PublicCartItemBriefType0  # noqa: PLC0415
         from ..models.public_cart_plan_domain import PublicCartPlanDomain  # noqa: PLC0415
@@ -203,6 +208,14 @@ class PublicCartItem:
 
         region = self.region
 
+        renew_price: dict[str, Any] | None | Unset
+        if isinstance(self.renew_price, Unset):
+            renew_price = UNSET
+        elif isinstance(self.renew_price, MoneyAmount):
+            renew_price = self.renew_price.to_dict()
+        else:
+            renew_price = self.renew_price
+
         is_premium = self.is_premium
 
         privacy_amount_minor = self.privacy_amount_minor
@@ -242,6 +255,8 @@ class PublicCartItem:
             field_dict["listed_currency"] = listed_currency
         if region is not UNSET:
             field_dict["region"] = region
+        if renew_price is not UNSET:
+            field_dict["renew_price"] = renew_price
         if is_premium is not UNSET:
             field_dict["is_premium"] = is_premium
         if privacy_amount_minor is not UNSET:
@@ -251,6 +266,7 @@ class PublicCartItem:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.money_amount import MoneyAmount  # noqa: PLC0415
         from ..models.public_cart_item_allowed_years_type_0 import PublicCartItemAllowedYearsType0  # noqa: PLC0415
         from ..models.public_cart_item_brief_type_0 import PublicCartItemBriefType0  # noqa: PLC0415
         from ..models.public_cart_plan_domain import PublicCartPlanDomain  # noqa: PLC0415
@@ -379,6 +395,23 @@ class PublicCartItem:
 
         region = d.pop("region", UNSET)
 
+        def _parse_renew_price(data: object) -> MoneyAmount | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                renew_price_type_0 = MoneyAmount.from_dict(data)
+
+                return renew_price_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(MoneyAmount | None | Unset, data)
+
+        renew_price = _parse_renew_price(d.pop("renew_price", UNSET))
+
         is_premium = d.pop("is_premium", UNSET)
 
         privacy_amount_minor = d.pop("privacy_amount_minor", UNSET)
@@ -407,6 +440,7 @@ class PublicCartItem:
             listed_amount_minor=listed_amount_minor,
             listed_currency=listed_currency,
             region=region,
+            renew_price=renew_price,
             is_premium=is_premium,
             privacy_amount_minor=privacy_amount_minor,
         )

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Self, TYPE_CHECKING
+from typing import Self, TYPE_CHECKING, final
 
 from mcstatus.motd import Motd
 from mcstatus.responses.base import BaseStatusPlayers, BaseStatusResponse, BaseStatusVersion
@@ -18,8 +18,9 @@ __all__ = [
 ]
 
 
+@final
 @dataclass(frozen=True)
-class LegacyStatusResponse(BaseStatusResponse):
+class LegacyStatusResponse(BaseStatusResponse[[list[str], float]]):
     """The response object for :meth:`LegacyServerStatus.status() <mcstatus.server.LegacyServer.status>`."""
 
     players: LegacyStatusPlayers
@@ -49,11 +50,13 @@ class LegacyStatusResponse(BaseStatusResponse):
         )
 
 
+@final
 @dataclass(frozen=True)
 class LegacyStatusPlayers(BaseStatusPlayers):
     """Class for storing information about players on the server."""
 
 
+@final
 @dataclass(frozen=True)
 class LegacyStatusVersion(BaseStatusVersion):
     """A class for storing version information."""

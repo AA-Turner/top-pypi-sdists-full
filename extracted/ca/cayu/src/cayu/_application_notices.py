@@ -19,6 +19,7 @@ _T = TypeVar("_T")
 
 if TYPE_CHECKING:
     from cayu.applications import CayuApp
+    from cayu.work_context import AgentWorkContextStore
 
 
 class NoticeEntrances:
@@ -27,6 +28,13 @@ class NoticeEntrances:
         """Where the app's notices are kept (``cayu.notices``), or ``None``."""
 
         return self._notice_store
+
+    @property
+    def work_context_store(self: CayuApp) -> AgentWorkContextStore | None:
+        """Where recall is staged for agents (``cayu.work_context``), or ``None``. The app
+        only erases in it: an erased knowledge entry takes the recall that repeats it along."""
+
+        return self._work_context_store
 
     def _require_notice_store(self: CayuApp) -> NoticeStore:
         if self._notice_store is None:
@@ -56,6 +64,7 @@ class NoticeEntrances:
         text: str | None = None,
         severity: NoticeSeverity = "warning",
         reopen: int | None = None,
+        reopen_if_changed: bool = False,
         text_audience: str | None = None,
         role: str | None = None,
         agent: str | None = None,
@@ -67,7 +76,9 @@ class NoticeEntrances:
 
         Idempotent by ``key``: raising an open or acknowledged notice updates it, and
         raising a resolved one opens a new occurrence (``cayu.notices``), as does
-        ``reopen`` while the notice is still that acknowledged occurrence. Title and text
+        ``reopen`` while the notice is still that acknowledged occurrence, or
+        ``reopen_if_changed=True`` when the redacted text differs from an acknowledged
+        occurrence's stored text. Title and text
         pass through the app's secret redactor before the store sees them, so a cut to
         fit the record never keeps part of a secret the redactor would have hidden.
 
@@ -90,6 +101,9 @@ class NoticeEntrances:
                     raise ValueError("A question's choice holds a configured secret.")
         # Only when given, so a store that overrides this without it still works.
         asks: dict[str, Any] = {} if question is None else {"question": question}
+        reopen_changed: dict[str, Any] = (
+            {} if reopen_if_changed is False else {"reopen_if_changed": reopen_if_changed}
+        )
         notice = await self._require_notice_store().raise_notice(
             key,
             _redacted(self, title),
@@ -97,10 +111,12 @@ class NoticeEntrances:
             severity=severity,
             reopen=reopen,
             text_audience=text_audience,
+            **reopen_changed,
             **asks,
             **redacted_details(self.redact_json, role=role, agent=agent, link=link, fields=fields),
         )
-        self._notices_changed()
+        if not (reopen_if_changed and notice.status == "acknowledged"):
+            self._notices_changed()
         return notice
 
     @_tracked_entrance

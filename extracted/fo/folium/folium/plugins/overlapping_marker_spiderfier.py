@@ -1,8 +1,11 @@
+from typing import Any, cast
+
 from jinja2 import Template
 
 from folium.elements import Element, JSCSSMixin, MacroElement
+from folium.folium import Map
 from folium.map import Marker
-from folium.utilities import parse_options
+from folium.utilities import TypeJsonValue, get_obj_in_upper_tree, parse_options
 
 
 class OverlappingMarkerSpiderfier(JSCSSMixin, MacroElement):
@@ -14,7 +17,9 @@ class OverlappingMarkerSpiderfier(JSCSSMixin, MacroElement):
     individually accessible.
 
     Markers are automatically identified and managed by the plugin, so there is no need to add them separately.
-    Simply add the plugin to the map using `oms.add_to(map)`.
+    Simply add the plugin to the map using `oms.add_to(map)`. All markers below the
+    plugin's parent are handled, so add it to a FeatureGroup to only spiderfy the
+    markers in that group. Add the plugin after the markers it should handle.
 
     Parameters
     ----------
@@ -40,12 +45,12 @@ class OverlappingMarkerSpiderfier(JSCSSMixin, MacroElement):
         (function () {
             try {
                 var oms = new OverlappingMarkerSpiderfier(
-                    {{ this._parent.get_name() }},
+                    {{ this.map.get_name() }},
                     {{ this.options|tojson }}
                 );
 
                 oms.addListener('spiderfy', function() {
-                    {{ this._parent.get_name() }}.closePopup();
+                    {{ this.map.get_name() }}.closePopup();
                 });
 
                 {%- for marker in this.markers %}
@@ -65,13 +70,17 @@ class OverlappingMarkerSpiderfier(JSCSSMixin, MacroElement):
         )
     ]
 
+    options: dict[str, Any]
+    map: Map | None
+    markers: list[Marker]
+
     def __init__(
         self,
         keep_spiderfied: bool = True,
         nearby_distance: int = 20,
         leg_weight: float = 1.5,
         circle_spiral_switchover: int = 9,
-        **kwargs,
+        **kwargs: TypeJsonValue,
     ):
         super().__init__()
         self._name = "OverlappingMarkerSpiderfier"
@@ -82,16 +91,19 @@ class OverlappingMarkerSpiderfier(JSCSSMixin, MacroElement):
             circle_spiral_switchover=circle_spiral_switchover,
             **kwargs,
         )
+        self.map = None
+        self.markers = []
 
-    def add_to(
-        self, parent: Element, name: str | None = None, index: int | None = None
-    ) -> Element:
-        self._parent = parent
-        self.markers = self._get_all_markers(parent)
-        return super().add_to(parent, name=name, index=index)
+    def render(self, **kwargs: Any) -> None:  # type: ignore[override]
+        # Look the markers up now rather than when the plugin is added, so it
+        # also works with `add_child` and with markers added to a group later.
+        self.map = cast(Map, get_obj_in_upper_tree(self, Map))
+        assert self._parent is not None
+        self.markers = self._get_all_markers(self._parent)
+        super().render(**kwargs)
 
-    def _get_all_markers(self, element: Element) -> list:
-        markers = []
+    def _get_all_markers(self, element: Element) -> list[Marker]:
+        markers: list[Marker] = []
         for child in element._children.values():
             if isinstance(child, Marker):
                 markers.append(child)

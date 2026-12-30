@@ -12,11 +12,11 @@ class RemoveKnowledgeTagsRequest(DaraModel):
         file_location: str = None,
         tags: str = None,
     ):
-        # The ID of the database cluster.
+        # The database cluster ID.
         # 
         # This parameter is required.
         self.dbcluster_id = dbcluster_id
-        # The ID of the file.
+        # The file ID.
         self.file_id = file_id
         # The location of the knowledge base document.
         self.file_location = file_location

@@ -10,12 +10,13 @@ from bitfab import (
     slack_calls,
     transports,
 )
+from bitfab.datetime_sandbox import install_for as install_clock_reads
 from bitfab.github_sandbox import GITHUB_SANDBOX_NAME
 from bitfab.gmail_sandbox import GMAIL_SANDBOX_NAME
 from bitfab.jira_sandbox import JIRA_SANDBOX_NAME, install_jira_interception
 from bitfab.linear_sandbox import LINEAR_SANDBOX_NAME
 from bitfab.notion_sandbox import NOTION_SANDBOX_NAME, install_notion_interception
-from bitfab.sandbox import Sandbox, is_sandbox_off
+from bitfab.sandbox import DATETIME_SANDBOX_NAME, Sandbox, is_sandbox_off
 from bitfab.slack_sandbox import SLACK_SANDBOX_NAME
 
 INSTALLERS: dict[str, Callable[[], None]] = {
@@ -49,6 +50,8 @@ def install_for_sandboxes(sandboxes: Iterable[Sandbox] | None) -> None:
         if integration is not None:
             INSTALLERS[integration]()
             transports.install_refusals(sandbox.name)
+        if sandbox.name == DATETIME_SANDBOX_NAME and not is_sandbox_off(sandbox):
+            install_clock_reads(sandbox)
         if sandbox.name in network_guard.GUARDED_SANDBOXES and not is_sandbox_off(
             sandbox
         ):

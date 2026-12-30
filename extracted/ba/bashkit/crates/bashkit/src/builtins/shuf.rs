@@ -21,7 +21,6 @@ use super::{Builtin, Context};
 use crate::error::Result;
 use crate::fs::vfs_join;
 use crate::interpreter::ExecResult;
-use crate::limits::ExecutionLimits;
 
 pub struct Shuf;
 
@@ -109,7 +108,10 @@ impl Builtin for Shuf {
         // THREAT[TM-DOS-090]: Bind shuf's in-process output construction to
         // ExecutionLimits before range/repeat loops can allocate.
         let output_limit = shuf_output_limit(&ctx, output_path.is_some());
-        let mut rng = SmallRng::seed_from_now();
+        let mut rng = match SmallRng::seeded() {
+            Ok(rng) => rng,
+            Err(e) => return Ok(ExecResult::err(format!("shuf: {e}\n"), 1)),
+        };
         let out = match if repeat {
             render_repeat(input, head_count, separator, output_limit, &mut rng)
         } else {
@@ -178,7 +180,10 @@ fn parse_input_range(raw: &str) -> std::result::Result<RangeInclusive<u64>, Stri
     let Some((from, to)) = raw.split_once('-') else {
         return Err(invalid());
     };
-    let parse = |bound: &str| match bound.parse::<u64>() {
+    // GNU reads each bound with strtoumax, which skips blanks before a number,
+    // so `-i "$(wc -l < f)-9"` works where `wc` pads its count.
+    let blanks = [' ', '\t', '\n', '\r', '\x0b', '\x0c'];
+    let parse = |bound: &str| match bound.trim_start_matches(blanks).parse::<u64>() {
         Ok(n) => Ok(n),
         Err(e) if *e.kind() == std::num::IntErrorKind::PosOverflow => Err(format!(
             "shuf: invalid input range: '{raw}': Value too large to be stored in data type\n"
@@ -201,10 +206,7 @@ enum ShufInput {
 }
 
 fn shuf_output_limit(ctx: &Context<'_>, output_to_file: bool) -> usize {
-    let exec_limit = ctx
-        .execution_extension::<ExecutionLimits>()
-        .and_then(|limits| limits.try_with(|limits| limits.max_stdout_bytes).ok())
-        .unwrap_or_else(|| ExecutionLimits::default().max_stdout_bytes);
+    let exec_limit = ctx.render_limit();
 
     if !output_to_file {
         return exec_limit;
@@ -408,23 +410,17 @@ struct SmallRng {
 }
 
 impl SmallRng {
-    fn seed_from_now() -> Self {
-        let nanos = crate::time_compat::SystemTime::now()
-            .duration_since(crate::time_compat::UNIX_EPOCH)
-            .map(|d| d.as_nanos() as u64)
-            .unwrap_or(0x123_4567_89AB_CDEF);
-        // SystemTime::now can return a tiny duration in tight loops; XOR
-        // with an address-derived value so two `SmallRng::seed_from_now()`
-        // calls in the same nanosecond don't produce the same state.
-        let addr_bits = (&nanos as *const u64) as u64;
-        let mixed = nanos ^ addr_bits.wrapping_mul(0x9E37_79B9_7F4A_7C15);
-        Self {
-            state: if mixed == 0 {
-                0xDEAD_BEEF_CAFE_F00D
-            } else {
-                mixed
-            },
-        }
+    /// From the OS, not from the clock: the order of the output must not tell
+    /// the host's time (TM-INF-018).
+    fn seeded() -> std::result::Result<Self, String> {
+        let bytes = super::random::random_bytes(8)?;
+        let seed = bytes
+            .iter()
+            .fold(0u64, |seed, b| (seed << 8) | u64::from(*b));
+        Ok(Self {
+            // xorshift never leaves the zero state.
+            state: seed.max(1),
+        })
     }
 
     fn next_u64(&mut self) -> u64 {
@@ -551,7 +547,7 @@ mod tests {
 
     #[test]
     fn small_rng_bounded_in_range() {
-        let mut rng = SmallRng::seed_from_now();
+        let mut rng = SmallRng::seeded().unwrap();
         for _ in 0..1000 {
             let n = rng.next_usize_lt(7);
             assert!(n < 7);
@@ -560,7 +556,7 @@ mod tests {
 
     #[test]
     fn small_rng_bound_one_is_always_zero() {
-        let mut rng = SmallRng::seed_from_now();
+        let mut rng = SmallRng::seeded().unwrap();
         for _ in 0..100 {
             assert_eq!(rng.next_usize_lt(1), 0);
         }

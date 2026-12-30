@@ -19,41 +19,56 @@ You should have received a copy of the GNU General Public License
 along with evo.  If not, see <http://www.gnu.org/licenses/>.
 """
 
-import copy
-import os
-import sys
+from __future__ import annotations
+
 import collections.abc
+import copy
 import itertools
 import logging
-import typing
+import os
+import sys
 from enum import Enum, unique
 from pathlib import Path
+from typing import TYPE_CHECKING, cast
 
-import numpy as np
 import matplotlib as mpl
-from packaging import version
 import matplotlib.cm as cm
 import matplotlib.pyplot as plt
 import mpl_toolkits.mplot3d.art3d as art3d
+import numpy as np
 import seaborn as sns
-from mpl_toolkits.mplot3d import Axes3D
 from matplotlib.axes import Axes
-from matplotlib.figure import Figure
-from matplotlib.backend_bases import FigureCanvasBase
 from matplotlib.collections import LineCollection
 from matplotlib.ticker import FuncFormatter
 from matplotlib.transforms import Affine2D, Bbox
+from mpl_toolkits.mplot3d import Axes3D
+from packaging import version
 
 from evo import EvoException
-from evo.tools import user
-from evo.tools._typing import PathStr
-from evo.tools.settings import SETTINGS, SettingsContainer
 from evo.core import trajectory
-from evo.core.units import Unit, LENGTH_UNITS, METER_SCALE_FACTORS
+from evo.core.units import LENGTH_UNITS, METER_SCALE_FACTORS, Unit
+from evo.tools import user
+from evo.tools.settings import SETTINGS
+
+# Shared visualization helpers, re-exported for external users.
+from evo.tools._plot_shared import PlotMode, color_cycle
+from evo.tools._plot_shared import get_color_generator as get_color_generator
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+    from typing import Any
+
+    from matplotlib.backend_bases import FigureCanvasBase
+    from matplotlib.figure import Figure
+
+    from evo.tools.settings import SettingsContainer
+    from evo.type_aliases import FloatScalar
+
+    from evo.tools._typing import PathStr
+
+    FloatSequenceOrArray = collections.abc.Sequence[float] | np.ndarray
 
 logger = logging.getLogger(__name__)
-
-ListOrArray = typing.Sequence[float] | np.ndarray
 
 
 class PlotException(EvoException):
@@ -124,25 +139,6 @@ def apply_settings(settings: SettingsContainer = SETTINGS):
 apply_settings(SETTINGS)
 
 
-def color_cycle() -> list:
-    """
-    Returns the evo color cycle as a list of RGBA tuples,
-    based on the seaborn palette configured in SETTINGS.
-    """
-    return sns.color_palette(SETTINGS.plot_seaborn_palette)
-
-
-@unique
-class PlotMode(Enum):
-    xy = "xy"
-    xz = "xz"
-    yx = "yx"
-    yz = "yz"
-    zx = "zx"
-    zy = "zy"
-    xyz = "xyz"
-
-
 @unique
 class Viewport(Enum):
     update = "update"
@@ -156,7 +152,7 @@ class PlotCollection:
         self.figures: dict[str, Figure] = {}
         # hack to avoid premature garbage collection when serializing with Qt
         # initialized later in tabbed_{qt, tk}_window
-        self.root_window: typing.Any | None = None
+        self.root_window: Any | None = None
 
     def __str__(self) -> str:
         return self.title + " (" + str(len(self.figures)) + " figure(s))"
@@ -224,12 +220,13 @@ class PlotCollection:
             app.exec()
 
     def tabbed_tk_window(self) -> None:
+        import tkinter
+        from tkinter import ttk
+
         from matplotlib.backends.backend_tkagg import (
             FigureCanvasTkAgg,
             NavigationToolbar2Tk,
         )
-        import tkinter
-        from tkinter import ttk
 
         self.root_window = tkinter.Tk()
         self.root_window.title(self.title)
@@ -272,7 +269,7 @@ class PlotCollection:
             plt.show()
 
     def close(self) -> None:
-        for name, fig in self.figures.items():
+        for fig in self.figures.values():
             plt.close(fig)
 
     def export(self, file_path: str, confirm_overwrite: bool = True) -> None:
@@ -285,7 +282,7 @@ class PlotCollection:
             import matplotlib.backends.backend_pdf
 
             pdf = matplotlib.backends.backend_pdf.PdfPages(file_path)
-            for name, fig in self.figures.items():
+            for fig in self.figures.values():
                 pdf.savefig(fig)
             pdf.close()
             logger.info("Plots saved to " + file_path)
@@ -516,29 +513,40 @@ def colored_line_collection(
 ) -> LineCollection | art3d.LineCollection:
     if step > 1 and len(xyz) / step != len(colors):
         raise PlotException(
-            "color values don't have correct length: %d vs. %d"
-            % (len(xyz) / step, len(colors))
+            f"color values don't have correct length: {int(len(xyz) / step)}"
+            f" vs. {len(colors)}"
         )
     x_idx, y_idx, z_idx = plot_mode_to_idx(plot_mode)
     xs = [
         [x_1, x_2]
-        for x_1, x_2 in zip(xyz[:-1:step, x_idx], xyz[1::step, x_idx])
+        for x_1, x_2 in zip(
+            xyz[:-1:step, x_idx], xyz[1::step, x_idx], strict=True
+        )
     ]
     ys = [
         [x_1, x_2]
-        for x_1, x_2 in zip(xyz[:-1:step, y_idx], xyz[1::step, y_idx])
+        for x_1, x_2 in zip(
+            xyz[:-1:step, y_idx], xyz[1::step, y_idx], strict=True
+        )
     ]
     if plot_mode == PlotMode.xyz:
         zs = [
             [x_1, x_2]
-            for x_1, x_2 in zip(xyz[:-1:step, z_idx], xyz[1::step, z_idx])
+            for x_1, x_2 in zip(
+                xyz[:-1:step, z_idx], xyz[1::step, z_idx], strict=True
+            )
         ]
-        segs_3d = [list(zip(x, y, z)) for x, y, z in zip(xs, ys, zs)]
+        segs_3d = [
+            list(zip(x, y, z, strict=True))
+            for x, y, z in zip(xs, ys, zs, strict=True)
+        ]
         line_collection = art3d.Line3DCollection(
             segs_3d, colors=colors, alpha=alpha, linestyles=linestyles
         )
     else:
-        segs_2d = [list(zip(x, y)) for x, y in zip(xs, ys)]
+        segs_2d = [
+            list(zip(x, y, strict=True)) for x, y in zip(xs, ys, strict=True)
+        ]
         line_collection = LineCollection(
             segs_2d, colors=colors, alpha=alpha, linestyle=linestyles
         )
@@ -548,10 +556,10 @@ def colored_line_collection(
 def traj_colormap(
     ax: Axes,
     traj: trajectory.PosePath3D,
-    array: ListOrArray,
+    array: FloatSequenceOrArray,
     plot_mode: PlotMode,
-    min_map: float,
-    max_map: float,
+    min_map: FloatScalar,
+    max_map: FloatScalar,
     title: str = "",
     fig: mpl.figure.Figure | None = None,
     plot_start_end_markers: bool = False,
@@ -571,7 +579,10 @@ def traj_colormap(
                                    with a symbol.
     """
     pos = traj.positions_xyz
-    norm = mpl.colors.Normalize(vmin=min_map, vmax=max_map, clip=True)
+    # Matplotlib accepts NumPy scalars, but its stubs require Python floats.
+    norm = mpl.colors.Normalize(
+        vmin=cast("float", min_map), vmax=cast("float", max_map), clip=True
+    )
     mapper = cm.ScalarMappable(
         norm=norm, cmap=SETTINGS.plot_trajectory_cmap
     )  # cm.*_r is reversed cmap
@@ -735,10 +746,11 @@ def traj_xyz(
         raise PlotException(f"{length_unit} is not a length unit")
 
     if isinstance(traj, trajectory.PoseTrajectory3D):
-        if start_timestamp:
-            x = traj.timestamps - start_timestamp
-        else:
-            x = traj.timestamps
+        x = (
+            traj.timestamps - start_timestamp
+            if start_timestamp
+            else traj.timestamps
+        )
         xlabel = "$t$ (s)"
     else:
         x = np.arange(0.0, len(traj.positions_xyz), dtype=float)
@@ -793,10 +805,11 @@ def traj_rpy(
         )
     angles = traj.get_orientations_euler(SETTINGS.euler_angle_sequence)
     if isinstance(traj, trajectory.PoseTrajectory3D):
-        if start_timestamp:
-            x = traj.timestamps - start_timestamp
-        else:
-            x = traj.timestamps
+        x = (
+            traj.timestamps - start_timestamp
+            if start_timestamp
+            else traj.timestamps
+        )
         xlabel = "$t$ (s)"
     else:
         x = np.arange(0.0, len(angles), dtype=float)
@@ -840,10 +853,11 @@ def speeds(
     """
     if not isinstance(traj, trajectory.PoseTrajectory3D):
         raise PlotException("speeds can only be plotted with trajectories")
-    if start_timestamp:
-        timestamps = traj.timestamps - start_timestamp
-    else:
-        timestamps = traj.timestamps
+    timestamps = (
+        traj.timestamps - start_timestamp
+        if start_timestamp
+        else traj.timestamps
+    )
     ax.plot(
         timestamps[1:],
         traj.speeds,
@@ -862,7 +876,7 @@ def trajectories(
     fig_or_ax: Figure | Axes,
     trajectories: (
         trajectory.PosePath3D
-        | typing.Sequence[trajectory.PosePath3D]
+        | collections.abc.Sequence[trajectory.PosePath3D]
         | dict[str, trajectory.PosePath3D]
     ),
     plot_mode=PlotMode.xy,
@@ -902,10 +916,9 @@ def trajectories(
 
     # helper function
     def draw(t, name=""):
-        if cmap_colors is None:
-            color = next(color_palette)
-        else:
-            color = next(cmap_colors)
+        color = (
+            next(color_palette) if cmap_colors is None else next(cmap_colors)
+        )
         if SETTINGS.plot_usetex:
             name = name.replace("_", "\\_")
         traj(
@@ -930,9 +943,9 @@ def trajectories(
 
 def error_array(
     ax: Axes,
-    err_array: ListOrArray,
-    x_array: ListOrArray | None = None,
-    statistics: dict[str, float] | None = None,
+    err_array: FloatSequenceOrArray,
+    x_array: FloatSequenceOrArray | None = None,
+    statistics: Mapping[str, FloatScalar] | None = None,
     threshold: float | None = None,
     cumulative: bool = False,
     color="grey",
@@ -1001,7 +1014,9 @@ def error_array(
         for stat_name, value in statistics.items():
             color = next(color_pallete)
             if stat_name == "std" and "mean" in statistics:
-                mean, std = statistics["mean"], statistics["std"]
+                # Casts only bridge Matplotlib's stubs, preserving NumPy scalars.
+                mean = cast("float", statistics["mean"])
+                std = cast("float", statistics["std"])
                 ax.axhspan(
                     mean - std / 2,
                     mean + std / 2,
@@ -1011,7 +1026,10 @@ def error_array(
                 )
             else:
                 ax.axhline(
-                    y=value, color=color, linewidth=2.0, label=stat_name
+                    y=cast("float", value),
+                    color=color,
+                    linewidth=2.0,
+                    label=stat_name,
                 )
     if threshold is not None:
         ax.axhline(
@@ -1039,7 +1057,7 @@ def ros_map(
         else None
     ),
     alpha: float = SETTINGS.ros_map_alpha_value,
-    viewport: Viewport = Viewport(SETTINGS.ros_map_viewport),
+    viewport: Viewport = Viewport(SETTINGS.ros_map_viewport),  # noqa: B008
 ) -> None:
     """
     Inserts an image of an 2D ROS map into the plot axis.
@@ -1167,11 +1185,12 @@ def map_tile(ax: Axes, crs: str, provider: str = SETTINGS.map_tile_provider):
 
     try:
         import contextily as cx
+
         from evo.tools import contextily_helper
     except ImportError as error:
         raise PlotException(
             f"contextily package is required for plotting map tiles: {error}"
-        )
+        ) from error
 
     if isinstance(provider, str):
         provider = contextily_helper.get_provider(provider_str=provider)

@@ -4,7 +4,10 @@ from __future__ import annotations
 import hashlib
 from typing import Any
 from ....sdk import errors
+from ....shared.reads.search_contract import EntityType
+from ....shared.reads.status_labels import add_status_labels
 from probe.mcp.tools.shaping.cards import _CARD_LIST_ITEMS
+from probe.mcp.tools.shaping.line_search import find_lines
 from probe.mcp.tools.view import _Req, _ViewData
 
 # Rows fetched past the caller's offset — far more than any sane token_budget
@@ -164,7 +167,8 @@ class FileViewsMixin:
             )
         return _ViewData(
             payload=payload,
-            rows=[{k: v for k, v in i.items() if v is not None} for i in items],
+            rows=[{k: v for k, v in i.items() if v is not None}
+                  for i in (add_status_labels(items, EntityType.RUN) if runs else items)],
             rows_key="runs" if runs else "files",
             more_beyond=bool(page.get("next_after")) and bool(items),
             resume_key="id",
@@ -287,16 +291,22 @@ class FileViewsMixin:
         self, lines: list[str], request: _Req, payload: dict[str, Any], *, noun: str
     ) -> _ViewData:
         """One text document as bounded line sections: a plain read pages from
-        `start_line` (or over the `last_lines`), `grep` returns one section per matching line with
-        `context_lines` around it. Shared by session transcripts and artifact
+        `start_line` (or over the `last_lines`), `grep` returns the matching lines of that part with
+        `context_lines` around each (`shaping/line_search.py`). Shared by session transcripts and artifact
         content, so both read and page the same way."""
         total = len(lines)
         window = request.offset + _PAGE_FETCH
         grep = request.filters.get("grep")
-        if "last_lines" in request.filters and (grep is not None or "start_line" in request.filters):
-            raise errors.ValidationError(
-                "last_lines reads the end on its own; leave out grep and start_line", status=422
-            )
+        start = self._transcript_int(request.filters, "start_line", default=1, floor=1)
+        if "last_lines" in request.filters:
+            if "start_line" in request.filters:
+                raise errors.ValidationError(
+                    "last_lines and start_line are two places to start; pass one", status=422
+                )
+            count = self._transcript_int(request.filters, "last_lines", default=1, floor=1)
+            # A text ending in a newline has one more, empty line: it is read but not counted here.
+            end = total - 1 if total > 1 and not lines[-1] else total
+            start = max(1, end - count + 1)
         if grep is None:
             if "context_lines" in request.filters:
                 # Accepted-but-inert is the lie the filter table guards against,
@@ -304,12 +314,6 @@ class FileViewsMixin:
                 raise errors.ValidationError(
                     "context_lines only applies together with grep", status=422
                 )
-            start = self._transcript_int(request.filters, "start_line", default=1, floor=1)
-            if "last_lines" in request.filters:
-                count = self._transcript_int(request.filters, "last_lines", default=1, floor=1)
-                # A text ending in a newline has one more, empty line: it is read but not counted here.
-                end = total - 1 if total > 1 and not lines[-1] else total
-                start = max(1, end - count + 1)
             starts = range(start, total + 1, _TRANSCRIPT_SECTION_LINES)
             rows = [
                 {
@@ -335,48 +339,21 @@ class FileViewsMixin:
                 "omit grep and page the sections instead",
                 status=422,
             )
-        if "start_line" in request.filters:
-            # Symmetric with the context_lines-without-grep guard above:
-            # start_line is a plain-read control the grep scan never consults, so
-            # accepting it beside grep is the accepted-but-inert lie again.
-            raise errors.ValidationError(
-                "start_line applies to a plain read, not to grep (grep scans the "
-                f"whole {noun}); pass one or the other",
-                status=422,
-            )
         context = self._transcript_int(
             request.filters, "context_lines", default=_TRANSCRIPT_CONTEXT_DEFAULT, floor=0
         )
         context = min(context, _TRANSCRIPT_CONTEXT_MAX)
-        needle = grep.lower()
-        rows = []
-        more = False
-        for n, line in enumerate(lines, start=1):
-            if needle in line.lower():
-                if len(rows) >= window:
-                    # One match past the window is all it takes to know there is
-                    # more; stop rather than scanning (and section-joining) the
-                    # rest of a large transcript for rows this page cannot carry.
-                    more = True
-                    break
-                a, b = max(1, n - context), min(total, n + context)
-                rows.append(
-                    {
-                        "line": n,
-                        "line_start": a,
-                        "line_end": b,
-                        "text": "\n".join(lines[a - 1 : b]),
-                    }
-                )
-        # no_match: the whole document was scanned and no line contains the
-        # needle -- an answer, with total_lines as its denominator, distinct from
-        # a page that filled and left more behind (more_beyond).
+        found = find_lines(lines, grep, start=start, context=context, limit=window)
+        if found.word_counts:
+            payload["matching_lines"] = found.word_counts
+        # no_match: every line asked for was scanned and none matches -- an
+        # answer, distinct from a page that filled and left more behind (more_beyond).
         return _ViewData(
             payload=payload,
-            rows=rows,
+            rows=found.sections,
             rows_key="sections",
-            more_beyond=more,
-            no_match=not rows,
+            more_beyond=found.has_more,
+            no_match=not found.sections,
         )
 
     def _view_artifact_content(self, entity: dict, request: _Req) -> _ViewData:

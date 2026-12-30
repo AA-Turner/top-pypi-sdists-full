@@ -165,10 +165,10 @@ def livekit_integration(registry: Any, pipeline: str) -> Any:
     )
     if integration is None:
         raise ValueError(
-            f"Registry entry '{pipeline}' does not replay recorded LiveKit calls. "
+            f"Registry entry '{pipeline}' does not run recorded LiveKit calls. "
             "Register what integration.simulate_call() returns and import "
             "through that entry. A run_call() entry runs scenarios, so it "
-            "cannot replay an imported call."
+            "cannot run an imported call."
         )
     return integration
 
@@ -185,7 +185,7 @@ def print_import(
     if not imported["replayable"]:
         print(
             f"[import] The other party never spoke in {source}, so it "
-            "cannot be replayed.",
+            "cannot be run again.",
             file=stderr,
         )
 

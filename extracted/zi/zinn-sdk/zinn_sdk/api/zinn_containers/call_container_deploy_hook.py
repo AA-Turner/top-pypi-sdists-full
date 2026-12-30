@@ -86,10 +86,12 @@ def sync_detailed(
     address). No body is needed. Rebuilds from the repository, branch and Dockerfile of the app's last
     build (a private repository through the `zinn-deploy` GitHub App, as a push does) and deploys the
     result. `200` with `started: false`, `reason: already_queued` when a build is already waiting (it
-    fetches the newest commit anyway), so a retried call never doubles. `404` for an unknown or removed
-    token or a deleted app (one answer for all). `409` `NO_GIT_SOURCE` when the app has never built from
-    a repository (an uploaded folder has nothing to re-fetch). `402` `NOT_PAID` when the plan paying for
-    the app is not paid up.
+    fetches the newest commit anyway), so a retried call never doubles. The address also works as a push
+    webhook of GitLab, Bitbucket, Gitea, Forgejo, Codeberg and Azure DevOps: when their message says
+    that another branch was pushed, nothing starts and the answer is `200` with `reason: other_branch`.
+    `404` for an unknown or removed token or a deleted app (one answer for all). `409` `NO_GIT_SOURCE`
+    when the app has never built from a repository (an uploaded folder has nothing to re-fetch). `402`
+    `NOT_PAID` when the plan paying for the app is not paid up.
 
     Args:
         token (str):
@@ -124,10 +126,12 @@ def sync(
     address). No body is needed. Rebuilds from the repository, branch and Dockerfile of the app's last
     build (a private repository through the `zinn-deploy` GitHub App, as a push does) and deploys the
     result. `200` with `started: false`, `reason: already_queued` when a build is already waiting (it
-    fetches the newest commit anyway), so a retried call never doubles. `404` for an unknown or removed
-    token or a deleted app (one answer for all). `409` `NO_GIT_SOURCE` when the app has never built from
-    a repository (an uploaded folder has nothing to re-fetch). `402` `NOT_PAID` when the plan paying for
-    the app is not paid up.
+    fetches the newest commit anyway), so a retried call never doubles. The address also works as a push
+    webhook of GitLab, Bitbucket, Gitea, Forgejo, Codeberg and Azure DevOps: when their message says
+    that another branch was pushed, nothing starts and the answer is `200` with `reason: other_branch`.
+    `404` for an unknown or removed token or a deleted app (one answer for all). `409` `NO_GIT_SOURCE`
+    when the app has never built from a repository (an uploaded folder has nothing to re-fetch). `402`
+    `NOT_PAID` when the plan paying for the app is not paid up.
 
     Args:
         token (str):
@@ -157,10 +161,12 @@ async def asyncio_detailed(
     address). No body is needed. Rebuilds from the repository, branch and Dockerfile of the app's last
     build (a private repository through the `zinn-deploy` GitHub App, as a push does) and deploys the
     result. `200` with `started: false`, `reason: already_queued` when a build is already waiting (it
-    fetches the newest commit anyway), so a retried call never doubles. `404` for an unknown or removed
-    token or a deleted app (one answer for all). `409` `NO_GIT_SOURCE` when the app has never built from
-    a repository (an uploaded folder has nothing to re-fetch). `402` `NOT_PAID` when the plan paying for
-    the app is not paid up.
+    fetches the newest commit anyway), so a retried call never doubles. The address also works as a push
+    webhook of GitLab, Bitbucket, Gitea, Forgejo, Codeberg and Azure DevOps: when their message says
+    that another branch was pushed, nothing starts and the answer is `200` with `reason: other_branch`.
+    `404` for an unknown or removed token or a deleted app (one answer for all). `409` `NO_GIT_SOURCE`
+    when the app has never built from a repository (an uploaded folder has nothing to re-fetch). `402`
+    `NOT_PAID` when the plan paying for the app is not paid up.
 
     Args:
         token (str):
@@ -193,10 +199,12 @@ async def asyncio(
     address). No body is needed. Rebuilds from the repository, branch and Dockerfile of the app's last
     build (a private repository through the `zinn-deploy` GitHub App, as a push does) and deploys the
     result. `200` with `started: false`, `reason: already_queued` when a build is already waiting (it
-    fetches the newest commit anyway), so a retried call never doubles. `404` for an unknown or removed
-    token or a deleted app (one answer for all). `409` `NO_GIT_SOURCE` when the app has never built from
-    a repository (an uploaded folder has nothing to re-fetch). `402` `NOT_PAID` when the plan paying for
-    the app is not paid up.
+    fetches the newest commit anyway), so a retried call never doubles. The address also works as a push
+    webhook of GitLab, Bitbucket, Gitea, Forgejo, Codeberg and Azure DevOps: when their message says
+    that another branch was pushed, nothing starts and the answer is `200` with `reason: other_branch`.
+    `404` for an unknown or removed token or a deleted app (one answer for all). `409` `NO_GIT_SOURCE`
+    when the app has never built from a repository (an uploaded folder has nothing to re-fetch). `402`
+    `NOT_PAID` when the plan paying for the app is not paid up.
 
     Args:
         token (str):

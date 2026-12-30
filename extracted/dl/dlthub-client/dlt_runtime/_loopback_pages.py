@@ -39,7 +39,7 @@ def _loopback_html(heading: str, subheading: str, *, error: bool = False) -> byt
         "</style></head><body><main>"
         f"{_DLTHUB_LOGO_SVG}<h1>{heading}</h1><p>{subheading}</p>"
         "</main></body></html>"
-    ).encode("utf-8")
+    ).encode()
 
 
 _LOOPBACK_SUCCESS_HTML = _loopback_html(

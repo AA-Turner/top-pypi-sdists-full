@@ -10,7 +10,8 @@
 #: The daemon body's `probe ask` line (`agent_rules.ask_line` swaps it where answers wait for the next prompt).
 DAEMON_ASK_LINE = (
     '`probe ask "<question>"` - before new ML work, check what the team already did. The answer arrives later '
-    "as a `[Probe]` message; use `--wait`, with a long timeout, if you can't go on without it.\n"
+    "as a `[Probe]` message. Can't go on without it? `--wait` may print an early, partial answer first; `--full` "
+    "waits for the whole one: use it before anything costly to undo, like a GPU job. Give either a long timeout.\n"
 )
 #: How the main agent names a run, experiment or project to the researcher: the LINKS section here and a
 #: paragraph of `agent_rules.POINTER_BODY` and `agent_rules.RUNS_POINTER_BODY`, one text.
@@ -174,11 +175,21 @@ def get_inline_rules(*, is_read_only: bool, has_bridge: bool) -> str:
             + "\n" + _PROBE_MESSAGES_RULES + "\n" + _LINKS_AND_FEEDBACK_RULES)
 
 
+def get_seat_rules(*, has_bridge: bool) -> str:
+    """The rules a hook adds while this computer's login is a read-only person's (`load_read_only_seat`)."""
+    message = load_read_only_seat() or ""
+    reads = INLINE_READS if has_bridge else INLINE_READS_OLD_CLI
+    return ("### READ-ONLY SEAT:\n\n" + SEAT_AGENT_LINE.format(message=message) + " " + reads + "\n\n"
+            + PRIOR_WORK_RULE + "\n" + _PROBE_MESSAGES_RULES + "\n" + _LINKS_AND_FEEDBACK_RULES)
+
+
 def _get_rules_kind(session_id: str, state: "str | None") -> str:
     """Which rules this chat gets, from the one answer to "does a daemon serve it?" (`is_daemon_mode`):
-    inline, the daemon's (`probe ask`), or neither (`full`). The daemon question reads the STORED state, as the
+    inline, the daemon's (`probe ask`), or neither (`full`); a read-only seat's own first. The daemon question reads the STORED state, as the
     guard's refusals (`_is_daemon_absent`) and the daemon worker (`companion_supervisor.wanted`) do, not the
     hook's default for an undecided chat: a chat with nothing stored has no daemon serving it, so all three agree."""
+    if is_read_only_seat():
+        return "inline_seat"
     if is_inline(session_id, state):
         return "inline_read_only" if state == STATE_READ_ONLY else "inline"
     return "daemon" if is_daemon_mode(session_id) else "full"
@@ -189,6 +200,8 @@ def _get_rules_body(kind: str, has_bridge: bool) -> str:
         return DAEMON_RULES
     if kind == "full":
         return NO_DAEMON_FULL_RULES
+    if kind == "inline_seat":
+        return get_seat_rules(has_bridge=has_bridge)
     return get_inline_rules(is_read_only=kind == "inline_read_only", has_bridge=has_bridge)
 
 

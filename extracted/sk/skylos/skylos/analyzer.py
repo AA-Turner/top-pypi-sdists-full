@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 import ast
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from operator import attrgetter
 import sys
 import json
@@ -11,10 +11,10 @@ import stat
 import subprocess
 import traceback
 from pathlib import Path
-from collections import Counter, defaultdict
+from collections import Counter, defaultdict, deque
 from collections.abc import Callable
 from functools import partial
-from typing import TypeVar
+from typing import NamedTuple, TypeVar
 
 try:
     from skylos_fast import discover_files as _fast_discover
@@ -70,6 +70,10 @@ from skylos.visitors.languages.typescript.build_configs import (
 )
 from skylos.visitors.languages.typescript.framework import is_framework_loaded_file
 from skylos.visitors.languages.typescript.computed_imports import expand_computed_imports
+from skylos.visitors.languages.typescript.module_scope import is_ts_js_module_file
+from skylos.visitors.languages.typescript.module_scope_config import (
+    pin_html_index_snapshot,
+)
 from skylos.analysis.ast_cache import (
     MODE_IGNORE,
     load_python_module,
@@ -100,6 +104,7 @@ from skylos.analysis.errors import analysis_error_payload as _analysis_error_pay
 from skylos.analysis.errors import (
     collect_check_diagnostics,
     dedupe_source_analysis_errors,
+    python_blocking_analysis_errors as _filter_python_blocking_analysis_errors,
 )
 from skylos.analysis.finding_filter import (
     finding_is_inline_ignored as _finding_is_inline_ignored,
@@ -119,6 +124,12 @@ from skylos.core.git_safety import (
 from skylos.core.safe_cache_io import read_project_text_no_symlink
 from skylos.core.linter import LinterVisitor
 from skylos.core.review_context import build_analysis_review_context
+from skylos.deadcode.import_chains import (
+    ImportChains,
+    drop_stale_reasons,
+    restore_imports_of_live,
+    with_import_callers,
+)
 from skylos.deadcode.java_methods import PREFIX as JAVA_CALL_PREFIX, JavaMethods
 from skylos.deadcode.ruby_inheritance import (
     LINEAGE_PREFIX as RUBY_LINEAGE_PREFIX,
@@ -157,7 +168,7 @@ from skylos.rules.quality.clones import (
     python_imports_outside_tests,
     without_test_only_groups,
 )
-from skylos.analysis.penalties import apply_penalties
+from skylos.analysis.penalties import HOOK_REQUIRES_REGISTRATION, apply_penalties
 from skylos.analysis.progress import counted_items, start_phase
 from skylos.analysis.file_worker import process_file
 
@@ -207,6 +218,7 @@ _OPTIONAL_RUN_STATE_ATTRIBUTES = (
     "_duck_typed_implementers",
     "_dotted_variable_simple_name_counts",
     "_module_variable_names",
+    "_imported_example_modules",
     "_entrypoint_target_qnames",
     "_global_type_map",
     "_all_used_attr_names",
@@ -220,6 +232,9 @@ _OPTIONAL_RUN_STATE_ATTRIBUTES = (
     "_python_reachability_report",
     "_import_to_original",
     "_refs_from_file",
+    "_refs_through_import",
+    "_import_chains",
+    "_dead_read_imports",
     "_transitive_dead_kills",
     "_dead_code_scope_keys",
     "_dead_code_liveness_report",
@@ -230,6 +245,8 @@ _OPTIONAL_RUN_STATE_ATTRIBUTES = (
     "_ts_file_importers_of",
     "_ts_reexport_ref_counts",
     "_ts_demoted_exports",
+    "_ts_synthetic_export_method_refs",
+    "_ts_dynamic_computed_call_files",
     "_ts_module_requests",
     "_ts_module_resolver",
     "_unresolved_import_analysis",
@@ -291,7 +308,11 @@ def _resolution_scope_limited(project_cfg, threshold: int) -> bool:
     if masking.get("keep_docstring") is not True:
         return True
     dead_code = project_cfg.get("dead_code")
-    return not isinstance(dead_code, dict) or bool(dead_code.get("entrypoints"))
+    return not isinstance(dead_code, dict) or bool(
+        dead_code.get("entrypoints")
+        or dead_code.get("entrypoint_paths")
+        or dead_code.get("entrypoint_modules")
+    )
 
 
 def _merge_ordered_lists(left, right):
@@ -839,6 +860,18 @@ ANALYZED_SOURCE_SUFFIXES = frozenset(
         ".sql",
     }
 )
+_NON_PYTHON_SOURCE_SUFFIXES = frozenset(
+    ANALYZED_SOURCE_SUFFIXES - set(PYTHON_SIGNATURE_SUFFIXES)
+)
+
+
+def _python_blocking_analysis_errors(analysis_errors):
+    return _filter_python_blocking_analysis_errors(
+        analysis_errors,
+        non_python_source_suffixes=_NON_PYTHON_SOURCE_SUFFIXES,
+    )
+
+
 _PYTHON_SOURCE_ROOT_NAMES = {"src", "lib", "python"}
 _REFERENCE_LANGUAGE_FAMILIES = {
     **dict.fromkeys(PYTHON_SIGNATURE_SUFFIXES, "python"),
@@ -2001,6 +2034,8 @@ def _collect_grep_verify_candidates(
     candidate_keys: frozenset | None = None,
     attribute_reads_resolved=None,
     module_scoped_name=None,
+    private_method_stays_in_project=None,
+    closed_module_function=None,
 ) -> tuple[list[dict], dict]:
     candidates: list[dict] = []
     entries: dict = {}
@@ -2020,6 +2055,12 @@ def _collect_grep_verify_candidates(
             payload["attribute_reads_resolved"] = True
         if module_scoped_name is not None and module_scoped_name(defn):
             payload["module_scoped_name"] = True
+        if private_method_stays_in_project is not None and (
+            private_method_stays_in_project(defn)
+        ):
+            payload["private_method_stays_in_project"] = True
+        if closed_module_function is not None and closed_module_function(defn):
+            payload["closed_module_function"] = True
         candidates.append(payload)
         entries[key] = (defn, payload)
     candidates.sort(key=_grep_verify_rescue_priority)
@@ -2196,6 +2237,7 @@ def _has_evidence_marker(defn, markers) -> bool:
 _ROOT_EVIDENCE_MARKERS = (
     "framework_root",
     "package_entrypoint",
+    "configured_entrypoint",
     "test_entrypoint",
     "top_level_execution",
 )
@@ -2243,6 +2285,8 @@ def _is_loaded_root(defn) -> bool:
     JS/TS framework marks include name-only rules, so there the file itself
     must be one a framework or tool loads.
     """
+    if _has_evidence_marker(defn, ("configured_entrypoint",)):
+        return True
     if not _has_evidence_marker(defn, _ROOT_EVIDENCE_MARKERS):
         return False
     filename = str(getattr(defn, "filename", ""))
@@ -2253,7 +2297,7 @@ def _is_loaded_root(defn) -> bool:
 
 # Penalty codes for methods kept because their base class dispatches to them.
 _DISPATCHED_OVERRIDE_CODES = frozenset(
-    {"parent_override", "protocol_override", "drf_hook"}
+    {"parent_override", "protocol_override", "drf_hook", "external_override"}
 )
 
 
@@ -2333,6 +2377,7 @@ _EXPLICIT_LIVENESS_MARKERS = frozenset(
         "unresolved_receiver",
         "unresolved_callback",
         "reachable_from_root",
+        "configured_entrypoint",
     }
 )
 _VISITOR_BASE_LEAVES = frozenset(
@@ -2375,6 +2420,595 @@ def _is_python_source_file(filename) -> bool:
     return str(filename).endswith(_PYTHON_SOURCE_EXTS)
 
 
+def _is_python_export_def(definition) -> bool:
+    filename = getattr(definition, "filename", None)
+    if isinstance(filename, (str, Path)):
+        return _is_python_source_file(filename)
+    return True
+
+
+_TS_CLASS_NODE_TYPES = frozenset(
+    {"class_declaration", "abstract_class_declaration", "class"}
+)
+_TS_WRAPPER_EXPR_TYPES = frozenset(
+    {
+        "parenthesized_expression",
+        "as_expression",
+        "non_null_expression",
+        "type_assertion",
+        "satisfies_expression",
+    }
+)
+_TS_BINDING_PATTERN_FIELDS = {
+    "arrow_function": "parameter",
+    "assignment_expression": "left",
+    "augmented_assignment_expression": "left",
+    "catch_clause": "parameter",
+    "class_declaration": "name",
+    "for_in_statement": "left",
+    "function_declaration": "name",
+    "optional_parameter": "pattern",
+    "required_parameter": "pattern",
+    "update_expression": "argument",
+    "variable_declarator": "name",
+}
+
+
+def _ts_unwrap_expr(node):
+    while node is not None and node.type in _TS_WRAPPER_EXPR_TYPES:
+        inner = node.child_by_field_name("expression")
+        if inner is None:
+            inner = next(
+                (child for child in node.named_children if child.type != "comment"),
+                None,
+            )
+        if inner is None:
+            break
+        node = inner
+    return node
+
+
+def _ts_parse_file_for_private_methods(file_path: str):
+    path = Path(file_path)
+    try:
+        if path.is_symlink() or not path.is_file():
+            return None, b""
+        raw = path.read_bytes()
+    except OSError:
+        return None, b""
+    from skylos.visitors.languages.typescript.core import (
+        TS_LANG,
+        TSX_LANG,
+        _get_parser,
+        ecmascript_parser_bytes,
+        parse_typescript_source,
+    )
+
+    suffix = path.suffix.lower()
+    use_jsx = suffix in {".tsx", ".jsx"}
+    lang = TSX_LANG if use_jsx and TSX_LANG is not None else TS_LANG
+    if lang is None:
+        return None, b""
+    source = ecmascript_parser_bytes(raw)
+    tree = parse_typescript_source(
+        _get_parser(lang), source, file_path=file_path, jsx=use_jsx
+    )
+    return tree.root_node, source
+
+
+_TS_DYNAMIC_COMPUTED_CALL_MARKER = "~.<computed_call>"
+
+
+class _TsClassReadContext(NamedTuple):
+    source: bytes
+    owner_class_name: str
+    file_ctx: object = None
+
+
+class _TsBodyForest(NamedTuple):
+    bodies: list
+    starts: list[int]
+    parents: list[int]
+    names: list[str]
+    by_name: dict[str, list[int]]
+
+
+class _TsFileDefIndex(NamedTuple):
+    classes_by_span: dict[tuple[int, int], object]
+    classes_by_name_line: dict[tuple[str, int], object]
+    live_public_method_bodies: set[int]
+    dead_member_spans: set[tuple[int, int]]
+    dead_member_fallback_by_body: dict[int, set[tuple[int, str]]]
+
+
+def _ts_class_body_name(class_body, source: bytes) -> str:
+    from skylos.core.js_ast import node_text
+
+    cls_node = class_body.parent
+    name_node = cls_node.child_by_field_name("name") if cls_node is not None else None
+    return node_text(source, name_node) if name_node is not None else ""
+
+
+def _ts_collect_class_bodies(root_node, source: bytes) -> _TsBodyForest:
+    bodies = []
+    stack = [root_node]
+    while stack:
+        node = stack.pop()
+        if node.type == "ambient_declaration":
+            continue
+        if node.type == "class_body":
+            bodies.append(node)
+        stack.extend(reversed(node.named_children))
+    bodies.sort(key=lambda body: (body.start_byte, -body.end_byte))
+    starts: list[int] = []
+    parents: list[int] = []
+    names: list[str] = []
+    by_name: dict[str, list[int]] = defaultdict(list)
+    open_stack: list[int] = []
+    for idx, body in enumerate(bodies):
+        while open_stack and bodies[open_stack[-1]].end_byte < body.start_byte:
+            open_stack.pop()
+        parents.append(open_stack[-1] if open_stack else -1)
+        open_stack.append(idx)
+        starts.append(body.start_byte)
+        cls_name = _ts_class_body_name(body, source)
+        names.append(cls_name)
+        if cls_name:
+            by_name[cls_name].append(idx)
+    return _TsBodyForest(bodies, starts, parents, names, by_name)
+
+
+def _ts_enclosing_body_for_span(span: tuple[int, int], forest: _TsBodyForest):
+    start_byte, end_byte = span
+    idx = bisect_right(forest.starts, start_byte) - 1
+    while idx >= 0:
+        body = forest.bodies[idx]
+        if body.start_byte <= start_byte and end_byte <= body.end_byte:
+            return body
+        idx = forest.parents[idx]
+    return None
+
+
+def _ts_enclosing_body_for_line(defn, forest: _TsBodyForest):
+    line = defn.line
+    owner_name = defn.name.rpartition(".")[0].rsplit(".", 1)[-1]
+    candidates = (
+        [forest.bodies[idx] for idx in forest.by_name[owner_name]]
+        if owner_name and owner_name in forest.by_name
+        else []
+    )
+    for pool in (candidates, forest.bodies):
+        best = None
+        for body in pool:
+            if body.start_point[0] + 1 <= line <= body.end_point[0] + 1:
+                if best is None or (
+                    body.end_byte - body.start_byte
+                    < best.end_byte - best.start_byte
+                ):
+                    best = body
+        if best is not None:
+            return best
+    return None
+
+
+def _ts_enclosing_class_body(defn, forest: _TsBodyForest):
+    if not forest.bodies:
+        return None
+    span = getattr(defn, "decl_span", None)
+    if span is not None:
+        return _ts_enclosing_body_for_span(span, forest)
+    return _ts_enclosing_body_for_line(defn, forest)
+
+
+def _ts_iter_region_nodes(region_node, source: bytes) -> list:
+    from skylos.visitors.languages.typescript.core import dead_branch_node
+
+    nodes = []
+    dead = dead_branch_node(region_node, source)
+    dead_id = dead.id if dead is not None else None
+    stack = [child for child in region_node.named_children if child.id != dead_id]
+    while stack:
+        curr = stack.pop()
+        if curr.type in _TS_CLASS_NODE_TYPES:
+            continue
+        nodes.append(curr)
+        dead = dead_branch_node(curr, source)
+        dead_id = dead.id if dead is not None else None
+        stack.extend(child for child in curr.named_children if child.id != dead_id)
+    return nodes
+
+
+def _ts_param_object_members(node, pattern, source: bytes) -> set[str]:
+    if node.type not in {"required_parameter", "optional_parameter"}:
+        return set()
+    annotation = node.child_by_field_name("type")
+    if pattern is None or pattern.type != "identifier" or annotation is None:
+        return set()
+    shape = next(
+        (child for child in annotation.named_children if child.type == "object_type"),
+        None,
+    )
+    if shape is None:
+        return set()
+    from skylos.core.js_ast import node_text
+
+    return {
+        node_text(source, member.child_by_field_name("name"))
+        for member in shape.named_children
+        if member.type in {"property_signature", "method_signature"}
+    } - {""}
+
+
+def _ts_disjoint_param_members(nodes: list, source: bytes) -> dict[str, set[str]]:
+    from skylos.core.js_ast import node_text
+    from skylos.visitors.languages.typescript.namespace_references import _pattern_names
+
+    bindings: Counter[str] = Counter()
+    object_params: dict[str, set[str]] = {}
+    for node in nodes:
+        field = _TS_BINDING_PATTERN_FIELDS.get(node.type)
+        raw_pattern = node.child_by_field_name(field) if field is not None else None
+        pattern = _ts_unwrap_expr(raw_pattern) if raw_pattern is not None else None
+        if pattern is None:
+            continue
+        bindings.update(node_text(source, part) for part in _pattern_names(pattern))
+        members = _ts_param_object_members(node, pattern, source)
+        if members:
+            object_params[node_text(source, pattern)] = members
+    return {
+        name: members
+        for name, members in object_params.items()
+        if bindings[name] == 1
+    }
+
+
+def _ts_destructure_prop_name(prop, source: bytes) -> str | None:
+    from skylos.core.js_ast import node_text, string_literal_value
+    from skylos.visitors.languages.typescript.build_configs import _js_unescape
+
+    if prop.type == "shorthand_property_identifier_pattern":
+        return node_text(source, prop)
+    if prop.type != "pair_pattern":
+        return None
+    key = prop.child_by_field_name("key")
+    if key is None:
+        return None
+    literal = string_literal_value(source, key) if key.type == "string" else None
+    return _js_unescape(literal) if literal is not None else node_text(source, key)
+
+
+def _ts_record_this_destructure(curr, source: bytes, reads: set[str]) -> None:
+    val = _ts_unwrap_expr(curr.child_by_field_name("value"))
+    pat = curr.child_by_field_name("name")
+    if val is None or val.type != "this" or pat is None or pat.type != "object_pattern":
+        return
+    for prop in pat.named_children:
+        name = _ts_destructure_prop_name(prop, source)
+        if name:
+            reads.add(name)
+
+
+def _ts_region_member_reads(
+    region_node,
+    source: bytes,
+    owner_class_name: str = "",
+    file_ctx=None,
+) -> set[str]:
+    from skylos.core.js_ast import node_text
+    from skylos.visitors.languages.typescript.build_configs import _js_unescape
+    from skylos.visitors.languages.typescript.core import _member_write_target
+    from skylos.visitors.languages.typescript.ts_private_members import (
+        build_ts_region_receiver_resolver,
+    )
+
+    nodes = _ts_iter_region_nodes(region_node, source)
+    disjoint = _ts_disjoint_param_members(nodes, source)
+    resolver = build_ts_region_receiver_resolver(region_node, nodes, source, file_ctx)
+    reads: set[str] = set()
+    for curr in nodes:
+        if curr.type == "member_expression" and not _member_write_target(curr):
+            receiver = curr.child_by_field_name("object")
+            prop = curr.child_by_field_name("property")
+            if prop is None or resolver.is_unrelated_receiver(
+                receiver, owner_class_name
+            ):
+                continue
+            name = _js_unescape(node_text(source, prop))
+            other_members = (
+                disjoint.get(node_text(source, receiver), ())
+                if receiver is not None
+                else ()
+            )
+            if name not in other_members:
+                reads.add(name)
+        elif curr.type == "variable_declarator":
+            _ts_record_this_destructure(curr, source, reads)
+    return reads
+
+
+def _ts_member_name_node(member_node):
+    return member_node.child_by_field_name(
+        "name"
+    ) or member_node.child_by_field_name("property")
+
+
+def _ts_child_identity(child, source: bytes):
+    from skylos.core.js_ast import node_text
+    from skylos.visitors.languages.typescript.build_configs import _js_unescape
+
+    name_node = _ts_member_name_node(child)
+    full_span = (child.start_byte, child.end_byte)
+    if name_node is None:
+        return None, full_span, None
+    name_span = (name_node.start_byte, name_node.end_byte)
+    fallback_key = (
+        name_node.start_point[0] + 1,
+        _js_unescape(node_text(source, name_node)),
+    )
+    return name_span, full_span, fallback_key
+
+
+def _ts_index_member_def(
+    defn,
+    forest: _TsBodyForest,
+    live_public_method_bodies: set[int],
+    dead_member_spans: set[tuple[int, int]],
+    dead_member_fallback_by_body: dict[int, set[tuple[int, str]]],
+) -> None:
+    is_live = defn.references > 0 or defn.is_exported
+    if (
+        defn.type == "method"
+        and not getattr(defn, "is_private_member", False)
+        and is_live
+    ):
+        body = _ts_enclosing_class_body(defn, forest)
+        if body is not None:
+            live_public_method_bodies.add(body.id)
+        return
+    if is_live:
+        return
+    span = getattr(defn, "decl_span", None)
+    if span is not None:
+        dead_member_spans.add(span)
+        return
+    body = _ts_enclosing_class_body(defn, forest)
+    if body is not None:
+        dead_member_fallback_by_body[body.id].add((defn.line, defn.simple_name))
+
+
+def _ts_index_file_defs(
+    file_defs: list, forest: _TsBodyForest
+) -> _TsFileDefIndex:
+    classes_by_span: dict[tuple[int, int], object] = {}
+    classes_by_name_line: dict[tuple[str, int], object] = {}
+    live_public_method_bodies: set[int] = set()
+    dead_member_spans: set[tuple[int, int]] = set()
+    dead_member_fallback_by_body: dict[int, set[tuple[int, str]]] = defaultdict(set)
+
+    for defn in file_defs:
+        if defn.type == "class":
+            span = getattr(defn, "decl_span", None)
+            if span is not None:
+                classes_by_span[span] = defn
+            classes_by_name_line[(defn.simple_name, defn.line)] = defn
+            classes_by_name_line[(defn.name, defn.line)] = defn
+        elif defn.type in ("method", "variable"):
+            _ts_index_member_def(
+                defn,
+                forest,
+                live_public_method_bodies,
+                dead_member_spans,
+                dead_member_fallback_by_body,
+            )
+
+    return _TsFileDefIndex(
+        classes_by_span,
+        classes_by_name_line,
+        live_public_method_bodies,
+        dead_member_spans,
+        dead_member_fallback_by_body,
+    )
+
+
+def _ts_find_owner_class_def(
+    class_body, source: bytes, file_index: _TsFileDefIndex
+):
+    from skylos.core.js_ast import node_text
+
+    cls_node = class_body.parent
+    name_node = cls_node.child_by_field_name("name") if cls_node is not None else None
+    if name_node is None:
+        return None
+    owner = file_index.classes_by_span.get((name_node.start_byte, name_node.end_byte))
+    if owner is not None:
+        return owner
+    owner = file_index.classes_by_span.get((cls_node.start_byte, cls_node.end_byte))
+    if owner is not None:
+        return owner
+    class_name = node_text(source, name_node)
+    class_line = name_node.start_point[0] + 1
+    return file_index.classes_by_name_line.get((class_name, class_line))
+
+
+def _ts_owner_class_is_live(
+    class_body, source: bytes, file_index: _TsFileDefIndex
+) -> bool:
+    owner_def = _ts_find_owner_class_def(class_body, source, file_index)
+    if owner_def is None or owner_def.references > 0 or owner_def.is_exported:
+        return True
+    return class_body.id in file_index.live_public_method_bodies
+
+
+def _ts_match_candidates(
+    name_span,
+    full_span,
+    fallback_key,
+    candidate_by_span: dict[tuple[int, int], list],
+    candidate_by_fallback: dict[tuple[int, str], list],
+) -> list:
+    matched = []
+    if name_span is not None and name_span in candidate_by_span:
+        matched.extend(candidate_by_span[name_span])
+    if full_span in candidate_by_span and full_span != name_span:
+        matched.extend(candidate_by_span[full_span])
+    if not matched and fallback_key is not None and fallback_key in candidate_by_fallback:
+        matched.extend(candidate_by_fallback[fallback_key])
+    return matched
+
+
+def _ts_build_candidate_maps(
+    candidates: list,
+) -> tuple[dict[tuple[int, int], list], dict[tuple[int, str], list]]:
+    by_span: dict[tuple[int, int], list] = defaultdict(list)
+    by_fallback: dict[tuple[int, str], list] = defaultdict(list)
+    for defn in candidates:
+        span = getattr(defn, "decl_span", None)
+        if span is not None:
+            by_span[span].append(defn)
+        else:
+            by_fallback[(defn.line, defn.simple_name)].append(defn)
+    return by_span, by_fallback
+
+
+def _ts_child_is_dead_member(
+    name_span, full_span, fallback_key, dead_spans, dead_fallbacks
+) -> bool:
+    return (
+        (name_span is not None and name_span in dead_spans)
+        or full_span in dead_spans
+        or (fallback_key is not None and fallback_key in dead_fallbacks)
+    )
+
+
+def _ts_partition_class_members(
+    class_body,
+    candidates: list,
+    file_index: _TsFileDefIndex,
+    read_ctx: _TsClassReadContext,
+) -> tuple[set[str], list]:
+    candidate_by_span, candidate_by_fallback = _ts_build_candidate_maps(candidates)
+    dead_spans = file_index.dead_member_spans
+    dead_fallbacks = file_index.dead_member_fallback_by_body.get(class_body.id, ())
+    live_reads: set[str] = set()
+    pending = []
+    for child in class_body.named_children:
+        name_span, full_span, fallback_key = _ts_child_identity(child, read_ctx.source)
+        matched = _ts_match_candidates(
+            name_span,
+            full_span,
+            fallback_key,
+            candidate_by_span,
+            candidate_by_fallback,
+        )
+        if matched:
+            pending.extend((defn, child) for defn in matched)
+        elif not _ts_child_is_dead_member(
+            name_span, full_span, fallback_key, dead_spans, dead_fallbacks
+        ):
+            live_reads.update(
+                _ts_region_member_reads(
+                    child,
+                    read_ctx.source,
+                    read_ctx.owner_class_name,
+                    read_ctx.file_ctx,
+                )
+            )
+    return live_reads, pending
+
+
+def _ts_enqueue_new_reads(
+    reads: set[str],
+    visited: set[str],
+    pending_by_name: dict[str, list],
+    queue: deque[str],
+) -> None:
+    fresh = reads - visited
+    visited.update(fresh)
+    queue.extend(name for name in fresh if name in pending_by_name)
+
+
+def _ts_propagate_private_method_reads(
+    pending: list,
+    live_reads: set[str],
+    read_ctx: _TsClassReadContext,
+) -> None:
+    pending_by_name: dict[str, list] = defaultdict(list)
+    for defn, child in pending:
+        pending_by_name[defn.simple_name].append((defn, child))
+    queue: deque[str] = deque(name for name in live_reads if name in pending_by_name)
+    visited = set(live_reads)
+    while queue:
+        name = queue.popleft()
+        for defn, child in pending_by_name.pop(name, ()):
+            defn.references = max(defn.references, 1)
+            reads = _ts_region_member_reads(
+                child,
+                read_ctx.source,
+                read_ctx.owner_class_name,
+                read_ctx.file_ctx,
+            )
+            _ts_enqueue_new_reads(reads, visited, pending_by_name, queue)
+
+
+def _credit_ts_class_private_methods(
+    class_body,
+    candidates: list,
+    file_index: _TsFileDefIndex,
+    read_ctx: _TsClassReadContext,
+) -> None:
+    if not _ts_owner_class_is_live(class_body, read_ctx.source, file_index):
+        return
+    live_reads, pending = _ts_partition_class_members(
+        class_body, candidates, file_index, read_ctx
+    )
+    _ts_propagate_private_method_reads(pending, live_reads, read_ctx)
+
+
+def _credit_file_ts_private_methods(
+    file_path: str, candidates: list, file_defs: list
+) -> None:
+    from skylos.visitors.languages.typescript.ts_private_members import (
+        build_ts_file_class_context,
+    )
+
+    root_node, source = _ts_parse_file_for_private_methods(file_path)
+    if root_node is None:
+        return
+    forest = _ts_collect_class_bodies(root_node, source)
+    if not forest.bodies:
+        return
+    file_index = _ts_index_file_defs(file_defs, forest)
+    file_ctx = build_ts_file_class_context(root_node, source)
+    name_by_body_id = {
+        body.id: cls_name for body, cls_name in zip(forest.bodies, forest.names)
+    }
+    by_body = {}
+    for defn in candidates:
+        body = _ts_enclosing_class_body(defn, forest)
+        if body is None:
+            continue
+        entry = by_body.setdefault(body.id, (body, []))
+        entry[1].append(defn)
+    for body_id, (body, body_candidates) in by_body.items():
+        read_ctx = _TsClassReadContext(
+            source, name_by_body_id.get(body_id, ""), file_ctx
+        )
+        _credit_ts_class_private_methods(body, body_candidates, file_index, read_ctx)
+
+
+def _is_ts_test_source_file(filename: str) -> bool:
+    lowered = filename.lower()
+    normalized = lowered.replace("\\", "/")
+    basename = Path(lowered).name
+    return (
+        bool(TEST_FILE_RE.search(filename))
+        or "/__tests__/" in normalized
+        or normalized.startswith("__tests__/")
+        or ".test." in basename
+        or ".spec." in basename
+    )
+
+
 def _is_killable_python_variable(defn, all_defs: dict) -> bool:
     if defn.simple_name.startswith("__") and defn.simple_name.endswith("__"):
         return False
@@ -2391,11 +3025,25 @@ def _is_protected_transitive_def(defn) -> bool:
     )
 
 
+def _is_withheld_python_method(defn) -> bool:
+    """Keep helpers of withheld methods unless dispatch needs separate proof."""
+    return (
+        defn is not None
+        and defn.type == "method"
+        and _is_python_source_file(defn.filename)
+        and defn.confidence <= 0
+        and getattr(defn, "suppression_code", None) != HOOK_REQUIRES_REGISTRATION
+    )
+
+
 def _is_killable_transitive_def(defn, all_defs: dict) -> bool:
     if _is_protected_transitive_def(defn):
         return False
     if defn.type in ("function", "method", "class", "type"):
-        return not (defn.type == "method" and defn.simple_name in IMPLICIT_DUNDERS)
+        return not (
+            _is_withheld_python_method(defn)
+            or (defn.type == "method" and defn.simple_name in IMPLICIT_DUNDERS)
+        )
     if (
         not _is_python_source_file(defn.filename)
         or getattr(defn, "confidence", 0) <= 0
@@ -2588,6 +3236,15 @@ def _function_has_header_exprs(node: ast.FunctionDef | ast.AsyncFunctionDef) -> 
     return any(arg.annotation is not None for arg in args)
 
 
+def _has_multiple_function_sites(defn) -> bool:
+    # A merged record keeps the first declaration's line and the last body.
+    # It cannot identify which definition a read in between them reaches.
+    return (
+        defn.type in ("function", "method")
+        and len(getattr(defn, "suppression_lines", ())) > 1
+    )
+
+
 def _function_body_span(
     node: ast.AST | None,
 ) -> tuple[int, int] | None:
@@ -2606,12 +3263,12 @@ class _TransitiveDeadGrepFilter:
         project_root: Path,
         dead_callees: dict[tuple[Path, int, str], str],
         dead_caller_spans: dict[Path, list[tuple[int, int]]],
-        dead_import_lines: dict[str, dict[Path, list[tuple[int, int]]]],
+        dead_binding_lines: dict[str, dict[Path, list[tuple[int, int]]]],
     ) -> None:
         self._project_root = project_root
         self._dead_callees = dead_callees
         self._dead_caller_spans = dead_caller_spans
-        self._dead_import_lines = dead_import_lines
+        self._dead_binding_lines = dead_binding_lines
 
     def _resolve_path(self, value: str) -> Path | None:
         try:
@@ -2648,7 +3305,7 @@ class _TransitiveDeadGrepFilter:
         for start, end in self._dead_caller_spans.get(path, ()):
             if start <= line <= end:
                 return False
-        for start, end in self._dead_import_lines.get(target_key, {}).get(path, ()):
+        for start, end in self._dead_binding_lines.get(target_key, {}).get(path, ()):
             if start <= line <= end:
                 return False
         return True
@@ -2732,6 +3389,7 @@ class Skylos:
         self.dynamic = set()
         self.exports = defaultdict(set)
         self._explicit_all_exports_by_file = {}
+        self._observed_all_exports_by_file = {}
         self._module_alias_prefix_values = ()
         for attribute in _OPTIONAL_RUN_STATE_ATTRIBUTES:
             self.__dict__.pop(attribute, None)
@@ -2954,8 +3612,38 @@ class Skylos:
                 all_files.extend(p.glob(f"**/*{ext}"))
         return all_files
 
+    def _resolve_explicit_module_export_def(
+        self, qualified_name: str, non_import_by_name: dict[str, list]
+    ):
+        matches = non_import_by_name.get(qualified_name)
+        if matches:
+            return matches[0] if len(matches) == 1 else None
+        def_obj = self.defs.get(qualified_name)
+        if (
+            def_obj is None
+            or def_obj.type == "import"
+            or not _is_python_export_def(def_obj)
+        ):
+            return None
+        return def_obj
+
+    def _apply_explicit_module_exports(
+        self, non_import_by_name: dict[str, list]
+    ) -> None:
+        for mod, export_names in self.exports.items():
+            for name in export_names:
+                qualified_name = f"{mod}.{name}" if mod else name
+                def_obj = self._resolve_explicit_module_export_def(
+                    qualified_name, non_import_by_name
+                )
+                if def_obj is None:
+                    continue
+                def_obj.is_exported = True
+                def_obj.references = max(def_obj.references, 1)
+
     def _mark_exports(self):
         explicit_exports_by_file = getattr(self, "_explicit_all_exports_by_file", {})
+        observed_exports_by_file = getattr(self, "_observed_all_exports_by_file", {})
         source_keys = {}
         non_import_by_name = defaultdict(list)
         non_import_by_simple = defaultdict(list)
@@ -2976,28 +3664,23 @@ class Skylos:
                 and not local_variable
             ):
                 definition.is_exported = True
-            if not str(definition.filename).endswith(_TS_JS_SOURCE_EXTS):
+            if _is_python_export_def(definition):
                 export_names = explicit_exports_by_file.get(source_key)
+                if export_names is None:
+                    export_names = observed_exports_by_file.get(source_key)
                 if (
                     export_names is not None
                     and _definition_binding_name(definition) in export_names
                 ):
                     definition.is_exported = True
                     definition.references = max(definition.references, 1)
-            if definition.type != "import":
-                non_import_by_name[definition.name].append(definition)
-                non_import_by_simple[definition.simple_name].append(definition)
+                if definition.type != "import":
+                    non_import_by_name[definition.name].append(definition)
+                    non_import_by_simple[definition.simple_name].append(definition)
 
         # Keep direct callers and older worker tuples compatible while matching
         # each export to its own module instead of every same-named definition.
-        for mod, export_names in self.exports.items():
-            for name in export_names:
-                qualified_name = f"{mod}.{name}" if mod else name
-                def_obj = self.defs.get(qualified_name)
-                if def_obj is None or def_obj.type == "import":
-                    continue
-                def_obj.is_exported = True
-                def_obj.references = max(def_obj.references, 1)
+        self._apply_explicit_module_exports(non_import_by_name)
 
         def resolve_reexport_target(target_name):
             exact = non_import_by_name.get(target_name, ())
@@ -3029,7 +3712,7 @@ class Skylos:
             return None
 
         for def_obj in self.defs.values():
-            if def_obj.type != "import":
+            if def_obj.type != "import" or not _is_python_export_def(def_obj):
                 continue
             source_key = source_keys[id(def_obj)]
             export_names = explicit_exports_by_file.get(source_key)
@@ -3056,15 +3739,20 @@ class Skylos:
 
         # propogate exports to methods of exported classes
         exported_classes = set()
+        ts_exported_classes = {}
+        self._ts_synthetic_export_method_refs = []
         for def_obj in self.defs.values():
             if (
                 def_obj.type == "class"
                 and def_obj.is_exported
                 and not str(def_obj.filename).endswith(_SWIFT_SOURCE_EXTS)
             ):
-                exported_classes.add(def_obj.name)
+                if str(def_obj.filename).lower().endswith(_TS_JS_SOURCE_EXTS):
+                    ts_exported_classes[(str(def_obj.filename), def_obj.name)] = def_obj
+                else:
+                    exported_classes.add(def_obj.name)
 
-        if not exported_classes:
+        if not exported_classes and not ts_exported_classes:
             return
 
         for def_obj in self.defs.values():
@@ -3080,12 +3768,21 @@ class Skylos:
                 continue
             if "." not in def_obj.name:
                 continue
-            parent = def_obj.name.rsplit(".", 1)[0]
-            if (
-                parent in exported_classes
-                and not def_obj.simple_name.startswith(("_", "#"))
-                and not getattr(def_obj, "is_private_member", False)
+            if def_obj.simple_name.startswith(("_", "#")) or getattr(
+                def_obj, "is_private_member", False
             ):
+                continue
+            parent = def_obj.name.rsplit(".", 1)[0]
+            if str(def_obj.filename).lower().endswith(_TS_JS_SOURCE_EXTS):
+                owner_class = ts_exported_classes.get((str(def_obj.filename), parent))
+                if owner_class is not None:
+                    def_obj.is_exported = True
+                    if def_obj.references == 0:
+                        def_obj.references = 1
+                        self._ts_synthetic_export_method_refs.append(
+                            (def_obj, owner_class)
+                        )
+            elif parent in exported_classes:
                 def_obj.is_exported = True
                 def_obj.references = max(def_obj.references, 1)
 
@@ -3095,7 +3792,7 @@ class Skylos:
         # reverse lookup: simple class name -> set of qualified def names
         class_by_simple: dict[str, set[str]] = defaultdict(set)
         for def_obj in self.defs.values():
-            if def_obj.type == "class":
+            if def_obj.type == "class" and _is_python_export_def(def_obj):
                 class_by_simple[def_obj.simple_name].add(def_obj.name)
 
         queue = list(exported_classes)
@@ -3122,13 +3819,13 @@ class Skylos:
             return
 
         for def_obj in self.defs.values():
+            if not _is_python_export_def(def_obj):
+                continue
             target_name = def_obj.name
             if def_obj.type == "class" and target_name in transitive_classes:
                 def_obj.is_exported = True
                 def_obj.references = max(def_obj.references, 1)
             elif def_obj.type in ("function", "method") and "." in target_name:
-                if str(def_obj.filename).endswith(".java"):
-                    continue
                 parent = target_name.rsplit(".", 1)[0]
                 if (
                     parent in transitive_classes
@@ -3164,6 +3861,210 @@ class Skylos:
             framework_reexport_reads=framework_reexport_reads,
         )
 
+    def _credit_ts_framework_bindings(self, framework_bindings) -> None:
+        if not framework_bindings:
+            return
+        realpath_cache: dict[str, str] = {}
+        for defn in self.defs.values():
+            raw_filename = str(defn.filename)
+            real_filename = realpath_cache.get(raw_filename)
+            if real_filename is None:
+                real_filename = os.path.realpath(raw_filename)
+                realpath_cache[raw_filename] = real_filename
+            bindings = framework_bindings.get(real_filename, ())
+            if (defn.name, defn.line) in bindings:
+                defn.references = max(defn.references, 1)
+                _mark_evidence_ref(defn, "framework_root")
+
+    def _mark_ts_exports_consumed(
+        self,
+        file_list,
+        exclude_folders,
+        workspace_inventory,
+        *,
+        complete_scope=False,
+    ) -> None:
+        from skylos.visitors.languages.typescript.analysis import (
+            mark_source_data_ts_exports_consumed,
+        )
+
+        project_root = str(self._project_root)
+        self._ts_source_read_edges = mark_source_data_ts_exports_consumed(
+            self.defs,
+            self.ts_consumed_exports,
+            file_list,
+            exclude_folders,
+            getattr(
+                self, "_ts_file_importers_of", getattr(self, "_ts_importers_of", {})
+            ),
+            getattr(
+                self, "_ts_file_wildcard_edges", getattr(self, "_ts_wildcard_edges", {})
+            ),
+            project_root=project_root,
+            workspace_inventory=workspace_inventory,
+            browser_entry_points=getattr(self, "_browser_script_entry_files", ()),
+            raw_imports=getattr(self, "_ts_source_raw_imports", {}),
+            monorepo_resolver=getattr(self, "_ts_source_resolver", None),
+            framework_entry_points=getattr(self, "_ts_framework_entry_points", ()),
+        )
+        mark_package_api_ts_exports_consumed(
+            self.defs,
+            self.ts_consumed_exports,
+            file_list,
+            project_root=project_root,
+            workspace_inventory=workspace_inventory,
+            exclude_folders=exclude_folders,
+            importers_of=getattr(self, "_ts_importers_of", {}),
+            complete_scope=complete_scope,
+        )
+        self._consume_deployed_exports()
+
+    def _ts_canon_imports_of(self) -> dict[str, set[str]]:
+        importers_of = (
+            getattr(self, "_ts_importers_of", None)
+            or getattr(self, "_ts_file_importers_of", None)
+            or {}
+        )
+        imports_of: dict[str, set[str]] = defaultdict(set)
+        for target, importers in importers_of.items():
+            target_real = os.path.realpath(str(target))
+            for importer in importers:
+                imports_of[os.path.realpath(str(importer))].add(target_real)
+        return imports_of
+
+    def _ts_files_reaching_dynamic_computed_call(
+        self, dynamic_call_files: set[str]
+    ) -> set[str]:
+        if not dynamic_call_files:
+            return set()
+        imports_of = self._ts_canon_imports_of()
+        reachable = set(dynamic_call_files)
+        queue = deque(dynamic_call_files)
+        while queue:
+            curr = queue.popleft()
+            for target in imports_of.get(curr, ()):
+                if target not in reachable:
+                    reachable.add(target)
+                    queue.append(target)
+        return reachable
+
+    @staticmethod
+    def _ts_class_may_escape_file(
+        file_path: str,
+        class_name: str,
+        escape_cache: dict[tuple[str, str, bool], bool],
+        parsed_cache: dict[str, tuple[object, bytes]],
+        *,
+        allow_dynamic_this_subscript: bool = True,
+    ) -> bool:
+        from skylos.visitors.languages.typescript.ts_private_members import (
+            ts_class_may_escape_ast,
+        )
+
+        key = (file_path, class_name, allow_dynamic_this_subscript)
+        cached = escape_cache.get(key)
+        if cached is not None:
+            return cached
+        parsed = parsed_cache.get(file_path)
+        if parsed is None:
+            parsed = _ts_parse_file_for_private_methods(file_path)
+            parsed_cache[file_path] = parsed
+        root_node, source = parsed
+        may_escape = ts_class_may_escape_ast(
+            root_node,
+            source,
+            class_name,
+            allow_dynamic_this_subscript=allow_dynamic_this_subscript,
+        )
+        escape_cache[key] = may_escape
+        return may_escape
+
+    @classmethod
+    def _ts_owner_protected_by_dynamic_call(
+        cls,
+        owner_class_def,
+        dynamic_call_files: set[str],
+        files_reaching_dynamic: set[str],
+        targeted_classes: set[tuple[str, str]],
+        realpath_cache: dict[str, str],
+        escape_cache: dict[tuple[str, str, bool], bool],
+        parsed_cache: dict[str, tuple[object, bytes]],
+    ) -> bool:
+        if owner_class_def.references <= 0 or not (dynamic_call_files or targeted_classes):
+            return False
+        raw_file = str(owner_class_def.filename)
+        owner_real = realpath_cache.get(raw_file)
+        if owner_real is None:
+            owner_real = os.path.realpath(raw_file)
+            realpath_cache[raw_file] = owner_real
+        if (owner_real, owner_class_def.simple_name) in targeted_classes:
+            return True
+        if owner_real in dynamic_call_files:
+            return cls._ts_class_may_escape_file(
+                owner_real,
+                owner_class_def.simple_name,
+                escape_cache,
+                parsed_cache,
+                allow_dynamic_this_subscript=False,
+            )
+        return owner_real in files_reaching_dynamic and cls._ts_class_may_escape_file(
+            owner_real,
+            owner_class_def.simple_name,
+            escape_cache,
+            parsed_cache,
+        )
+
+    def _revoke_demoted_ts_synthetic_method_refs(self) -> None:
+        synthetic_refs = getattr(self, "_ts_synthetic_export_method_refs", ())
+        dynamic_call_targets = (
+            getattr(self, "_ts_dynamic_computed_call_targets", None) or []
+        )
+        if not synthetic_refs and not dynamic_call_targets:
+            return
+        from skylos.visitors.languages.typescript.ts_computed_call_targets import (
+            credit_ts_targeted_dynamic_call_methods,
+            resolve_ts_dynamic_call_protection,
+        )
+
+        dynamic_call_files = (
+            getattr(self, "_ts_dynamic_computed_call_files", None) or set()
+        )
+        parsed_cache: dict[str, tuple[object, bytes]] = {}
+        broad_call_files, targeted_classes = resolve_ts_dynamic_call_protection(
+            dynamic_call_files,
+            dynamic_call_targets,
+            defs=self.defs.values(),
+            ts_raw_imports=(
+                getattr(self, "_ts_source_raw_imports", None)
+                or getattr(self, "_ts_all_raw_imports", None)
+            ),
+            ts_resolver=getattr(self, "_ts_source_resolver", None),
+            parsed_cache=parsed_cache,
+            parse_fn=_ts_parse_file_for_private_methods,
+        )
+        files_reaching_dynamic = self._ts_files_reaching_dynamic_computed_call(
+            broad_call_files
+        )
+        realpath_cache: dict[str, str] = {}
+        escape_cache: dict[tuple[str, str, bool], bool] = {}
+        credit_ts_targeted_dynamic_call_methods(
+            self.defs.values(), targeted_classes, realpath_cache
+        )
+        for method_def, owner_class_def in synthetic_refs:
+            if owner_class_def.is_exported:
+                continue
+            if self._ts_owner_protected_by_dynamic_call(
+                owner_class_def,
+                broad_call_files,
+                files_reaching_dynamic,
+                targeted_classes,
+                realpath_cache,
+                escape_cache,
+                parsed_cache,
+            ):
+                continue
+            method_def.references = max(0, method_def.references - 1)
+
     def _demote_unconsumed_ts_exports(
         self,
         files=None,
@@ -3175,61 +4076,24 @@ class Skylos:
     ):
         if not hasattr(self, "ts_consumed_exports"):
             return
-        from skylos.visitors.languages.typescript.analysis import (
-            mark_source_data_ts_exports_consumed,
-        )
-
-        if framework_bindings:
-            realpath_cache: dict[str, str] = {}
-            for defn in self.defs.values():
-                raw_filename = str(defn.filename)
-                real_filename = realpath_cache.get(raw_filename)
-                if real_filename is None:
-                    real_filename = os.path.realpath(raw_filename)
-                    realpath_cache[raw_filename] = real_filename
-                bindings = framework_bindings.get(real_filename, ())
-                if (defn.name, defn.line) in bindings:
-                    defn.references = max(defn.references, 1)
-                    _mark_evidence_ref(defn, "framework_root")
-
-        self._ts_source_read_edges = mark_source_data_ts_exports_consumed(
-            self.defs,
-            self.ts_consumed_exports,
-            files or [],
+        file_list = files or []
+        project_root = str(self._project_root)
+        self._credit_ts_framework_bindings(framework_bindings)
+        self._mark_ts_exports_consumed(
+            file_list,
             exclude_folders,
-            getattr(
-                self, "_ts_file_importers_of", getattr(self, "_ts_importers_of", {})
-            ),
-            getattr(
-                self, "_ts_file_wildcard_edges", getattr(self, "_ts_wildcard_edges", {})
-            ),
-            project_root=str(self._project_root),
-            workspace_inventory=workspace_inventory,
-            browser_entry_points=getattr(self, "_browser_script_entry_files", ()),
-            raw_imports=getattr(self, "_ts_source_raw_imports", {}),
-            monorepo_resolver=getattr(self, "_ts_source_resolver", None),
-            framework_entry_points=getattr(self, "_ts_framework_entry_points", ()),
-        )
-        mark_package_api_ts_exports_consumed(
-            self.defs,
-            self.ts_consumed_exports,
-            files or [],
-            project_root=str(self._project_root),
-            workspace_inventory=workspace_inventory,
-            exclude_folders=exclude_folders,
-            importers_of=getattr(self, "_ts_importers_of", {}),
+            workspace_inventory,
             complete_scope=complete_scope,
         )
-        self._consume_deployed_exports()
         lifecycle_entry_points = _discover_ts_vscode_lifecycle_entry_files(
-            files or [],
-            project_root=str(self._project_root),
+            file_list,
+            project_root=project_root,
             workspace_inventory=workspace_inventory,
             exclude_folders=exclude_folders,
         )
         bundle_entry_points = discover_ts_bundle_entry_files(
-            files or [],
-            project_root=str(self._project_root),
+            file_list,
+            project_root=project_root,
             workspace_inventory=workspace_inventory,
             exclude_folders=exclude_folders,
         )
@@ -3240,6 +4104,32 @@ class Skylos:
             bundle_entry_points=bundle_entry_points,
             framework_bindings=framework_bindings,
         )
+        self._revoke_demoted_ts_synthetic_method_refs()
+
+    def _collect_ts_private_method_candidates(
+        self,
+    ) -> tuple[dict[str, list], dict[str, list]]:
+        candidates_by_file: dict[str, list] = defaultdict(list)
+        defs_by_file: dict[str, list] = defaultdict(list)
+        for defn in self.defs.values():
+            file_path = str(defn.filename or "")
+            if not file_path.lower().endswith(_TS_JS_SOURCE_EXTS):
+                continue
+            defs_by_file[file_path].append(defn)
+            if (
+                defn.type == "method"
+                and getattr(defn, "is_private_member", False)
+                and defn.references == 0
+            ):
+                candidates_by_file[file_path].append(defn)
+        return candidates_by_file, defs_by_file
+
+    def _credit_ts_intra_class_private_methods(self) -> None:
+        candidates_by_file, defs_by_file = self._collect_ts_private_method_candidates()
+        for file_path, candidates in candidates_by_file.items():
+            _credit_file_ts_private_methods(
+                file_path, candidates, defs_by_file[file_path]
+            )
 
     def _consume_deployed_exports(self):
         """A deployment or a tool reads these exports, no import shows it."""
@@ -3601,6 +4491,8 @@ class Skylos:
             return False
         if caller_key in dead_nodes:
             return True
+        if caller_defn is not None and caller_defn.type == "import":
+            return caller_key in self._dead_read_imports
         return (
             caller_defn is not None
             and caller_defn.type == "method"
@@ -3617,11 +4509,24 @@ class Skylos:
         owner_class_key_for,
         protected_defs: set[str],
     ) -> int:
+        def is_dead_reader(key: str) -> bool:
+            return self._is_dead_peeling_caller(
+                key,
+                dead_set,
+                dead_classes,
+                owner_class_key_for,
+                require_unsuppressed=True,
+            )
+
         iterations = 0
         changed = True
         while changed and iterations < 100:
             changed = False
             iterations += 1
+            if self._import_chains is not None:
+                self._dead_read_imports = self._import_chains.dead_imports(
+                    caller_keys_by_def, accounted_totals, is_dead_reader
+                )
             for key, defn in self.defs.items():
                 if not self._can_peel_definition(
                     key,
@@ -3639,6 +4544,10 @@ class Skylos:
                 defn.references = 0
                 if defn.type in ("class", "type"):
                     dead_classes.add(key)
+                if self._import_chains is not None:
+                    dead_set |= self._import_chains.follow(
+                        key, caller_keys_by_def, killed
+                    )
                 changed = True
         return iterations
 
@@ -3706,6 +4615,42 @@ class Skylos:
                 require_unsuppressed=require_unsuppressed,
             )
             for ck in caller_keys
+        )
+
+    def _python_import_chains(
+        self, files, threshold: int, owner_class_key_for, analysis_errors
+    ) -> ImportChains | None:
+        """Only a complete scan shows every reader of an import."""
+        if (
+            not files
+            or _python_blocking_analysis_errors(analysis_errors)
+            or getattr(getattr(self, "_generated_file_scope", None), "excluded", False)
+            or not self._has_complete_python_reachability_scope()
+        ):
+            return None
+        from skylos.analysis.external_bases import project_class_graph
+
+        graph = project_class_graph(self)
+
+        def class_lineage(key: str) -> tuple[list, bool]:
+            owner = self.defs.get(owner_class_key_for(self.defs[key].name, key))
+            if owner is None:
+                return [], False
+            ancestors, outside_bases = graph.ancestry(owner)
+            return [owner, *ancestors], bool(outside_bases)
+
+        followed = {
+            key: original
+            for key, original in self._import_to_original.items()
+            if not _is_loaded_root(self.defs[key])
+        }
+        return ImportChains(
+            self.defs,
+            followed,
+            files=files,
+            root=Path(self._project_root),
+            threshold=threshold,
+            class_lineage=class_lineage,
         )
 
     def _add_called_by_forward_edges(
@@ -3972,20 +4917,32 @@ class Skylos:
                     protected.add(owner_key)
         return protected
 
-    def _propagate_transitive_dead(self, analysis_errors=()):
+    def _propagate_transitive_dead(
+        self, analysis_errors=(), *, files=(), threshold: int = 60
+    ):
         resolved_filename, class_keys, key_for_caller, owner_class_for = (
             self._build_transitive_lookup()
         )
         import_to_original = getattr(self, "_import_to_original", None) or {}
+        self._dead_read_imports: set[str] = set()
+        self._import_chains = self._python_import_chains(
+            files, threshold, owner_class_for, analysis_errors
+        )
         caller_ref_counts = self._compute_caller_ref_counts(
             key_for_caller, resolved_filename
+        )
+        peel_ref_counts = with_import_callers(
+            caller_ref_counts,
+            self.defs,
+            getattr(self, "_refs_through_import", None) or {},
+            getattr(self, "_refs_from_file", None) or {},
         )
         killed, dead_set, dead_classes = self._seed_forced_dead_sets(analysis_errors)
         protected_defs = self._classes_with_live_members(
             owner_class_for
         ) | self._defs_with_unresolved_callers(key_for_caller)
-        caller_keys = self._peeling_caller_keys(caller_ref_counts, key_for_caller)
-        accounted = {k: sum(caller_ref_counts.get(k, {}).values()) for k in self.defs}
+        caller_keys = self._peeling_caller_keys(peel_ref_counts, key_for_caller)
+        accounted = {k: sum(peel_ref_counts.get(k, {}).values()) for k in self.defs}
         peel_args = (
             dead_set,
             dead_classes,
@@ -3996,13 +4953,16 @@ class Skylos:
             protected_defs,
         )
         iterations = self._peel_acyclic_dead(*peel_args)
-        if not analysis_errors and self._has_complete_python_reachability_scope():
+        if (
+            not _python_blocking_analysis_errors(analysis_errors)
+            and self._has_complete_python_reachability_scope()
+        ):
             cycle_args = (
                 dead_set,
                 dead_classes,
                 killed,
                 caller_ref_counts,
-                accounted,
+                {k: sum(caller_ref_counts.get(k, {}).values()) for k in self.defs},
                 owner_class_for,
                 protected_defs,
                 key_for_caller,
@@ -4011,6 +4971,14 @@ class Skylos:
             if self._kill_closed_world_python_cycles(*cycle_args):
                 iterations += self._peel_acyclic_dead(*peel_args)
 
+        if self._import_chains is not None:
+            self._import_chains.unused_bindings(
+                caller_keys,
+                accounted,
+                getattr(self, "_refs_from_file", {}),
+                killed,
+                protected_defs,
+            )
         self._transitive_dead_kills = killed
         self._transitive_dead_caller_key = key_for_caller
         self._transitive_dead_class_keys = class_keys
@@ -4060,15 +5028,16 @@ class Skylos:
                 changed = True
         return restored, changed
 
+    def _may_run(self, key: str, is_live) -> bool:
+        return is_live(key) or _is_withheld_python_method(self.defs.get(key))
+
     def _restore_transitive_dead_callees(self) -> int:
         """Undo transitive deadness whose caller was later found to be used."""
-        killed = getattr(self, "_transitive_dead_kills", None)
+        killed = getattr(self, "_transitive_dead_kills", None) or {}
         import_to_original = getattr(self, "_import_to_original", None) or {}
         key_for_caller = getattr(self, "_transitive_dead_caller_key", None)
         if key_for_caller is None or (not killed and not import_to_original):
             return 0
-        if killed is None:
-            killed = {}
         owner_class_for = getattr(self, "_transitive_dead_owner_class", None)
 
         def is_live(key):
@@ -4081,11 +5050,12 @@ class Skylos:
 
         def is_live_caller(caller, callee_defn):
             caller_key = key_for_caller(caller, callee_defn)
-            if caller_key is None or not is_live(caller_key):
+            if caller_key is None or not self._may_run(caller_key, is_live):
                 return False
             owner_key = owner_class_for(caller, caller_key) if owner_class_for else None
             return owner_key is None or is_live(owner_key)
 
+        chains = getattr(self, "_import_chains", None)
         restored = 0
         changed = True
         while changed:
@@ -4095,8 +5065,16 @@ class Skylos:
             step_restored, step_changed = self._restore_live_caller_step(
                 killed, is_live_caller
             )
-            restored += imp_restored + step_restored
-            changed = bool(imp_restored) or step_changed
+            kept_imports = restore_imports_of_live(
+                import_to_original,
+                self.defs,
+                killed,
+                is_live,
+                chains.binding_only if chains else frozenset(),
+            )
+            restored += imp_restored + step_restored + kept_imports
+            changed = bool(imp_restored or kept_imports) or step_changed
+        drop_stale_reasons(import_to_original, self.defs)
         return restored
 
     def _collect_dead_grep_callees(self, keys) -> dict[tuple[Path, int, str], str]:
@@ -4108,6 +5086,7 @@ class Skylos:
                 or defn.references != 0
                 or defn.is_exported
                 or not _is_python_source_file(defn.filename)
+                or _has_multiple_function_sites(defn)
             ):
                 continue
             dead_callees[(Path(defn.filename).resolve(), defn.line, defn.simple_name)] = key
@@ -4143,7 +5122,7 @@ class Skylos:
         dead_callees: dict[tuple[Path, int, str], str],
         get_tree,
     ) -> dict[str, dict[Path, list[tuple[int, int]]]]:
-        dead_import_lines: dict[str, dict[Path, list[tuple[int, int]]]] = defaultdict(
+        dead_binding_lines: dict[str, dict[Path, list[tuple[int, int]]]] = defaultdict(
             lambda: defaultdict(list)
         )
         for imp_key, orig_key in import_to_original.items():
@@ -4159,8 +5138,8 @@ class Skylos:
             span = self._import_alias_span(
                 get_tree(imp_path), imp_defn.line, _definition_binding_name(imp_defn)
             )
-            dead_import_lines[orig_key][imp_path].append(span)
-        return dead_import_lines
+            dead_binding_lines[orig_key][imp_path].append(span)
+        return dead_binding_lines
 
     @staticmethod
     def _is_live_nonlocal_python_def(defn) -> bool:
@@ -4178,8 +5157,21 @@ class Skylos:
         )
 
     def _collect_live_nonlocal_def_lines(self) -> dict[Path, set[int]]:
+        from skylos.deadcode.folder_role_bindings import function_local_owner
+
         live_lines: dict[Path, set[int]] = defaultdict(set)
         for defn in self.defs.values():
+            if defn.type == "variable":
+                owner = function_local_owner(defn, self.defs)
+                if (
+                    owner is not None
+                    and owner.type == "function"
+                    and owner.filename == defn.filename
+                    and not owner.decorators
+                    and not owner.dynamic_signals
+                    and not owner.framework_signals
+                ):
+                    continue
             if self._is_live_nonlocal_python_def(defn):
                 live_lines[Path(defn.filename).resolve()].add(defn.line)
         return live_lines
@@ -4203,6 +5195,7 @@ class Skylos:
     ) -> bool:
         if (
             defn.type not in ("function", "method")
+            or _has_multiple_function_sites(defn)
             or not _is_python_source_file(defn.filename)
             or defn.is_exported
             or _is_loaded_root(defn)
@@ -4232,7 +5225,7 @@ class Skylos:
         return func_nodes_by_file[path].get((defn.line, defn.simple_name))
 
     def _collect_dead_caller_spans(
-        self, live_def_lines: dict[Path, set[int]], get_tree
+        self, live_def_lines: dict[Path, set[int]], get_tree, binding_lines
     ) -> dict[Path, list[tuple[int, int]]]:
         func_nodes_by_file: dict[Path, dict[tuple[int, str], ast.AST]] = {}
         dead_caller_spans: dict[Path, list[tuple[int, int]]] = defaultdict(list)
@@ -4250,6 +5243,9 @@ class Skylos:
             start, end = span
             if not any(start <= line <= end for line in live_def_lines.get(path, ())):
                 dead_caller_spans[path].append(span)
+            elif (chains := getattr(self, "_import_chains", None)) is not None:
+                for target, line in chains.local_value_reads(defn, node):
+                    binding_lines[target][path].append((line, line))
         return dead_caller_spans
 
     def _build_transitive_dead_grep_filter(self) -> _TransitiveDeadGrepFilter | None:
@@ -4274,17 +5270,19 @@ class Skylos:
             return ast_trees[path]
 
         dead_callees = self._collect_dead_grep_callees((*killed, *unreachable))
-        dead_import_lines = self._collect_dead_import_lines(
+        dead_binding_lines = self._collect_dead_import_lines(
             killed, import_to_original, dead_callees, _get_tree
         )
         if not dead_callees:
             return None
         live_def_lines = self._collect_live_nonlocal_def_lines()
-        dead_caller_spans = self._collect_dead_caller_spans(live_def_lines, _get_tree)
-        if not dead_caller_spans and not dead_import_lines:
+        dead_caller_spans = self._collect_dead_caller_spans(
+            live_def_lines, _get_tree, dead_binding_lines
+        )
+        if not dead_caller_spans and not dead_binding_lines:
             return None
         return _TransitiveDeadGrepFilter(
-            root, dead_callees, dead_caller_spans, dead_import_lines
+            root, dead_callees, dead_caller_spans, dead_binding_lines
         )
 
     @staticmethod
@@ -4375,7 +5373,7 @@ class Skylos:
         self, files, analysis_errors, *, module_names=None
     ):
         self.__dict__.pop("_python_reachability_report", None)
-        if analysis_errors:
+        if _python_blocking_analysis_errors(analysis_errors):
             return
         try:
             if not self._has_complete_python_reachability_scope():
@@ -4395,6 +5393,11 @@ class Skylos:
             )
             if not report.complete:
                 return
+            generated = getattr(self, "_generated_file_scope", None)
+            if not (generated and generated.excluded) and not any(
+                Path(file).suffix.lower() == ".pyw" for file in files
+            ):
+                report.identify_data_spellings()
         except Exception:
             logger.debug("Python reachability unavailable", exc_info=True)
             return
@@ -4403,6 +5406,7 @@ class Skylos:
 
     def _retain_reachability_uncertainty(self, report):
         unnamed = report.unnamed_receiver_methods()
+        unnamed.update(report.literal_data_sites.keys() - report.name_exposed_keys)
         for key in report.protected_keys:
             defn = self.defs.get(key)
             if defn is not None and key not in unnamed:
@@ -4516,11 +5520,14 @@ class Skylos:
             report.pop(key, None)
 
         receiver_evidence = getattr(self, "_attribute_receiver_evidence", None)
+        reachability = getattr(self, "_python_reachability_report", None)
         candidates, candidate_defs = _collect_grep_verify_candidates(
             self.defs,
             getattr(self, "_dead_code_scope_keys", None),
             getattr(receiver_evidence, "rules_out", None),
             getattr(receiver_evidence, "bare_reads_stay_local", None),
+            getattr(receiver_evidence, "private_method_stays_in_project", None),
+            getattr(reachability, "closed_module_function", None),
         )
         if not candidates:
             return 0
@@ -4667,10 +5674,41 @@ class Skylos:
             if os.getenv("SKYLOS_DEBUG"):
                 logger.error(traceback.format_exc())
 
+    def _collect_ts_dynamic_computed_call_files(self) -> None:
+        from skylos.visitors.languages.typescript.ts_computed_call_targets import (
+            partition_ts_dynamic_call_refs,
+        )
+
+        self.refs, dynamic_call_files, dynamic_call_targets = (
+            partition_ts_dynamic_call_refs(self.refs)
+        )
+        self._ts_dynamic_computed_call_files = dynamic_call_files
+        self._ts_dynamic_computed_call_targets = dynamic_call_targets
+
+    @pin_html_index_snapshot()
     def _mark_refs(self, progress_callback=None, *, scan_root=None):
+        self._collect_ts_dynamic_computed_call_files()
         import_to_original = {}
         file_families = {}
         family_candidates = {}
+        ts_module_scope_cache: dict[str, bool] = {}
+
+        def _is_ts_module_file(filename) -> bool:
+            key = str(filename)
+            cached = ts_module_scope_cache.get(key)
+            if cached is None:
+                cached = is_ts_js_module_file(key)
+                ts_module_scope_cache[key] = cached
+            return cached
+
+        def _ts_cross_file_ref_visible(defn, source_file) -> bool:
+            if str(defn.filename) == str(source_file):
+                return True
+            if getattr(defn, "is_private_member", False) or defn.simple_name.startswith("#"):
+                return False
+            if defn.type == "method":
+                return True
+            return not _is_ts_module_file(defn.filename)
 
         def _source_family(filename):
             if not isinstance(filename, (str, Path)):
@@ -4787,17 +5825,25 @@ class Skylos:
         self._import_to_original = import_to_original
         refs_from_file: dict[int, Counter[str]] = defaultdict(Counter)
         self._refs_from_file = refs_from_file
+        refs_through_import: dict[str, Counter[str]] = defaultdict(Counter)
+        self._refs_through_import = refs_through_import
 
         def _credit_ref(defn_obj, source_file) -> None:
             defn_obj.references += 1
             if source_file:
                 refs_from_file[id(defn_obj)][str(source_file)] += 1
 
+        def _credit_import_original(import_key, source_file) -> None:
+            original = import_to_original.get(import_key)
+            if original in self.defs:
+                _credit_ref(self.defs[original], source_file)
+                refs_through_import[original][import_key] += 1
+
         simple_name_lookup = defaultdict(list)
         non_import_by_simple = defaultdict(list)
         non_import_by_file_and_simple = defaultdict(list)
         for definition in self.defs.values():
-            if definition.is_private_member and definition.type == "variable":
+            if definition.is_private_member and definition.type in ("variable", "method"):
                 continue
             simple_name_lookup[definition.simple_name].append(definition)
             if definition.type != "import":
@@ -5067,14 +6113,14 @@ class Skylos:
 
             if ref.startswith("~."):
                 # Property access (`x.foo`): dynamic dispatch can reach any
-                # method of this name, so credit them all, then resolve the
-                # bare name normally for functions attached as properties.
+                # method of this name, so credit them all.
                 ref = ref[2:]
                 for d in _candidates_in_family(
                     simple_name_lookup.get(ref, []), ref_family
                 ):
                     if d.type == "method":
                         d.references += 1
+                continue
 
             reexport_credited_originals = set()
             if ref_family in {None, "python"} and reexported_import_bindings:
@@ -5128,10 +6174,7 @@ class Skylos:
                 # Preserve provider liveness independently of the guarded binding.
                 if not getattr(definition, "unread_type_checking_import", False):
                     _credit_ref(definition, ref_file)
-                if file_key in import_to_original:
-                    original = import_to_original[file_key]
-                    if original in self.defs:
-                        _credit_ref(self.defs[original], ref_file)
+                _credit_import_original(file_key, ref_file)
                 continue
 
             if ref in self.defs and _compatible_family(self.defs[ref], ref_family):
@@ -5156,9 +6199,7 @@ class Skylos:
                     ):
                         _credit_ref(definition, ref_file)
                 _credit_ref(self.defs[ref], ref_file)
-                if ref in import_to_original:
-                    original = import_to_original[ref]
-                    _credit_ref(self.defs[original], ref_file)
+                _credit_import_original(ref, ref_file)
                 continue
 
             if "." in ref:
@@ -5193,6 +6234,10 @@ class Skylos:
                 candidates = _candidates_in_family(
                     non_import_by_simple.get(simple, []), ref_family
                 )
+                if ref_family == "typescript":
+                    candidates = [
+                        d for d in candidates if _ts_cross_file_ref_visible(d, ref_file)
+                    ]
 
             if len(candidates) > 1:
                 if ref_mod in ("cls", "self"):
@@ -5269,6 +6314,12 @@ class Skylos:
             non_import_defs_fallback = _candidates_in_family(
                 non_import_by_simple.get(simple, []), ref_family
             )
+            if ref_family == "typescript":
+                non_import_defs_fallback = [
+                    d
+                    for d in non_import_defs_fallback
+                    if _ts_cross_file_ref_visible(d, ref_file)
+                ]
             if (
                 ref_mod
                 and ref_mod not in {"self", "cls"}
@@ -5892,8 +6943,17 @@ class Skylos:
                 call_graph[defn.name].update(calls)
         return call_graph
 
+    def _is_python_test_case_method(self, defn) -> bool:
+        if defn.type != "method" or "." not in defn.name:
+            return False
+        owner = self.defs.get(defn.name.rsplit(".", 1)[0])
+        bases = getattr(owner, "base_classes", None) or ()
+        return any(str(base).rsplit(".", 1)[-1].endswith("TestCase") for base in bases)
+
     def _is_test_entry_reachability_root(self, defn) -> bool:
         filename = str(defn.filename or "")
+        if filename.lower().endswith(_TS_JS_SOURCE_EXTS):
+            return _is_ts_test_source_file(filename)
         if not _is_python_source_file(filename):
             return True
         basename = Path(filename).name.lower()
@@ -5903,13 +6963,13 @@ class Skylos:
             or basename.startswith("test_")
         ):
             return True
-        if defn.type != "method" or "." not in defn.name:
-            return False
-        owner = self.defs.get(defn.name.rsplit(".", 1)[0])
-        bases = getattr(owner, "base_classes", None) or ()
-        return any(str(base).rsplit(".", 1)[-1].endswith("TestCase") for base in bases)
+        return self._is_python_test_case_method(defn)
 
     def _is_entry_reachability_root(self, defn) -> bool:
+        if getattr(defn, "suppression_code", None) == "configured_entrypoint":
+            return True
+        if _has_evidence_marker(defn, ("configured_entrypoint",)):
+            return True
         if str(defn.filename).endswith("__main__.py"):
             return True
         if defn.type == "function" and defn.is_exported:
@@ -6115,6 +7175,7 @@ class Skylos:
         )
 
     @releases_python_ast_cache
+    @pin_html_index_snapshot()
     def analyze(
         self,
         path,
@@ -6860,8 +7921,11 @@ class Skylos:
             if trace_path.exists():
                 pattern_tracker.load_trace(str(trace_path))
 
+        from skylos.rules.danger.danger_fs.closed_world import is_cli_path_candidate
+
         all_secrets = []
         all_dangers = []
+        cli_paths = []
         all_quality = []
         self._maintainability_inventory = []
         self._annotation_coverage = []
@@ -7212,10 +8276,13 @@ class Skylos:
                 self.refs.extend(refs)
                 self.dynamic.update(dyn)
                 self.exports[mod].update(exports)
-                if file_has_explicit_all:
-                    source_key = _source_file_key(file)
-                    if source_key is not None:
-                        self._explicit_all_exports_by_file[source_key] = set(exports)
+                source_key = _source_file_key(file)
+                if source_key is not None and exports and _is_python_source_file(file):
+                    self._observed_all_exports_by_file.setdefault(
+                        source_key, set()
+                    ).update(exports)
+                if file_has_explicit_all and source_key is not None:
+                    self._explicit_all_exports_by_file[source_key] = set(exports)
 
                 file_contexts.append(
                     (defs, test_flags, framework_flags, file, mod, cfg)
@@ -7231,7 +8298,11 @@ class Skylos:
                     _ign = cfg.get("ignore", [])
                     if _ign:
                         d_finds = [f for f in d_finds if f.get("rule_id") not in _ign]
-                    all_dangers.extend(d_finds)
+                    for row in d_finds:
+                        if is_cli_path_candidate(row):
+                            cli_paths.append(row)
+                        else:
+                            all_dangers.append(row)
 
                 if pro_finds:
                     all_dangers.extend(pro_finds)
@@ -7569,27 +8640,31 @@ class Skylos:
 
             from skylos.deadcode.fastapi_evidence import reconcile_fastapi_evidence
 
+            python_closed_world = (
+                not _python_blocking_analysis_errors(analysis_errors)
+                and self._has_complete_python_reachability_scope()
+            )
             self._fastapi_liveness_report = reconcile_fastapi_evidence(
                 self.defs,
                 file_contexts,
                 self.refs,
                 files,
                 root,
-                closed_world=(
-                    not analysis_errors and self._has_complete_python_reachability_scope()
-                ),
+                closed_world=python_closed_world,
             )
 
             from skylos.deadcode.web_framework_liveness import (
                 reconcile_flask_blueprint_decorators,
             )
 
-            if not analysis_errors and self._has_complete_python_reachability_scope():
+            if python_closed_world:
                 reconcile_flask_blueprint_decorators(
                     self.defs, file_contexts, self.refs, files, root
                 )
 
             for defs, test_flags, framework_flags, file, mod, cfg in file_contexts:
+                if not _is_python_source_file(file):
+                    continue
                 self._global_dependency_alias_names.update(
                     getattr(framework_flags, "dependency_alias_names", set())
                 )
@@ -7630,7 +8705,11 @@ class Skylos:
 
             class_methods = {}
             for def_obj in self.defs.values():
-                if def_obj.type == "method" and "." in def_obj.name:
+                if (
+                    def_obj.type == "method"
+                    and "." in def_obj.name
+                    and _is_python_source_file(def_obj.filename)
+                ):
                     parts = def_obj.name.split(".")
                     if len(parts) >= 2:
                         class_name = parts[-2]
@@ -7658,19 +8737,23 @@ class Skylos:
                         break
 
             class_names = {
-                definition.name
+                (_reference_language_family(definition.filename), definition.name)
                 for definition in self.defs.values()
                 if definition.type == "class"
             }
             self._dotted_variable_simple_name_counts = Counter(
-                definition.simple_name
+                (_reference_language_family(definition.filename), definition.simple_name)
                 for definition in self.defs.values()
                 if definition.type == "variable"
                 and "." in definition.name
                 and (
                     getattr(definition, "python_class_owner", None) is not None
                     if _is_python_source_file(definition.filename)
-                    else definition.name.rsplit(".", 1)[0] in class_names
+                    else (
+                        _reference_language_family(definition.filename),
+                        definition.name.rsplit(".", 1)[0],
+                    )
+                    in class_names
                 )
             )
             module_by_file = {
@@ -7696,7 +8779,16 @@ class Skylos:
                 getattr(self, "_module_names_by_file", None),
             )
 
+            from skylos.deadcode.folder_role_bindings import imported_example_modules
             from skylos.deadcode.python_rebindings import split_repeated_bindings
+
+            if (
+                not _python_blocking_analysis_errors(analysis_errors)
+                and self._has_complete_python_reachability_scope()
+            ):
+                self._imported_example_modules = imported_example_modules(
+                    self.defs, module_by_file, self._project_root
+                )
 
             project_modules = {
                 name
@@ -7995,7 +9087,7 @@ class Skylos:
                     )
 
                     py_files = [
-                        f for f in files if str(f).endswith((".py", ".pyi", ".pyw"))
+                        f for f in files if str(f).lower().endswith((".py", ".pyi", ".pyw"))
                     ]
                     if py_files:
                         dep_findings = scan_python_dependency_hallucinations(
@@ -8100,7 +9192,7 @@ class Skylos:
                         logger.error(traceback.format_exc())
 
             _ai_py_files = [
-                f for f in files if str(f).endswith((".py", ".pyi", ".pyw"))
+                f for f in files if str(f).lower().endswith((".py", ".pyi", ".pyw"))
             ]
             if _ai_py_files:
                 from skylos.rules.ai_defect.python_api_hallucination import (
@@ -8448,7 +9540,7 @@ class Skylos:
                 from skylos.rules.quality.unused_deps import scan_unused_dependencies
 
                 _ud_py_files = [
-                    f for f in files if str(f).endswith((".py", ".pyi", ".pyw"))
+                    f for f in files if str(f).lower().endswith((".py", ".pyi", ".pyw"))
                 ]
                 if isinstance(path, (list, tuple)):
                     _scan_targets = [Path(p).resolve() for p in path]
@@ -9111,13 +10203,21 @@ class Skylos:
                     self._generated_file_scope and self._generated_file_scope.excluded
                 )
             )
-            if any(str(file).endswith(_TS_JS_SOURCE_EXTS) for file in files):
+            if any(str(file).lower().endswith(_TS_JS_SOURCE_EXTS) for file in files):
                 from skylos.visitors.languages.typescript.ts_private_members import (
                     apply_private_member_observations,
                 )
 
                 self.refs = apply_private_member_observations(
-                    self.defs.values(), self.refs, complete_scope=complete_ts_scope
+                    self.defs.values(),
+                    self.refs,
+                    complete_scope=complete_ts_scope,
+                    importers_of=getattr(self, "_ts_importers_of", None),
+                    ts_raw_imports=(
+                        getattr(self, "_ts_source_raw_imports", None)
+                        or getattr(self, "_ts_all_raw_imports", None)
+                    ),
+                    ts_resolver=getattr(self, "_ts_source_resolver", None),
                 )
             self._mark_refs(progress_callback=progress_callback, scan_root=root)
             if has_rust_files:
@@ -9196,20 +10296,26 @@ class Skylos:
                 framework_bindings=sveltekit_export_bindings,
                 complete_scope=complete_ts_scope,
             )
+            self._credit_ts_intra_class_private_methods()
 
             if progress_callback:
                 progress_callback(0, 1, Path("PHASE: entry reachability"))
             evidence_root_names = {
                 name
                 for name, defn in self.defs.items()
-                if getattr(defn, "type", None) in ("function", "method")
-                and _has_evidence_marker(defn, _ROOT_EVIDENCE_MARKERS)
+                if (
+                    getattr(defn, "type", None) in ("function", "method")
+                    and _has_evidence_marker(defn, _ROOT_EVIDENCE_MARKERS)
+                )
+                or _has_evidence_marker(defn, ("configured_entrypoint",))
             }
             self._apply_entry_reachability(evidence_root_names=evidence_root_names)
 
             if progress_callback:
                 progress_callback(0, 1, Path("PHASE: transitive dead code"))
-            self._propagate_transitive_dead(analysis_errors=analysis_errors)
+            self._propagate_transitive_dead(
+                analysis_errors=analysis_errors, files=files, threshold=thr
+            )
             self._prepare_python_reachability(
                 files, analysis_errors, module_names=modmap
             )
@@ -9257,6 +10363,8 @@ class Skylos:
                             getattr(self, "_grep_verify_incomplete_candidates", ()),
                         )
                     )
+            elif self._import_chains is not None and self._import_chains.followed:
+                self._refresh_after_rescue()
 
             start_phase(progress_callback, "unused files and exports")
             dead_ts_files = self._find_dead_ts_files(
@@ -9417,6 +10525,17 @@ class Skylos:
                 per_file_ignore_rules=per_file_ignore_rules,
                 all_dangers=all_dangers,
                 all_suppressed=all_suppressed,
+            )
+        if cli_paths:
+            # A local CLI origin must never displace a cross-file request flow
+            # or consume a resolution budget before an existing finding.
+            occupied = {
+                (row.get("file"), row.get("line"), row.get("col"))
+                for row in all_dangers if row.get("rule_id") == "SKY-D215"
+            }
+            all_dangers.extend(
+                row for row in cli_paths
+                if (row["file"], row["line"], row["col"]) not in occupied
             )
         if enable_danger and all_dangers:
             if self._rust_project is not None:
@@ -9598,7 +10717,7 @@ class Skylos:
             py_unused_attrs = find_unused_private_attributes(
                 files,
                 project_root,
-                analysis_errors,
+                _python_blocking_analysis_errors(analysis_errors),
                 receivers.subclassed_class_sites(),
             )
             if py_unused_attrs:

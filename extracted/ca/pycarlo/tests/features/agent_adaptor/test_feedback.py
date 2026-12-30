@@ -97,7 +97,7 @@ class UserFeedbackTests(TestCase):
             {"rated_trace_id": TRACE_ID[:16]},
             {"rated_trace_id": FEEDBACK_TRACE},
             {"span_id": FEEDBACK_TRACE},
-            {"conversation_id": "conv-1"},
+            {"conversation_id": " "},
             {"source_agent_id": ""},
             {"categories": "accuracy"},
             {"categories": ["x"] * 21},
@@ -148,3 +148,25 @@ class UnratedFeedbackTests(TestCase):
     def test_timestamps_before_2000_are_rejected(self) -> None:
         with self.assertRaisesRegex(TraceOutputError, "before 2000"):
             feedback(timestamp=BASE // 1_000_000)
+
+
+class FeedbackConversationIdTests(TestCase):
+    def test_the_source_id_is_written_as_given(self) -> None:
+        span = feedback(conversation_id="4688880221627858").spans[0]
+        self.assertEqual(attrs(span)["gen_ai.conversation.id"], "4688880221627858")
+
+    def test_none_leaves_the_key_off(self) -> None:
+        span = feedback(conversation_id=None).spans[0]
+        self.assertNotIn("gen_ai.conversation.id", attrs(span))
+
+    def test_conversation_id_has_no_default(self) -> None:
+        with self.assertRaisesRegex(TypeError, "conversation_id"):
+            user_feedback(  # type: ignore[call-arg]
+                trace_id=FEEDBACK_TRACE,
+                span_id=FEEDBACK_SPAN,
+                rated_trace_id=TRACE_ID,
+                source_agent_id="agent-1",
+                timestamp=BASE,
+                progress_ts=BASE,
+                label="positive",
+            )

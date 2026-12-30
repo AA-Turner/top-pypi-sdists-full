@@ -9,6 +9,7 @@ from collections.abc import Mapping
 
 from ... import agent_session, errors
 from ...settings import settings as settings_mod
+from ...settings.ca_bundle import get_job_ca_env
 from ...settings.hosted import remove_url_login
 
 RUN_EPOCH_ENV = "PROBE_RUN_EPOCH"
@@ -49,7 +50,7 @@ def job_env(*, has_own_token: bool = False) -> dict[str, str]:
     from ...client.disabled import is_disabled_mode
     from ...fluent.attach import is_run_named_by_token
 
-    if is_disabled_mode():
+    if is_disabled_mode("" if has_own_token else None):  # its own key is not held back by this login's seat
         return {settings_mod.MODE_ENV: settings_mod.Mode.DISABLED.value}  # as this launcher: the job records nothing
     settings = settings_mod.resolve()
     run_id = settings_mod.env_run_id()
@@ -57,7 +58,7 @@ def job_env(*, has_own_token: bool = False) -> dict[str, str]:
     if settings_mod.TOKEN_ENV not in run_env and not has_own_token:
         raise errors.MissingJobToken(NO_TOKEN_FIX)
     base_url = remove_url_login(settings.base_url)
-    server = {settings_mod.BASE_URL_ENV: base_url} if base_url else {}
+    server = {settings_mod.BASE_URL_ENV: base_url, **get_job_ca_env(base_url)} if base_url else {}
     if not run_id:
         return {settings_mod.PROJECT_ENV: _find_project_ref(settings), **server, **agent_session.forwarding_env()}
     job = {**server, **run_env}
@@ -68,7 +69,7 @@ def job_env(*, has_own_token: bool = False) -> dict[str, str]:
 
 def build_run_env(env: Mapping[str, str], run_id: str) -> dict[str, str]:
     """What a job needs to join run ``run_id``, from the launcher's ``env``: the run, its attempt, its own token, and
-    the server and chat when set. Raises `CannotJoinRun` for a run only this machine holds (``local:...``)."""
+    the server (with its own CA, when it has one) and chat when set. Raises `CannotJoinRun` for a run only this machine holds (``local:...``)."""
     from ...delivery.offline import LOCAL_PREFIX
 
     if run_id.startswith(LOCAL_PREFIX):
@@ -84,6 +85,7 @@ def build_run_env(env: Mapping[str, str], run_id: str) -> dict[str, str]:
             value = remove_url_login(value)
         if value:
             job[name] = value
+    job.update(get_job_ca_env(job.get(settings_mod.BASE_URL_ENV), env))
     token = _get_run_token(env, run_id)
     if token:
         job[settings_mod.TOKEN_ENV] = token

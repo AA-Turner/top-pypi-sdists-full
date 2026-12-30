@@ -1,6 +1,8 @@
+# Python internals
 from http import HTTPStatus
 from typing import Any, cast
 
+# Other libraries
 import httpx
 
 from ... import errors

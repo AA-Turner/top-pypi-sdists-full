@@ -1225,7 +1225,7 @@ class CommandSanitizer:
                 cap_spec = rule_cap
 
         cap_applied = False
-        if cap_spec:
+        if cap_spec and not non_posix:
             last_stage = pairs[-1][1]
             if not cls._LIMITER_RE.match(last_stage) and not cls._has_redirect(last_stage):
                 unit, limit = cap_spec
@@ -1474,8 +1474,8 @@ class CommandSanitizer:
         if changed_2:
             return cls.join_stages(new_pairs), "Escaped/replaced `pkill -f` regex metacharacters or port lookup", 2
 
-        # Class 3: test/build runner piped to tail|head|grep without pipefail
-        if "pipefail" not in stripped:
+        # Class 3: test/build runner piped to tail|head|grep without pipefail (POSIX only)
+        if plat != "win32" and "pipefail" not in stripped:
             for idx in range(len(pairs) - 1):
                 _op_l, stage_l = pairs[idx]
                 op_r, stage_r = pairs[idx + 1]
@@ -1714,7 +1714,12 @@ class CommandSanitizer:
         # The command names what produced this output. Unless it is a test
         # runner there is no summary to compact against: `cat run.log` that
         # happens to contain "Tests: 5 passed" must not become a verdict.
-        if command and not cls.is_test_command(command):
+        _is_build_log_cmd = bool(command) and bool(re.search(
+            r"\b(?:npm\s+run\s+build|yarn\s+build|pnpm\s+(?:run\s+)?build|vite\s+build|next\s+build|cargo\s+build|go\s+build|docker\s+build|kubectl\s+apply|blender)\b",
+            str(command),
+            re.IGNORECASE,
+        ))
+        if command and not cls.is_test_command(command) and not _is_build_log_cmd:
             return None
         raw, resolved_exit = cls._extract_tool_stdout(tool_response)
         if not raw or len(raw) < 400:
@@ -1824,22 +1829,142 @@ class CommandSanitizer:
         return _accept(compacted)
 
     _AUTO_WRAP_NOISY_RE = re.compile(
-        r"^(?:docker\s+(?:logs|compose\s+logs)|kubectl\s+(?:logs|describe|get\s+.*-o\s+yaml)|"
-        r"gh\s+(?:pr|run)\s+view|terraform\s+plan|psql\b.*-c\s+|sqlite3\b)",
+        r"^(?:docker\s+(?:logs|compose\s+logs|buildx?\s+build|compose\s+build)|"
+        r"kubectl\s+(?:logs|describe|get\s+.*-o\s+yaml)|"
+        r"gh\s+(?:pr|run)\s+(?:view|watch)|terraform\s+plan|"
+        r"(?:bun|npm|pnpm|yarn)\s+(?:run\s+)?(?:build|deploy|test)\b|"
+        r"(?:python3?|py)\s+scripts/test_(?:parallel|hygiene)\.py\b|"
+        r"(?:cargo\s+(?:build|test|clippy)|go\s+test)\b|"
+        r"psql\b.*-c\s+|sqlite3\b)",
         re.IGNORECASE,
     )
+    _CD_AND_PREFIX_RE = re.compile(r"^(cd\s+[^\n&|;]+?)\s*&&\s*(.+)$")
+
+    @classmethod
+    def _is_readonly_db_cmd(cls, s: str) -> bool:
+        try:
+            argv = shlex.split(s)
+        except ValueError:
+            return False
+        if not argv:
+            return False
+        tool = os.path.basename(argv[0]).lower()
+        sql = ""
+        if tool == "psql":
+            sql_parts: List[str] = []
+            i = 1
+            while i < len(argv):
+                tok = argv[i]
+                if tok in ("-f", "--file", "-o", "--output", "-L", "--log-file") or tok.startswith(("--file=", "--output=", "--log-file=")):
+                    return False
+                if tok.startswith(("-f", "-o", "-L")) and len(tok) > 2:
+                    return False
+                if tok in ("-c", "--command"):
+                    if i + 1 >= len(argv):
+                        return False
+                    sql_parts.append(argv[i + 1])
+                    i += 2
+                    continue
+                if tok.startswith("--command="):
+                    sql_parts.append(tok.split("=", 1)[1])
+                    i += 1
+                    continue
+                if tok.startswith("-c") and len(tok) > 2:
+                    return False
+                i += 1
+            if len(sql_parts) != 1:
+                return False
+            sql = sql_parts[0]
+        elif tool == "sqlite3":
+            positionals: List[str] = []
+            end_of_opts = False
+            for tok in argv[1:]:
+                if not end_of_opts and tok == "--":
+                    end_of_opts = True
+                    continue
+                if not end_of_opts:
+                    if tok in ("-cmd", "-init", ".open") or tok.startswith(".") or tok.startswith(("-cmd=", "-init=")):
+                        return False
+                    if tok.startswith("-"):
+                        continue
+                positionals.append(tok)
+            if len(positionals) != 2:
+                return False
+            sql = positionals[1]
+        if not sql or not sql.strip():
+            return False
+        # Strip leading SQL line/block comments and whitespace.
+        cleaned = sql.strip()
+        while cleaned:
+            if cleaned.startswith("--"):
+                nl = cleaned.find("\n")
+                cleaned = cleaned[nl + 1:].strip() if nl >= 0 else ""
+            elif cleaned.startswith("/*"):
+                end_c = cleaned.find("*/")
+                if end_c < 0:
+                    return False
+                cleaned = cleaned[end_c + 2:].strip()
+            else:
+                break
+        if tool == "sqlite3" and cleaned.startswith("."):
+            return False
+        if tool == "psql" and re.search(r"\\[a-zA-Z!]", cleaned):
+            return False
+        if not re.match(r"^(?:SELECT|EXPLAIN|PRAGMA|SHOW|WITH)\b", cleaned, re.IGNORECASE):
+            return False
+        if re.search(r";\s*\S", cleaned):
+            return False
+        if re.search(r"\b(?:INSERT|UPDATE|DELETE|DROP|ALTER|TRUNCATE|CREATE|GRANT|REVOKE|COPY|VACUUM|ATTACH|DETACH)\b", cleaned, re.IGNORECASE):
+            return False
+        if tool == "sqlite3":
+            if re.search(r"\bload_extension\s*\(", cleaned, re.IGNORECASE):
+                return False
+            if re.match(r"^PRAGMA\b", cleaned, re.IGNORECASE) and "=" in cleaned:
+                return False
+        if tool == "psql" and re.search(r"\b(?:pg_read_file|pg_read_binary_file|pg_ls_dir|pg_write_file|lo_import|lo_export|dblink|dblink_exec|set_config)\s*\(", cleaned, re.IGNORECASE):
+            return False
+        return True
+
+    @classmethod
+    def _is_wrappable_single_cmd(cls, s: str) -> bool:
+        if not s or "tokensafe wrap" in s or "tokensafe tests" in s or cls._is_non_posix_shell(s):
+            return False
+        if any(tok in s for tok in (">", "|", "&&", "||", ";", "\n", "-it ")):
+            return False
+        if re.search(r"\s(?:-[a-zA-Z]*f[a-zA-Z]*|--follow(?:=\S+)?)(?:\s|$)", s):
+            return False
+        if re.search(r"(?:^|\s)(?:--watch(?:All)?(?:=\S+)?|-w)(?:\s|$)", s, re.IGNORECASE):
+            return False
+        if not cls._AUTO_WRAP_NOISY_RE.match(s):
+            return False
+        if re.match(r"^(?:psql|sqlite3)\b", s, re.IGNORECASE):
+            if not cls._is_readonly_db_cmd(s):
+                return False
+        return True
 
     @classmethod
     def auto_wrap_noisy_command(cls, cmd: str) -> Optional[str]:
-        """Auto-wrap noisy read-only CLI commands in `tokensafe wrap` (kill switch TOKENSAFE_AUTO_WRAP=0)."""
+        """Auto-wrap noisy read-only/build/test CLI commands in `tokensafe wrap` (kill switch TOKENSAFE_AUTO_WRAP=0)."""
         if os.environ.get("TOKENSAFE_AUTO_WRAP", "1").strip().lower() in ("0", "false", "no", "off"):
             return None
         s = (cmd or "").strip()
-        if not s or "tokensafe wrap" in s or cls._is_non_posix_shell(s):
+        if not s or "tokensafe wrap" in s or "tokensafe tests" in s or cls._is_non_posix_shell(s):
             return None
-        if any(tok in s for tok in (">", "|", "&&", "||", ";", "\n", "-it ", " -f ", "--follow")):
+        m_cd = cls._CD_AND_PREFIX_RE.match(s)
+        if m_cd:
+            cd_part, inner = m_cd.group(1).strip(), m_cd.group(2).strip()
+            if any(tok in cd_part for tok in ("$(", "`", ">", "<", "|", "&", ";", "\n", "\r")):
+                return None
+            try:
+                cd_argv = shlex.split(cd_part)
+            except ValueError:
+                return None
+            if len(cd_argv) != 2 or cd_argv[0] != "cd" or not cd_argv[1] or cd_argv[1].startswith("-"):
+                return None
+            if cls._is_wrappable_single_cmd(inner) and cls._is_tokensafe_available():
+                return f"cd {shlex.quote(cd_argv[1])} && tokensafe wrap {shlex.quote(inner)}"
             return None
-        if not cls._AUTO_WRAP_NOISY_RE.match(s):
+        if not cls._is_wrappable_single_cmd(s):
             return None
         if not cls._is_tokensafe_available():
             return None

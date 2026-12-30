@@ -5,13 +5,15 @@ import os
 import random
 import warnings
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from itertools import pairwise
 from multiprocessing import Pool
 from pathlib import Path
-from threading import Lock, Thread
 from typing import Any, Literal, TypeVar, cast
 
 from sahi.logger import logger
+from sahi.utils.cv import get_bool_mask_from_rle, get_coco_segmentation_from_bool_mask
 from sahi.utils.file import is_colab, load_json, load_yaml, save_json, save_yaml
 from sahi.utils.polygon import clean_polygons, clip_polygons, polygon_areas, polygon_bounds
 from sahi.utils.progress import progress
@@ -68,6 +70,14 @@ class CocoCategory:
     id: {self.id},
     name: {self.name},
     supercategory: {self.supercategory}>"""
+
+
+def _get_polygon_segmentation(annotation_dict: dict) -> list[list[float]]:
+    """Return the polygons of a COCO annotation dict, or an empty list when it has only a box."""
+    segmentation = annotation_dict.get("segmentation")
+    if isinstance(segmentation, dict):
+        return get_coco_segmentation_from_bool_mask(get_bool_mask_from_rle(segmentation))
+    return segmentation or []
 
 
 class CocoAnnotation:
@@ -139,24 +149,13 @@ class CocoAnnotation:
             category_name: str
                 Category name of the annotation
             annotation_dict: dict
-                COCO formatted annotation dict (with fields "bbox", "segmentation", "category_id")
+                COCO formatted annotation dict (with fields "bbox", "segmentation", "category_id").
+                An RLE segmentation is converted to polygons.
         """
-        if annotation_dict.__contains__("segmentation") and isinstance(annotation_dict["segmentation"], dict):
-            has_rle_segmentation = True
-            logger.warning(
-                f"Segmentation annotation for id {annotation_dict['id']} is skipped since "
-                "RLE segmentation format is not supported."
-            )
-        else:
-            has_rle_segmentation = False
-
-        if (
-            annotation_dict.__contains__("segmentation")
-            and annotation_dict["segmentation"]
-            and not has_rle_segmentation
-        ):
+        segmentation = _get_polygon_segmentation(annotation_dict)
+        if segmentation:
             return cls(
-                segmentation=annotation_dict["segmentation"],
+                segmentation=segmentation,
                 category_id=annotation_dict["category_id"],
                 category_name=category_name,
                 iscrowd=annotation_dict.get("iscrowd", 0),
@@ -414,14 +413,16 @@ class CocoPrediction(CocoAnnotation):
             category_name: str
                 Category name of the annotation
             annotation_dict: dict
-                COCO formatted annotation dict (with fields "bbox", "segmentation", "category_id")
+                COCO formatted annotation dict (with fields "bbox", "segmentation", "category_id").
+                An RLE segmentation is converted to polygons.
             score: float
                 Prediction score between 0 and 1
             image_id: Image ID of the prediction.
         """
-        if annotation_dict["segmentation"]:
+        segmentation = _get_polygon_segmentation(annotation_dict)
+        if segmentation:
             return cls(
-                segmentation=annotation_dict["segmentation"],
+                segmentation=segmentation,
                 category_id=annotation_dict["category_id"],
                 category_name=category_name,
                 score=score,
@@ -626,6 +627,13 @@ class CocoImage:
         if not isinstance(prediction, CocoPrediction):
             raise TypeError("prediction must be a CocoPrediction instance")
         self.predictions.append(prediction)
+
+    def _copy(self) -> "CocoImage":
+        """Return a copy that can be changed without changing this image, faster than a deepcopy."""
+        image = copy.copy(self)
+        image.annotations = [copy.copy(annotation) for annotation in self.annotations]
+        image.predictions = [copy.copy(prediction) for prediction in self.predictions]
+        return image
 
     @property
     def json(self) -> dict:
@@ -927,8 +935,11 @@ class Coco:
                 currentid2desiredid_mapping[current_category_id] = None
 
         # add updated categories
+        supercategories = _get_supercategories(self.json_categories)
         for name in desired_name2id.keys():
-            updated_coco_category = CocoCategory(id=desired_name2id[name], name=name, supercategory=name)
+            updated_coco_category = CocoCategory(
+                id=desired_name2id[name], name=name, supercategory=supercategories.get(name)
+            )
             updated_coco.add_category(updated_coco_category)
 
         # add updated images & annotations
@@ -998,6 +1009,8 @@ class Coco:
                     else:
                         continue
 
+        supercategories = _get_supercategories(coco1.json_categories + coco2.json_categories)
+
         # update categories and image paths
         for coco in [coco1, coco2]:
             coco.update_categories(desired_name2id=desired_name2id, update_image_filenames=True)
@@ -1006,6 +1019,8 @@ class Coco:
         coco1.images.extend(coco2.images)
         self.images = coco1.images
         self.categories = coco1.categories
+        for category in self.categories:
+            category.supercategory = supercategories.get(category.name, category.supercategory)
 
         # print categories
         if verbose:
@@ -1065,8 +1080,6 @@ class Coco:
         else:
             coco_dict = coco_dict_or_path
 
-        dict_size = len(coco_dict["images"])
-
         # arrange image id to annotation id mapping
         coco.add_categories_from_coco_category_list(coco_dict["categories"])
         image_id_to_annotation_list = get_imageid2annotationlist_mapping(coco_dict)
@@ -1074,22 +1087,20 @@ class Coco:
 
         # https://github.com/obss/sahi/issues/98
         image_id_set: set = set()
+        image_dicts = []
+        for coco_image_dict in coco_dict["images"]:
+            image_id = coco_image_dict["id"]
+            if image_id in image_id_set:
+                print(f"duplicate image_id: {image_id}, will be ignored.")
+                continue
+            image_id_set.add(image_id)
+            image_dicts.append(coco_image_dict)
 
-        lock = Lock()
-
-        def load_images(image_list: list[dict], description: str) -> None:
+        def load_images(image_list: list[dict], description: str) -> list[CocoImage]:
+            coco_images = []
             for coco_image_dict in progress(image_list, description):
-                image_id = coco_image_dict["id"]
-                # https://github.com/obss/sahi/issues/98
-                with lock:
-                    is_duplicate = image_id in image_id_set
-                    image_id_set.add(image_id)
-                if is_duplicate:
-                    print(f"duplicate image_id: {image_id}, will be ignored.")
-                    continue
-
                 coco_image = CocoImage.from_coco_image_dict(coco_image_dict)
-                for annotation_dict in image_id_to_annotation_list[image_id]:
+                for annotation_dict in image_id_to_annotation_list[coco_image_dict["id"]]:
                     category_id = annotation_dict["category_id"]
                     if remapping_dict is not None:
                         # an id that is not in remapping_dict stays the same, as it does for the categories
@@ -1100,22 +1111,23 @@ class Coco:
                             category_name=category_mapping[category_id], annotation_dict=annotation_dict
                         )
                     )
-                coco.add_image(coco_image)
+                coco_images.append(coco_image)
+            return coco_images
 
         if use_threads is True:
-            threads = []
-            for i in range(num_threads):
-                start = i * dict_size // num_threads
-                finish = (i + 1) * dict_size // num_threads
-                description = f"Loading coco annotations between {start} and {finish}"
-                t = Thread(target=load_images, args=(coco_dict["images"][start:finish], description))
-                t.start()
-                threads.append(t)
-
-            for t in threads:
-                t.join()
+            bounds = pairwise(i * len(image_dicts) // num_threads for i in range(num_threads + 1))
+            chunks = [
+                (image_dicts[start:finish], f"Loading coco annotations between {start} and {finish}")
+                for start, finish in bounds
+            ]
+            # map keeps the order of the images and raises the errors of the threads
+            with ThreadPoolExecutor(num_threads) as pool:
+                loaded = list(pool.map(load_images, *zip(*chunks)))
         else:
-            load_images(coco_dict["images"], "Loading coco annotations")
+            loaded = [load_images(image_dicts, "Loading coco annotations")]
+        for coco_images in loaded:
+            for coco_image in coco_images:
+                coco.add_image(coco_image)
 
         if clip_bboxes_to_img_dims:
             coco = cast(_TCoco, coco.get_coco_with_clipped_bboxes())
@@ -1253,7 +1265,7 @@ class Coco:
         """
         # divide images
         num_images = len(self.images)
-        shuffled_images = copy.deepcopy(self.images)
+        shuffled_images = [image._copy() for image in self.images]
         random.seed(numpy_seed)
         random.shuffle(shuffled_images)
         num_train = int(num_images * train_split_rate)
@@ -1262,11 +1274,11 @@ class Coco:
 
         # form train val coco objects
         train_coco = self._copy_without_images()
-        train_coco.name = self.name if self.name else "split" + "_train"
+        train_coco.name = (self.name or "split") + "_train"
         train_coco.images = train_images
 
         val_coco = self._copy_without_images()
-        val_coco.name = self.name if self.name else "split" + "_val"
+        val_coco.name = (self.name or "split") + "_val"
         val_coco.images = val_images
 
         # return result
@@ -1464,7 +1476,7 @@ class Coco:
         return area_filtered_coco
 
     def get_coco_with_clipped_bboxes(self) -> "Coco":
-        """Limits overflowing bounding boxes to image dimensions."""
+        """Limits overflowing bounding boxes of annotations and predictions to image dimensions."""
         from sahi.slicing import annotation_inside_slice
 
         coco = self._copy_without_images()
@@ -1474,7 +1486,7 @@ class Coco:
             coco_image = CocoImage(
                 file_name=coco_img.file_name, height=coco_img.height, width=coco_img.width, id=coco_img.id
             )
-            for coco_ann in coco_img.annotations:
+            for coco_ann in [*coco_img.annotations, *coco_img.predictions]:
                 coco_ann_bbox = coco_ann.bbox
                 if not coco_ann_bbox or not annotation_inside_slice(
                     annotation={"bbox": coco_ann_bbox}, slice_bbox=img_dims
@@ -1484,15 +1496,18 @@ class Coco:
                 bbox = sliced_ann.bbox
                 if not bbox:
                     continue
-                clipped_ann = CocoAnnotation(
-                    segmentation=sliced_ann.segmentation if coco_ann.segmentation else None,
-                    bbox=bbox,
-                    category_id=coco_ann.category_id,
-                    category_name=coco_ann.category_name,
-                    image_id=coco_ann.image_id,
-                    iscrowd=coco_ann.iscrowd,
-                )
-                coco_image.add_annotation(clipped_ann)
+                fields: dict[str, Any] = {
+                    "segmentation": sliced_ann.segmentation if coco_ann.segmentation else None,
+                    "bbox": bbox,
+                    "category_id": coco_ann.category_id,
+                    "category_name": coco_ann.category_name,
+                    "image_id": coco_ann.image_id,
+                    "iscrowd": coco_ann.iscrowd,
+                }
+                if isinstance(coco_ann, CocoPrediction):
+                    coco_image.add_prediction(CocoPrediction(score=coco_ann.score, **fields))
+                else:
+                    coco_image.add_annotation(CocoAnnotation(**fields))
             coco.add_image(coco_image)
         return coco
 
@@ -1534,7 +1549,7 @@ def export_yolo_images_and_txts_from_coco_object(
     else:
         category_id_to_yolo_id = {category_id: names.index(name) for category_id, name in coco.category_mapping.items()}
     if mp:
-        with Pool(processes=48) as pool:
+        with Pool() as pool:
             args = [
                 (coco_image, image_dir, output_dir, ignore_negative_samples, disable_symlink, category_id_to_yolo_id)
                 for coco_image in coco.images
@@ -1597,18 +1612,23 @@ def export_single_yolo_image_and_corresponding_txt(
 
         coco_image_path = os.path.abspath(str(Path(coco_image_dir) / coco_image.file_name))
 
-    yolo_image_path_temp = str(Path(output_dir) / Path(coco_image.file_name).name)
     # increment target file name if the image or its label file is already present,
     # images that differ only in their suffix would write to the same label file
-    yolo_image_path = copy.deepcopy(yolo_image_path_temp)
-    name_increment = 2
-    while Path(yolo_image_path).is_file() or Path(yolo_image_path).with_suffix(".txt").is_file():
-        parent_dir = Path(yolo_image_path_temp).parent
-        filename = Path(yolo_image_path_temp).stem
-        filesuffix = Path(yolo_image_path_temp).suffix
-        filename = filename + "_" + str(name_increment)
-        yolo_image_path = str(parent_dir / (filename + filesuffix))
+    image_name = Path(coco_image.file_name)
+    name_increment = 1
+    while True:
+        filename = image_name.stem if name_increment == 1 else f"{image_name.stem}_{name_increment}"
+        yolo_image_path = str(Path(output_dir) / (filename + image_name.suffix))
+        yolo_annotation_path = Path(yolo_image_path).with_suffix(".txt")
         name_increment += 1
+        if os.path.lexists(yolo_image_path):
+            continue
+        try:
+            # "x" fails if the file exists, so two processes can't take the same name
+            open(yolo_annotation_path, "x").close()
+            break
+        except FileExistsError:
+            continue
     # create a symbolic link pointing to coco_image_path named yolo_image_path
     import shutil
 
@@ -1626,8 +1646,6 @@ def export_single_yolo_image_and_corresponding_txt(
     height = coco_image.height
     dw = 1.0 / (width)
     dh = 1.0 / (height)
-    # set annotation filepath
-    yolo_annotation_path = Path(yolo_image_path).with_suffix(".txt")
     # create annotation file
     annotations = coco_image.annotations
     with open(yolo_annotation_path, "w") as outfile:
@@ -1647,6 +1665,16 @@ def export_single_yolo_image_and_corresponding_txt(
             yolo_bbox = (x_center, y_center, bbox_width, bbox_height)
             # save yolo annotation
             outfile.write(str(category_id) + " " + " ".join([str(value) for value in yolo_bbox]) + "\n")
+
+
+def _get_supercategories(categories: list[dict]) -> dict[str | None, str]:
+    """Return the supercategory of each category name, without categories that are their own supercategory."""
+    supercategories: dict[str | None, str] = {}
+    for category in categories:
+        supercategory = category.get("supercategory")
+        if supercategory and supercategory != category["name"]:
+            supercategories.setdefault(category["name"], supercategory)
+    return supercategories
 
 
 def update_categories(desired_name2id: dict, coco_dict: dict) -> dict:
@@ -1692,10 +1720,12 @@ def update_categories(desired_name2id: dict, coco_dict: dict) -> dict:
             coco_target["annotations"].append(annotation)
 
     # create desired categories
+    supercategories = _get_supercategories(coco_source["categories"])
     categories = []
     for name in desired_name2id.keys():
         category = {}
-        category["name"] = category["supercategory"] = name
+        category["name"] = name
+        category["supercategory"] = supercategories.get(name, name)
         category["id"] = desired_name2id[name]
         categories.append(category)
 
@@ -1738,6 +1768,7 @@ def merge(coco_dict1: dict, coco_dict2: dict, desired_name2id: dict | None = Non
             Second coco dictionary.
         desired_name2id: dict
             {"human": 1, "car": 2, "big_vehicle": 3}
+            Without it, the categories of both dicts are kept.
 
     Returns:
         merged_coco_dict: Merged COCO dict.
@@ -1754,6 +1785,13 @@ def merge(coco_dict1: dict, coco_dict2: dict, desired_name2id: dict | None = Non
     # rearrange categories of the second coco based on first, if their categories are not the same
     if temp_coco_dict1["categories"] != temp_coco_dict2["categories"]:
         desired_name2id = {category["name"]: category["id"] for category in temp_coco_dict1["categories"]}
+        # a category that only the second coco has gets the next free id
+        next_category_id = max(desired_name2id.values(), default=-1) + 1
+        for category in temp_coco_dict2["categories"]:
+            if category["name"] not in desired_name2id:
+                desired_name2id[category["name"]] = next_category_id
+                temp_coco_dict1["categories"].append({**category, "id": next_category_id})
+                next_category_id += 1
         temp_coco_dict2 = update_categories(desired_name2id, temp_coco_dict2)
 
     # calculate first image and annotation index of the second coco file
@@ -1771,6 +1809,11 @@ def merge(coco_dict1: dict, coco_dict2: dict, desired_name2id: dict | None = Non
         annotation["image_id"] += max_image_id + 1
         annotation["id"] += max_annotation_id + 1
         merged_coco_dict["annotations"].append(annotation)
+
+    supercategories = _get_supercategories(coco_dict1["categories"] + coco_dict2["categories"])
+    for category in merged_coco_dict["categories"]:
+        if category["name"] in supercategories:
+            category["supercategory"] = supercategories[category["name"]]
 
     return merged_coco_dict
 
@@ -2014,36 +2057,21 @@ def add_bbox_and_area_to_coco(
         coco_dict: Updated COCO dict.
     """
     coco_dict = cast("dict[Any, Any]", load_json(source_coco_path))
-    coco_dict = copy.deepcopy(coco_dict)
-
     annotations = coco_dict["annotations"]
-    for ind, annotation in enumerate(annotations):
-        # assign annotation bbox
+    segmentations = [_get_polygon_segmentation(annotation) for annotation in annotations]
+    # measuring all of them together is much faster than one at a time
+    areas = polygon_areas([clean_polygons(segmentation) for segmentation in segmentations]).tolist()
+    for annotation, segmentation, area in zip(annotations, segmentations, areas):
+        # an annotation without a mask keeps the box and area it has
+        if not segmentation:
+            continue
         if add_bbox:
-            coco_polygons: list = []
-            for coco_polygon in annotation["segmentation"]:
-                coco_polygons.extend(coco_polygon)
-            minx, miny, maxx, maxy = list(
-                [
-                    min(coco_polygons[0::2]),
-                    min(coco_polygons[1::2]),
-                    max(coco_polygons[0::2]),
-                    max(coco_polygons[1::2]),
-                ]
-            )
-            x, y, width, height = (
-                minx,
-                miny,
-                maxx - minx,
-                maxy - miny,
-            )
-            annotations[ind]["bbox"] = [x, y, width, height]
-
-        # assign annotation area
+            xs = [x for polygon in segmentation for x in polygon[0::2]]
+            ys = [y for polygon in segmentation for y in polygon[1::2]]
+            annotation["bbox"] = [min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys)]
         if add_area:
-            annotations[ind]["area"] = float(polygon_areas([clean_polygons(annotation["segmentation"])])[0])
+            annotation["area"] = area
 
-    coco_dict["annotations"] = annotations
     save_json(coco_dict, target_coco_path)
     return coco_dict
 
@@ -2094,7 +2122,7 @@ def count_images_with_category(coco_file_path: str) -> DatasetClassCounts:
                 category_2_count_defaultdict[cid] = category_2_count_defaultdict[cid] + 1
 
     category_2_count: dict[Any, int] = dict(category_2_count_defaultdict)
-    total_images = len(image_id_2_category_2_count.keys())
+    total_images = len(coco["images"])
     return DatasetClassCounts(category_2_count, total_images)
 
 

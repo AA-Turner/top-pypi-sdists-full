@@ -25,6 +25,7 @@ from probe.integrations.miles.samples.tokenizer import get_decode
 from probe.sdk.run.samples import to_failure_reason, to_sampling_settings
 from probe.sdk.run.samples.dataset_row import PROMPT_KEY_PREFIX
 from probe.sdk.run.samples.rollout import add_reply_usage, build_decoded_turns, build_turns
+from probe.sdk.run.samples.tokens import count_tokens
 
 from ...task_label import TASK_ID_FIELD, get_dataset_name, get_task_label
 
@@ -621,9 +622,9 @@ def _add_response(part: dict, sample: Any) -> None:
     length = getattr(sample, "response_length", None)
     tokens = getattr(sample, "tokens", None)
     if isinstance(length, int) and length >= 0:
-        part["response_tokens"] = length
-        if tokens is not None and len(tokens) >= length:
-            part["prompt_tokens"] = len(tokens) - length
+        mask = getattr(sample, "loss_mask", None)
+        prompt_length = len(tokens) - length if tokens is not None and len(tokens) >= length else None
+        part.update(count_tokens(length, to_list(mask) if mask is not None else None, prompt_length=prompt_length))
     finish = FINISH_OF_STATUS.get(get_status(sample))
     if finish:
         part["finish_reason"] = finish

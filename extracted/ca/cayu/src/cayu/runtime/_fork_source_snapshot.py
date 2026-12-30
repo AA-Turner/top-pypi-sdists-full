@@ -19,6 +19,7 @@ from cayu.sessions.checkpoints import (
     INVOCATION_LIFECYCLE_RECEIPT_CHECKPOINT_KEY,
     INVOCATION_TERMINAL_DECISION_CHECKPOINT_KEY,
     SETTLED_INVOCATION_TERMINAL_DECISION_CHECKPOINT_KEY,
+    UNSAVED_BIND_CHECKPOINT_KEY,
 )
 
 _SESSION_OPERATIONS_CHECKPOINT_KEY = "session_operations"
@@ -50,12 +51,17 @@ _SOURCE_OWNED_CHECKPOINT_KEYS = frozenset(
         "environment_factory_retired_disposals",
         "environment_factory_allocation_generations",
         "session_continuations",
+        # The source's own stop or close withdraws them.
+        "held_tool_calls_taken",
+        "held_tool_calls_waiting",
         "execution_snapshots",
         # Abandonment ends the source session only; a fork may still run.
         ABANDONED_SESSION_CHECKPOINT_KEY,
         # The source's shared allocations belong to its own scopes; a fork's
         # sessions never join them.
         "shared_environment_allocations",
+        # The files in the source's sandbox are the source's to save.
+        UNSAVED_BIND_CHECKPOINT_KEY,
     }
 )
 

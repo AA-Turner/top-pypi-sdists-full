@@ -197,7 +197,7 @@ def test_shared_client_preserves_mtls_and_does_not_attach_bearer(monkeypatch, tm
     channel = SimpleNamespace(close=lambda: None)
     monkeypatch.setattr(grpc, "ssl_channel_credentials", credentials)
 
-    def secure_channel(endpoint, creds):
+    def secure_channel(endpoint, creds, **_):
         assert endpoint == "gateway.example.com:443"
         assert creds == "tls-credentials"
         return channel

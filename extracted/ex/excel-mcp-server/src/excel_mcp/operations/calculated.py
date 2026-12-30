@@ -2,7 +2,6 @@
 
 import datetime as dt
 import logging
-import re
 from contextlib import suppress
 from typing import cast
 
@@ -14,6 +13,7 @@ from openpyxl.worksheet.formula import ArrayFormula
 from openpyxl.worksheet.worksheet import Worksheet
 
 from excel_mcp.calc.engine import Engine
+from excel_mcp.calc.numberformat import shows_date
 from excel_mcp.calc.values import MAX_ARRAY_CELLS, ExcelError, Scalar, UncalculableError
 from excel_mcp.errors import InvalidArgumentError, LimitExceededError
 from excel_mcp.operations import cells
@@ -27,9 +27,6 @@ from excel_mcp.workspace import Workspace, get_sheet, get_streamed_sheet
 logger = logging.getLogger(__name__)
 
 MAX_LISTED = 20
-
-# Quoted, escaped, padding and fill characters and [colours], but not elapsed times such as [h].
-_NO_CODES = re.compile(r'"[^"]*"|\\.|_.|\*.|\[(?![hms]+\])[^\]]*\]', re.IGNORECASE)
 
 
 def read_calculated(
@@ -153,7 +150,7 @@ def _formulas(
         for col_number, cell in enumerate(row[: area.max_col], start=1):
             if cell.data_type != "f":
                 continue
-            if _inside(area, row_number, col_number):
+            if area.contains(row_number, col_number):
                 inside.append((row_number, col_number))
             elif isinstance(cell.value, ArrayFormula) and parse_range(cell.value.ref).size == 1:
                 before.append((row_number, col_number))
@@ -280,7 +277,7 @@ def _fill_spill(
     if spilled.max_row < area.min_row or spilled.max_col < area.min_col:
         return  # an outside formula whose spill stops short of the page
     if not is_free(sheet, spilled, anchor):
-        if _inside(area, anchor.row, anchor.column):
+        if area.contains(anchor.row, anchor.column):
             at, spill = (anchor.row, anchor.column), ExcelError("#SPILL!")
             _put_result(data, area, at, spill, anchor, errors)
         return
@@ -288,12 +285,8 @@ def _fill_spill(
         for col_offset, item in enumerate(line):
             row, col = anchor.row + row_offset, anchor.column + col_offset
             first_cell = row_offset == col_offset == 0
-            if _inside(area, row, col) and (first_cell or _stored(data, area, row, col) is None):
+            if area.contains(row, col) and (first_cell or _stored(data, area, row, col) is None):
                 _put_result(data, area, (row, col), item, anchor, errors)
-
-
-def _inside(area: CellRange, row: int, col: int) -> bool:
-    return area.min_row <= row <= area.max_row and area.min_col <= col <= area.max_col
 
 
 def _put_result(
@@ -327,16 +320,9 @@ def _json(result: Scalar, number_format: str, epoch: dt.datetime) -> CellValue:
     if result is None or isinstance(result, bool | str):
         return result
     if is_date_format(number_format):
-        if epoch == MAC_EPOCH and 0 <= result < 1 and _shows_a_date(number_format):
+        if epoch == MAC_EPOCH and 0 <= result < 1 and shows_date(result, number_format):
             # The first day of 1904, which from_excel takes for a time without a date.
             return to_json(epoch + dt.timedelta(milliseconds=round(result * 86_400_000)))
         return to_json(from_excel(result, epoch, timedelta=is_timedelta_format(number_format)))
     number = float(f"{result:.15g}")
     return int(number) if number == int(number) and abs(number) < 1e15 else number
-
-
-def _shows_a_date(number_format: str) -> bool:
-    """Whether a date format shows a day, month or year of a number that is not negative. ``m``
-    and ``mm`` with hours or seconds are minutes."""
-    codes = _NO_CODES.sub("", number_format).split(";")[0].lower()
-    return any(date in codes for date in ("d", "y", "mmm")) or not ("h" in codes or "s" in codes)

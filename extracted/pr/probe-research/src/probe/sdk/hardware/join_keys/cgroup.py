@@ -6,13 +6,13 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from probe.foundation.identity import find_cgroup_pod_uid
+
 # systemd-driver scopes: cri-containerd-<id>.scope, docker-<id>.scope, crio-<id>.scope, libpod-<id>.scope.
 # crio-conmon-<id>.scope is the monitor, not the container, and is deliberately not matched.
 _SCOPE_CONTAINER = re.compile(r"^(?:cri-containerd|containerd|docker|crio|libpod)-([0-9a-f]{64})\.scope$")
 # cgroupfs-driver segments: /docker/<id>, /kubepods/burstable/pod<uid>/<id>.
 _BARE_CONTAINER = re.compile(r"^[0-9a-f]{64}$")
-# The pod UID, dashed (cgroupfs) or underscored (systemd slice names cannot hold dashes).
-_POD_UID = re.compile(r"pod([0-9a-f]{8}[-_][0-9a-f]{4}[-_][0-9a-f]{4}[-_][0-9a-f]{4}[-_][0-9a-f]{12})")
 _SLURM_JOB = re.compile(r"^job_([0-9]+)$")
 
 
@@ -33,7 +33,7 @@ def parse_cgroup(content: str) -> CgroupIds:
             continue
         path = parts[2]
         container_id = container_id or _find_container_id(path)
-        pod_uid = pod_uid or _find_pod_uid(path)
+        pod_uid = pod_uid or find_cgroup_pod_uid(path)
         slurm_job_id = slurm_job_id or _find_slurm_job_id(path)
     return CgroupIds(container_id, pod_uid, slurm_job_id)
 
@@ -56,14 +56,6 @@ def _is_container_parent(parents: list[str]) -> bool:
         parent in ("docker", "crio", "containerd") or parent.startswith(("kubepods", "pod"))
         for parent in parents
     )
-
-
-def _find_pod_uid(path: str) -> str | None:
-    """The kubelet pod UID on one path, with systemd underscores turned back into dashes."""
-    match = _POD_UID.search(path)
-    if match is None or "kubepods" not in path:
-        return None
-    return match.group(1).replace("_", "-")
 
 
 def _find_slurm_job_id(path: str) -> str | None:

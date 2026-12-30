@@ -19,27 +19,28 @@
 # LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 # THE SOFTWARE.
-import warnings
 import logging
-from typing import overload
+import warnings
+import xml.etree.ElementTree as ET  # nosec B405 - parses only bundled XML
 from functools import lru_cache
 from pathlib import Path
-import xml.etree.ElementTree as ET
+from typing import overload
 
 from pydifact.constants import (
-    EDI_DEFAULT_VERSION,
-    M,
-    EDI_DEFAULT_SYNTAX,
-    Element,
     EDI_DEFAULT_DIRECTORY,
+    EDI_DEFAULT_SYNTAX,
+    EDI_DEFAULT_VERSION,
+    Element,
+    M,
     service_segments,
 )
 from pydifact.exceptions import (
-    ValidationError,
-    MissingImplementationWarning,
     EDISyntaxError,
+    MissingImplementationWarning,
+    NonConformantEDIWarning,
+    ValidationError,
 )
-from pydifact.syntax.common import DataElement, CompositeDataElement
+from pydifact.syntax.common import NUMERIC_RE, SegmentSchemaEntry
 from pydifact.utils import get_syntax_release_version
 
 logger = logging.getLogger(__name__)
@@ -56,24 +57,24 @@ def _load_segments_xml(directory: str) -> ET.Element:
         The root element of the parsed XML tree
 
     Raises:
+        ValueError: If `directory` points outside of pydifact.syntax
         FileNotFoundError: If segments.xml cannot be found in the directory
         ET.ParseError: If the XML file cannot be parsed
     """
-    # Get the path to the syntax directory
-    syntax_path = Path(__file__).parent / "syntax" / directory / "data" / "segments.xml"
+    syntax_root = Path(__file__).parent / "syntax"
+    data_path = (syntax_root / directory / "data").resolve()
+    if not data_path.is_relative_to(syntax_root.resolve()):
+        raise ValueError(
+            f"Invalid directory '{directory}': must be a name below pydifact.syntax."
+        )
+    syntax_path = data_path / "segments.xml"
 
     if not syntax_path.exists():
-        syntax_path = (
-            Path(__file__).parent
-            / "syntax"
-            / directory
-            / "data"
-            / "simple_segments.xml"
-        )
+        syntax_path = data_path / "simple_segments.xml"
         if not syntax_path.exists():
             raise FileNotFoundError(f"segments.xml not found in directory: {directory}")
 
-    tree = ET.parse(syntax_path)
+    tree = ET.parse(syntax_path)  # nosec B314 - bundled package XML
     return tree.getroot()
 
 
@@ -87,18 +88,21 @@ class Segment:
 
     # tag is not a class attribute in this case, as each Segment instance could have another tag.
     __omitted__ = True
-    plugins: list = []
-    schema: list[tuple[type[CompositeDataElement | DataElement], str, int, str]] = []
+    # registry of typed segment subclasses, keyed by (tag, syntax version)
+    plugins: dict[tuple[str, str], type["Segment"]] = {}
+    schema: list[SegmentSchemaEntry] = []
     tag = ""
+    # the EDIFACT syntax version this (typed) segment class applies to
+    version: str = EDI_DEFAULT_VERSION
     elements: list[Element] = []
 
     def __init_subclass__(cls, **kwargs):
         super().__init_subclass__(**kwargs)
         if "__omitted__" not in cls.__dict__ or getattr(cls, "__omitted__") is False:
-            cls.plugins.append(cls)
+            cls.plugins[(cls.tag, str(cls.version))] = cls
 
     @overload
-    def __init__(self, tag: str, *elements: Element): ...
+    def __init__(self, tag: str, /, *elements: Element): ...
 
     @overload
     def __init__(self, *elements: Element): ...
@@ -128,7 +132,7 @@ class Segment:
         if not self.elements:
             warnings.warn(
                 f"Segment {self.tag} is empty, and should be omitted completely.",
-                category=SyntaxWarning,
+                category=NonConformantEDIWarning,
             )
         # Validate segment tag is uppercase alphanumeric 3‑letter string
         if (
@@ -151,9 +155,10 @@ class Segment:
     def __eq__(self, other) -> bool:
         if isinstance(other, str):
             return str(self) == other
-        # FIXME the other way round too? isinstance(other, type(self))?
+        # a typed segment (e.g. UNBSegment) equals a generic Segment with the
+        # same tag and elements - in both directions.
         return (
-            isinstance(self, type(other))
+            isinstance(other, Segment)
             and self.tag == other.tag
             and list(self.elements) == list(other.elements)
         )
@@ -162,9 +167,12 @@ class Segment:
         """
         Retrieves an element from the list of elements based on the provided index.
 
-        If the index is out of bounds, the method returns `Ǹone`.
+        If the index is out of bounds, the method returns `None`.
         """
-        return self.elements[key] if len(self.elements) > key else None
+        try:
+            return self.elements[key]
+        except IndexError:
+            return None
 
     def __setitem__(self, key: int, value: Element) -> None:
         self.elements[key] = value
@@ -179,13 +187,17 @@ class Segment:
                 (e.g., "1", "300", "402", "40219"). The correct release will be
                 determined automatically.
             directory: The directory name to validate the segment against
-                (e.g., "d00a", "d96a")
+                (e.g., "d00a", "d96a"). Ignored for service segments, which are
+                always validated against the service directory of the syntax
+                release. If empty, no validation takes place.
 
         Raises:
             ValidationError, if the validation fails.
         """
         release_version = get_syntax_release_version(syntax_version)
-        if not directory and self.tag in service_segments:
+        if self.tag in service_segments:
+            # service segments are never part of a message directory, they are
+            # defined per syntax release.
             directory = f"service/v{release_version}"
 
         if not directory:
@@ -242,11 +254,23 @@ class Segment:
                 is_mandatory = xml_element.get("required", "false").lower() == "true"
                 # repeat = int(xml_element.get("repeat", "1")) # not used yet
 
-                if is_mandatory and (element is None or element == ""):
+                if is_mandatory and element is None:
                     raise ValidationError(
                         f"{self.tag} Segment, pos. {index}: "
                         f"element {xml_element.get('id')} ({xml_element.get('name')}) "
                         f"is required."
+                    )
+
+                # An empty mandatory element is a content error, not a
+                # structural one: the segment layout is intact, so the data is
+                # still unambiguous. Accept it with a warning.
+                if is_mandatory and element == "":
+                    warnings.warn(
+                        f"{self.tag} Segment, pos. {index}: "
+                        f"mandatory element {xml_element.get('id')} "
+                        f"({xml_element.get('name')}) is empty.",
+                        category=NonConformantEDIWarning,
+                        stacklevel=2,
                     )
 
                 if element:
@@ -273,6 +297,7 @@ class Segment:
                         type_code = xml_element.get("type")
                         length = int(xml_element.get("length", "0"))
                         maxlength = int(xml_element.get("maxlength", "0"))
+                        value_length = len(element)
                         match type_code:
                             case "an":
                                 # no validation necessary, all is allowed.
@@ -290,20 +315,21 @@ class Segment:
                                 #         )
                                 pass
                             case "n":
-                                # make sure the element only consists of numbers
-                                if not element.strip().isdigit():
+                                if not NUMERIC_RE.fullmatch(element):
                                     raise ValidationError(
                                         f"{self.tag} Segment, pos. {index}: "
                                         f"element {xml_element.get('id')} ({xml_element.get('name')}) "
-                                        f"should only contain numbers, but got: "
+                                        f"should be numeric, but got: "
                                         f"{element}"
                                     )
+                                # sign and decimal mark do not count towards the length
+                                value_length = sum(c.isdigit() for c in element)
                             case "a":
                                 # Data element can include any letters, special
                                 # characters, and control characters but no digits.
-                                # make sure all chars are in SYNTAX_CHARACTERS
+                                # Level A/B character sets include the space.
                                 for char in element:
-                                    if not char.isalpha():
+                                    if not (char.isalpha() or char == " "):
                                         raise ValidationError(
                                             f"{self.tag} Segment, pos. {index}: "
                                             f"element {xml_element.get('id')} ({xml_element.get('name')}) "
@@ -311,7 +337,7 @@ class Segment:
                                         )
 
                         if maxlength:
-                            if len(element) > maxlength:
+                            if value_length > maxlength:
                                 raise ValidationError(
                                     f"{self.tag} Segment, pos. {index}: "
                                     f"element {xml_element.get('id')} "
@@ -319,13 +345,13 @@ class Segment:
                                     f"exceeds maximum length of {maxlength}: {element}"
                                 )
                         elif length:
-                            if len(element) != length:
+                            if value_length != length:
                                 raise ValidationError(
                                     f"{self.tag} Segment, pos. {index}: "
                                     f"element {xml_element.get('id')} "
                                     f"({xml_element.get('name')}) "
                                     f"should be {length} characters long, but is "
-                                    f"{len(element)}: {element}"
+                                    f"{value_length}: {element}"
                                 )
 
         except FileNotFoundError:
@@ -376,15 +402,10 @@ class SegmentFactory:
             raise EDISyntaxError(
                 f"Tag '{name}': A tag name must only contain alphanumeric characters."
             )
-        # TODO: don't iterate over plugins, use a dict to find plugins faster
-        for Plugin in Segment.plugins:
-            if (
-                getattr(Plugin, "tag", "") == name
-                and getattr(Plugin, "version", EDI_DEFAULT_VERSION) == version
-            ):
-                # use specific Segment subclass for this tag
-                segment = Plugin(*elements)
-                break
+        plugin = Segment.plugins.get((name, str(version)))
+        if plugin is not None:
+            # use specific Segment subclass for this tag
+            segment = plugin(*elements)
         else:
             # we don't support this kind of EDIFACT segment (yet), so
             # just create a generic Segment()

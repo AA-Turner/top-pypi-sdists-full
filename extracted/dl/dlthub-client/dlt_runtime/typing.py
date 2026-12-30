@@ -6,7 +6,7 @@ They carry no display logic — views decide how to render them.
 
 # Python internals
 from datetime import datetime
-from typing import Any, Literal, Optional
+from typing import Any, Literal
 
 # Current package
 from dlthub_dlt_shim import NotRequired, TypedDict
@@ -53,8 +53,8 @@ class RuntimeInfo(TypedDict):
     """Workspace overview info for `dlthub workspace info`."""
 
     workspace_id: str
-    workspace_name: Optional[str]
-    organization_name: Optional[str]
+    workspace_name: str | None
+    organization_name: str | None
     workspace_url: str
     local_dir: str
     job_count: int
@@ -97,7 +97,7 @@ class WorkspaceInfo(TypedDict):
     id: str
     name: str
     # the server returns `null` for a workspace without a description
-    description: NotRequired[Optional[str]]
+    description: NotRequired[str | None]
     role: NotRequired[str]
     predefined_profiles: NotRequired[dict[str, str]]
     organization_id: NotRequired[str]
@@ -128,7 +128,7 @@ class OrganizationGroup(TypedDict):
 
     organization_id: str
     organization_name: str
-    create_id: Optional[int]
+    create_id: int | None
     workspaces: list[WorkspaceChoice]
 
 

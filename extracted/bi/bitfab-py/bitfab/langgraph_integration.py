@@ -1,4 +1,4 @@
-"""First-class LangGraph tool-call tracing and replay interception."""
+"""First-class LangGraph tool-call tracing and mocking."""
 
 from __future__ import annotations
 
@@ -142,7 +142,7 @@ def _pregel_send(request: ToolCallRequest) -> Callable[[Any], None] | None:
             "langgraph-state-writes-unavailable",
             "this LangGraph version does not expose its state-write function to "
             "tool calls, so graph state a tool writes while it runs (such as a "
-            "Deep Agents file) is not recorded and is not restored on replay.",
+            "Deep Agents file) is not recorded and is not restored during a scenario run.",
         )
     return send
 
@@ -181,7 +181,7 @@ def _resend_recorded_state_writes(request: ToolCallRequest, result: Any) -> None
     if send is None:
         raise RuntimeError(
             "The recorded LangGraph tool result updated graph state, but this "
-            "replay has no LangGraph state to update."
+            "scenario run has no LangGraph state to update."
         )
     send([(channel, update) for channel, update in recorded_writes])
 
@@ -246,7 +246,7 @@ def _revive_tool_result(value: dict[str, Any], tool_call_id: str) -> Any:
             from langchain_core.messages import ToolMessage
         except ImportError as error:
             raise RuntimeError(
-                "LangGraph tool replay requires langchain-core. Install "
+                "Returning a recorded LangGraph tool result requires langchain-core. Install "
                 "bitfab-py[langgraph] before using get_langgraph_integration()."
             ) from error
 
@@ -275,7 +275,7 @@ def _revive_tool_result(value: dict[str, Any], tool_call_id: str) -> Any:
             from langgraph.types import Command
         except ImportError as error:
             raise RuntimeError(
-                "Replaying a LangGraph Command requires bitfab-py[langgraph]."
+                "Returning a recorded LangGraph Command requires bitfab-py[langgraph]."
             ) from error
 
         return Command(
@@ -292,7 +292,7 @@ def _revive_tool_result(value: dict[str, Any], tool_call_id: str) -> Any:
     constructor_name = value.get("constructorName")
     detail = f" ({constructor_name})" if constructor_name else ""
     raise RuntimeError(
-        f"The recorded LangGraph tool result{detail} cannot be replayed. "
+        f"The recorded LangGraph tool result{detail} cannot be returned during a scenario run. "
         "Bitfab currently supports ToolMessage and Command results."
     )
 
@@ -322,7 +322,7 @@ def _revive_tool_override(value: Any, tool_call_id: str, tool_name: str) -> Any:
         from langchain_core.messages import ToolMessage
     except ImportError as error:
         raise RuntimeError(
-            "LangGraph tool replay requires langchain-core. Install "
+            "Returning a recorded LangGraph tool result requires langchain-core. Install "
             "bitfab-py[langgraph] before using get_langgraph_integration()."
         ) from error
     return ToolMessage(
@@ -333,7 +333,7 @@ def _revive_tool_override(value: Any, tool_call_id: str, tool_name: str) -> Any:
 
 
 class BitfabLangGraphIntegration:
-    """Experimental callback tracing and native ``ToolNode`` replay hooks.
+    """Experimental callback tracing and native ``ToolNode`` mocking hooks.
 
     This API may change before it is stable.
     """
@@ -355,12 +355,12 @@ class BitfabLangGraphIntegration:
 
     @property
     def middleware(self) -> BitfabAgentMiddleware:
-        """LangChain agent middleware that makes each tool call replayable.
+        """LangChain agent middleware that records each tool call as its own span, which can be mocked.
 
         Pass it to ``create_agent(middleware=[...])`` or
         ``create_deep_agent(middleware=[...])`` and run the agent through
         ``instrument()``. Each tool call the agent makes is recorded as a
-        replayable span under the agent's ``tools`` step, the same as a
+        runnable span under the agent's ``tools`` step, the same as a
         ``ToolNode`` built with ``wrap_tool_call`` / ``awrap_tool_call``.
 
         Raises:
@@ -386,20 +386,20 @@ class BitfabLangGraphIntegration:
         graph, or served by LangGraph Platform. Every way of running it
         (``invoke``, ``ainvoke``, ``stream``, ``astream``, ``batch``,
         ``stream_events``, ``astream_events``) attaches the Bitfab callback
-        handler and records the run as a replayable root span carrying the
+        handler and records the run as a runnable root span carrying the
         graph input, with the final graph state as its output. Copies made
         with ``with_config`` or ``copy`` stay traced.
 
         When the graph has a checkpointer and the run has a ``thread_id``, the
         thread's checkpoint at the start of the run is recorded too, and
-        replay runs against that checkpoint in memory instead of the
+        a scenario run uses that checkpoint in memory instead of the
         graph's own checkpointer. Inside a ``trace()`` root, under any trace
         function key, the checkpoint is recorded on that trace's root, and any
-        run of the graph during a replay uses an in-memory checkpointer.
+        run of the graph during a scenario run uses an in-memory checkpointer.
 
-        Replay a recorded run through any of its run methods, for example
-        ``client.replay(key, agent.invoke)`` or ``client.replay(key,
-        agent.astream)``; a streamed replay is drained and its result is the
+        Run a recorded trace again through any of the graph's run methods, for example
+        ``client.run_scenarios(key, agent.invoke)`` or ``client.run_scenarios(key,
+        agent.astream)``; a streamed run is drained and its result is the
         final graph state.
 
         Experimental: this API may change before it is stable.
@@ -438,7 +438,7 @@ class BitfabLangGraphIntegration:
         A drop-in for ``deepagents.create_deep_agent``: every argument is passed
         through unchanged, except that ``middleware`` and each declarative
         subagent's ``middleware`` gain this integration's ``middleware``, so the
-        main agent's and its subagents' tool calls are replayable spans.
+        main agent's and its subagents' tool calls are runnable spans.
         Subagents given as a compiled ``runnable`` or a remote ``graph_id`` are
         passed through as they are. Returns the agent wrapped by
         ``instrument()``.
@@ -553,7 +553,7 @@ class BitfabLangGraphIntegration:
         if not tool_call_id and (has_matching_override or expects_recorded_output):
             raise RuntimeError(
                 f'LangGraph tool call "{tool_name}" has no ID; refusing to '
-                "execute the live tool during replay."
+                "execute the live tool during a scenario run."
             )
 
         if (
@@ -624,7 +624,7 @@ class BitfabLangGraphIntegration:
                 f"langgraph-tool-call-outside-root:{self._trace_function_key}",
                 f'tool call "{tool_name}" ran outside a Bitfab trace for '
                 f'"{self._trace_function_key}", so it was not recorded as a '
-                "replayable span. Run the agent through instrument(agent) and "
+                "runnable span. Run the agent through instrument(agent) and "
                 "call invoke, ainvoke, stream, or astream on what it returns.",
             )
             return None

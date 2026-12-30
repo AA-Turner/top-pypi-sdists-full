@@ -207,6 +207,7 @@ from cayu.runtime.system_diagnostics import (
 from cayu.runtime.system_diagnostics import (
     SystemVersionDiagnostics as SystemVersionDiagnostics,
 )
+from cayu.server.inbox import MergedKnowledgeNote
 from cayu.server.sse import (
     SSE_ERROR_TEXT_MAX_BYTES,
     SSE_EVENT_DATA_MAX_BYTES,
@@ -231,7 +232,7 @@ from cayu.sessions.invocation import (
     TaskExecutionSource,
 )
 from cayu.sessions.overview import SessionOverviewStatus, SessionStartSeries
-from cayu.sessions.pending_action_contracts import DelegatedActionReference
+from cayu.sessions.pending_action_contracts import DelegatedActionReference, PendingActionDecision
 from cayu.sessions.queries import SessionAggregateFilter
 from cayu.sessions.summaries import SessionOperationalSnapshot
 from cayu.sessions.supervision_events import (
@@ -2797,6 +2798,14 @@ class ApiPendingAction(ApiBaseModel):
             "other kinds."
         ),
     )
+    decision: PendingActionDecision | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description=(
+            "What was decided about a tool approval that is decided already, whose call hasn't "
+            "run yet; absent otherwise."
+        ),
+    )
     execution_deadline: ExecutionDeadlineReport | None = Field(
         default=None,
         description=(
@@ -3858,6 +3867,13 @@ class ApiTaskInvocation(ApiBaseModel):
     source: TaskExecutionSource
 
 
+class ApiTaskWaitsFor(ApiBaseModel):
+    id: str
+    type: str
+    status: str
+    worker_id: str | None
+
+
 class ApiTaskDetail(ApiTaskListItem):
     invocation: ApiTaskInvocation
     input: dict[str, Any]
@@ -3872,6 +3888,79 @@ class ApiTaskDetail(ApiTaskListItem):
             "`started_at` is then the latest run's start."
         ),
     )
+    waits_for: ApiTaskWaitsFor | None = Field(
+        default=None,
+        description=(
+            "The task a pending one waits for because of its concurrency key: the one a "
+            "worker holds the key for, or for a queued dispatch the earliest unfinished "
+            "dispatch of its session. Its `type` is its queue. Only `GET /api/tasks/{task_id}` "
+            "reads it; elsewhere it is null."
+        ),
+    )
+    task_group_id: str | None = Field(
+        default=None,
+        description=(
+            "The task group containing this task (member, finalizer, or retry descendant), if "
+            "any. Only `GET /api/tasks/{task_id}` reads it; elsewhere it is null."
+        ),
+    )
+
+
+class ApiRequestCharge(ApiBaseModel):
+    """One call under one budget limit whose charge didn't come with its answer."""
+
+    reservation_id: str
+    request_id: str
+    provider: str
+    model: str
+    session_id: str
+    agent: str
+    called_at: datetime
+    limit_id: str
+    window: str
+    currency: str
+    #: What it settled at, and counts for while nobody has given an amount.
+    held: Decimal
+    #: What the provider or a person said it was charged.
+    charged: Decimal | None
+    counted: Decimal
+    outcome: Literal["pending", "reported", "unavailable", "other_currency", "by_hand"]
+    #: Whether a person can still say what it was charged.
+    open: StrictBool
+    settled_by: str | None
+    reason: str | None
+
+
+class ApiRequestChargePage(ApiBaseModel):
+    calls: list[ApiRequestCharge]
+    next_cursor: str | None
+
+
+class RequestChargeRef(ApiBaseModel):
+    """`POST /api/budgets/request-charges/ask`: the call to ask its provider about."""
+
+    reservation_id: str
+    request_id: str
+
+
+class RequestChargeSettleRequest(RequestChargeRef):
+    """`POST /api/budgets/request-charges/settle`: what one call was charged."""
+
+    #: In the limit's currency. ``null`` leaves the call at what it holds, for good.
+    amount: Decimal | None = Field(ge=0)
+    reason: str
+
+
+class ApiRequestChargeSettlement(ApiBaseModel):
+    """The amount that stands. ``changed`` is false when it was given before."""
+
+    model_config = ConfigDict(extra="forbid", from_attributes=True)
+
+    changed: StrictBool
+    amount: Decimal
+    outcome: Literal["reported", "unavailable", "other_currency", "by_hand"]
+    settled_by: str | None
+    reason: str | None
 
 
 class TaskFailureScrubRequest(ApiBaseModel):
@@ -3940,6 +4029,13 @@ class ApiKnowledgeEntryBase(ApiBaseModel):
     importance: Decimal | None
     importance_source: str | None
     confidence: Decimal | None
+    confidence_asked_for: Decimal | None = Field(
+        default=None,
+        description=(
+            "The confidence the entry's writer asked for, where the evidence lowered it to "
+            "`confidence`; null when it wasn't lowered."
+        ),
+    )
 
 
 class ApiKnowledgeListItem(ApiKnowledgeEntryBase):
@@ -4045,7 +4141,10 @@ class _KnowledgeReviewReason(ApiBaseModel):
 
 
 class KnowledgeReviewDecisionRequest(_KnowledgeReviewReason):
-    """An optional body for `approve` and `reject`: why the reviewer decided so."""
+    """An optional body for `approve` and `reject`: why the reviewer decided so, and
+    optionally which revision they read."""
+
+    expected_revision: StrictInt | None = Field(default=None, ge=1, le=MAX_KNOWLEDGE_REVISION)
 
 
 class RetireKnowledgeResponse(ApiBaseModel):
@@ -4281,8 +4380,34 @@ class ApiKnowledgeEvidence(ApiBaseModel):
     )
     source_uri: StrictStr | None
     source_revision: StrictStr | None
+    source_kept: StrictBool | None = Field(
+        default=None,
+        description=(
+            "Whether the knowledge entry it names is a kept one now, so that "
+            "`GET /knowledge/kept/{entry_id}` has it: false for an archived or pending entry "
+            "and for one created since under the same id. Null for any other source."
+        ),
+    )
     disposition: Literal["live", "detached", "retained"]
     created_at: StrictStr
+
+
+class ApiChangedKnowledge(ApiBaseModel):
+    """The entry a proposal would revise or retire, at the revision it was proposed for."""
+
+    entry_id: StrictStr
+    revision: StrictInt = Field(ge=1)
+    kept: StrictBool = Field(description="Whether the entry is still kept, and not archived since.")
+    confidence: Decimal | None
+    confidence_asked_for: Decimal | None = Field(
+        description="Where the evidence lowered `confidence`; null when it wasn't lowered."
+    )
+    evidence: list[ApiKnowledgeEvidence] | None = Field(
+        description=(
+            "That revision's evidence the caller may see, what contradicts it first; null when "
+            "the store can't say."
+        )
+    )
 
 
 class ApiKnowledgeEarlierDrop(ApiBaseModel):
@@ -4327,6 +4452,20 @@ class PendingKnowledgeDetailResponse(ApiKnowledgeEntryBase):
         description=(
             "The revision's evidence the caller may see, what contradicts it first; null when "
             "the store can't say."
+        ),
+    )
+    changes: ApiChangedKnowledge | None = Field(
+        default=None,
+        description=(
+            "For a pending proposal to revise or retire an entry: that entry. Null for every "
+            "other entry, and when that one was deleted or the caller may not read it."
+        ),
+    )
+    merges: list[MergedKnowledgeNote] | None = Field(
+        default=None,
+        description=(
+            "For a merge a maintenance pass proposed: the notes it was made from. Null for "
+            "every other entry."
         ),
     )
     dropped_before: ApiKnowledgeEarlierDrop | None = Field(

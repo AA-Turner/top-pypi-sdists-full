@@ -67,6 +67,40 @@ def load_earth_kernels():
     spice.furnsh(CoreKernels.testMetaKernel)
 
 
+@pytest.fixture
+def load_phobos_dsk():
+    spice.furnsh(CoreKernels.testMetaKernel)
+    spice.furnsh(ExtraKernels.phobosDsk)
+
+
+@pytest.fixture
+def phobos_dla(load_phobos_dsk):
+    # handle and DLA descriptor of the Phobos DSK segment
+    handle = spice.kdata(0, "DSK")[3]
+    return handle, spice.dlabfs(handle)
+
+
+# surface names and codes from the srfcss_c/srfs2c_c examples
+SURFACE_NAMES_KERNEL = """\\begindata
+NAIF_SURFACE_NAME += ( 'MGS MOLA  64 pixel/deg',
+                       'MGS MOLA 128 pixel/deg',
+                       'PHOBOS GASKELL Q512'     )
+NAIF_SURFACE_CODE += (   1,   2,    1 )
+NAIF_SURFACE_BODY += ( 499, 499,  401 )
+\\begintext
+"""
+
+
+@pytest.fixture
+def load_surface_names(tmp_path):
+    spice.furnsh(CoreKernels.testMetaKernel)
+    kernel = tmp_path / "surface_names.tm"
+    kernel.write_text(SURFACE_NAMES_KERNEL)
+    spice.furnsh(str(kernel))
+    yield
+    spice.unload(str(kernel))
+
+
 @pytest.fixture(autouse=True)
 def clear_kernel_pool_and_reset():
     spice.kclear()
@@ -199,7 +233,106 @@ def test_b1950(function, grouped_benchmark):
     assert function() == 2433282.42345905
 
 
+@pytest.mark.parametrize(
+    "function", [cyice.bodc2n_s, cyice.bodc2n, spice.bodc2n], ids=get_module_name
+)
+@pytest.mark.parametrize("grouped_benchmark", ["bodc2n"], indirect=True)
+def test_bodc2n(function, grouped_benchmark, load_core_kernels):
+    res = grouped_benchmark(function, 399)
+    assert res == "EARTH"
+    assert function(0) == "SOLAR SYSTEM BARYCENTER"
+
+
+@pytest.mark.parametrize(
+    "function", [cyice.bodc2n_v, cyice.bodc2n], ids=get_module_name
+)
+@pytest.mark.parametrize("grouped_benchmark", ["bodc2n_v"], indirect=True)
+def test_bodc2n_v(function, grouped_benchmark, load_core_kernels):
+    codes = np.tile(np.array([399, 0, 10, 499], dtype=np.int32), 25)
+    res = grouped_benchmark(function, codes)
+    assert isinstance(res, np.ndarray)
+    assert res.shape == (100,)
+    npt.assert_array_equal(res[:4], ["EARTH", "SOLAR SYSTEM BARYCENTER", "SUN", "MARS"])
+    npt.assert_array_equal(res, [spice.bodc2n(int(c)) for c in codes])
+
+
+@pytest.mark.parametrize("function", [cyice.bodfnd, spice.bodfnd], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["bodfnd"], indirect=True)
+def test_bodfnd(function, grouped_benchmark, load_core_kernels):
+    assert grouped_benchmark(function, 599, "RADII") is True
+    assert function(599, "NOT_AN_ITEM") is False
+
+
+@pytest.mark.parametrize(
+    "function", [cyice.bodn2c_s, cyice.bodn2c, spice.bodn2c], ids=get_module_name
+)
+@pytest.mark.parametrize("grouped_benchmark", ["bodn2c"], indirect=True)
+def test_bodn2c(function, grouped_benchmark, load_core_kernels):
+    res = grouped_benchmark(function, "EARTH")
+    assert res == 399
+    assert function("solar system barycenter") == 0
+
+
+@pytest.mark.parametrize(
+    "function", [cyice.bodn2c_v, cyice.bodn2c], ids=get_module_name
+)
+@pytest.mark.parametrize("grouped_benchmark", ["bodn2c_v"], indirect=True)
+def test_bodn2c_v(function, grouped_benchmark, load_core_kernels):
+    names = np.tile(np.array(["EARTH", "SOLAR SYSTEM BARYCENTER", "SUN", "MARS"]), 25)
+    res = grouped_benchmark(function, names)
+    assert isinstance(res, np.ndarray)
+    assert res.shape == (100,)
+    npt.assert_array_equal(res[:4], [399, 0, 10, 499])
+
+
+@pytest.mark.parametrize("function", [cyice.bodvrd, spice.bodvrd], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["bodvrd"], indirect=True)
+def test_bodvrd(function, grouped_benchmark, load_core_kernels):
+    dim, values = grouped_benchmark(function, "EARTH", "RADII", 3)
+    assert dim == 3
+    assert isinstance(values, np.ndarray)
+    npt.assert_array_almost_equal(values, [6378.140, 6378.140, 6356.755], decimal=1)
+
+
 # C
+
+
+@pytest.mark.parametrize(
+    "function", [cyice.cidfrm_s, cyice.cidfrm, spice.cidfrm], ids=get_module_name
+)
+@pytest.mark.parametrize("grouped_benchmark", ["cidfrm"], indirect=True)
+def test_cidfrm(function, grouped_benchmark, load_core_kernels):
+    frcode, frname = grouped_benchmark(function, 501)
+    assert (frcode, frname) == (10023, "IAU_IO")
+    assert function(399) == (10013, "IAU_EARTH")
+
+
+@pytest.mark.parametrize(
+    "function", [cyice.cidfrm_v, cyice.cidfrm], ids=get_module_name
+)
+@pytest.mark.parametrize("grouped_benchmark", ["cidfrm_v"], indirect=True)
+def test_cidfrm_v(function, grouped_benchmark, load_core_kernels):
+    cents = np.tile(np.array([501, 399, 301, 10], dtype=np.int32), 25)
+    frcodes, frnames = grouped_benchmark(function, cents)
+    assert frcodes.shape == frnames.shape == (100,)
+    npt.assert_array_equal(frcodes[:4], [10023, 10013, 10020, 10010])
+    npt.assert_array_equal(frnames[:4], ["IAU_IO", "IAU_EARTH", "IAU_MOON", "IAU_SUN"])
+
+
+@pytest.mark.parametrize("function", [cyice.ckcov, spice.ckcov], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["ckcov"], indirect=True)
+def test_ckcov(function, grouped_benchmark, load_cassini_kernels):
+    cover = grouped_benchmark(
+        function, CassiniKernels.cassCk, -82000, False, "INTERVAL", 0.0, "SCLK"
+    )
+    assert list(cover) == [
+        267832537952.0,
+        267839247264.0,
+        267839256480.0,
+        267867970464.0,
+        267868006304.0,
+        267876773792.0,
+    ]
 
 
 @pytest.mark.parametrize(
@@ -285,11 +418,40 @@ def test_ckgpav_v(function, grouped_benchmark, load_cassini_kernels):
     assert clkout[0] == 267832537952.0
 
 
+@pytest.mark.parametrize("function", [cyice.ckobj, spice.ckobj], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["ckobj"], indirect=True)
+def test_ckobj(function, grouped_benchmark):
+    ids = grouped_benchmark(function, CassiniKernels.cassCk)
+    assert list(ids) == [-82000]
+
+
 @pytest.mark.parametrize("function", [cyice.clight, spice.clight], ids=get_module_name)
 @pytest.mark.parametrize("grouped_benchmark", ["clight"], indirect=True)
 def test_clight(function, grouped_benchmark):
     grouped_benchmark(function)
     assert function() == 299792.458
+
+
+@pytest.mark.parametrize(
+    "function", [cyice.cnmfrm_s, cyice.cnmfrm, spice.cnmfrm], ids=get_module_name
+)
+@pytest.mark.parametrize("grouped_benchmark", ["cnmfrm"], indirect=True)
+def test_cnmfrm(function, grouped_benchmark, load_core_kernels):
+    frcode, frname = grouped_benchmark(function, "IO")
+    assert (frcode, frname) == (10023, "IAU_IO")
+    assert function("earth") == (10013, "IAU_EARTH")
+
+
+@pytest.mark.parametrize(
+    "function", [cyice.cnmfrm_v, cyice.cnmfrm], ids=get_module_name
+)
+@pytest.mark.parametrize("grouped_benchmark", ["cnmfrm_v"], indirect=True)
+def test_cnmfrm_v(function, grouped_benchmark, load_core_kernels):
+    cnames = np.tile(np.array(["IO", "EARTH", "MOON", "SUN"]), 25)
+    frcodes, frnames = grouped_benchmark(function, cnames)
+    assert frcodes.shape == frnames.shape == (100,)
+    npt.assert_array_equal(frcodes[:4], [10023, 10013, 10020, 10010])
+    npt.assert_array_equal(frnames[:4], ["IAU_IO", "IAU_EARTH", "IAU_MOON", "IAU_SUN"])
 
 
 @pytest.mark.parametrize(
@@ -475,6 +637,81 @@ def test_deltet_v(function, grouped_benchmark, load_core_kernels):
 def test_dpr(function, grouped_benchmark):
     grouped_benchmark(function)
     assert function() == 180.0 / np.arccos(-1.0)
+
+
+@pytest.mark.parametrize("function", [cyice.dskobj, spice.dskobj], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["dskobj"], indirect=True)
+def test_dskobj(function, grouped_benchmark):
+    bodids = grouped_benchmark(function, ExtraKernels.phobosDsk)
+    assert list(bodids) == [401]
+
+
+@pytest.mark.parametrize("function", [cyice.dskp02, spice.dskp02], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["dskp02"], indirect=True)
+def test_dskp02(function, grouped_benchmark, phobos_dla):
+    handle, dladsc = phobos_dla
+    plates = grouped_benchmark(function, handle, dladsc, 1, 100)
+    assert plates.shape == (100, 3)
+    npt.assert_array_equal(plates[:2], [[1, 9, 2], [1, 2, 3]])
+    npt.assert_array_equal(plates, spice.dskp02(handle, dladsc, 1, 100))
+
+
+@pytest.mark.parametrize("function", [cyice.dsksrf, spice.dsksrf], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["dsksrf"], indirect=True)
+def test_dsksrf(function, grouped_benchmark):
+    srfids = grouped_benchmark(function, ExtraKernels.phobosDsk, 401)
+    assert list(srfids) == [401]
+
+
+@pytest.mark.parametrize("function", [cyice.dskv02, spice.dskv02], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["dskv02"], indirect=True)
+def test_dskv02(function, grouped_benchmark, phobos_dla):
+    handle, dladsc = phobos_dla
+    vrtces = grouped_benchmark(function, handle, dladsc, 1, 100)
+    assert vrtces.shape == (100, 3)
+    npt.assert_array_almost_equal(vrtces[0], [5.12656957900699912362e-16, 0.0, -8.3726])
+    npt.assert_array_equal(vrtces, spice.dskv02(handle, dladsc, 1, 100))
+
+
+@pytest.mark.parametrize("function", [cyice.dskxsi, spice.dskxsi], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["dskxsi"], indirect=True)
+def test_dskxsi(function, grouped_benchmark, load_phobos_dsk):
+    vertex = spice.latrec(1.0e10, 0.0, 0.0)
+    raydir = spice.vminus(vertex)
+    xpt, handle, dladsc, dskdsc, dc, ic = grouped_benchmark(
+        function, False, "PHOBOS", [], 0.0, "IAU_PHOBOS", vertex, raydir
+    )
+    npt.assert_array_almost_equal(xpt, [12.3668, 0.0, 0.0])
+    assert dskdsc.center == 401
+    assert ic[0] in (349, 350, 420, 421, 422, 423)
+    assert dc[0] == pytest.approx(0.0)
+    # the descriptors are the ctypes types, usable by the ctypes functions
+    assert spice.dskz02(handle, dladsc) == (422, 840)
+
+
+@pytest.mark.parametrize("function", [cyice.dskxv, spice.dskxv], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["dskxv"], indirect=True)
+def test_dskxv(function, grouped_benchmark, load_phobos_dsk):
+    # 100 rays aimed at the body center from points around the equator
+    lons = np.radians(np.linspace(0.0, 359.0, 100))
+    vtxarr = np.array([spice.latrec(1.0e10, lon, 0.0) for lon in lons])
+    dirarr = -vtxarr
+    xpt, found = grouped_benchmark(
+        function, False, "PHOBOS", [], 0.0, "IAU_PHOBOS", vtxarr, dirarr
+    )
+    assert xpt.shape == (100, 3)
+    assert np.all(found)
+    npt.assert_array_almost_equal(xpt[0], [12.3668, 0.0, 0.0])
+    e_xpt, e_found = spice.dskxv(False, "PHOBOS", [], 0.0, "IAU_PHOBOS", vtxarr, dirarr)
+    npt.assert_array_equal(xpt, e_xpt)
+    npt.assert_array_equal(found, e_found)
+
+
+@pytest.mark.parametrize("function", [cyice.dskz02, spice.dskz02], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["dskz02"], indirect=True)
+def test_dskz02(function, grouped_benchmark, phobos_dla):
+    handle, dladsc = phobos_dla
+    assert grouped_benchmark(function, handle, dladsc) == (422, 840)
 
 
 # E
@@ -723,6 +960,27 @@ def test_furnsh(function, grouped_benchmark):
 # G
 
 
+@pytest.mark.parametrize("function", [cyice.gcpool, spice.gcpool], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["gcpool"], indirect=True)
+def test_gcpool(function, grouped_benchmark):
+    data = [f"{c}{i}" for i, c in enumerate("abcdefghijklmnopqrstuvwxyz")]
+    spice.pcpool("pcpool_test", data)
+    res = grouped_benchmark(function, "pcpool_test", 0, 30)
+    npt.assert_array_equal(res, data)
+    npt.assert_array_equal(function("pcpool_test", 24, 30), data[24:])
+
+
+@pytest.mark.parametrize("function", [cyice.gdpool, spice.gdpool], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["gdpool"], indirect=True)
+def test_gdpool(function, grouped_benchmark):
+    data = np.arange(0.0, 10.0)
+    spice.pdpool("pdpool_array", data)
+    res = grouped_benchmark(function, "pdpool_array", 0, 30)
+    assert isinstance(res, np.ndarray)
+    npt.assert_array_equal(res, data)
+    npt.assert_array_equal(function("pdpool_array", 8, 30), data[8:])
+
+
 @pytest.mark.parametrize(
     "function", [cyice.georec_s, cyice.georec, spice.georec], ids=get_module_name
 )
@@ -791,6 +1049,29 @@ def test_getelm_v(function, grouped_benchmark, load_core_kernels):
     assert res[1].shape == (100, 10)
 
 
+@pytest.mark.parametrize("function", [cyice.getfov, spice.getfov], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["getfov"], indirect=True)
+def test_getfov(function, grouped_benchmark, load_cassini_kernels):
+    camid = spice.bodn2c("CASSINI_ISS_NAC")
+    shape, frame, bsight, n, bounds = grouped_benchmark(function, camid, 4)
+    assert shape == "RECTANGLE"
+    assert frame == "CASSINI_ISS_NAC"
+    npt.assert_array_almost_equal(bsight, [0.0, 0.0, 1.0])
+    assert n == 4
+    assert bounds.shape == (4, 3)
+    npt.assert_array_equal(bounds, spice.getfov(camid, 4)[4])
+
+
+@pytest.mark.parametrize("function", [cyice.getfvn, spice.getfvn], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["getfvn"], indirect=True)
+def test_getfvn(function, grouped_benchmark, load_cassini_kernels):
+    shape, frame, bsight, n, bounds = grouped_benchmark(function, "CASSINI_ISS_NAC", 4)
+    assert shape == "RECTANGLE"
+    assert frame == "CASSINI_ISS_NAC"
+    assert n == 4
+    npt.assert_array_equal(bounds, spice.getfov(spice.bodn2c("CASSINI_ISS_NAC"), 4)[4])
+
+
 @pytest.mark.parametrize("function", [cyice.getmsg, spice.getmsg], ids=get_module_name)
 @pytest.mark.parametrize("grouped_benchmark", ["getmsg"], indirect=True)
 def test_getmsg(function, grouped_benchmark):
@@ -798,6 +1079,357 @@ def test_getmsg(function, grouped_benchmark):
     spice.sigerr("test error")
     grouped_benchmark(function, "SHORT", 200)
     cyice.reset()
+
+
+# expected values are those of the ctypes GF tests in tests/test_wrapper.py
+TDB_FORMAT = "YYYY-MON-DD HR:MN:SC.###### (TDB) ::TDB ::RND"
+
+
+@pytest.mark.parametrize("function", [cyice.gfdist, spice.gfdist], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["gfdist"], indirect=True)
+def test_gfdist(function, grouped_benchmark, load_core_kernels):
+    cnfine = spice.cell_double(2)
+    spice.wninsd(
+        spice.str2et("2007 JAN 01 00:00:00 TDB"),
+        spice.str2et("2007 APR 01 00:00:00 TDB"),
+        cnfine,
+    )
+    result = grouped_benchmark(
+        function, "moon", "none", "earth", ">", 400000.0, 0.0, spice.spd(), 1000, cnfine
+    )
+    assert spice.wncard(result) == 4
+    assert spice.timout(result[0], TDB_FORMAT) == "2007-JAN-08 00:11:07.661897 (TDB)"
+    assert spice.timout(result[-1], TDB_FORMAT) == "2007-APR-01 00:00:00.000000 (TDB)"
+
+
+@pytest.mark.parametrize("function", [cyice.gfilum, spice.gfilum], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["gfilum"], indirect=True)
+def test_gfilum(function, grouped_benchmark, load_core_kernels):
+    spice.furnsh(ExtraKernels.marsSpk)
+    # where the solar incidence angle at the MER-1 site is below 60 degrees
+    mer1 = [
+        3376.17890941875839416753,
+        -325.55203839445334779157,
+        -121.47422900638389364758,
+    ]
+    cnfine = spice.cell_double(2)
+    spice.wninsd(
+        spice.str2et("1971 OCT 02 00:00:00 UTC"),
+        spice.str2et("1971 NOV 30 12:00:00 UTC"),
+        cnfine,
+    )
+    result = grouped_benchmark(
+        function,
+        "Ellipsoid",
+        "INCIDENCE",
+        "Mars",
+        "Sun",
+        "iau_mars",
+        "CN+S",
+        "PHOBOS",
+        mer1,
+        "<",
+        60.0 * spice.rpd(),
+        0.0,
+        21600.0,
+        1000,
+        cnfine,
+    )
+    utc = "YYYY-MON-DD HR:MN:SC UTC ::RND"
+    assert spice.wncard(result) == 58
+    assert spice.timout(result[0], utc) == "1971-OCT-02 04:00:31 UTC"
+    assert spice.timout(result[-1], utc) == "1971-NOV-30 02:09:02 UTC"
+
+
+@pytest.mark.parametrize("function", [cyice.gfoclt, spice.gfoclt], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["gfoclt"], indirect=True)
+def test_gfoclt(function, grouped_benchmark, load_core_kernels):
+    cnfine = spice.cell_double(2)
+    spice.wninsd(
+        spice.str2et("2001 DEC 01 00:00:00 TDB"),
+        spice.str2et("2002 JAN 01 00:00:00 TDB"),
+        cnfine,
+    )
+    result = grouped_benchmark(
+        function,
+        "any",
+        "moon",
+        "ellipsoid",
+        "iau_moon",
+        "sun",
+        "ellipsoid",
+        "iau_sun",
+        "lt",
+        "earth",
+        180.0,
+        cnfine,
+    )
+    assert spice.wncard(result) == 1
+    assert spice.timout(result[0], TDB_FORMAT) == "2001-DEC-14 20:10:14.203347 (TDB)"
+    assert spice.timout(result[1], TDB_FORMAT) == "2001-DEC-14 21:35:50.328804 (TDB)"
+
+
+@pytest.mark.parametrize("function", [cyice.gfpa, spice.gfpa], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["gfpa"], indirect=True)
+def test_gfpa(function, grouped_benchmark, load_core_kernels):
+    cnfine = spice.cell_double(2)
+    spice.wninsd(spice.str2et("2006 DEC 01"), spice.str2et("2007 JAN 31"), cnfine)
+    result = grouped_benchmark(
+        function,
+        "Moon",
+        "Sun",
+        "LT+S",
+        "Earth",
+        "ABSMIN",
+        0.57598845,
+        0.0,
+        spice.spd(),
+        5000,
+        cnfine,
+    )
+    assert spice.wncard(result) == 1
+    for et in result:
+        assert (
+            spice.timout(et, "YYYY-MON-DD HR:MN:SC.###") == "2007-JAN-03 14:18:31.987"
+        )
+
+
+@pytest.mark.parametrize("function", [cyice.gfposc, spice.gfposc], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["gfposc"], indirect=True)
+def test_gfposc(function, grouped_benchmark, load_core_kernels):
+    cnfine = spice.cell_double(2)
+    spice.wninsd(spice.str2et("2007 JAN 01"), spice.str2et("2008 JAN 01"), cnfine)
+    result = grouped_benchmark(
+        function,
+        "sun",
+        "iau_earth",
+        "none",
+        "earth",
+        "latitudinal",
+        "latitude",
+        "absmax",
+        0.0,
+        0.0,
+        90.0 * spice.spd(),
+        1000,
+        cnfine,
+    )
+    assert spice.wncard(result) == 1
+    for et in result:
+        assert spice.timout(et, TDB_FORMAT) == "2007-JUN-21 17:54:13.201561 (TDB)"
+
+
+@pytest.mark.parametrize("function", [cyice.gfrfov, spice.gfrfov], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["gfrfov"], indirect=True)
+def test_gfrfov(function, grouped_benchmark, load_cassini_kernels):
+    # Cassini ISS observed Enceladus on 2013-FEB-25 from ~11:00 to ~12:00; the
+    # confinement window has a 10 minute gap, and the ray points from Cassini
+    # toward Enceladus during it
+    cnfine = spice.cell_double(4)
+    spice.wninsd(
+        spice.str2et("2013-FEB-25 07:20:00.000"),
+        spice.str2et("2013-FEB-25 11:45:00.000"),
+        cnfine,
+    )
+    spice.wninsd(
+        spice.str2et("2013-FEB-25 11:55:00.000"),
+        spice.str2et("2013-FEB-26 14:25:00.000"),
+        cnfine,
+    )
+    raydir, _ = spice.spkpos(
+        "Enceladus",
+        spice.str2et("2013-FEB-25 11:50:00.000"),
+        "J2000",
+        "NONE",
+        "Cassini",
+    )
+    result = grouped_benchmark(
+        function, "CASSINI_ISS_WAC", raydir, "J2000", "NONE", "Cassini", 10.0, cnfine
+    )
+    utc = "YYYY-MON-DD HR:MN:SC UTC ::RND"
+    assert [spice.timout(et, utc) for et in result] == [
+        "2013-FEB-25 11:26:46 UTC",
+        "2013-FEB-25 11:45:00 UTC",
+        "2013-FEB-25 11:55:00 UTC",
+        "2013-FEB-25 12:05:33 UTC",
+    ]
+
+
+@pytest.mark.parametrize("function", [cyice.gfrr, spice.gfrr], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["gfrr"], indirect=True)
+def test_gfrr(function, grouped_benchmark, load_core_kernels):
+    cnfine = spice.cell_double(2)
+    spice.wninsd(spice.str2et("2007 JAN 01"), spice.str2et("2007 APR 01"), cnfine)
+    result = grouped_benchmark(
+        function,
+        "moon",
+        "none",
+        "sun",
+        "ABSMIN",
+        0.3365,
+        0.0,
+        spice.spd(),
+        2000,
+        cnfine,
+    )
+    assert spice.wncard(result) == 1
+    for et in result:
+        assert (
+            spice.timout(et, "YYYY-MON-DD HR:MN:SC.###") == "2007-JAN-11 07:03:59.001"
+        )
+
+
+@pytest.mark.parametrize("function", [cyice.gfsep, spice.gfsep], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["gfsep"], indirect=True)
+def test_gfsep(function, grouped_benchmark, load_core_kernels):
+    cnfine = spice.cell_double(2)
+    spice.wninsd(spice.str2et("2007 JAN 01"), spice.str2et("2008 JAN 01"), cnfine)
+    result = grouped_benchmark(
+        function,
+        "MOON",
+        "SPHERE",
+        "NULL",
+        "SUN",
+        "SPHERE",
+        "NULL",
+        "NONE",
+        "EARTH",
+        "LOCMAX",
+        0.0,
+        0.0,
+        6.0 * spice.spd(),
+        1000,
+        cnfine,
+    )
+    assert spice.wncard(result) == 13
+    assert spice.timout(result[0], TDB_FORMAT) == "2007-JAN-03 14:20:24.628017 (TDB)"
+    assert spice.timout(result[-1], TDB_FORMAT) == "2007-DEC-24 01:40:12.245932 (TDB)"
+
+
+@pytest.mark.parametrize("function", [cyice.gfsntc, spice.gfsntc], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["gfsntc"], indirect=True)
+def test_gfsntc(function, grouped_benchmark, load_core_kernels, tmp_path):
+    # a frame whose X axis points from the Sun to the Earth, so the ray along
+    # it always hits the Earth
+    kernel = tmp_path / "gfsntc_sem.tf"
+    kernel.write_text(
+        "\\begindata\n"
+        "FRAME_SEM                     =  10100000\n"
+        "FRAME_10100000_NAME           = 'SEM'\n"
+        "FRAME_10100000_CLASS          =  5\n"
+        "FRAME_10100000_CLASS_ID       =  10100000\n"
+        "FRAME_10100000_CENTER         =  10\n"
+        "FRAME_10100000_RELATIVE       = 'J2000'\n"
+        "FRAME_10100000_DEF_STYLE      = 'PARAMETERIZED'\n"
+        "FRAME_10100000_FAMILY         = 'TWO-VECTOR'\n"
+        "FRAME_10100000_PRI_AXIS       = 'X'\n"
+        "FRAME_10100000_PRI_VECTOR_DEF = 'OBSERVER_TARGET_POSITION'\n"
+        "FRAME_10100000_PRI_OBSERVER   = 'SUN'\n"
+        "FRAME_10100000_PRI_TARGET     = 'EARTH'\n"
+        "FRAME_10100000_PRI_ABCORR     = 'NONE'\n"
+        "FRAME_10100000_SEC_AXIS       = 'Y'\n"
+        "FRAME_10100000_SEC_VECTOR_DEF = 'OBSERVER_TARGET_VELOCITY'\n"
+        "FRAME_10100000_SEC_OBSERVER   = 'SUN'\n"
+        "FRAME_10100000_SEC_TARGET     = 'EARTH'\n"
+        "FRAME_10100000_SEC_ABCORR     = 'NONE'\n"
+        "FRAME_10100000_SEC_FRAME      = 'J2000'\n"
+    )
+    spice.furnsh(str(kernel))
+    cnfine = spice.cell_double(2)
+    spice.wninsd(spice.str2et("2007 JAN 01"), spice.str2et("2008 JAN 01"), cnfine)
+    result = grouped_benchmark(
+        function,
+        "EARTH",
+        "IAU_EARTH",
+        "Ellipsoid",
+        "NONE",
+        "SUN",
+        "SEM",
+        np.array([1.0, 0.0, 0.0]),
+        "LATITUDINAL",
+        "LATITUDE",
+        "=",
+        0.0,
+        0.0,
+        90.0 * spice.spd(),
+        1000,
+        cnfine,
+    )
+    assert spice.wncard(result) == 2
+    for et in result[:2]:
+        assert spice.timout(et, TDB_FORMAT) == "2007-MAR-21 00:01:25.527303 (TDB)"
+
+
+@pytest.mark.parametrize("function", [cyice.gfsubc, spice.gfsubc], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["gfsubc"], indirect=True)
+def test_gfsubc(function, grouped_benchmark, load_core_kernels):
+    cnfine = spice.cell_double(2)
+    spice.wninsd(spice.str2et("2007 JAN 01"), spice.str2et("2008 JAN 01"), cnfine)
+    result = grouped_benchmark(
+        function,
+        "earth",
+        "iau_earth",
+        "Near point: ellipsoid",
+        "none",
+        "sun",
+        "geodetic",
+        "latitude",
+        ">",
+        16.0 * spice.rpd(),
+        0.0,
+        90.0 * spice.spd(),
+        1000,
+        cnfine,
+    )
+    assert spice.wncard(result) == 1
+    assert spice.timout(result[0], TDB_FORMAT) == "2007-MAY-04 17:08:56.724320 (TDB)"
+    assert spice.timout(result[1], TDB_FORMAT) == "2007-AUG-09 01:51:29.307830 (TDB)"
+
+
+@pytest.mark.parametrize("function", [cyice.gftfov, spice.gftfov], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["gftfov"], indirect=True)
+def test_gftfov(function, grouped_benchmark, load_cassini_kernels):
+    # as in test_gfrfov, with Enceladus itself as the target
+    cnfine = spice.cell_double(4)
+    spice.wninsd(
+        spice.str2et("2013-FEB-25 07:20:00.000"),
+        spice.str2et("2013-FEB-25 11:45:00.000"),
+        cnfine,
+    )
+    spice.wninsd(
+        spice.str2et("2013-FEB-25 11:55:00.000"),
+        spice.str2et("2013-FEB-26 14:25:00.000"),
+        cnfine,
+    )
+    result = grouped_benchmark(
+        function,
+        "CASSINI_ISS_NAC",
+        "ENCELADUS",
+        "ELLIPSOID",
+        "IAU_ENCELADUS",
+        "LT",
+        "CASSINI",
+        10.0,
+        cnfine,
+    )
+    utc = "YYYY-MON-DD HR:MN:SC UTC ::RND"
+    assert [spice.timout(et, utc) for et in result] == [
+        "2013-FEB-25 10:42:33 UTC",
+        "2013-FEB-25 11:45:00 UTC",
+        "2013-FEB-25 11:55:00 UTC",
+        "2013-FEB-25 12:04:30 UTC",
+    ]
+
+
+@pytest.mark.parametrize("function", [cyice.gipool, spice.gipool], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["gipool"], indirect=True)
+def test_gipool(function, grouped_benchmark):
+    data = np.arange(0, 10)
+    spice.pipool("pipool_array", data)
+    res = grouped_benchmark(function, "pipool_array", 0, 50)
+    assert isinstance(res, np.ndarray)
+    npt.assert_array_equal(res, data)
+    npt.assert_array_equal(function("pipool_array", 8, 50), data[8:])
 
 
 # H
@@ -1133,6 +1765,22 @@ def test_latsph(function, grouped_benchmark):
     npt.assert_array_almost_equal(res, expected, decimal=7)
 
 
+@pytest.mark.parametrize("function", [cyice.latsrf, spice.latsrf], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["latsrf"], indirect=True)
+def test_latsrf(function, grouped_benchmark, load_phobos_dsk):
+    lon, lat = np.meshgrid(np.linspace(-np.pi, np.pi, 10), np.linspace(-1.5, 1.5, 10))
+    lonlat = np.column_stack([lon.ravel(), lat.ravel()])
+    res = grouped_benchmark(
+        function, "DSK/UNPRIORITIZED", "PHOBOS", 0.0, "IAU_PHOBOS", lonlat
+    )
+    assert res.shape == (100, 3)
+    expected = spice.latsrf("DSK/UNPRIORITIZED", "PHOBOS", 0.0, "IAU_PHOBOS", lonlat)
+    npt.assert_array_equal(res, expected)
+    # the points lie at the requested longitudes and latitudes
+    _, rlon, rlat = spice.reclat(res[37])
+    npt.assert_array_almost_equal([rlon, rlat], lonlat[37], decimal=12)
+
+
 @pytest.mark.parametrize(
     "function", [cyice.limbpt_s, cyice.limbpt, spice.limbpt], ids=get_module_name
 )
@@ -1329,6 +1977,20 @@ def test_oscelt_v(function, grouped_benchmark, load_core_kernels):
 # P
 
 
+@pytest.mark.parametrize("function", [cyice.pckcov, spice.pckcov], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["pckcov"], indirect=True)
+def test_pckcov(function, grouped_benchmark):
+    cover = grouped_benchmark(function, ExtraKernels.earthHighPerPck, 3000)
+    npt.assert_array_almost_equal(list(cover), [94305664.18380372, 757080064.1838132])
+
+
+@pytest.mark.parametrize("function", [cyice.pckfrm, spice.pckfrm], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["pckfrm"], indirect=True)
+def test_pckfrm(function, grouped_benchmark):
+    ids = grouped_benchmark(function, ExtraKernels.earthHighPerPck)
+    assert list(ids) == [3000]
+
+
 @pytest.mark.parametrize(
     "function", [cyice.pgrrec_s, cyice.pgrrec, spice.pgrrec], ids=get_module_name
 )
@@ -1427,6 +2089,36 @@ def test_pxform_v(function, grouped_benchmark, load_core_kernels):
     grouped_benchmark(function, "IAU_EARTH", "J2000", et)
     res = function("IAU_EARTH", "J2000", et)
     assert isinstance(res, np.ndarray)
+
+
+@pytest.mark.parametrize(
+    "function", [cyice.pxfrm2_s, cyice.pxfrm2, spice.pxfrm2], ids=get_module_name
+)
+@pytest.mark.parametrize("grouped_benchmark", ["pxfrm2"], indirect=True)
+def test_pxfrm2(function, grouped_benchmark, load_core_kernels):
+    et1 = spice.str2et("January 1, 2005")
+    et2 = et1 + 3600.0
+    res = grouped_benchmark(function, "IAU_EARTH", "IAU_MOON", et1, et2)
+    # J2000 is inertial, so the two epoch transform factors through it
+    expected = spice.pxform("J2000", "IAU_MOON", et2) @ spice.pxform(
+        "IAU_EARTH", "J2000", et1
+    )
+    npt.assert_array_almost_equal(res, expected, decimal=14)
+
+
+@pytest.mark.parametrize(
+    "function", [cyice.pxfrm2_v, cyice.pxfrm2], ids=get_module_name
+)
+@pytest.mark.parametrize("grouped_benchmark", ["pxfrm2_v"], indirect=True)
+def test_pxfrm2_v(function, grouped_benchmark, load_core_kernels):
+    et1 = spice.str2et("January 1, 2005")
+    etfroms = et1 + np.arange(1000) * 60.0
+    ettos = etfroms + 3600.0
+    res = grouped_benchmark(function, "IAU_EARTH", "IAU_MOON", etfroms, ettos)
+    assert res.shape == (1000, 3, 3)
+    npt.assert_array_equal(
+        res[7], cyice.pxfrm2_s("IAU_EARTH", "IAU_MOON", etfroms[7], ettos[7])
+    )
 
 
 # Q
@@ -1906,6 +2598,13 @@ def test_spkapo_v(function, grouped_benchmark, load_core_kernels):
     assert isinstance(ltime, np.ndarray)
 
 
+@pytest.mark.parametrize("function", [cyice.spkcov, spice.spkcov], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["spkcov"], indirect=True)
+def test_spkcov(function, grouped_benchmark):
+    cover = grouped_benchmark(function, CoreKernels.spk, 1)
+    npt.assert_array_almost_equal(list(cover), [-94651137.81606464, 315662463.18395346])
+
+
 @pytest.mark.parametrize(
     "function", [cyice.spkcpo_s, cyice.spkcpo, spice.spkcpo], ids=get_module_name
 )
@@ -2377,6 +3076,13 @@ def test_spkgps_v(function, grouped_benchmark, load_core_kernels):
     assert isinstance(lt, np.ndarray)
 
 
+@pytest.mark.parametrize("function", [cyice.spkobj, spice.spkobj], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["spkobj"], indirect=True)
+def test_spkobj(function, grouped_benchmark):
+    ids = grouped_benchmark(function, CoreKernels.spk)
+    assert list(ids) == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 199, 299, 301, 399, 499]
+
+
 @pytest.mark.parametrize(
     "function", [cyice.spkpos_s, cyice.spkpos, spice.spkpos], ids=get_module_name
 )
@@ -2562,6 +3268,54 @@ def test_srfrec_v(function, grouped_benchmark, load_core_kernels):
     expected = np.array([[-906.24919474, 5139.59458217, 3654.29989637]])
     expected_v = np.repeat(expected, 100, axis=0)
     npt.assert_array_almost_equal(res, expected_v, decimal=7)
+
+
+@pytest.mark.parametrize("function", [cyice.srfc2s, spice.srfc2s], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["srfc2s"], indirect=True)
+def test_srfc2s(function, grouped_benchmark, load_surface_names):
+    assert grouped_benchmark(function, 1, 499) == "MGS MOLA  64 pixel/deg"
+    assert function(1, 401) == "PHOBOS GASKELL Q512"
+    assert function(2, 499) == "MGS MOLA 128 pixel/deg"
+
+
+@pytest.mark.parametrize("function", [cyice.srfcss, spice.srfcss], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["srfcss"], indirect=True)
+def test_srfcss(function, grouped_benchmark, load_surface_names):
+    assert grouped_benchmark(function, 1, "MARS") == "MGS MOLA  64 pixel/deg"
+    assert function(1, "PHOBOS") == "PHOBOS GASKELL Q512"
+    assert function(2, "499") == "MGS MOLA 128 pixel/deg"
+
+
+@pytest.mark.parametrize("function", [cyice.srfnrm, spice.srfnrm], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["srfnrm"], indirect=True)
+def test_srfnrm(function, grouped_benchmark, load_phobos_dsk):
+    lon, lat = np.meshgrid(np.linspace(-np.pi, np.pi, 10), np.linspace(-1.5, 1.5, 10))
+    lonlat = np.column_stack([lon.ravel(), lat.ravel()])
+    srfpts = cyice.latsrf("DSK/UNPRIORITIZED", "PHOBOS", 0.0, "IAU_PHOBOS", lonlat)
+    res = grouped_benchmark(
+        function, "DSK/UNPRIORITIZED", "PHOBOS", 0.0, "IAU_PHOBOS", srfpts
+    )
+    assert res.shape == (100, 3)
+    npt.assert_array_almost_equal(np.linalg.norm(res, axis=1), np.ones(100))
+    expected = spice.srfnrm("DSK/UNPRIORITIZED", "PHOBOS", 0.0, "IAU_PHOBOS", srfpts)
+    npt.assert_array_equal(res, expected)
+
+
+@pytest.mark.parametrize("function", [cyice.srfs2c, spice.srfs2c], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["srfs2c"], indirect=True)
+def test_srfs2c(function, grouped_benchmark, load_surface_names):
+    assert grouped_benchmark(function, "MGS MOLA  64 pixel/deg", "MARS") == 1
+    assert function("PHOBOS GASKELL Q512", "PHOBOS") == 1
+    assert function("MGS MOLA 128 pixel/deg", "499") == 2
+    assert function("2", "499") == 2
+
+
+@pytest.mark.parametrize("function", [cyice.srfscc, spice.srfscc], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["srfscc"], indirect=True)
+def test_srfscc(function, grouped_benchmark, load_surface_names):
+    assert grouped_benchmark(function, "MGS MOLA  64 pixel/deg", 499) == 1
+    assert function("PHOBOS GASKELL Q512", 401) == 1
+    assert function("2", 499) == 2
 
 
 @pytest.mark.parametrize(

@@ -48,22 +48,17 @@ impl CompiledShapes {
                 unsupported.push((*shape, component.clone()));
             }
         }
-        evaluation.functions = self.functions.with_host(host, &self.extension_functions)?;
+        evaluation.functions = evaluation.functions.with_host(
+            host,
+            &self.extension_functions,
+            &self.javascript_functions,
+        )?;
         evaluation.extensions = Some(Active {
             host: host.clone(),
             constrained,
             unsupported,
         });
         Ok(())
-    }
-
-    /// Native functions, with the host's for an evaluation that has one.
-    pub(super) fn evaluation_functions(&self, evaluation: &Evaluation) -> Functions {
-        if evaluation.extensions.is_some() {
-            evaluation.functions.clone()
-        } else {
-            self.functions.clone()
-        }
     }
 
     /// Add the focus nodes of `shape`'s extension targets. Returns the native
@@ -159,7 +154,7 @@ impl CompiledShapes {
         focus: &Term,
         data: &(impl GraphRead + ?Sized),
         evaluation: &Evaluation,
-    ) -> Result<Vec<Triple>> {
+    ) -> Result<Vec<GeneralizedTriple>> {
         let claimed = match &evaluation.extensions {
             Some(active) => {
                 active
@@ -168,6 +163,17 @@ impl CompiledShapes {
             }
             None => None,
         };
-        claimed.ok_or_else(|| Error::Unsupported(format!("rule type on {}", rule.node)))
+        let triples =
+            claimed.ok_or_else(|| Error::Unsupported(format!("rule type on {}", rule.node)))?;
+        match triples
+            .iter()
+            .find(|triple| matches!(triple.subject, Term::Triple(_)))
+        {
+            Some(triple) => Err(Error::Invalid(format!(
+                "Rule subject {} is not a resource",
+                triple.subject
+            ))),
+            None => Ok(triples),
+        }
     }
 }

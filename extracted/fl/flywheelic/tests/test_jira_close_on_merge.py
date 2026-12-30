@@ -204,19 +204,34 @@ class TestStatusGuard:
             capsys.readouterr().out
         )
 
-    def test_in_progress_story_is_skipped(
+    def test_blocked_story_is_transitioned_to_done(self, run: Any) -> None:
+        client = FakeClient("Blocked")
+        assert run(_pr(), client) == 0
+        assert client.transitioned == [("RWY-38", "41")]
+
+    def test_in_progress_story_is_transitioned_to_done(
         self, run: Any, capsys: pytest.CaptureFixture[str]
     ) -> None:
         client = FakeClient("In Progress")
         assert run(_pr(), client) == 0
-        assert client.transitioned == []
-        assert "skipped: RWY-38 is In Progress" in capsys.readouterr().out
+        assert client.transitioned == [("RWY-38", "41")]
+        assert "transitioned RWY-38 In Progress → Done" in capsys.readouterr().out
 
     def test_replayed_done_event_is_skipped_without_a_transition_call(self, run: Any) -> None:
         client = FakeClient("Done")
         client.get_transitions = None  # type: ignore[assignment,method-assign]
         assert run(_pr(), client) == 0
         assert run(_pr(), client) == 0
+        assert client.transitioned == []
+
+    @pytest.mark.parametrize("status", ["Waiting", "To Do", "Ready for AI agent", "Won't do"])
+    def test_unexpected_story_status_is_a_hard_error(
+        self, run: Any, capsys: pytest.CaptureFixture[str], status: str
+    ) -> None:
+        client = FakeClient(status)
+        client.get_transitions = None  # type: ignore[assignment,method-assign]
+        assert run(_pr(), client) == 1
+        assert f"::error::RWY-38 cannot close from {status}" in capsys.readouterr().out
         assert client.transitioned == []
 
     def test_epic_closes_from_any_non_terminal_status(self, run: Any) -> None:
@@ -242,6 +257,18 @@ class TestStatusGuard:
         assert run(_pr(), client) == 1
         out = capsys.readouterr().out
         assert "RWY-38" in out and "Block → Blocked" in out
+        assert "::error::RWY-38 has no transition to Done from In Review; available:" in out
+        assert client.transitioned == []
+
+    def test_no_offered_transitions_is_a_hard_error(
+        self, run: Any, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        client = FakeClient("Blocked", [])
+        assert run(_pr(), client) == 1
+        assert (
+            "::error::RWY-38 has no transition to Done from Blocked; available: none"
+            in capsys.readouterr().out
+        )
         assert client.transitioned == []
 
     @pytest.mark.parametrize(
@@ -368,13 +395,6 @@ class TestCouldNotTell:
     ) -> None:
         assert run(_pr(), FailingClient(call, requests.ConnectionError("refused"))) == 1
         assert f"::error::RWY-38: {call} failed: refused" in capsys.readouterr().out
-
-    def test_read_status_other_than_in_review_stays_green(
-        self, run: Any, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        assert run(_pr(), FakeClient("In Progress")) == 0
-        out = capsys.readouterr().out
-        assert "skipped: RWY-38 is In Progress" in out and "::error::" not in out
 
 
 # ---------------------------------------------------------------------------

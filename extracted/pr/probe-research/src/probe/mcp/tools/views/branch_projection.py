@@ -11,6 +11,8 @@ tiers an agent reads:
 Projection only: every number is the server's. Refs are slugs where the read
 names one (`experiment:<slug>`), else ids; times are UTC to the minute. An
 absent key means none; `cost_usd: null` means unknown, never 0.
+`value_source: saved` marks a run that logged no points: the value is the number
+its script saved.
 
 WHO, AND FOR HOW LONG (swarm friction R5): `agent_h` sums the sessions'
 time (parallel agents add up), `agent_wall_h` is the same time with parallel
@@ -33,6 +35,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 
+from ....generated.metric_vocabulary import ValueSource
 from ....sdk import errors
 from ...delivery.context import source_changed
 
@@ -118,7 +121,14 @@ def _value(best: Any, refs: _Refs, *, run: bool = False) -> dict | None:
         out["run"] = f"run:{best['run']}"
     if best.get("live"):
         out["live"] = True
+    out.update(_get_saved_source(best))
     return out
+
+
+def _get_saved_source(value: dict) -> dict[str, str]:
+    """`value_source`, only when the run logged no points and this is the number its script saved."""
+    source = value.get("value_source")
+    return {"value_source": source} if source == ValueSource.SAVED else {}
 
 
 def _standing(standing: Any, refs: _Refs) -> dict | None:
@@ -447,6 +457,7 @@ def detail_branch(branch: dict, refs: _Refs) -> tuple[dict, list[dict]]:
                 row["run"] = f"run:{value['run']}"
             if value.get("live"):
                 row["live"] = True
+            row.update(_get_saved_source(value))
         if e.get("superseded"):
             row["superseded"] = True
         if e.get("conclusion"):

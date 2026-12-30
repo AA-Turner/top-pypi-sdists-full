@@ -47,6 +47,7 @@ setup(
               'baidubce.services.aihc',
               'baidubce.services.aihc.base',
               'baidubce.services.aihc.modules',
+              'baidubce.services.aihc.modules.catalog',
               'baidubce.services.aihc.modules.dataset',
               'baidubce.services.aihc.modules.dev_instance',
               'baidubce.services.aihc.modules.job',

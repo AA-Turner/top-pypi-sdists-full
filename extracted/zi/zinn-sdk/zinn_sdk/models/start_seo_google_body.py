@@ -18,10 +18,13 @@ class StartSeoGoogleBody:
     Attributes:
         return_url (str):
         features (list[StartSeoGoogleBodyFeaturesItem] | Unset):
+        finish_hash (str | Unset): Optional. SHA-256 (hex) of a random secret the site keeps for the person who pressed
+            Connect. With it, nothing is stored until the site itself calls `finishSeoGoogle` with that secret.
     """
 
     return_url: str
     features: list[StartSeoGoogleBodyFeaturesItem] | Unset = UNSET
+    finish_hash: str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -34,6 +37,8 @@ class StartSeoGoogleBody:
                 features_item = features_item_data.value
                 features.append(features_item)
 
+        finish_hash = self.finish_hash
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -43,6 +48,8 @@ class StartSeoGoogleBody:
         )
         if features is not UNSET:
             field_dict["features"] = features
+        if finish_hash is not UNSET:
+            field_dict["finish_hash"] = finish_hash
 
         return field_dict
 
@@ -60,9 +67,12 @@ class StartSeoGoogleBody:
 
                 features.append(features_item)
 
+        finish_hash = d.pop("finish_hash", UNSET)
+
         start_seo_google_body = cls(
             return_url=return_url,
             features=features,
+            finish_hash=finish_hash,
         )
 
         start_seo_google_body.additional_properties = d

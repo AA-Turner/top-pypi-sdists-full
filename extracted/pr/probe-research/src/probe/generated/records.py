@@ -5,12 +5,19 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from probe.foundation.compat.compat import StrEnum
+from .run_status import RunStatus
+from .file_vocabulary import FileDisk
+from .file_vocabulary import FileStorage
+from .relation_vocabulary import LineageEntityType
+from .relation_vocabulary import LineageRelation
+from .experiment_status import ExperimentStatus
+from .experiment_vocabulary import ParentVia
+from .metric_vocabulary import ValueSource
 
 __all__ = [
     "AnchorLevel",
@@ -30,17 +37,17 @@ __all__ = [
     "EditPhase",
     "EditState",
     "EditTarget",
-    "Experiment",
+    "ExperimentStatus",
+    "FileDisk",
+    "FileStorage",
     "LineageEntityType",
     "LineageRelation",
-    "MetricPoint",
     "MoveSeriesArgs",
     "ParentRelation",
-    "Project",
+    "ParentVia",
     "ProjectKind",
     "RenameArgs",
     "RevertArgs",
-    "Run",
     "RunCounts",
     "RunEdit",
     "RunStatus",
@@ -51,21 +58,9 @@ __all__ = [
     "SetPassMarkArgs",
     "ShiftStepArgs",
     "ShiftTimeArgs",
-    "Span",
+    "ValueSource",
     "WatchArgs",
 ]
-
-
-class RunStatus(StrEnum):
-    CREATED = "created"
-    PENDING = "pending"
-    LIVE = "running"
-    COMPLETED = "completed"
-    FAILED = "failed"
-    CRASHED = "crashed"
-    CANCELED = "canceled"
-    PAUSED = "paused"
-    UNTRACKED = "untracked"
 
 
 class RunType(StrEnum):
@@ -125,49 +120,6 @@ class AnchorLevel(StrEnum):
     RUN = "run"
     EXPERIMENT = "experiment"
     PROJECT = "project"
-
-
-class LineageEntityType(StrEnum):
-    """The endpoints a lineage edge can connect (closed set)."""
-
-    RUN = "run"
-    ARTIFACT = "artifact"
-    ARTIFACT_VERSION = "artifact_version"
-    PAPER = "paper"
-    PROJECT = "project"
-    SOURCE = "source"
-
-
-class LineageRelation(StrEnum):
-    """The closed relation vocabulary.
-
-    Two families, and the split is what the prompt teaches:
-
-    GENEALOGY (run -> run) is "another attempt at the same thing". A run may have
-    more than one such parent since 0275 (a retry of one run and a branch of
-    another); the FIRST one is mirrored in `runs.parent_run_id`.
-    DATAFLOW is "this used that", stays many-to-many, and is the only family with an
-    artifact at either end today.
-
-    `retried_from`/`branched_from` arrived in 0166 with run -> run genealogy;
-    `retry` and `branch` were 18 of the 24 rows migrated out of
-    `runs.parent_relation` and had no equivalent here at all.
-    """
-
-    CONSUMES = "consumes"
-    PRODUCES = "produces"
-    EVALUATES_ON = "evaluates_on"
-    PROMOTED_TO = "promoted_to"
-    DERIVED_FROM = "derived_from"
-    FORKED_FROM = "forked_from"
-    RESUMED_FROM = "resumed_from"
-    RETRIED_FROM = "retried_from"
-    BRANCHED_FROM = "branched_from"
-    DISCOVERED_VIA = "discovered_via"
-    SUPERSEDES = "supersedes"
-    INFORMED_BY = "informed_by"
-    RELATES_TO = "relates_to"
-    REFERENCES = "references"
 
 
 class EditOp(StrEnum):
@@ -401,86 +353,6 @@ class CommandData(BaseModel):
     reason: str | None = None
 
 
-class Run(BaseModel):
-    """A run as every surface reads it: the field set of the frozen ingest response.
-
-    Detail-only reads (slug, project, writer, mirror state) are added by the
-    projections that serve them, never here, so the ingest response cannot grow.
-    """
-
-    model_config = ConfigDict(frozen=True)
-
-    id: UUID
-    customer_id: str
-    experiment_id: UUID | None
-    name: str
-    status: RunStatus
-    source: str
-    external_id: str | None = None
-    parent_run_id: UUID | None = None
-    parent_relation: ParentRelation | None = None
-    group_id: UUID | None = None
-    config: dict = Field(default_factory=dict)
-    tags: list[str] = Field(default_factory=list)
-    summary_metrics: dict = Field(default_factory=dict)
-    metadata: dict = Field(default_factory=dict)
-    created_at: datetime
-    started_at: datetime | None = None
-    ended_at: datetime | None = None
-    labeled_point_budget: int | None = None
-    labeled_point_count: int = 0
-    counts: RunCounts | None = None
-
-
-class Experiment(BaseModel):
-    """An experiment as every surface reads it."""
-
-    model_config = ConfigDict(frozen=True)
-
-    id: UUID
-    customer_id: str
-    project_id: UUID
-    slug: str
-    name: str
-    question: str
-    description: str | None = None
-    created_by: str | None = None
-    tags: list[str] = Field(default_factory=list)
-    summary_metrics: dict = Field(default_factory=dict)
-    metadata: dict = Field(default_factory=dict)
-    created_at: datetime
-    updated_at: datetime
-
-
-class Project(BaseModel):
-    """A project as every surface reads it (the list row's fields)."""
-
-    model_config = ConfigDict(frozen=True)
-
-    id: UUID
-    customer_id: str
-    workspace_id: UUID | None
-    slug: str
-    name: str
-    description: str | None = None
-    created_by: str | None = None
-    parent_project_id: UUID | None = None
-    kind: str = "general"
-    access_mode: str = "inherit"
-    read_setting: str = "inherit"
-    write_setting: str = "inherit"
-    writable: bool | None = None
-    governed_by: UUID | None = None
-    group: str | None = None
-    tags: list[str] = Field(default_factory=list)
-    metadata: dict = Field(default_factory=dict)
-    repo: str | None = None
-    code_source_count: int | None = None
-    contributor_user_ids: list[UUID] | None = None
-    created_at: datetime
-    updated_at: datetime
-
-
 class Artifact(BaseModel):
     """A file as every surface reads it."""
 
@@ -515,48 +387,6 @@ class Artifact(BaseModel):
     created_at: datetime
     source_level: str | None = None
     kept_by: str | None = None
-
-
-class MetricPoint(BaseModel):
-    """A metric point as every surface reads it."""
-
-    model_config = ConfigDict(frozen=True)
-
-    id: int
-    run_id: UUID
-    step_index: int | None = None
-    kind: str
-    key: str
-    value: float | None
-    nonfinite: Literal["nan", "inf", "-inf"] | None = None
-    wall_clock: datetime
-    dimensions: dict = Field(default_factory=dict)
-    labels: dict = Field(default_factory=dict)
-    span_id: UUID | None = None
-
-
-class Span(BaseModel):
-    """A span as every surface reads it."""
-
-    model_config = ConfigDict(frozen=True)
-
-    id: UUID
-    customer_id: str
-    run_id: UUID
-    parent_span_id: UUID | None = None
-    span_type: str
-    name: str | None = None
-    step_index: int | None = None
-    external_key: str | None = None
-    provider: str | None = None
-    status: str
-    started_at: datetime
-    ended_at: datetime | None = None
-    attributes: dict = Field(default_factory=dict)
-    summary_metrics: dict = Field(default_factory=dict)
-    dimensions: dict = Field(default_factory=dict)
-    dims_hash: str | None = None
-    created_at: datetime
 
 
 class RunEdit(BaseModel):

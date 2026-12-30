@@ -22,10 +22,11 @@ listings return async iterables. Navigation, for example `ws.jobs`, never awaits
 from __future__ import annotations
 
 # Python internals
-from typing import Mapping
+from collections.abc import Mapping
 
 # Current package
 from dlthub_sdk._glue.context import Async, Sync, _Ctx
+from dlthub_sdk._glue.enums import TriggerStatus
 from dlthub_sdk._glue.keep import KEEP, Keep
 from dlthub_sdk._glue.urls import DEFAULT_BASE_URL as _DEFAULT_BASE_URL
 from dlthub_sdk.credentials import AsyncCredentials, Credentials
@@ -37,6 +38,7 @@ from dlthub_sdk.domain.external_job_runs import (
     ExternalJobRun,
     ExternalJobRuns,
     ExternalRunEnd,
+    ExternalRunExitReason,
 )
 from dlthub_sdk.domain.files import FileEntry
 from dlthub_sdk.domain.job_runs import (
@@ -57,7 +59,6 @@ from dlthub_sdk.domain.jobs import (
     Jobs,
     JobType,
     TriggerResult,
-    TriggerStatus,
 )
 from dlthub_sdk.domain.logs import LogIoStream, LogLine, LogSource, LogStage
 from dlthub_sdk.domain.organizations import (
@@ -124,6 +125,7 @@ def connect(
     organization_id: str | None = None,
     verify_ssl: bool = True,
     headers: Mapping[str, str] | None = None,
+    timeout: float | None = None,
 ) -> Runtime[Sync]:
     """Connect to the runtime for blocking use.
 
@@ -140,6 +142,9 @@ def connect(
         verify_ssl: Whether the SDK verifies the TLS certificate of the runtime,
             on both planes.
         headers: Headers that the SDK sends with every request, on both planes.
+        timeout: Seconds that a request may take, on both planes, before it
+            raises :class:`TransportTimeout`. ``None`` waits without a limit.
+            Uploads and log streams keep their own limits.
 
     Returns:
         A blocking :class:`Runtime`.
@@ -158,6 +163,7 @@ def connect(
                 credentials=credentials,
                 verify_ssl=verify_ssl,
                 headers=headers,
+                timeout=timeout,
             ),
             base_url=base_url,
             organization_id=organization_id,
@@ -173,6 +179,7 @@ def connect_async(
     organization_id: str | None = None,
     verify_ssl: bool = True,
     headers: Mapping[str, str] | None = None,
+    timeout: float | None = None,
 ) -> Runtime[Async]:
     """Connect to the runtime for awaited use.
 
@@ -184,6 +191,7 @@ def connect_async(
             argument.
         verify_ssl: As for :func:`connect`.
         headers: As for :func:`connect`.
+        timeout: As for :func:`connect`.
 
     Returns:
         An awaiting :class:`Runtime`.
@@ -202,6 +210,7 @@ def connect_async(
                 credentials=credentials,
                 verify_ssl=verify_ssl,
                 headers=headers,
+                timeout=timeout,
             ),
             base_url=base_url,
             organization_id=organization_id,
@@ -238,6 +247,7 @@ __all__ = [
     "ExternalJobRuns",
     "ExternalRunDetails",
     "ExternalRunEnd",
+    "ExternalRunExitReason",
     "FieldError",
     "FileEntry",
     "InvalidResponse",

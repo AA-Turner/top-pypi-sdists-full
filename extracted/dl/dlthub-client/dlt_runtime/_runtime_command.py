@@ -3,20 +3,10 @@ import os
 import platform
 import sys
 import time
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from itertools import chain
-from typing import (
-    Any,
-    Callable,
-    Iterator,
-    Mapping,
-    NoReturn,
-    Optional,
-    Sequence,
-    Set,
-    Union,
-    cast,
-)
+from typing import Any, NoReturn, cast
 from urllib.parse import parse_qs, urlparse
 from uuid import UUID
 
@@ -26,7 +16,7 @@ import yaml
 # Current package
 from dlt_runtime import runtime as _runtime_module, urls
 from dlt_runtime._loopback_pages import _LOOPBACK_ERROR_HTML, _LOOPBACK_SUCCESS_HTML
-from dlt_runtime._runtime_command_helpers import (  # noqa: F401
+from dlt_runtime._runtime_command_helpers import (
     _active_orgs,
     _change_workspace_variables,
     _default_dashboard_manifest_bundle,
@@ -101,6 +91,7 @@ from dlt_runtime._runtime_command_views import (
     _print_run_final_status,
     _print_runs,
     _print_runtime_info,
+    _print_served_app_url,
     _print_show_url,
     _print_sync_result,
     _print_trigger_skip,
@@ -187,7 +178,6 @@ from dlthub_dlt_shim.workspace import (
     active,
     fmt,
     json as json_dlt,
-    open_url,
     track_command as dlt_track_command,
 )
 from dlthub_sdk import (
@@ -207,7 +197,7 @@ from dlthub_sdk.errors import (
 )
 
 
-def _open_stored_run_logs(run: JobRun[Sync]) -> Optional[Iterator[LogLine]]:
+def _open_stored_run_logs(run: JobRun[Sync]) -> Iterator[LogLine] | None:
     """Start reading a finished run's persisted log, or None if there is none yet.
 
     Pulls the first line so a caller can tell "not consolidated" from "empty"
@@ -352,10 +342,10 @@ _LOOPBACK_TIMEOUT_SECONDS = 300
 class _LoopbackServer(HTTPServer):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
-        self.expected_state: Optional[str] = None
-        self.auth_code: Optional[str] = None
-        self.auth_state: Optional[str] = None
-        self.auth_error: Optional[str] = None
+        self.expected_state: str | None = None
+        self.auth_code: str | None = None
+        self.auth_state: str | None = None
+        self.auth_error: str | None = None
 
 
 class _LoopbackHandler(BaseHTTPRequestHandler):
@@ -399,7 +389,7 @@ def _can_use_loopback_browser() -> bool:
     return True
 
 
-def _try_start_loopback_server() -> Optional[_LoopbackServer]:
+def _try_start_loopback_server() -> _LoopbackServer | None:
     """Bind a loopback callback server on a random free port; None if binding fails."""
     try:
         return _LoopbackServer((_LOOPBACK_HOST, 0), _LoopbackHandler)
@@ -470,7 +460,7 @@ def _perform_loopback_login(
     server: _LoopbackServer,
     *,
     not_logged_in_hint: bool = False,
-) -> Optional[tuple[CliSession, LoginResult]]:
+) -> tuple[CliSession, LoginResult] | None:
     """Codeless browser login.
 
     Returns None only when the pre-browser start call fails, so the caller can fall back
@@ -483,7 +473,7 @@ def _perform_loopback_login(
     )
     try:
         authorization_url = _start_auth_code_flow(redirect_uri, code_challenge, state)
-    except Exception:
+    except Exception:  # noqa: BLE001 -- falls back to the device flow
         # Pre-browser start failure nothing opened yet, so fall back to the device flow.
         server.server_close()
         return None
@@ -513,11 +503,11 @@ def _login_complete_result(
 
 
 def _perform_login(
-    resume: Optional[str] = None,
+    resume: str | None = None,
     *,
     force_device: bool = False,
     not_logged_in_hint: bool = False,
-) -> Union[tuple[CliSession, LoginResult], DeviceFlowStartResult]:
+) -> tuple[CliSession, LoginResult] | DeviceFlowStartResult:
     """Authenticate with a resumed device flow, the stored token, the loopback login or
     the device flow. Returns the session and the result, or the started device flow."""
     session = CliSession(run_context=active())
@@ -543,7 +533,7 @@ def _perform_login(
         )
 
     # an expired token leaves `auth_info` as None, and the login below replaces it
-    auth_info: Optional[AuthInfo] = None
+    auth_info: AuthInfo | None = None
     try:
         auth_info = session.authenticate()
     except RuntimeNotAuthenticated:
@@ -592,11 +582,11 @@ def _perform_login(
 @track_command(operation="login")
 def login(
     minimal_logging: bool = True,
-    resume: Optional[str] = None,
+    resume: str | None = None,
     *,
     force_device: bool = False,
     not_logged_in_hint: bool = False,
-) -> Optional[CliSession]:
+) -> CliSession | None:
     result = _perform_login(
         resume=resume,
         force_device=force_device,
@@ -639,8 +629,8 @@ def workspace_list(*, session: CliSession) -> None:
 @requires_auth
 @track_command(operation="workspace", suboperation="connect")
 def workspace_connect(
-    workspace: Optional[str] = None,
-    org_id: Optional[str] = None,
+    workspace: str | None = None,
+    org_id: str | None = None,
     create: bool = False,
     *,
     session: CliSession,
@@ -673,8 +663,8 @@ def _connect_workspace_with_picker(session: CliSession) -> None:
 
 def _connect(
     session: CliSession,
-    workspace: Optional[str],
-    org_id: Optional[str],
+    workspace: str | None,
+    org_id: str | None,
     *,
     create: bool = False,
     auto: bool = False,
@@ -765,7 +755,7 @@ def _choose_workspace(
     session: CliSession,
     caller_info: CallerInfo,
     choices: ConnectChoices,
-    name: Optional[str],
+    name: str | None,
 ) -> tuple[str, bool]:
     """Pick the workspace to connect, and return `(id, created)`.
 
@@ -818,7 +808,7 @@ def _raise_no_organization_to_create_in(caller_info: CallerInfo) -> NoReturn:
 
 
 def _connect_bound_workspace(
-    session: CliSession, workspace: Optional[str], org_id: Optional[str]
+    session: CliSession, workspace: str | None, org_id: str | None
 ) -> None:
     """Connect the workspace of the workspace API key. An argument or an existing
     connection can only name the same workspace."""
@@ -930,8 +920,8 @@ def _create_workspace(
     name: str,
     organization_id: str,
     *,
-    description: Optional[str] = None,
-    organization_name: Optional[str] = None,
+    description: str | None = None,
+    organization_name: str | None = None,
 ) -> str:
     """Create a workspace through the API and add it to `caller_info`.
 
@@ -985,7 +975,7 @@ def _create_workspace_from_prompt(
     caller_info: CallerInfo,
     *,
     organization_id: str,
-    organization_name: Optional[str] = None,
+    organization_name: str | None = None,
     default_name: str,
 ) -> str:
     """Prompt for the name and description of a workspace, then create it.
@@ -1056,7 +1046,7 @@ def _select_or_create_workspace(
 @requires_workspace
 @track_command(operation="workspace", suboperation="deploy")
 def deploy_manifest(
-    deployment: Optional[str] = None,
+    deployment: str | None = None,
     dry_run: bool = False,
     show_manifest: bool = False,
     *,
@@ -1206,8 +1196,8 @@ def _sync_configuration(
 @requires_workspace
 @track_command(operation="job.runs", suboperation="info")
 def get_job_run_info(
-    job_path_or_name: Optional[str] = None,
-    run_number: Optional[int] = None,
+    job_path_or_name: str | None = None,
+    run_number: int | None = None,
     *,
     workspace: Workspace[Sync],
 ) -> None:
@@ -1229,8 +1219,8 @@ def get_job_run_info(
 @requires_workspace
 @track_command(operation="job.runs", suboperation="result")
 def get_job_run_result(
-    job_path_or_name: Optional[str] = None,
-    run_number: Optional[int] = None,
+    job_path_or_name: str | None = None,
+    run_number: int | None = None,
     *,
     as_json: bool = False,
     only_payload: bool = False,
@@ -1255,8 +1245,8 @@ def get_job_run_result(
 @requires_workspace
 @track_command(operation="job", suboperation="logs")
 def logs(
-    job_path_or_name: Optional[str] = None,
-    run_number: Optional[int] = None,
+    job_path_or_name: str | None = None,
+    run_number: int | None = None,
     *,
     follow: bool = False,
     workspace: Workspace[Sync],
@@ -1273,8 +1263,8 @@ def logs(
 @requires_workspace
 @track_command(operation="job.runs", suboperation="logs")
 def job_run_logs(
-    job_path_or_name: Optional[str] = None,
-    run_number: Optional[int] = None,
+    job_path_or_name: str | None = None,
+    run_number: int | None = None,
     *,
     follow: bool = False,
     workspace: Workspace[Sync],
@@ -1288,8 +1278,8 @@ def job_run_logs(
 
 
 def _fetch_run_logs(
-    job_path_or_name: Optional[str] = None,
-    run_number: Optional[int] = None,
+    job_path_or_name: str | None = None,
+    run_number: int | None = None,
     *,
     follow: bool = False,
     workspace: Workspace[Sync],
@@ -1343,7 +1333,7 @@ def _fetch_run_logs(
 @requires_workspace
 @track_command(operation="job.runs", suboperation="list")
 def get_runs(
-    job_path_or_name: Optional[str] = None,
+    job_path_or_name: str | None = None,
     *,
     running: bool = False,
     workspace: Workspace[Sync],
@@ -1381,7 +1371,7 @@ def get_deployments(*, workspace: Workspace[Sync]) -> None:
 @requires_workspace
 @track_command(operation="workspace.deployment", suboperation="info")
 def get_deployment_info(
-    deployment_version_no: Optional[int] = None,
+    deployment_version_no: int | None = None,
     *,
     workspace: Workspace[Sync],
 ) -> None:
@@ -1412,8 +1402,8 @@ def cancel(
 @requires_workspace
 @track_command(operation="job.runs", suboperation="cancel")
 def cancel_job_run(
-    job_path_or_name: Optional[str] = None,
-    run_number: Optional[int] = None,
+    job_path_or_name: str | None = None,
+    run_number: int | None = None,
     *,
     workspace: Workspace[Sync],
 ) -> None:
@@ -1425,8 +1415,8 @@ def cancel_job_run(
 
 
 def _request_run_cancel(
-    job_path_or_name: Optional[str] = None,
-    run_number: Optional[int] = None,
+    job_path_or_name: str | None = None,
+    run_number: int | None = None,
     *,
     workspace: Workspace[Sync],
 ) -> None:
@@ -1472,7 +1462,7 @@ def get_configurations(*, workspace: Workspace[Sync]) -> None:
 @requires_workspace
 @track_command(operation="workspace.configuration", suboperation="info")
 def get_configuration_info(
-    configuration_version_no: Optional[int] = None,
+    configuration_version_no: int | None = None,
     *,
     workspace: Workspace[Sync],
 ) -> None:
@@ -1527,30 +1517,24 @@ def _swap_browser_url(url: str, session: CliSession) -> str:
     return urls.with_swap_code(url, code) if code else url
 
 
-def _browser_url_for(url: str, session: CliSession) -> Optional[str]:
+def _browser_url_for(url: str, session: CliSession) -> str | None:
     """Swap-coded browser URL, or None when non-interactive (avoids minting an unused code)."""
     if not fmt.is_interactive():
         return None
     return _swap_browser_url(url, session)
 
 
-def _open_app_url(url: str, session: CliSession) -> None:
-    """Open a web-app URL in the browser, attaching a single-use swap code so
-    the page lands logged-in."""
-    open_url(_swap_browser_url(url, session))
-
-
 def _do_run(
     selectors: list[str],
     *,
     available_selectors: list[str],
-    deployment: Optional[str] = None,
-    selector_or_job_ref: Optional[str] = None,
+    deployment: str | None = None,
+    selector_or_job_ref: str | None = None,
     default_selector: str = "batch",
-    forbidden_job_type: Optional[str] = None,
+    forbidden_job_type: str | None = None,
     follow: bool = True,
     refresh: bool = False,
-    job_ref: Optional[str] = None,
+    job_ref: str | None = None,
     session: CliSession,
     workspace: Workspace[Sync],
 ) -> None:
@@ -1558,8 +1542,8 @@ def _do_run(
     `pipeline run`.
 
     The job comes from `selectors`, or from `selector_or_job_ref` and
-    `default_selector`, which override them. An interactive job opens its URL in the
-    browser.
+    `default_selector`, which override them. An interactive job prints its data app
+    URL and opens it in the browser when the CLI is interactive.
     """
     if deployment:
         manifest, manifest_hash, api_jobs, warnings = _generate_local_manifest(
@@ -1630,7 +1614,7 @@ def _do_run(
                 url = _fetch_job_info(workspace, triggered.job_id).job_url
                 if url:
                     skip_info["web_url"] = url
-            except Exception:
+            except Exception:  # noqa: BLE001, S110 -- the link is optional; the skip is still printed
                 pass
         _print_trigger_skip(skip_info)
         return
@@ -1667,9 +1651,8 @@ def _do_run(
         try:
             url = _fetch_job_info(workspace, triggered.job_id).job_url
             if url:
-                fmt.echo(f"Opening {url}")
-                _open_app_url(url, session)
-        except Exception:
+                _print_served_app_url(url, _browser_url_for(url, session))
+        except Exception:  # noqa: BLE001 -- opening the data app is best-effort
             # Raw job_ref — a trigger result lacks the definition format_job_selector wants.
             fmt.warning(f"Failed to open the data app URL of {triggered.job_ref}")
 
@@ -1694,11 +1677,11 @@ def _do_run(
 @requires_workspace
 @track_command(operation="job", suboperation="run")
 def run(
-    selector_or_job_ref: Optional[str] = None,
-    deployment: Optional[str] = None,
+    selector_or_job_ref: str | None = None,
+    deployment: str | None = None,
     follow: bool = False,
     refresh: bool = False,
-    job_ref: Optional[str] = None,
+    job_ref: str | None = None,
     *,
     session: CliSession,
     workspace: Workspace[Sync],
@@ -1725,10 +1708,10 @@ def run(
 @requires_workspace
 @track_command(operation="job", suboperation="serve")
 def serve(
-    selector_or_job_ref: Optional[str] = None,
-    deployment: Optional[str] = None,
+    selector_or_job_ref: str | None = None,
+    deployment: str | None = None,
     follow: bool = False,
-    job_ref: Optional[str] = None,
+    job_ref: str | None = None,
     *,
     session: CliSession,
     workspace: Workspace[Sync],
@@ -1814,7 +1797,7 @@ def trigger(
 @track_command(operation="pipeline", suboperation="run")
 def run_pipeline(
     pipeline_name: str,
-    job_ref: Optional[str] = None,
+    job_ref: str | None = None,
     follow: bool = False,
     refresh: bool = False,
     *,
@@ -1905,8 +1888,8 @@ def _follow_run_logs(
 
 def _follow_job_run(
     run_id: UUID,
-    final_states: Set[JobRunStatus],
-    start_status: Optional[JobRunStatus] = None,
+    final_states: set[JobRunStatus],
+    start_status: JobRunStatus | None = None,
     *,
     workspace: Workspace[Sync],
 ) -> None:
@@ -1981,7 +1964,7 @@ def open_dashboard(*, session: CliSession, workspace: Workspace[Sync]) -> None:
 @requires_workspace
 @track_command(operation="job", suboperation="show")
 def show_job(
-    selector_or_job_name: Optional[str] = None,
+    selector_or_job_name: str | None = None,
     *,
     session: CliSession,
     workspace: Workspace[Sync],
@@ -1998,8 +1981,8 @@ def show_job(
 @requires_workspace
 @track_command(operation="job.runs", suboperation="show")
 def show_job_run(
-    selector_or_job_name: Optional[str] = None,
-    run_number: Optional[int] = None,
+    selector_or_job_name: str | None = None,
+    run_number: int | None = None,
     *,
     session: CliSession,
     workspace: Workspace[Sync],
@@ -2069,7 +2052,7 @@ def runtime_info(
             dry_run=True,
             workspace=workspace,
         )
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 -- reported as a warning
         fmt.warning(f"Failed to fetch the deploy plan: {e}")
         return
 
@@ -2117,7 +2100,7 @@ def jobs_list(
 @requires_workspace
 @track_command(operation="job", suboperation="info")
 def job_info(
-    job_path_or_name: Optional[str] = None,
+    job_path_or_name: str | None = None,
     *,
     workspace: Workspace[Sync],
 ) -> None:
@@ -2131,7 +2114,7 @@ def job_info(
 
 
 def _toggle_schedule_pause(
-    selectors: Optional[list[str]],
+    selectors: list[str] | None,
     *,
     pause: bool,
     workspace: Workspace[Sync],
@@ -2182,7 +2165,7 @@ def _toggle_schedule_pause(
 @requires_workspace
 @track_command(operation="job", suboperation="pause")
 def pause_job(
-    selectors: Optional[list[str]] = None,
+    selectors: list[str] | None = None,
     *,
     workspace: Workspace[Sync],
 ) -> None:
@@ -2193,14 +2176,14 @@ def pause_job(
 @requires_workspace
 @track_command(operation="job", suboperation="resume")
 def resume_job(
-    selectors: Optional[list[str]] = None,
+    selectors: list[str] | None = None,
     *,
     workspace: Workspace[Sync],
 ) -> None:
     _toggle_schedule_pause(selectors, pause=False, workspace=workspace)
 
 
-def _variable_scope_label(profile: Optional[str]) -> str:
+def _variable_scope_label(profile: str | None) -> str:
     return f"profile '{profile}'" if profile else "the workspace scope"
 
 
@@ -2208,7 +2191,7 @@ def _variable_scope_label(profile: Optional[str]) -> str:
 @requires_workspace
 @track_command(operation="workspace.variable", suboperation="list")
 def variable_list(
-    profile: Optional[str] = None,
+    profile: str | None = None,
     workspace_only: bool = False,
     *,
     workspace: Workspace[Sync],
@@ -2227,8 +2210,8 @@ def variable_list(
 def variable_set(
     name: str,
     secret: bool,
-    value: Optional[str] = None,
-    profile: Optional[str] = None,
+    value: str | None = None,
+    profile: str | None = None,
     *,
     workspace: Workspace[Sync],
 ) -> None:
@@ -2251,7 +2234,7 @@ def variable_set(
 @track_command(operation="workspace.variable", suboperation="delete")
 def variable_delete(
     name: str,
-    profile: Optional[str] = None,
+    profile: str | None = None,
     allow_missing: bool = False,
     *,
     workspace: Workspace[Sync],

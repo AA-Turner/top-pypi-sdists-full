@@ -45,6 +45,7 @@ if TYPE_CHECKING:
         TaskGroupEvent,
         TaskGroupInvocationObligation,
         TaskGroupQuiescenceResolution,
+        TaskGroupQuiescenceStatus,
         TaskGroupSnapshot,
     )
     from cayu.tasks.handler_cancellation import TaskStopRequest
@@ -104,7 +105,11 @@ from cayu.storage import _sqlite_connection as sqlite_connection
 from cayu.storage import _sqlite_records as sqlite_records
 from cayu.storage import _sqlite_support as sqlite_support
 from cayu.storage import migrations as schema
-from cayu.storage._dispatch_order_schema import DISPATCH_ORDER_REVISION, EARLIEST_DISPATCH_SQL
+from cayu.storage._dispatch_order_schema import (
+    DISPATCH_ORDER_REVISION,
+    EARLIEST_DISPATCH_SQL,
+    dispatch_ahead_sql,
+)
 from cayu.storage._phase_timing import TimedStoreLock
 from cayu.storage._sqlite_connection import _run_off_thread_with_connection_ownership
 from cayu.storage.targets import require_sqlite_store_allowed
@@ -118,7 +123,7 @@ from cayu.tasks._active_keys import (
 )
 from cayu.tasks._cancellation import (
     _accepts_cancellation_request,
-    _deferrable_root,
+    _allows_live_claim_cancellation_reconciliation,
     _expired_dispatched_task_cancellation,
     _reclaim_dispatched_task,
     _reconciled_task_cancellation,
@@ -136,6 +141,7 @@ from cayu.tasks._claim_fence import (
     released_claim_lease,
     validate_claim_generation,
 )
+from cayu.tasks._concurrency_keys import is_dispatch_key
 from cayu.tasks._deferral import (
     checked_dispatch_event,
     deferred_availability,
@@ -158,6 +164,7 @@ from cayu.tasks._lifecycle import (
     _can_attach_claimed_task_state,
     _copy_optional_status_payload,
     _copy_optional_status_reason,
+    _copy_release_reason,
     _ensure_can_hold_task,
     _ensure_can_resume_task,
     _ensure_can_transition,
@@ -615,6 +622,28 @@ class SQLiteTaskStore(TaskStore):
 
         return await list_events(self, group_id, after_sequence=after_sequence, limit=limit)
 
+    async def list_task_groups(
+        self,
+        *,
+        quiescence_statuses: Sequence[TaskGroupQuiescenceStatus] | None = None,
+        after_group_id: str | None = None,
+        limit: int = 100,
+    ) -> list[TaskGroupSnapshot]:
+        from cayu.storage._sqlite_task_groups import list_groups
+
+        return await list_groups(
+            self,
+            quiescence_statuses=quiescence_statuses,
+            after_group_id=after_group_id,
+            limit=limit,
+        )
+
+    @runtime_collection_read
+    async def find_task_group_id(self, task_id: str) -> str | None:
+        from cayu.storage._sqlite_task_groups import find_group_id
+
+        return await find_group_id(self, task_id)
+
     @runtime_task_creation
     async def create_task_graph(self, request: TaskGraphCreate) -> TaskGraphCreationReceipt:
         from cayu.storage._sqlite_task_graphs import create_graph
@@ -635,6 +664,7 @@ class SQLiteTaskStore(TaskStore):
 
         return await list_events(self, graph_id, after_sequence=after_sequence, limit=limit)
 
+    supports_release_reasons: ClassVar[bool] = True
     supports_task_scheduling: ClassVar[bool] = True
     supports_lease_clock: ClassVar[bool] = True
     supports_task_topology: ClassVar[bool] = True
@@ -4031,6 +4061,31 @@ class SQLiteTaskStore(TaskStore):
         key = await unscoped_active_key(key)
         return await self._task_readers.run(lambda connection: _load_active_task(connection, key))
 
+    async def load_blocking_task(self, task: Task, *, _access_bounds=None) -> Task | None:
+        from cayu.tasks.access import visible_blocking_task
+
+        key = task.concurrency_key
+        if key is None or task.status is not TaskStatus.PENDING:
+            return None
+        now = sqlite_records.format_datetime(self._ownership_clock())
+        created_at = sqlite_records.format_datetime(task.created_at)
+
+        def read(connection: sqlite3.Connection) -> Task | None:
+            row = connection.execute(
+                "SELECT * FROM cayu_tasks WHERE concurrency_key = ? AND id != ? AND "
+                + _busy_concurrency_key_sql()
+                + " LIMIT 1",
+                (key, task.id, now),
+            ).fetchone()
+            if row is None and is_dispatch_key(key):
+                row = connection.execute(
+                    "SELECT * FROM cayu_tasks WHERE " + dispatch_ahead_sql("?"),
+                    (key, created_at, task.id),
+                ).fetchone()
+            return None if row is None else sqlite_records.task_from_row(row)
+
+        return visible_blocking_task(await self._task_readers.run(read), _access_bounds)
+
     def _record_task_transition_unlocked(
         self,
         prior: Task | None,
@@ -4103,17 +4158,24 @@ class SQLiteTaskStore(TaskStore):
         return state
 
     def _requeue_task_series_unlocked(
-        self, existing: TaskSeriesState, state: TaskSeriesState, queued: Task, now: datetime
+        self,
+        existing: TaskSeriesState,
+        state: TaskSeriesState,
+        queued: Task,
+        now: datetime,
+        *,
+        withdrawn: list[str] | None = None,
     ) -> TaskSeriesState:
         """Move a saved series' queued occurrence, one nothing started, to its definition."""
-        planned, following = advance_series(
-            state, after=now, now=now, load=self._load_task_unlocked
-        )
-        if keeps_queued(state, planned, following, queued, now=now):
-            if state.series == existing.series:
-                return existing
-            self._save_task_series_unlocked(state)
-            return state
+        if queued.available_at is not None and queued.available_at > now:
+            planned, following = advance_series(
+                state, after=now, now=now, load=self._load_task_unlocked
+            )
+            if keeps_queued(state, planned, following, queued, now=now):
+                if state.series == existing.series:
+                    return existing
+                self._save_task_series_unlocked(state)
+                return state
         created = None
         if not state.paused:
             state, created = advance_series(
@@ -4133,6 +4195,8 @@ class SQLiteTaskStore(TaskStore):
         self._save_task_series_unlocked(state)
         request, error = withdrawal(queued)
         self._cancel_scheduled_task_unlocked(request, error=error)
+        if withdrawn is not None:
+            withdrawn.append(queued.id)
         return state
 
     def _queued_occurrence_unlocked(self, state: TaskSeriesState | None) -> Task | None:
@@ -4141,7 +4205,12 @@ class SQLiteTaskStore(TaskStore):
         return self._load_task_unlocked(state.next_task_id)
 
     def _save_task_series_requeued_unlocked(
-        self, series: TaskSeries, now: datetime
+        self,
+        series: TaskSeries,
+        now: datetime,
+        *,
+        withdraw_due: bool = False,
+        withdrawn: list[str] | None = None,
     ) -> TaskSeriesState:
         existing = self._load_task_series_unlocked(series.series_id)
         state = saved_series_state(existing, series, now=now)
@@ -4151,22 +4220,32 @@ class SQLiteTaskStore(TaskStore):
             )
             found = self._queued_occurrence_unlocked(planned)
             if found is not None and leftover_occurrence(state, created, found, now=now):
-                return self._requeue_task_series_unlocked(state, state, found, now)
+                return self._requeue_task_series_unlocked(
+                    state, state, found, now, withdrawn=withdrawn
+                )
             return self._settle_task_series_unlocked(state, after=None)
         queued = self._queued_occurrence_unlocked(existing)
-        if queued is not None and withdrawable(queued, now=now):
-            return self._requeue_task_series_unlocked(existing, state, queued, now)
+        if queued is not None and withdrawable(
+            queued, now=now, withdraw_due=withdraw_due, series=state.series
+        ):
+            return self._requeue_task_series_unlocked(
+                existing, state, queued, now, withdrawn=withdrawn
+            )
         if state.series == existing.series and not needs_occurrence(existing, queued):
             return existing
         return self._settle_task_series_unlocked(state, after=now)
 
     async def save_task_series(
-        self, series: TaskSeries, *, requeue: bool = False
+        self, series: TaskSeries, *, requeue: bool = False, withdraw_due: bool = False
     ) -> TaskSeriesState:
+        if withdraw_due and not requeue:
+            raise ValueError("withdraw_due requires requeue=True.")
         async with self._lock:
             with self._verified_transaction_unlocked():
                 if requeue:
-                    return self._save_task_series_requeued_unlocked(series, self._clock())
+                    return self._save_task_series_requeued_unlocked(
+                        series, self._clock(), withdraw_due=withdraw_due
+                    )
                 existing = self._load_task_series_unlocked(series.series_id)
                 state = saved_series_state(existing, series, now=self._clock())
                 return self._settle_task_series_unlocked(
@@ -4197,15 +4276,27 @@ class SQLiteTaskStore(TaskStore):
                 state = paused_series_state(existing, paused=paused, now=self._clock())
                 return self._settle_task_series_unlocked(state, after=self._clock())
 
-    def _delete_task_series_unlocked(self, series_id: str, *, withdraw_queued: bool) -> bool:
+    def _delete_task_series_unlocked(
+        self,
+        series_id: str,
+        *,
+        withdraw_queued: bool,
+        withdraw_due: bool = False,
+        now: datetime | None = None,
+        withdrawn: list[str] | None = None,
+    ) -> bool:
         state = self._load_task_series_unlocked(series_id) if withdraw_queued else None
         cursor = self._connection.execute(
             "DELETE FROM cayu_task_series WHERE series_id = ?", (series_id,)
         )
         queued = self._queued_occurrence_unlocked(state)
-        if queued is not None and withdrawable(queued, now=self._clock()):
+        if queued is not None and withdrawable(
+            queued, now=self._clock() if now is None else now, withdraw_due=withdraw_due
+        ):
             request, error = withdrawal(queued)
             self._cancel_scheduled_task_unlocked(request, error=error)
+            if withdrawn is not None:
+                withdrawn.append(queued.id)
         return cursor.rowcount == 1
 
     async def delete_task_series(self, series_id: str, *, withdraw_queued: bool = False) -> bool:
@@ -4214,13 +4305,17 @@ class SQLiteTaskStore(TaskStore):
                 return self._delete_task_series_unlocked(series_id, withdraw_queued=withdraw_queued)
 
     async def reconcile_task_series(
-        self, wanted: tuple[TaskSeries, ...], *, prefix: str
+        self, wanted: tuple[TaskSeries, ...], *, prefix: str, withdraw_due: bool = False
     ) -> TaskSeriesReconciliation:
         async with self._lock:
             with self._verified_transaction_unlocked():
                 now = self._clock()
+                withdrawn: list[str] = []
                 states = tuple(
-                    self._save_task_series_requeued_unlocked(series, now) for series in wanted
+                    self._save_task_series_requeued_unlocked(
+                        series, now, withdraw_due=withdraw_due, withdrawn=withdrawn
+                    )
+                    for series in wanted
                 )
                 kept = {series.series_id for series in wanted}
                 rows = self._connection.execute(
@@ -4230,8 +4325,16 @@ class SQLiteTaskStore(TaskStore):
                 ).fetchall()
                 retired = tuple(row[0] for row in rows if row[0] not in kept)
                 for series_id in retired:
-                    self._delete_task_series_unlocked(series_id, withdraw_queued=True)
-                return TaskSeriesReconciliation(series=states, retired=retired)
+                    self._delete_task_series_unlocked(
+                        series_id,
+                        withdraw_queued=True,
+                        withdraw_due=withdraw_due,
+                        now=now,
+                        withdrawn=withdrawn,
+                    )
+                return TaskSeriesReconciliation(
+                    series=states, retired=retired, withdrawn=tuple(sorted(withdrawn))
+                )
 
     async def list_task_series(self, *, limit: int = 100, offset: int = 0) -> list[TaskSeriesState]:
         limit, offset = series_page(limit, offset)
@@ -4416,7 +4519,7 @@ class SQLiteTaskStore(TaskStore):
                 raise TaskScheduleConflict("Schedule operation identity has different content.")
             return retained
         prior = self._require_task_unlocked(request.task_id)
-        state = require_schedule_mutation(prior, request.expected_revision)
+        state = require_schedule_mutation(prior, request.expected_revision, cancel=True)
         updated = self._finish_task_in_transaction_unlocked(
             prior.id, TaskStatus.CANCELLED, result=None, error=error
         )
@@ -4894,8 +4997,8 @@ class SQLiteTaskStore(TaskStore):
         release_plan_id: str | None = None,
     ) -> None:
         from cayu.tasks._session_retention_fence import (
+            remaining_retention_claim,
             require_retention_predecessor,
-            retention_claim_superseded,
             retention_epoch,
         )
 
@@ -4931,16 +5034,22 @@ class SQLiteTaskStore(TaskStore):
                     "SELECT claim_json FROM cayu_task_session_closure_claims WHERE session_id = ?",
                     (session_id,),
                 ).fetchone()
-                if row is not None and retention_claim_superseded(
-                    TaskSessionClosureClaim.model_validate_json(row[0]),
-                    session_instance_id,
-                    run_epoch,
-                    release_plan_id=release_plan_id,
-                ):
-                    self._connection.execute(
-                        "DELETE FROM cayu_task_session_closure_claims WHERE session_id = ?",
-                        (session_id,),
+                if row is not None:
+                    retained = TaskSessionClosureClaim.model_validate_json(row[0])
+                    remaining = remaining_retention_claim(
+                        retained, session_instance_id, run_epoch, release_plan_id=release_plan_id
                     )
+                    if remaining is None:
+                        self._connection.execute(
+                            "DELETE FROM cayu_task_session_closure_claims WHERE session_id = ?",
+                            (session_id,),
+                        )
+                    elif remaining != retained:
+                        self._connection.execute(
+                            "UPDATE cayu_task_session_closure_claims "
+                            "SET plan_id = ?, claim_json = ? WHERE session_id = ?",
+                            (remaining.plan_id, remaining.model_dump_json(), session_id),
+                        )
 
     async def load_session_closure_claim(self, session_id: str) -> TaskSessionClosureClaim | None:
         session_id = require_clean_nonblank(session_id, "session_id")
@@ -4967,7 +5076,10 @@ class SQLiteTaskStore(TaskStore):
 
                 if claim.purpose == "deletion":
                     require_deletion_ready(self, claim.task_ids)
-                from cayu.tasks._session_retention_fence import require_current_retention_claim
+                from cayu.tasks._session_retention_fence import (
+                    admit_retained_claim,
+                    require_current_retention_claim,
+                )
 
                 if claim.retention_run_epoch is not None:
                     floor = self._current_retention_floor_unlocked(claim.session_id)
@@ -4979,11 +5091,22 @@ class SQLiteTaskStore(TaskStore):
                 ).fetchone()
                 if row is not None:
                     existing = TaskSessionClosureClaim.model_validate_json(row["claim_json"])
-                    if existing != claim or row["plan_id"] != claim.plan_id:
+                    if row["plan_id"] != existing.plan_id:
                         raise ValueError(
                             "Task closure claim conflicts with its retained authority."
                         )
+                    admitted = admit_retained_claim(
+                        existing, claim, plan_release=self.supports_session_retention_plan_release
+                    )
+                    if existing != admitted:
+                        self._connection.execute(
+                            "UPDATE cayu_task_session_closure_claims "
+                            "SET plan_id = ?, claim_json = ? WHERE session_id = ?",
+                            (admitted.plan_id, admitted.model_dump_json(), claim.session_id),
+                        )
                 else:
+                    if claim.additional_plan_ids:
+                        raise ValueError("Cannot create a closure with multiple plans.")
                     rows = self._connection.execute(
                         "SELECT id, status, worker_id, lease_expires_at FROM cayu_tasks "
                         "WHERE session_id = ? LIMIT ?",
@@ -5692,7 +5815,11 @@ class SQLiteTaskStore(TaskStore):
                             if request.error is None
                             else sqlite_records.json_dumps(request.error)
                         ),
-                        sqlite_records.format_datetime(now),
+                        (
+                            None
+                            if status is TaskStatus.CANCELLED
+                            else sqlite_records.format_datetime(now)
+                        ),
                         sqlite_records.format_datetime(now),
                         sqlite_records.format_datetime(now),
                         request.task_id,
@@ -6477,8 +6604,13 @@ class SQLiteTaskStore(TaskStore):
                     committed_at=now,
                 )
                 settled = result.task
+                fence_clause, fence_param = (
+                    ("claim_generation = ?", request.claim_generation)
+                    if _allows_live_claim_cancellation_reconciliation(task, request)
+                    else ("lease_expires_at <= ?", sqlite_records.format_datetime(now))
+                )
                 cursor = self._connection.execute(
-                    """
+                    f"""
                     UPDATE cayu_tasks
                     SET status = ?, status_reason = NULL, status_payload_json = ?,
                         result_json = NULL, error_json = ?, worker_id = NULL,
@@ -6486,7 +6618,7 @@ class SQLiteTaskStore(TaskStore):
                         started_at = ?, completed_at = ?, updated_at = ?
                     WHERE id = ? AND status IN (?, ?) AND status_reason = ?
                       AND worker_id = ? AND lease_expires_at = ?
-                      AND lease_expires_at <= ? AND retry_series_json IS NULL
+                      AND {fence_clause} AND retry_series_json IS NULL
                     """,
                     (
                         str(settled.status),
@@ -6501,7 +6633,7 @@ class SQLiteTaskStore(TaskStore):
                         request.expected_status_reason,
                         request.original_worker_id,
                         sqlite_records.format_datetime(request.original_lease_expires_at),
-                        sqlite_records.format_datetime(now),
+                        fence_param,
                     ),
                 )
                 if cursor.rowcount != 1:
@@ -6987,6 +7119,30 @@ class SQLiteTaskStore(TaskStore):
         lease_expires_at: datetime | None = None,
         claim_generation: int | None = None,
     ) -> bool:
+        _, elapsed = await self._retry_deadline_snapshot(
+            task_id, worker_id, lease_expires_at=lease_expires_at, claim_generation=claim_generation
+        )
+        return elapsed
+
+    async def inspect_task_retry_dispatch(
+        self,
+        task_id: str,
+        worker_id: str,
+        *,
+        claim_generation: int,
+    ) -> tuple[Task, bool]:
+        return await self._retry_deadline_snapshot(
+            task_id, worker_id, claim_generation=claim_generation
+        )
+
+    async def _retry_deadline_snapshot(
+        self,
+        task_id: str,
+        worker_id: str,
+        *,
+        lease_expires_at: datetime | None = None,
+        claim_generation: int | None = None,
+    ) -> tuple[Task, bool]:
         task_id = require_clean_nonblank(task_id, "task_id")
         worker_id = require_clean_nonblank(worker_id, "worker_id")
         expected_lease = (
@@ -7011,7 +7167,7 @@ class SQLiteTaskStore(TaskStore):
                     series_now=self._clock(),
                 )
                 self._connection.commit()
-                return elapsed
+                return task, elapsed
             except BaseException:
                 self._connection.rollback()
                 raise
@@ -7567,6 +7723,7 @@ class SQLiteTaskStore(TaskStore):
                     """
                     UPDATE cayu_tasks
                     SET status = ?,
+                        status_reason = NULL,
                         worker_id = ?,
                         lease_expires_at = ?,
                         claim_generation = claim_generation + 1,
@@ -7844,8 +8001,7 @@ class SQLiteTaskStore(TaskStore):
                 updated = _abandoned_restarted_task(
                     task,
                     request,
-                    blocked=_deferrable_root(task)
-                    and self._local_execution_fences_deferral(task.id),
+                    blocked=self._local_execution_fences_deferral(task.id),
                     now=self._ownership_clock(),
                 )
                 if updated is not task:
@@ -7861,9 +8017,11 @@ class SQLiteTaskStore(TaskStore):
         lease_expires_at: datetime | None = None,
         claim_generation: int | None = None,
         defer_seconds: float | None = None,
+        status_reason: str | None = None,
     ) -> Task:
         task_id = require_clean_nonblank(task_id, "task_id")
         worker_id = require_clean_nonblank(worker_id, "worker_id")
+        status_reason = _copy_release_reason(status_reason)
         claim_generation = validate_claim_generation(claim_generation)
         async with self._lock:
             with self._verified_transaction_unlocked():
@@ -7913,6 +8071,7 @@ class SQLiteTaskStore(TaskStore):
                     """
                     UPDATE cayu_tasks
                     SET status = ?,
+                        status_reason = COALESCE(?, status_reason),
                         worker_id = NULL,
                         lease_expires_at = NULL,
                         claim_generation = claim_generation + 1,
@@ -7931,6 +8090,7 @@ class SQLiteTaskStore(TaskStore):
                     """,
                     (
                         str(TaskStatus.PENDING),
+                        status_reason,
                         sqlite_records.format_optional_datetime(first_started_at),
                         sqlite_records.format_optional_datetime(available_at),
                         sqlite_records.format_datetime(now),
@@ -8388,7 +8548,11 @@ class SQLiteTaskStore(TaskStore):
                     "status_payload": None,
                     "result": result,
                     "error": error,
-                    "started_at": task.started_at or now,
+                    "started_at": (
+                        task.started_at
+                        if status is TaskStatus.CANCELLED
+                        else (task.started_at or now)
+                    ),
                     "completed_at": now,
                     "updated_at": now,
                     "interrupted_handoff_id": None,

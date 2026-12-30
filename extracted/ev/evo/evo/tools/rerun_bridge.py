@@ -2,22 +2,39 @@
 Functions for easier sending of evo data to Rerun.
 """
 
-from dataclasses import dataclass
-from packaging import version
-from typing import Sequence
+from __future__ import annotations
 
+from dataclasses import dataclass
+from itertools import pairwise
+from typing import TYPE_CHECKING, cast
+
+import matplotlib.cm
+import numpy as np
 import rerun as rr
-from rerun.datatypes import Float64ArrayLike, Float32ArrayLike, Rgba32ArrayLike
+from matplotlib.colors import Normalize, rgb2hex
+from packaging import version
 from rerun.experimental import ViewerClient
 
-import numpy as np
-import matplotlib.cm
-from matplotlib.colors import Normalize, rgb2hex
-
-from evo.core.trajectory import PosePath3D, PoseTrajectory3D
-from evo.tools.plot import color_cycle, PlotMode
+from evo.core.trajectory import PoseTrajectory3D
+from evo.core.units import METER_SCALE_FACTORS, Unit
 from evo.tools.settings import SETTINGS
-from evo.core.units import Unit, METER_SCALE_FACTORS
+
+# Shared visualization helpers, re-exported for external users.
+from evo.tools._plot_shared import PlotMode as PlotMode  # noqa: TC002
+from evo.tools._plot_shared import color_cycle
+from evo.tools._plot_shared import get_color_generator as get_color_generator
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from rerun.encodings import (
+        Float32ArrayLike,
+        Float64ArrayLike,
+        Rgba32ArrayLike,
+    )
+
+    from evo.core.trajectory import PosePath3D
+    from evo.type_aliases import Array1D, TimestampArray
 
 TIMELINE = "time"
 INDEX_TIMELINE = "index"
@@ -35,7 +52,7 @@ def _check_rerun_version(min_version: str) -> None:
 
 # Minimum required Rerun version.
 # Update also pyproject.toml when bumping this.
-_check_rerun_version("0.34.0")
+_check_rerun_version("0.45.0")
 
 
 def connect_or_spawn(
@@ -74,7 +91,7 @@ class Color:
             )
 
 
-def _to_time_column(timestamps: np.ndarray) -> rr.TimeColumn:
+def _to_time_column(timestamps: TimestampArray) -> rr.TimeColumn:
     return rr.TimeColumn(TIMELINE, timestamp=timestamps)
 
 
@@ -95,12 +112,17 @@ def ui_points_radii(value: Float32ArrayLike) -> Float32ArrayLike:
     return -np.abs(value)  # type: ignore
 
 
-def mapped_colors(cmap_name: str, values: np.ndarray) -> Sequence[int]:
+def mapped_colors(cmap_name: str, values: Array1D) -> Sequence[int]:
     """
     Creates a color sequence from scalar values using a matplotlib colormap.
     """
     # Rerun SDK has no colormap implementation? mpl to the rescue...
-    norm = Normalize(vmin=values.min(), vmax=values.max(), clip=True)
+    # cast: matplotlib accepts numpy scalars, but its stubs require Python floats :/
+    norm = Normalize(
+        vmin=cast("float", values.min()),
+        vmax=cast("float", values.max()),
+        clip=True,
+    )
     mapper = matplotlib.cm.ScalarMappable(norm, cmap_name)
     mapper.set_array(values)
     # <Archetype>.columns(..., colors= ) only works with int colors,
@@ -145,9 +167,7 @@ def send_line_strips(
     """
     Sends connections between trajectory poses as LineStrips3D to Rerun.
     """
-    strips = [
-        [a, b] for a, b in zip(traj.positions_xyz, traj.positions_xyz[1:])
-    ]
+    strips = [[a, b] for a, b in pairwise(traj.positions_xyz)]
 
     if isinstance(traj, PoseTrajectory3D):
         strip_timestamps = traj.timestamps[1:]
@@ -198,7 +218,7 @@ def send_scalars(
     entity_path: str,
     scalars: Float64ArrayLike,
     color: Color,
-    timestamps: np.ndarray | None = None,
+    timestamps: TimestampArray | None = None,
     labelname: str | None = None,
 ) -> None:
     """
@@ -237,7 +257,10 @@ def send_correspondence_strips(
         raise ValueError("trajectories must be synced")
 
     correspondences = [
-        [p1, p2] for p1, p2 in zip(traj_1.positions_xyz, traj_2.positions_xyz)
+        [p1, p2]
+        for p1, p2 in zip(
+            traj_1.positions_xyz, traj_2.positions_xyz, strict=True
+        )
     ]
 
     if isinstance(traj_1, PoseTrajectory3D):
@@ -362,7 +385,7 @@ def send_xyz_position_scalars(
         traj.timestamps if isinstance(traj, PoseTrajectory3D) else None
     )
 
-    for label, entity, col in zip(labels, entities, range(3)):
+    for label, entity, col in zip(labels, entities, range(3), strict=True):
         send_scalars(
             entity_path=entity,
             scalars=traj.positions_xyz[:, col] * scale,
@@ -391,7 +414,7 @@ def send_rpy_scalars(
         traj.timestamps if isinstance(traj, PoseTrajectory3D) else None
     )
 
-    for label, entity, col in zip(labels, entities, range(3)):
+    for label, entity, col in zip(labels, entities, range(3), strict=True):
         send_scalars(
             entity_path=entity,
             scalars=np.rad2deg(angles[:, col]),

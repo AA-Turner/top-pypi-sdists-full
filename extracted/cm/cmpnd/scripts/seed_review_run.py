@@ -59,6 +59,7 @@ import uuid
 # The captured fixtures already depend on this repository's serve scripts.
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "serve" / "scripts" / "seed_fixtures"))
 
+import several_rlm_calls  # noqa: E402 - found through the path above
 from submission import (  # noqa: E402 - found through the path above
     MODULE_CLASS_LABEL,
     complete_spans,
@@ -885,7 +886,9 @@ def main() -> int:
                 "candidates_rejected": 1,
                 "eta_seconds": 90,
             }
-            pcode, _ = _post(endpoint, f"/api/v1/optimizations/{running_op}/progress", live_progress, api_key)
+            pcode, _ = _post(
+                endpoint, f"/api/v1/optimizations/{running_op}/progress", live_progress, api_key, method="PATCH"
+            )
             log.info("patched live progress onto running run %s (status %s)", running_op, pcode)
         else:
             log.warning("running (interrupted) seed could not reserve an id")
@@ -925,6 +928,18 @@ def main() -> int:
             api_key,
         )
         log.info("seeded in-progress RLM notebook trace (status %s)", code)
+
+        # 4a') Plant the run with four RLM calls twice: finished, and
+        # open with two of its inner calls ended. The open one reads "Stale" 15
+        # minutes after the seed; several_rlm_calls.py --live replays it on demand.
+        learner_id = _ensure_program(endpoint, api_key, several_rlm_calls.PROGRAM_NAME)
+        learner_tags = _SEED_TAGS + ["several-rlm-calls"]
+        several = []
+        for moment in (4, 3):
+            start = now - datetime.timedelta(seconds=several_rlm_calls.MOMENTS[moment])
+            several.append(several_rlm_calls.trace_at(moment, start, program_id=learner_id, tags=learner_tags))
+        code, _ = _post(endpoint, "/api/v1/traces", several, api_key)
+        log.info("seeded the several-RLM-calls traces (status %s)", code)
 
         # 4b) Plant the two CMP-187 tool-span demo traces so every review app
         # shows RLM tool spans (SourceCategorizer, with a vision sub-LLM nested

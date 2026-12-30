@@ -1,4 +1,4 @@
-"""Spec 169 slice 23 (S-169-34): `decide levels`, `autonomy`, `window`, `roles`, `usage`,
+"""Spec 169 slice 23 (S-169-34): `zone levels`, `autonomy`, `window`, `roles`, `usage`,
 `product show` and `product ids` run from `commands/`, each reading the config by the strict
 `policy.load`. What each answers is its own old tests', moved onto the new commands; here are the
 frame's parts and the configs the old reader took and this one refuses"""
@@ -15,13 +15,12 @@ from shipmill import cli_command
 from shipmill.commands import (
     MOVED,
     autonomy,
-    decide_levels,
-    entry,
     product_ids,
     product_show,
     roles,
     usage,
     window,
+    zone_levels,
 )
 from shipmill.policy.table import raw
 from shipmill.policy.upgrade_catalogue import pending
@@ -70,7 +69,7 @@ def path(tmp_path: Path) -> str:
 def every(repo: Repo, path: str, *argv: str, tty: bool = False) -> dict[str, Ran]:
     """The seven commands run on the repo's checkout, nothing outside it read"""
     given: Sequence[tuple[Any, dict[str, Any]]] = (
-        (decide_levels, {}),
+        (zone_levels, {}),
         (autonomy, {"issues": lambda _root: repo.github}),
         (window, {"github": lambda _root: FakeGraphql()}),
         (roles, {"login": lambda: "hostuser", "environ": {}}),
@@ -86,13 +85,12 @@ def with_direction(repo: Repo, config: str) -> None:
 
 
 def test_s169_34_the_seven_commands_are_moved(repo: Repo, path: str) -> None:
-    """S-169-34: each is a module of `commands/` the old CLI doesn't know, and answers with `ok`
+    """S-169-34: each is a module of `commands/`, and answers with `ok`
     and its own words"""
     with_direction(repo, POLICY)
     for name, ran in every(repo, path, "--json").items():
         words = tuple(name.split())
         assert MOVED[words] == "_".join(words)
-        assert words not in entry.LEFT
         found = json.loads(ran.out)
         assert (ran.code, found["ok"], found["command"], ran.err) == (0, True, name, "")
         assert ran.out.count("\n") == 1
@@ -171,14 +169,14 @@ def test_s169_34_product_show_local_reads_no_config(repo: Repo) -> None:
 
 
 def test_s169_34_a_checkout_without_a_config(repo: Repo, path: str) -> None:
-    """Without a config `decide levels`, `autonomy` and `window` have none to read; the others
+    """Without a config `zone levels`, `autonomy` and `window` have none to read; the others
     answer as for one that sets nothing"""
     with_direction(repo, POLICY)
     repo.git.run("rm", "-q", repo.policy_file)
     repo.git.run("commit", "-q", "-m", "no config")
     repo.git.run("push", "-q", "origin", "main")
     ran = every(repo, path, "--json")
-    assert {name for name, found in ran.items() if found.code == 2} == {"decide levels", "autonomy", "window"}
+    assert {name for name, found in ran.items() if found.code == 2} == {"zone levels", "autonomy", "window"}
     assert answer(ran["roles"])["roles"] == {"maintainer": {"users": ["hostuser"], "teams": [], "fallback": False}}
     assert answer(ran["usage"]) == {"windows": [{"name": "session", "used": 24}], "threshold": None, "fanout": True}
 
@@ -187,8 +185,8 @@ def test_s169_34_a_malformed_sandbox_key_is_listed_and_the_rest_read(repo: Repo,
     """`refused` holds what `policy.load` drops with its reason: a malformed [agents.sandbox] key (R-5)"""
     with_direction(repo, POLICY + AGENTS + '[agents.sandbox]\ndomains = "nope"\n')
     ran = every(repo, path, "--json")
-    for name in ("decide levels", "autonomy", "roles"):
+    for name in ("zone levels", "autonomy", "roles"):
         [found] = answer(ran[name])["refused"]
         assert found["key"] == "[agents.sandbox] domains", name
         assert set(found) >= {"key", "spec", "off", "fix"}
-    assert "refused: [agents.sandbox] domains" in text(command(decide_levels, "--repo", str(repo.root), "--text"))
+    assert "refused: [agents.sandbox] domains" in text(command(zone_levels, "--repo", str(repo.root), "--text"))

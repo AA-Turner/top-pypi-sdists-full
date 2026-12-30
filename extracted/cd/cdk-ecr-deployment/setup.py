@@ -2,10 +2,10 @@ import json
 import setuptools
 
 kwargs = json.loads(
-    """
+    r"""
 {
     "name": "cdk-ecr-deployment",
-    "version": "4.3.16",
+    "version": "4.3.17",
     "description": "CDK construct to deploy docker image to Amazon ECR",
     "license": "Apache-2.0",
     "url": "https://github.com/cdklabs/cdk-ecr-deployment",
@@ -26,7 +26,7 @@ kwargs = json.loads(
     ],
     "package_data": {
         "cdk_ecr_deployment._jsii": [
-            "cdk-ecr-deployment@4.3.16.jsii.tgz"
+            "cdk-ecr-deployment@4.3.17.jsii.tgz"
         ],
         "cdk_ecr_deployment": [
             "py.typed"
@@ -36,7 +36,7 @@ kwargs = json.loads(
     "install_requires": [
         "aws-cdk-lib>=2.80.0, <3.0.0",
         "constructs>=10.5.1, <11.0.0",
-        "jsii>=1.144.0, <2.0.0",
+        "jsii>=1.145.0, <2.0.0",
         "publication>=0.0.3"
     ],
     "classifiers": [

@@ -1,0 +1,13 @@
+name: Test-folder PR check (caller)
+
+# Managed by Flywheel; do not edit by hand.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+
+jobs:
+  test-folder-pr-check:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/flywheel-test-folder-pr-check.yml

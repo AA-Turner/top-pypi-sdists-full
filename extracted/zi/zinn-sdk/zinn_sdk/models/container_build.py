@@ -42,17 +42,18 @@ class ContainerBuild:
             `failure_file` names it), `secrets_found` (the secret guard stopped the build before anything was built or
             deployed because keys were pasted into the code; `failure_file` lists them as `path:line rule` joined by `, `,
             never the key itself; a `.zinn-secret-allow` file at the repository root lists paths to skip), `unknown_stack`
-            (no file at the repository's root names a language we can build), `repo_private` (we may not read the
-            repository, or it does not exist), `repo_empty` (it has no commit), `branch_needed` (it names no default
-            branch), `upload_unusable` (the uploaded folder expired or is no archive), `build_memory` (a step ran out of
-            memory), `lockfile` (the lock file does not match the package list), `package_conflict` (two packages want
-            versions that do not go together), `package_missing` (a package or version does not exist), `script_missing`
-            (the build calls a script the app does not have), `base_image` (the Dockerfile's FROM image does not exist or is
-            private), `module_missing` (the code imports something that is not there), `code_error` (the compiler refused
-            the code), `network` (a download did not answer: build again), `step_failed` (a step stopped with an error only
-            the log names), `timed_out`, `unpaid` (the app's plan is not paid up), `replaced` (a newer build finished
-            first), `our_side` (our builder or image store stopped it: build again). `failure_file` names the package,
-            script, image or import where the log does. Empty when the cause is not one of these.
+            (no file at the repository's root names a language we can build), `folder_missing` (the link names a folder the
+            repository does not have; `failure_file` names it), `repo_private` (we may not read the repository, or it does
+            not exist), `repo_empty` (it has no commit), `branch_needed` (it names no default branch), `upload_unusable`
+            (the uploaded folder expired or is no archive), `build_memory` (a step ran out of memory), `lockfile` (the lock
+            file does not match the package list), `package_conflict` (two packages want versions that do not go together),
+            `package_missing` (a package or version does not exist), `script_missing` (the build calls a script the app does
+            not have), `base_image` (the Dockerfile's FROM image does not exist or is private), `module_missing` (the code
+            imports something that is not there), `code_error` (the compiler refused the code), `network` (a download did
+            not answer: build again), `step_failed` (a step stopped with an error only the log names), `timed_out`, `unpaid`
+            (the app's plan is not paid up), `replaced` (a newer build finished first), `our_side` (our builder or image
+            store stopped it: build again). `failure_file` names the package, script, image or import where the log does.
+            Empty when the cause is not one of these.
         failure_file (str | Unset): The Dockerfile path, COPY/ADD source, missing library or missing branch the failure
             names, or empty.
         log_tail (str | Unset): The last lines of the build log; only on `getContainerBuild`.

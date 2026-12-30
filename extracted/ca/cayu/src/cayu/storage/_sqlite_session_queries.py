@@ -102,10 +102,15 @@ from cayu.storage import _session_store_sql as session_store_sql
 from cayu.storage import _sqlite_aggregates as sqlite_aggregates
 from cayu.storage import _sqlite_records as sqlite_records
 from cayu.storage import _tool_usage_sql as tool_usage_sql
+from cayu.storage._knowledge_session_index_schema import (
+    SQLITE_MAINTENANCE_SOURCES,
+    SQLITE_RECHECK_ENTRY,
+)
 from cayu.storage._sqlite_connection import SQLiteOperationRunner
 
 if TYPE_CHECKING:
     from cayu.budgets.usage import SessionUsageSummary
+    from cayu.knowledge.records import KnowledgeRevisionRef
     from cayu.knowledge.usage import KnowledgeLookupTotal
     from cayu.runtime._cost_accounting_refresh import CostAccountingAuthority
     from cayu.runtime._usage_accounting import SessionUsageCache
@@ -668,6 +673,47 @@ async def read_usage_accounting(
     return await run_read(read)
 
 
+_SQLITE_READONLY_CODES = frozenset(
+    code
+    for name in (
+        "SQLITE_READONLY",
+        "SQLITE_READONLY_RECOVERY",
+        "SQLITE_READONLY_CANTLOCK",
+        "SQLITE_READONLY_ROLLBACK",
+        "SQLITE_READONLY_DBMOVED",
+        "SQLITE_READONLY_CANTINIT",
+        "SQLITE_READONLY_DIRECTORY",
+    )
+    if (code := getattr(sqlite3, name, None)) is not None
+)
+
+
+def _is_sqlite_readonly_error(exc: sqlite3.OperationalError) -> bool:
+    code = getattr(exc, "sqlite_errorcode", None)
+    if code in _SQLITE_READONLY_CODES:
+        return True
+    return "readonly" in str(exc).lower()
+
+
+async def _persist_cost_checkpoint(
+    run_write: SQLiteOperationRunner,
+    pending: Any,
+) -> None:
+    from cayu.storage._cost_checkpoint_schema import upsert_cost_checkpoint_sql
+
+    statement, params = upsert_cost_checkpoint_sql(pending, postgres=False)
+
+    def write(connection: sqlite3.Connection) -> None:
+        with connection:
+            connection.execute(statement, params)
+
+    try:
+        await run_write(write)
+    except sqlite3.OperationalError as exc:
+        if not _is_sqlite_readonly_error(exc):
+            raise
+
+
 @runtime_session_query
 async def read_cost_accounting(
     run_read: SQLiteOperationRunner,
@@ -685,6 +731,7 @@ async def read_cost_accounting(
     without_reservation_for: str | None = None,
     reserved_for: str | None = None,
     reported_charges: bool = False,
+    run_write: SQLiteOperationRunner | None = None,
 ) -> CostAccountingSnapshot:
     from cayu.runtime._cost_accounting import (
         COST_ACCOUNTING_PAGE_SIZE,
@@ -692,14 +739,31 @@ async def read_cost_accounting(
         cost_pending_events,
         require_no_pending_for_reservation_filter,
     )
-    from cayu.runtime._cost_accounting_refresh import CostAccountingRead
+    from cayu.runtime._cost_accounting_refresh import (
+        CostAccountingRead,
+        build_pending_checkpoint_write,
+        cost_accounting_cursor,
+        cost_checkpoint_persist_window_key,
+        cost_checkpoint_scope_eligible,
+        parse_stored_cost_checkpoint_rows,
+        select_cost_checkpoint_baseline,
+    )
+    from cayu.sessions._access_rules import _query_bounds
     from cayu.storage._cost_accounting_sql import (
         changed_cost_groups_statement,
         cost_boundary_statement,
         cost_group_lookup_statement,
         cost_group_statement,
     )
+    from cayu.storage._cost_checkpoint_schema import (
+        PendingCostCheckpointWrite,
+        load_cost_checkpoints_sql,
+    )
 
+    if type(details) is not bool or type(by_session) is not bool:
+        raise TypeError("Cost accounting output flags must be bools.")
+    if previous is not None and type(previous) is not CostAccountingSnapshot:
+        raise TypeError("previous must be a CostAccountingSnapshot.")
     query = cost_accounting_query(query)
     pending = cost_pending_events(query, additional_events)
     filters, lineage = session_store_sql.cost_read_filter_clauses(
@@ -711,14 +775,26 @@ async def read_cost_accounting(
     require_no_pending_for_reservation_filter(
         without_reservation_for, additional_events, reserved_for
     )
-    if filters:
-        # A filtered read never refreshes another read's snapshot.
+    bounded = _query_bounds.get() is not None
+    no_cursor = bool(filters) or bounded or bool(query.labels)
+    if no_cursor:
+        # Filtered, access-bounded, or label-matched reads depend on predicates
+        # outside the cursor's scope or mutable session labels.
         previous = None
+    pricing_snapshot, normalized_currency, base_cursor = cost_accounting_cursor(
+        query, pricing, currency, reported_charges
+    )
+    eligible = cost_checkpoint_scope_eligible(
+        query, details=details, by_session=by_session, filtered=bool(filters)
+    )
+    persist_window_key = cost_checkpoint_persist_window_key(query) if eligible else None
     plan = session_store_sql.build_accounting_event_query_sql(
         query, dialect=SQL_DIALECT, extra_after_sequence_clauses=filters
     )
 
-    def read(connection: sqlite3.Connection) -> CostAccountingSnapshot:
+    def read(
+        connection: sqlite3.Connection,
+    ) -> tuple[CostAccountingSnapshot, PendingCostCheckpointWrite | None]:
         with connection:
             connection.execute("BEGIN")
             generation_row = connection.execute(
@@ -771,19 +847,46 @@ async def read_cost_accounting(
             )
             boundary_sql, boundary_params = cost_boundary_statement(query, dialect=SQL_DIALECT)
             boundary = connection.execute(boundary_sql, boundary_params).fetchone()[0] or 0
+            selected_previous = previous
+            existing_target = None
+            repair = None
+            if eligible:
+                checkpoint_rows = connection.execute(
+                    load_cost_checkpoints_sql(postgres=False),
+                    (base_cursor.scope_digest, base_cursor.pricing_digest),
+                ).fetchall()
+                loaded = parse_stored_cost_checkpoint_rows(
+                    checkpoint_rows,
+                    scope_digest=base_cursor.scope_digest,
+                    pricing_digest=base_cursor.pricing_digest,
+                    generation=generation,
+                    currency=normalized_currency,
+                    expected_session_id=query.causal_budget_id or "cost-query",
+                    persist_window_key=persist_window_key,
+                )
+                selected_previous = select_cost_checkpoint_baseline(
+                    query,
+                    cursor=base_cursor.model_copy(update={"generation": generation}),
+                    authority=cost_authority,
+                    caller_previous=previous,
+                    checkpoints=loaded.valid,
+                )
+                existing_target = loaded.existing_target
+                repair = loaded.repair
             reducer = CostAccountingRead(
                 query,
-                pricing,
-                currency=currency,
+                pricing_snapshot,
+                currency=normalized_currency,
                 reported_charges=reported_charges,
                 details=details,
                 max_detail_bytes=max_detail_bytes,
-                previous=previous,
+                previous=selected_previous,
                 generation=generation,
                 through_sequence=boundary,
                 authority=cost_authority,
                 by_session=by_session,
                 additional_events=scoped_pending,
+                _pricing_is_snapshot=True,
             )
             source_plan = session_store_sql.build_accounting_event_query_sql(
                 reducer.source_query, dialect=SQL_DIALECT, extra_after_sequence_clauses=filters
@@ -806,20 +909,27 @@ async def read_cost_accounting(
                     cursor.close()
 
             if reducer.incremental:
-                statement, params = changed_cost_groups_statement(reducer, dialect=SQL_DIALECT)
-                cursor = connection.execute(statement, params)
-                try:
-                    while groups := cursor.fetchmany(COST_ACCOUNTING_PAGE_SIZE):
-                        for group in groups:
-                            add_group(
-                                (
-                                    group[0],
-                                    group[1] is not None,
-                                    group[1] if group[1] is not None else group[2],
+                assert reducer.previous is not None
+                unchanged_window = (
+                    query.since == reducer.old_query.since
+                    and query.until == reducer.old_query.until
+                    and reducer.previous.through_sequence >= boundary
+                )
+                if not unchanged_window:
+                    statement, params = changed_cost_groups_statement(reducer, dialect=SQL_DIALECT)
+                    cursor = connection.execute(statement, params)
+                    try:
+                        while groups := cursor.fetchmany(COST_ACCOUNTING_PAGE_SIZE):
+                            for group in groups:
+                                add_group(
+                                    (
+                                        group[0],
+                                        group[1] is not None,
+                                        group[1] if group[1] is not None else group[2],
+                                    )
                                 )
-                            )
-                finally:
-                    cursor.close()
+                    finally:
+                        cursor.close()
                 for key in reducer.remaining_pending_keys:
                     add_group(key)
             else:
@@ -834,9 +944,25 @@ async def read_cost_accounting(
                 finally:
                     cursor.close()
             snapshot = reducer.snapshot()
-            return snapshot if not filters else snapshot.model_copy(update={"cursor": None})
+            pending_write = (
+                build_pending_checkpoint_write(
+                    snapshot,
+                    persist_window_key=persist_window_key,
+                    existing_target=existing_target,
+                    repair=repair,
+                )
+                if eligible
+                else None
+            )
+            return (
+                snapshot if not no_cursor else snapshot.model_copy(update={"cursor": None}),
+                pending_write,
+            )
 
-    return await run_read(read)
+    snapshot, pending_write = await run_read(read)
+    if pending_write is not None and run_write is not None:
+        await _persist_cost_checkpoint(run_write, pending_write)
+    return snapshot
 
 
 @runtime_session_query
@@ -985,6 +1111,79 @@ async def stored_knowledge_lookup_totals(
             )
             for row in rows
         }
+
+    return await run_read(read)
+
+
+# Which merge sessions were asked about all of one group of ``merge_source_groups``.
+_MERGE_SESSION_HAS_A_GROUP = f"""EXISTS (
+    SELECT 1 FROM json_each(:groups) AS one WHERE NOT EXISTS (
+        SELECT 1 FROM json_each(one.value) AS wanted WHERE NOT EXISTS (
+            SELECT 1 FROM json_each({SQLITE_MAINTENANCE_SOURCES}) AS source
+            WHERE json_extract(source.value, '$.entry_id')
+                = json_extract(wanted.value, '$.entry_id')
+            AND json_extract(source.value, '$.revision') = coalesce(
+                json_extract(wanted.value, '$.revision'),
+                json_extract(source.value, '$.revision')
+            )
+        )
+    )
+)"""
+# ``holds`` is 0 for the sessions that wrote the entry, which the preview names itself. CROSS
+# JOIN keeps the lineage outside, so that the children come from the index on their parent.
+KNOWLEDGE_READER_SESSIONS_SQL = f"""
+WITH RECURSIVE shown(id) AS (
+    SELECT session_id FROM cayu_events
+    WHERE event_type = '{EventType.KNOWLEDGE_LOOKUP}'
+    AND coalesce(json_extract(payload_json, '$.store_id') = :store_id, 1)
+    AND EXISTS (
+        SELECT 1 FROM json_each(payload_json, CASE
+            WHEN json_type(payload_json, '$.shown_ids') IS NULL THEN '$.entry_ids'
+            ELSE '$.shown_ids' END) AS one
+        WHERE one.value = :entry_id AND typeof(one.key) = 'integer'
+    )
+    UNION
+    SELECT id FROM cayu_sessions WHERE {SQLITE_RECHECK_ENTRY} = :entry_id
+    UNION
+    SELECT id FROM cayu_sessions
+    WHERE {SQLITE_MAINTENANCE_SOURCES} IS NOT NULL AND {_MERGE_SESSION_HAS_A_GROUP}
+),
+lineage(id, holds) AS (
+    SELECT id, 1 FROM shown
+    UNION SELECT value, 0 FROM json_each(:written_by)
+    UNION SELECT child.id, 1 FROM lineage
+    CROSS JOIN cayu_sessions AS child ON child.parent_session_id = lineage.id
+)
+SELECT DISTINCT id FROM lineage WHERE holds AND id > :after ORDER BY id LIMIT :limit
+"""
+
+
+async def knowledge_reader_sessions(
+    run_read: SQLiteOperationRunner,
+    entry_id: str,
+    *,
+    store_id: str | None,
+    merged_from: Collection[Collection[KnowledgeRevisionRef]],
+    written_by: Collection[str],
+    limit: int,
+    after: str | None,
+) -> list[str]:
+    """One page of the sessions that were shown the entry, by id."""
+
+    from cayu.sessions.knowledge_usage import merge_source_groups
+
+    wanted = {
+        "entry_id": entry_id,
+        "store_id": store_id,
+        "groups": json.dumps(merge_source_groups(entry_id, merged_from)),
+        "written_by": json.dumps(list(written_by)),
+        "after": "" if after is None else after,
+        "limit": limit,
+    }
+
+    def read(connection: sqlite3.Connection) -> list[str]:
+        rows = connection.execute(KNOWLEDGE_READER_SESSIONS_SQL, wanted).fetchall()
+        return [str(row["id"]) for row in rows]
 
     return await run_read(read)
 
@@ -1777,10 +1976,15 @@ async def list_sessions(
     checkpoint_marker: str | None,
     access_bounds: SessionReadBounds | None = None,
     extra_clause: session_store_sql.SqlClause | None = None,
+    index: str | None = None,
+    source_sql: str | None = None,
     ownership_clock: Callable[[], datetime],
 ) -> SessionListResult:
-    if checkpoint_marker is None:
-        session_source_sql = "cayu_sessions"
+    if source_sql is not None:
+        session_source_sql = source_sql
+    elif checkpoint_marker is None:
+        # Without statistics SQLite prefers the index that saves the sort, and reads every row.
+        session_source_sql = "cayu_sessions" + ("" if index is None else f" INDEXED BY {index}")
     elif checkpoint_marker in _CHECKPOINT_MARKER_SESSION_SOURCES:
         session_source_sql = _CHECKPOINT_MARKER_SESSION_SOURCES[checkpoint_marker]
     else:

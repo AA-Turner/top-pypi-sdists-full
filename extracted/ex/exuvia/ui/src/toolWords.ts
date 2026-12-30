@@ -41,6 +41,9 @@ const WHOLE: Record<string, [string, string]> = {
   describe_project: ["describing the project", "described the project"],
   version: ["checking the exuvia version", "checked the exuvia version"],
   guide: ["reading the guide", "read the guide"],
+  // The compact agent's two tools (exuvia/guide.py), when what they were to call was left out.
+  read: ["looking at the project", "looked at the project"],
+  write: ["changing the project", "changed the project"],
   ask: ["asking you something", "asked you something"],
 };
 
@@ -55,6 +58,8 @@ const ON: Record<string, [string, string]> = {
   read_view_log: ["reading the console of", "read the console of"],
   interact_view: ["trying out", "tried out"],
   screenshot_view: ["looking at a picture of", "looked at a picture of"],
+  read_rows: ["reading the rows of", "read the rows of"],
+  edit_rows: ["changing rows of", "changed rows of"],
   define_param: ["setting the parameter", "set the parameter"],
   delete_param: ["deleting the parameter", "deleted the parameter"],
   set_stage: ["arranging the stage", "arranged the stage"],

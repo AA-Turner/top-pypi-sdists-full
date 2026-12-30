@@ -19,19 +19,18 @@ You should have received a copy of the GNU General Public License
 along with evo.  If not, see <http://www.gnu.org/licenses/>.
 """
 
-import unittest
 import copy
-
-import numpy as np
+import unittest
 
 import helpers
-from evo.core import sync
-from evo.core import trajectory
-from evo.core import transformations as tr
+import numpy as np
+
 from evo.core import lie_algebra as lie
-from evo.core.trajectory import PosePath3D, PoseTrajectory3D
+from evo.core import sync, trajectory
+from evo.core import transformations as tr
 from evo.core.geometry import GeometryException
 from evo.core.pose_cache import PoseCacheException
+from evo.core.trajectory import PosePath3D, PoseTrajectory3D
 
 
 class TestPosePath3D(unittest.TestCase):
@@ -205,7 +204,7 @@ class TestPosePath3D(unittest.TestCase):
         """
         Checks that projection into a plane modifies the poses correctly.
         """
-        for plane, null_dim in zip(trajectory.Plane, [2, 1, 0]):
+        for plane, null_dim in zip(trajectory.Plane, [2, 1, 0], strict=True):
             path = helpers.fake_path(length=1)
             axis = np.zeros(3)
             axis[null_dim] = 1
@@ -252,7 +251,7 @@ class TestPosePath3D(unittest.TestCase):
         full range of [-180, 180] degrees.
         """
         angles_deg = (-180, -179, -120, -90, 0, 90, 120, 179, 180)
-        for plane, null_dim in zip(trajectory.Plane, [2, 1, 0]):
+        for plane, null_dim in zip(trajectory.Plane, [2, 1, 0], strict=True):
             axis = np.zeros(3)
             axis[null_dim] = 1
             rotations = [
@@ -261,7 +260,7 @@ class TestPosePath3D(unittest.TestCase):
             path = PosePath3D(poses_se3=[lie.se3(r) for r in rotations])
             path.project(plane)
             for angle, pose, rotation in zip(
-                angles_deg, path.poses_se3, rotations
+                angles_deg, path.poses_se3, rotations, strict=True
             ):
                 with self.subTest(plane=plane, angle_deg=angle):
                     self.assertTrue(np.allclose(pose[:3, :3], rotation))

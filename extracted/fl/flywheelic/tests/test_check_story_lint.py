@@ -12,6 +12,7 @@ import logging
 import os
 import re
 import stat
+import textwrap
 from pathlib import Path, PurePath
 from typing import Any, Iterable, cast
 
@@ -36,6 +37,11 @@ from methodology_framework.check_story_lint import (
     R13,
     R14,
     R15,
+    R16,
+    R17,
+    R18,
+    R19,
+    R20,
     RULE_COHORT_FLOORS,
     SYNC_MANAGED_LABELS,
     _section_numbers,
@@ -56,6 +62,7 @@ from methodology_framework.flywheel_skeleton import (
 )
 from methodology_framework.jira_fields import RESERVED_TRIGGER_LABEL
 from methodology_framework.story_model import FEATURE_BRANCH_LABEL
+from methodology_framework.story_parser import parse_story_file
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 STORY_TEMPLATE = (REPO_ROOT / "methodology" / "templates" / "story.md").read_text(encoding="utf-8")
@@ -154,6 +161,7 @@ def write_story(
     validation: str | None = None,
     jira_key: str | None = None,
     requirements: Iterable[str] | None = None,
+    regression_test: dict[str, str] | None = None,
 ) -> Path:
     """Write a story built from the shipped template, with the given sections replaced."""
     text = STORY_TEMPLATE
@@ -185,6 +193,9 @@ def write_story(
         text = re.sub(
             r"^jira_key: null$", f"jira_key: {jira_key}", text, count=1, flags=re.MULTILINE
         )
+    if regression_test is not None:
+        declaration = yaml.safe_dump({"regression_test": regression_test})
+        text = text.replace("---\n", "---\n" + declaration, 1)
     text = _replace_section(text, "Files", files or f"- `src/{stem}.py` — (new) — the change")
     if acceptance_criteria is not None:
         text = _replace_section(text, "Acceptance criteria", acceptance_criteria)
@@ -333,6 +344,11 @@ class TestCohortGating:
             R13: "1.8.0",
             R14: None,
             R15: None,
+            R16: "1.9.0",
+            R17: "1.9.0",
+            R18: "1.9.0",
+            R19: None,
+            R20: None,
         }
 
     def test_structural_rule_applies_without_a_stamp(self, repo: Path) -> None:
@@ -1400,9 +1416,18 @@ class TestWorkflowFileSet:
     def test_reusable_lint_is_a_workflow_call_with_the_gate_inputs(self) -> None:
         workflow = _load(REUSABLE_LINT)
         inputs = workflow[True]["workflow_call"]["inputs"]
-        assert set(inputs) == {"stories_dir", "advisory", "install_from_local", "flywheel_version"}
+        assert set(inputs) == {
+            "stories_dir",
+            "advisory",
+            "draft",
+            "install_from_local",
+            "flywheel_version",
+        }
         assert inputs["advisory"]["default"] is True, "the lane ships advisory"
+        assert inputs["draft"]["type"] == "boolean"
+        assert inputs["draft"]["default"] is False
         assert inputs["flywheel_version"]["default"] == ""
+        assert workflow["name"] == "Story lint"
         assert workflow["permissions"] == {"contents": "read"}
 
     def test_reusable_lint_runs_the_cli(self) -> None:
@@ -1410,16 +1435,32 @@ class TestWorkflowFileSet:
         run_text = "\n".join(str(step.get("run", "")) for step in steps)
         assert "python -m methodology_framework.check_story_lint" in run_text
         assert 'if [ "$status" -ne 0 ] && [ "$ADVISORY" = "true" ]' in run_text
+        lint = next(step for step in steps if step.get("name") == "Lint the active story tiers")
+        assert lint["env"]["DRAFT"] == "${{ inputs.draft }}"
+        assert 'if [ "$DRAFT" = "true" ]; then\n  draft_args+=(--draft)' in lint["run"]
+        assert '"${draft_args[@]}" | tee story-lint.out' in lint["run"]
 
     def test_consumer_caller_delegates_to_the_wrapper(self) -> None:
         workflow = _load(CONSUMER_LINT)
         assert "pull_request" in workflow[True]
+        assert workflow["name"] == "Story lint (caller)"
+        assert set(workflow[True]["pull_request"]["types"]) == {
+            "opened",
+            "synchronize",
+            "reopened",
+            "ready_for_review",
+        }
         job = workflow["jobs"]["story-lint"]
         assert job["uses"] == "./.github/workflows/flywheel-story-lint.yml"
         assert job["permissions"] == {"contents": "read"}
+        assert job["with"]["draft"] == "${{ github.event.pull_request.draft }}"
 
     def test_wrapper_guards_the_version_then_calls_the_pinned_reusable(self) -> None:
         workflow = _load(WRAPPER_LINT)
+        assert workflow["name"] == "Flywheel story lint wrapper"
+        draft = workflow[True]["workflow_call"]["inputs"]["draft"]
+        assert draft["type"] == "boolean"
+        assert draft["default"] is False
         guard = workflow["jobs"]["version-guard"]
         assert guard["uses"] == "./.github/workflows/flywheel-version-guard.yml"
         assert guard["with"]["wrapper_file"] == ".github/workflows/flywheel-story-lint.yml"
@@ -1427,6 +1468,7 @@ class TestWorkflowFileSet:
         assert lint["needs"] == "version-guard"
         assert lint["uses"].startswith("invoice-cloud/Flywheel/.github/workflows/story-lint.yml@v")
         assert lint["with"]["install_from_local"] is False
+        assert lint["with"]["draft"] == "${{ inputs.draft }}"
 
     def test_new_files_join_every_skeleton_enumeration(self) -> None:
         wrapper_dest = ".github/workflows/flywheel-story-lint.yml"
@@ -1447,6 +1489,20 @@ class TestEnforcingLane:
         assert job["uses"] == "./.github/workflows/story-lint.yml"
         assert job["with"]["advisory"] is False
         assert job["with"]["install_from_local"] is True
+        assert job["with"]["draft"] == "${{ github.event.pull_request.draft }}"
+
+    def test_flywheel_ci_adds_readiness_to_its_existing_pr_and_push_triggers(self) -> None:
+        workflow = _load(WORKFLOWS_DIR / "ci.yml")
+        assert workflow["name"] == "CI"
+        triggers = workflow[True]
+        assert triggers["push"] == {"branches": ["main", "fb/**"]}
+        assert triggers["pull_request"]["branches"] == ["main", "fb/**"]
+        assert set(triggers["pull_request"]["types"]) == {
+            "opened",
+            "synchronize",
+            "reopened",
+            "ready_for_review",
+        }
 
     def test_lane_is_not_wired_into_the_required_lint_test_job(self) -> None:
         """Docs-only PRs skip the heavy lane, so it cannot gate story filing.
@@ -1849,3 +1905,442 @@ class TestManagedLabelRule:
         text = re.sub(r"^labels: .*$", "labels: [feature-branch]", path.read_text(), flags=re.M)
         path.write_text(text, encoding="utf-8")
         assert lines_for(repo, R15) == []
+
+
+TEST_STORY_RULES = {R16, R17, R18, R19}
+
+
+def write_test_story_bindings(repo: Path, mode: str | None, folder: str | None = "tests") -> None:
+    path = repo / ".flywheel" / "playbook-bindings.yml"
+    path.parent.mkdir(exist_ok=True)
+    bindings = {"TEST_FOLDER": folder} if folder is not None else {}
+    if mode is not None:
+        bindings["TEST_STORY_MODE"] = mode
+    if mode == "run":
+        bindings["RUNWAY_SUITE_LANE"] = "example/suite/.github/workflows/run.yml@v1"
+    path.write_text(yaml.safe_dump(bindings), encoding="utf-8")
+
+
+def write_feature(repo: Path, relative: str, text: str) -> Path:
+    path = repo / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(textwrap.dedent(text).lstrip(), encoding="utf-8")
+    return path
+
+
+def write_outline(directory: Path, stem: str = "outline", **kwargs: Any) -> Path:
+    path = write_story(
+        directory,
+        stem,
+        templated_under=kwargs.pop("templated_under", "1.9.0"),
+        validation=_template_section("Validation"),
+        **kwargs,
+    )
+    text = path.read_text(encoding="utf-8").replace("---\n", "---\nauthoring_stage: outline\n", 1)
+    path.write_text(
+        _replace_section(text, "Goal", "Enable draft story authoring."), encoding="utf-8"
+    )
+    return path
+
+
+class TestDraftOutlines:
+    @pytest.mark.parametrize(
+        ("raw", "value"),
+        [(None, None), ("null", None), ("outline", "outline"), ("''", ""), ("true", True)],
+    )
+    def test_shared_metadata_preserves_key_presence(
+        self, repo: Path, raw: str | None, value: object
+    ) -> None:
+        story = write_outline(active_tier(repo))
+        replacement = "" if raw is None else f"authoring_stage: {raw}\n"
+        story.write_text(
+            story.read_text(encoding="utf-8").replace("authoring_stage: outline\n", replacement),
+            encoding="utf-8",
+        )
+        meta = parse_story_file(story)
+        assert meta.has_authoring_stage is (raw is not None)
+        assert meta.authoring_stage == value
+
+    @pytest.mark.parametrize(
+        "invalid", ["null", "''", "finished", "Outline", "true", "42", "[outline]"]
+    )
+    def test_invalid_stage_is_not_exempt(self, repo: Path, invalid: str) -> None:
+        story = write_outline(active_tier(repo))
+        story.write_text(
+            story.read_text(encoding="utf-8").replace(
+                "authoring_stage: outline", f"authoring_stage: {invalid}"
+            ),
+            encoding="utf-8",
+        )
+        findings = lint_stories(repo / "docs/stories", repo, draft=True)
+        assert {finding.rule_id for finding in findings} == {R10, R20}
+        assert all(finding.path == story.relative_to(repo).as_posix() for finding in findings)
+
+    @pytest.mark.parametrize(
+        ("tier", "stem", "stamp"),
+        [
+            ("stories", "outline", "1.9.0"),
+            ("stories", "outline", "1.0.0"),
+            ("stories", "outline", None),
+            ("stories", "_outline", None),
+            ("done/stories", "outline", None),
+        ],
+    )
+    def test_guard_names_stories_in_every_tier_regardless_of_stamp(
+        self, repo: Path, tier: str, stem: str, stamp: str | None
+    ) -> None:
+        root = repo / "docs/stories"
+        story = write_outline(root / tier, stem, templated_under=stamp, jira_key="METH-123")
+        assert lint_stories(root, repo, draft=True) == []
+        findings = lint_stories(root, repo)
+        guard = [finding for finding in findings if finding.rule_id == R20]
+        assert len(guard) == 1
+        assert guard[0].path == story.relative_to(repo).as_posix()
+        assert "only allowed in draft pull requests" in guard[0].reason
+
+    def test_inactive_guard_accepts_the_same_frontmatter_delimiter_as_the_parser(
+        self, repo: Path
+    ) -> None:
+        story = done_tier(repo) / "outline.md"
+        story.write_text("---  \ntitle: Outline\nauthoring_stage: null\n---\n", encoding="utf-8")
+        assert parse_story_file(story).has_authoring_stage
+        for draft in (False, True):
+            findings = lint_stories(repo / "docs/stories", repo, draft=draft)
+            assert [(f.rule_id, f.path) for f in findings] == [
+                (R20, story.relative_to(repo).as_posix())
+            ]
+
+    @pytest.mark.parametrize("marked", [False, True])
+    def test_cli_draft_flag_and_finished_story_keep_their_own_behavior(
+        self, repo: Path, capsys: Any, marked: bool
+    ) -> None:
+        write_test_story_bindings(repo, "rules", "scenarios")
+        (repo / "scenarios").mkdir()
+        regression = {"kind": "unit", "path": "tests/test_thing.py", "name": "test_thing"}
+        if marked:
+            write_outline(active_tier(repo), regression_test=regression)
+        else:
+            write_story(
+                active_tier(repo),
+                "ordinary",
+                templated_under="1.9.0",
+                validation=_template_section("Validation"),
+                regression_test=regression,
+            )
+        args = ["--repo-root", str(repo)]
+        assert main(args) == 1
+        normal = capsys.readouterr().out
+        assert "R10:" in normal
+        assert "R18:" in normal
+        assert ("R20:" in normal) is marked
+        assert main([*args, "--draft"]) == (0 if marked else 1)
+        draft = capsys.readouterr().out
+        assert draft == ("Story lint: no violations.\n" if marked else normal)
+
+    @pytest.mark.parametrize("stamp", ["1.0.0", "1.9.0"])
+    def test_written_sections_keep_scope_and_cohort(self, repo: Path, stamp: str) -> None:
+        write_test_story_bindings(repo, "rules", "scenarios")
+        (repo / "scenarios").mkdir()
+        files = "- `src/thing.py` — (modified)\n- `scenarios/thing.feature` — (modified)"
+        outline = write_outline(active_tier(repo), templated_under=stamp, files=files)
+        write_story(active_tier(repo), "other", files=files)
+        outline.write_text(
+            _replace_section(
+                outline.read_text(encoding="utf-8"),
+                "Goal",
+                'Document `docs/missing.md` § "Missing heading". ' + SLACK_CONTEXT,
+            ),
+            encoding="utf-8",
+        )
+        findings = lint_stories(repo / "docs/stories", repo, draft=True)
+        expected = {R1, R5, R11, R16} if stamp == "1.9.0" else {R1}
+        assert {f.rule_id for f in findings if f.path.endswith("/outline.md")} == expected
+
+    def test_all_section_specific_rules_are_exempt(self, repo: Path) -> None:
+        write_test_story_bindings(repo, "rules", "scenarios")
+        (repo / "scenarios").mkdir()
+        package = repo / R12_PACKAGE_ROOT
+        package.mkdir(parents=True)
+        (package / "thing.py").touch()
+        outline = write_outline(
+            active_tier(repo),
+            acceptance_criteria=(
+                "- Replay works correctly.\n"
+                "- Reference `thing.missing_behavior`.\n"
+                "- Verify the behavior.\n\nScenario: Unrelated"
+            ),
+            regression_test={"kind": "unit", "path": "tests/test_thing.py", "name": "test_thing"},
+        )
+        outline.write_text(
+            _replace_section(
+                outline.read_text(encoding="utf-8"),
+                "Validation",
+                SUITE_VALIDATION_NO_FLOOR
+                + "\n```bash\npython -m methodology_framework.bootstrap_jira\n```",
+            ),
+            encoding="utf-8",
+        )
+        root = repo / "docs/stories"
+        assert {f.rule_id for f in lint_stories(root, repo)} == {
+            R2,
+            R3,
+            R4,
+            R12,
+            R13,
+            R17,
+            R18,
+            R20,
+        }
+        assert lint_stories(root, repo, draft=True) == []
+
+
+class TestTestStoryLint:
+    @pytest.mark.parametrize(
+        ("mode", "cohort", "expected"),
+        [
+            ("rules", "1.9.0", TEST_STORY_RULES),
+            ("run", "1.10.0", TEST_STORY_RULES),
+            ("rules", "1.8.0", {R19}),
+            ("rules", None, {R19}),
+            (None, "1.9.0", set()),
+            ("off", "1.9.0", set()),
+        ],
+    )
+    def test_modes_and_cohort(
+        self,
+        repo: Path,
+        caplog: pytest.LogCaptureFixture,
+        mode: str | None,
+        cohort: str | None,
+        expected: set[str],
+    ) -> None:
+        caplog.set_level(logging.INFO)
+        write_test_story_bindings(repo, mode)
+        write_story(
+            active_tier(repo),
+            "mixed",
+            jira_key="METH-1",
+            templated_under=cohort,
+            files="- `tests/login.feature`\n- `src/login.py`",
+        )
+        story = write_story(
+            active_tier(repo),
+            "code",
+            jira_key="METH-2",
+            templated_under=cohort,
+            acceptance_criteria="Scenario: Locked account",
+            regression_test={"kind": "unit", "path": "src/test_code.py", "name": "test_login"},
+        )
+        _drop_section(story, "Validation")
+        write_feature(
+            repo,
+            "tests/login.feature",
+            """
+            Feature: Login
+              @blocked
+              Scenario: Locked account
+        """,
+        )
+
+        rules = rules_reported(run_lint(repo))
+        assert TEST_STORY_RULES.intersection(rules) == expected
+        assert R10 in rules
+        assert caplog.messages.count("test-story lint is off") == int(mode in (None, "off"))
+
+    def test_missing_bindings_defaults_to_off(
+        self, repo: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        caplog.set_level(logging.INFO)
+        assert run_lint(repo) == []
+        assert caplog.messages.count("test-story lint is off") == 1
+
+    @pytest.mark.parametrize("mode", ["rules", "run"])
+    def test_missing_test_folder_fails_lint(
+        self, repo: Path, capsys: pytest.CaptureFixture[str], mode: str
+    ) -> None:
+        write_test_story_bindings(repo, mode, folder=None)
+        assert main(["--repo-root", str(repo)]) == 1
+        output = capsys.readouterr().out
+        assert "PARSE: .flywheel/playbook-bindings.yml: TEST_FOLDER is required" in output
+
+    @pytest.mark.parametrize(
+        ("files", "mixed"),
+        [
+            ("- `./tests/sub/login.feature`\n- `tests_extra/login.feature`", True),
+            ("- `./tests/`\n- `tests_extra/login.feature`", True),
+            ("- `tests`\n- `tests/sub/login.feature`", False),
+            ("- `tests/../tests/login.feature`\n- `tests/sub/login.feature`", True),
+            ("- `tests/login.feature`\n- `README.md`", True),
+            ("- `tests/login.feature`\n- `tests/sub/README.md`", False),
+            ("- `tests_extra/login.feature`\n- `tests/../src/login.py`", False),
+        ],
+    )
+    def test_r16_directory_membership(self, repo: Path, files: str, mixed: bool) -> None:
+        write_test_story_bindings(repo, "rules")
+        write_story(active_tier(repo), "paths", templated_under="1.9.0", files=files)
+        assert (R16 in rules_reported(run_lint(repo))) is mixed
+
+    @pytest.mark.parametrize(
+        ("ac", "files", "kind", "name", "reports"),
+        [
+            ("    Scenario: Locked account", "src/login.py", None, None, True),
+            ("  @story:code", "tests_extra/login.feature", None, None, True),
+            ("\t@REQ-1", "src/login.py", None, None, True),
+            (
+                "- Mentions Scenario: and @story:code and @REQ-1.",
+                "src/login.py",
+                None,
+                None,
+                False,
+            ),
+            ("Scenario: Locked account", "tests/login.feature", None, None, False),
+            ("Scenario: Locked account", "src/login.py", "scenario", "Old account", True),
+            ("Scenario: Locked account", "src/login.py", "unit", "Locked account", True),
+            (
+                "@REQ-1\n@story:code\nScenario: Locked account",
+                "src/login.py",
+                "scenario",
+                "Locked account",
+                False,
+            ),
+            (
+                "Scenario: Locked account\nScenario: Old account",
+                "src/login.py",
+                "scenario",
+                "Locked account",
+                True,
+            ),
+            (
+                "@story:other\n- Refer to Locked account.",
+                "src/login.py",
+                "scenario",
+                "Locked account",
+                True,
+            ),
+        ],
+    )
+    def test_r17_scenario_lines(
+        self, repo: Path, ac: str, files: str, kind: str | None, name: str | None, reports: bool
+    ) -> None:
+        write_test_story_bindings(repo, "rules")
+        declaration = (
+            {"kind": kind, "path": "tests/login.feature", "name": name}
+            if kind is not None and name is not None
+            else None
+        )
+        write_story(
+            active_tier(repo),
+            "code",
+            templated_under="1.9.0",
+            acceptance_criteria="```gherkin\n" + ac + "\n```",
+            files=f"- `{files}`",
+            regression_test=declaration,
+        )
+        assert (R17 in rules_reported(run_lint(repo))) is reports
+
+    @pytest.mark.parametrize(
+        ("kind", "name", "ac", "reports"),
+        [
+            ("unit", "test_login", "- Run `test_login`.", False),
+            ("unit", "test_login", "- Run `test_login_retry`.", True),
+            ("scenario", "Locked account", "- Verify Locked account.", False),
+            ("scenario", "Locked account", "- Verify a different scenario.", True),
+        ],
+    )
+    def test_r18_regression_name(
+        self, repo: Path, kind: str, name: str, ac: str, reports: bool
+    ) -> None:
+        write_test_story_bindings(repo, "rules")
+        write_story(
+            active_tier(repo),
+            "regression",
+            templated_under="1.9.0",
+            acceptance_criteria=ac,
+            regression_test={"kind": kind, "path": "tests/login.feature", "name": name},
+        )
+        assert (R18 in rules_reported(run_lint(repo))) is reports
+
+    def test_r19_resolves_scenario_tags_not_other_entities(self, repo: Path) -> None:
+        write_test_story_bindings(repo, "rules", "./features/bdd/")
+        write_story(active_tier(repo), "test", templated_under="1.9.0")
+        write_story(active_tier(repo), "open", templated_under="1.8.0")
+        write_story(active_tier(repo), "_cancelled", templated_under="1.9.0")
+        write_story(done_tier(repo), "retired", templated_under="1.9.0")
+        write_feature(
+            repo,
+            "features/bdd/nested/login.feature",
+            '''
+            @story:open
+            Feature: Login
+              @blocked @story:retired
+              Scenario: Retired story
+              @blocked @story:cancelled
+              Scenario: Cancelled story
+              @blocked @story:missing
+              Scenario: Missing story
+              @blocked
+              Scenario: No story tag
+              @blocked @story:missing
+              # Multiple tag lines apply to the same scenario.
+              @story:open @REQ-1
+              Scenario Outline: Open story
+                Given a step with docstring data
+                """
+                  @blocked
+                  Scenario: Not Gherkin
+                """
+              @blocked:reason
+              Scenario: Not a plain blocked tag
+              Scenario: Unblocked
+              @blocked
+              Rule: Not a scenario tag
+                Scenario: Under a blocked rule
+        ''',
+        )
+        write_feature(
+            repo,
+            "features/bdd_extra/login.feature",
+            """
+            Feature: Outside the test folder
+              @blocked
+              Scenario: Ignore this one
+        """,
+        )
+
+        reports = lines_for(repo, R19)
+        assert len(reports) == 4
+        for scenario in ("Retired story", "Cancelled story", "Missing story", "No story tag"):
+            assert any(f"scenario {scenario!r}" in report for report in reports)
+        assert all("features/bdd/nested/login.feature" in report for report in reports)
+
+    @pytest.mark.parametrize("mode", ["rules", "run"])
+    def test_r19_reports_retired_target_when_no_stories_are_open(
+        self, repo: Path, mode: str
+    ) -> None:
+        write_test_story_bindings(repo, mode)
+        write_story(done_tier(repo), "retired", jira_key="METH-1", templated_under="1.9.0")
+        write_feature(
+            repo,
+            "tests/login.feature",
+            """
+            Feature: Login
+              @blocked @story:retired
+              Scenario: Retired story
+            """,
+        )
+
+        assert lines_for(repo, R19) == [
+            "R19: tests/login.feature: line 3: scenario 'Retired story' has @blocked "
+            "but no @story:<slug> resolving to an open story"
+        ]
+
+    def test_unreadable_feature_fails_closed(self, repo: Path) -> None:
+        write_test_story_bindings(repo, "rules")
+        write_story(active_tier(repo), "test", templated_under="1.9.0")
+        feature = write_feature(repo, "tests/binary.feature", "")
+        feature.write_bytes(b"\xff")
+
+        assert any(
+            "PARSE: tests/binary.feature: unreadable feature file:" in line
+            for line in run_lint(repo)
+        )

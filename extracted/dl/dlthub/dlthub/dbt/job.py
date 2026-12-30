@@ -19,10 +19,11 @@ from dlt.common.destination.client import DestinationClientDwhConfiguration
 from dlt.common.exceptions import MissingDependencyException
 from dlt.common.runners import Venv
 from dlt.common.schema import Schema
+from dlt.common.schema.utils import is_valid_schema_name, normalize_schema_name
 from dlt.common.storages.load_package import create_load_id
 from dlt.common.utils import uniq_id, without_none
 from dlt.dataset.dataset import get_dataset_destination_client
-from dlt.dataset.utils import get_destination_client_initial_config
+from dlt.dataset.utils import get_destination_client_initial_config, get_destination_clients
 from dlt.destinations.job_client_impl import SqlJobClientBase
 from dlt.extract.incremental.context import TAnyTimeInterval
 from dlt.helpers.dbt import package_runner
@@ -44,6 +45,7 @@ from dlthub.dbt.artifacts import (
     DbtNodeRun,
     invocation_id_of,
     read_artifacts,
+    read_project_name,
     read_manifest_invocation_id,
     resolve_target_dir,
 )
@@ -112,12 +114,33 @@ def _resolve_project_dir(project_dir: str) -> Path:
     return path
 
 
+def _check_project_name(project_path: Path, project_name: Optional[str]) -> None:
+    found = read_project_name(project_path)
+    if project_name and found and found != project_name:
+        raise DbtJobConfigurationError(
+            f"The dbt project in `{project_path}` is named `{found}`, not `{project_name}`"
+        )
+
+
 def _destination_client(pipeline: dlt.Pipeline) -> SqlJobClientBase:
     if pipeline.destination is None:
         raise DbtJobConfigurationError(
             f"Pipeline `{pipeline.pipeline_name}` passed to `dlthub.dbt.run` has no destination"
         )
-    client = pipeline.destination_client()
+    if pipeline.default_schema_name or is_valid_schema_name(pipeline.pipeline_name):
+        client = pipeline.destination_client()
+    else:
+        # dlt would name the schema after the pipeline, and ie. `shop-marts` is no schema name
+        schema = Schema(normalize_schema_name(pipeline.pipeline_name))
+        with _pipeline_section(pipeline):
+            client = get_destination_clients(
+                schema,
+                destination=pipeline.destination,
+                destination_dataset_name=pipeline.dataset_name,
+                staging=pipeline.staging,
+                staging_dataset_name=pipeline.dataset_name,
+                schema_dataset_names=pipeline.schema_dataset_names,
+            )[0]
     if not isinstance(client, SqlJobClientBase):
         raise DbtJobConfigurationError(
             f"dbt needs a SQL destination, `{pipeline.destination.destination_name}` is not one"
@@ -701,6 +724,7 @@ def _run(
     source_dataset: Optional[dlt.Dataset] = None,
     interval: Optional[TAnyTimeInterval] = None,
     raise_on_error: bool = True,
+    project_name: Optional[str] = None,
     project_dir: str = dlt.config.value,
     count_rows: bool = False,
     count_views: bool = False,
@@ -727,6 +751,7 @@ def _run(
         _check_run_params(run_params)
         _check_output_datasets(config.output_datasets)
         project_path = _resolve_project_dir(config.project_dir)
+        _check_project_name(project_path, project_name)
         client = _destination_client(pipeline)
         source = _source_dataset(pipeline, client, source_dataset)
         dbt_log = DbtLog(project_path)
@@ -787,6 +812,7 @@ def run(
     send_artifacts: Optional[bool] = None,
     run_params: Optional[Sequence[str]] = None,
     output_datasets: Optional[Sequence[str]] = None,
+    project_name: Optional[str] = None,
 ) -> DbtRunOutcome:
     """Runs a dbt project on the destination of `pipeline` and reports it to dltHub as a run of
     that pipeline: the models as tables, their lineage and their dlt schema.
@@ -825,6 +851,8 @@ def run(
         output_datasets (Optional[Sequence[str]]): Dataset to report the run for, as the
             destination names it. By default the one that holds the final models of the run. One
             name at most.
+        project_name (Optional[str]): Name the dbt project must have, as `name` in
+            `dbt_project.yml`. Not checked when the name there cannot be read, ie. it is jinja.
 
     Returns:
         DbtRunOutcome: The reported trace, dbt's node results and the dlt schema of the models.
@@ -855,5 +883,6 @@ def run(
         source_dataset=source_dataset,
         interval=interval,
         raise_on_error=raise_on_error,
+        project_name=project_name,
         **explicit_config,
     )

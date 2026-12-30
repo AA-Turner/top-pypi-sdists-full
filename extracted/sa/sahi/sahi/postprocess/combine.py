@@ -2,12 +2,14 @@
 
 import importlib
 from abc import ABC, abstractmethod
-from collections.abc import Callable
+from collections.abc import Callable, Iterator, Sequence
 from typing import Any, overload
 
 import numpy as np
 
 from sahi.logger import logger
+from sahi.postprocess._numpy_backend import _score_tiebreak_order, matches_all_pairs
+from sahi.postprocess._sparse_backend import _overlapping_pairs, _safe_ratio
 from sahi.postprocess.backends import disable_auto_numba, resolve_backend, resolve_operation_backend
 from sahi.postprocess.utils import (
     ObjectPredictionList,
@@ -15,6 +17,7 @@ from sahi.postprocess.utils import (
     object_prediction_list_to_numpy,
 )
 from sahi.prediction import ObjectPrediction
+from sahi.utils.polygon import polygon_areas
 
 # ---------------------------------------------------------------------------
 # Backend dispatch
@@ -443,6 +446,65 @@ class NMSPostprocess(PostprocessPredictions):
         return [object_predictions[i] for i in keep]
 
 
+def _box_corners(box: Sequence[float]) -> list[float]:
+    """Return the four corners of an upright box as a flat polygon."""
+    x1, y1, x2, y2 = box
+    return [x1, y1, x2, y1, x2, y2, x1, y2]
+
+
+class RotatedNMSPostprocess(NMSPostprocess):
+    """Postprocessor using Non-Maximum Suppression (NMS) for rotated boxes (OBB).
+
+    Compares the rotated boxes, which are the four corners in the mask, instead of the upright boxes around them.
+    Two ships side by side at an angle do not touch, but their upright boxes overlap a lot, so
+    :class:`NMSPostprocess` would drop one of them. A prediction without a mask is compared by its upright box.
+    Runs on numpy with every backend.
+    """
+
+    def __call__(self, object_predictions: list[ObjectPrediction]) -> list[ObjectPrediction]:
+        """Apply Non-Maximum Suppression to suppress overlapping rotated predictions.
+
+        Args:
+            object_predictions: List of ObjectPrediction instances to suppress.
+
+        Returns:
+            List of suppressed ObjectPrediction instances, sorted by score descending.
+        """
+        if len(object_predictions) < 2 or matches_all_pairs(self.match_threshold):
+            return super().__call__(object_predictions)
+        preds_np = object_prediction_list_to_numpy(object_predictions)
+        matches: list[list[int]] = [[] for _ in object_predictions]
+        for i, j in self._matching_pairs(object_predictions, preds_np):
+            matches[i].append(j)
+            matches[j].append(i)
+
+        keep: list[int] = []
+        suppressed: set[int] = set()
+        for i in _score_tiebreak_order(*preds_np[:, :5].T).tolist():
+            if i not in suppressed:
+                keep.append(i)
+                suppressed.update(matches[i])
+        return [object_predictions[i] for i in keep]
+
+    def _matching_pairs(
+        self, object_predictions: list[ObjectPrediction], preds_np: np.ndarray
+    ) -> Iterator[tuple[int, int]]:
+        """Yield the indices of every two predictions whose rotated boxes overlap enough."""
+        shapes = [p.mask.segmentation if p.mask else [_box_corners(p.bbox.box)] for p in object_predictions]
+        areas = polygon_areas(shapes)
+        # rotated boxes can only overlap where the upright boxes around them do
+        for left, right in _overlapping_pairs(preds_np[:, :4]):
+            if not self.class_agnostic:
+                same_class = preds_np[left, 5] == preds_np[right, 5]
+                left, right = left[same_class], right[same_class]
+            total = areas[left] + areas[right]
+            # the even-odd area of two shapes together leaves out the part they share, in both of them
+            shared = (total - polygon_areas([shapes[i] + shapes[j] for i, j in zip(left, right)])) / 2
+            denominator = total - shared if self.match_metric == "IOU" else np.minimum(areas[left], areas[right])
+            matched = _safe_ratio(shared, denominator).astype(np.float32) >= self.match_threshold
+            yield from zip(left[matched].tolist(), right[matched].tolist())
+
+
 class NMMPostprocess(PostprocessPredictions):
     """Postprocessor using Non-Maximum Merging (NMM) with transitive merging.
 
@@ -488,8 +550,8 @@ class StitchPostprocess(PostprocessPredictions):
     """Postprocessor that trusts whole boxes over boxes cut by a slice border.
 
     Whole boxes go through NMS with IOU. A cut box is dropped when a kept whole box of its class covers at least
-    ``match_threshold`` of it. The other cut boxes are pieces of objects no slice saw whole, and greedy NMM joins
-    them. ``match_metric`` is not used.
+    ``match_threshold`` of it. The other cut boxes are pieces of objects no slice saw whole. Pieces that continue in
+    the next slice are joined first, then greedy NMM joins the rest. ``match_metric`` is not used.
     """
 
     def __call__(self, object_predictions: list[ObjectPrediction]) -> list[ObjectPrediction]:
@@ -506,20 +568,54 @@ class StitchPostprocess(PostprocessPredictions):
         )
         cut = [p for p in object_predictions if p.is_cut]
         if kept and cut:
-            whole = object_prediction_list_to_numpy(kept)
-            cut = [p for p, box in zip(cut, object_prediction_list_to_numpy(cut)) if not self._covered(box, whole)]
-        joined = GreedyNMMPostprocess(self.match_threshold, "IOS", self.class_agnostic)(cut)
+            covered = self._covered(object_prediction_list_to_numpy(cut), object_prediction_list_to_numpy(kept))
+            cut = [p for p, is_covered in zip(cut, covered) if not is_covered]
+        joined = GreedyNMMPostprocess(self.match_threshold, "IOS", self.class_agnostic)(self._join_slices(cut))
         for prediction in joined:
             prediction.is_cut = True
         return kept + joined
 
-    def _covered(self, box: np.ndarray, whole: np.ndarray) -> bool:
-        """Return whether one of the whole boxes covers enough of the box."""
-        sides = np.minimum(box[2:4], whole[:, 2:4]) - np.maximum(box[:2], whole[:, :2])
-        shared = sides.clip(0).prod(axis=1)
-        if not self.class_agnostic:
-            shared = shared[whole[:, 5] == box[5]]
-        return bool((shared > 0).any() and shared.max() >= self.match_threshold * (box[2:4] - box[:2]).prod())
+    def _join_slices(self, cut: list[ObjectPrediction]) -> list[ObjectPrediction]:
+        """Join the pieces that continue in the next slice, however little of them the two slices share."""
+        if len(cut) < 2:
+            return cut
+        boxes = object_prediction_list_to_numpy(cut)
+        sides = np.array([p.cut_sides for p in cut])
+        group = np.arange(len(cut))
+        for left, right in _overlapping_pairs(boxes[:, :4]):
+            first, second = np.concatenate([left, right]), np.concatenate([right, left])
+            a, b = boxes[first], boxes[second]
+            linked = np.zeros(len(first), dtype=bool)
+            for x, y in ((0, 1), (1, 0)):
+                # the first piece is cut at its end, the second one at its start, and they line up on the other axis
+                follows = sides[first, x + 2] & sides[second, x] & (a[:, x] < b[:, x]) & (a[:, x + 2] < b[:, x + 2])
+                shared = np.minimum(a[:, y + 2], b[:, y + 2]) - np.maximum(a[:, y], b[:, y])
+                total = np.maximum(a[:, y + 2], b[:, y + 2]) - np.minimum(a[:, y], b[:, y])
+                linked |= follows & (shared >= self.match_threshold * total)
+            if not self.class_agnostic:
+                linked &= a[:, 5] == b[:, 5]
+            for i, j in zip(first[linked], second[linked]):
+                group[group == group[j]] = group[i]
+        pieces: dict[int, list[int]] = {}
+        for i in np.argsort(-boxes[:, 4], kind="stable").tolist():
+            pieces.setdefault(int(group[i]), []).append(i)
+        return _apply_merge(cut, {keep: rest for keep, *rest in pieces.values()})
+
+    def _covered(self, cut: np.ndarray, whole: np.ndarray) -> np.ndarray:
+        """Return for each cut box whether one of the whole boxes covers enough of it."""
+        boxes = np.concatenate([cut, whole])
+        areas = (cut[:, 2:4] - cut[:, :2]).prod(axis=1)
+        covered = np.zeros(len(cut), dtype=bool)
+        for left, right in _overlapping_pairs(boxes[:, :4]):
+            left, right = np.minimum(left, right), np.maximum(left, right)
+            pairs = (left < len(cut)) & (right >= len(cut))
+            if not self.class_agnostic:
+                pairs &= boxes[left, 5] == boxes[right, 5]
+            left, right = left[pairs], right[pairs]
+            sides = np.minimum(boxes[left, 2:4], boxes[right, 2:4]) - np.maximum(boxes[left, :2], boxes[right, :2])
+            shared = sides.clip(0).prod(axis=1)
+            covered[left[(shared > 0) & (shared >= self.match_threshold * areas[left])]] = True
+        return covered
 
 
 class LSNMSPostprocess(PostprocessPredictions):

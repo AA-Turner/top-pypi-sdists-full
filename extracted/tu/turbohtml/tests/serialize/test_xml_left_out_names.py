@@ -15,6 +15,7 @@ if TYPE_CHECKING:
 
     from turbohtml import Node
 
+_XHTML: Final[str] = "{http://www.w3.org/1999/xhtml}"
 _SVG: Final[str] = "{http://www.w3.org/2000/svg}"
 _MATHML: Final[str] = "{http://www.w3.org/1998/Math/MathML}"
 _XLINK_HREF: Final[str] = "{http://www.w3.org/1999/xlink}href"
@@ -62,47 +63,57 @@ def _left_out_in_xml(left_out: Element) -> Node:
 _HTML_CASES: Final[tuple[pytest.ParameterSet, ...]] = (
     pytest.param(
         lambda: _body("<svg><foreignObject><d<>x<b>y</b></d<></foreignObject></svg>"),
-        [("body", []), (f"{_SVG}svg", []), (f"{_SVG}foreignObject", []), ("b", [])],
+        [(f"{_XHTML}body", []), (f"{_SVG}svg", []), (f"{_SVG}foreignObject", []), (f"{_XHTML}b", [])],
         id="html-under-foreign-object",
     ),
     pytest.param(
         lambda: _body("<svg><foreignObject><d<><a\x01b><b>y</b></a\x01b></d<></foreignObject></svg>"),
-        [("body", []), (f"{_SVG}svg", []), (f"{_SVG}foreignObject", []), ("b", [])],
+        [(f"{_XHTML}body", []), (f"{_SVG}svg", []), (f"{_SVG}foreignObject", []), (f"{_XHTML}b", [])],
         id="nested-left-out-run",
     ),
     pytest.param(
         lambda: _body("<svg><foreignObject><d< xmlns='urn:x'><b>y</b></d<></foreignObject></svg>"),
-        [("body", []), (f"{_SVG}svg", []), (f"{_SVG}foreignObject", []), ("b", [])],
+        [(f"{_XHTML}body", []), (f"{_SVG}svg", []), (f"{_SVG}foreignObject", []), (f"{_XHTML}b", [])],
         id="default-declaration-on-left-out-element",
     ),
     pytest.param(
         lambda: _body("<svg><a\x01b><g>y</g></a\x01b><d<></d<><g/></svg>"),
-        [("body", []), (f"{_SVG}svg", []), (f"{_SVG}g", []), (f"{_SVG}g", [])],
+        [(f"{_XHTML}body", []), (f"{_SVG}svg", []), (f"{_SVG}g", []), (f"{_SVG}g", [])],
         id="svg-under-svg",
     ),
     pytest.param(
         lambda: _body("<math><d<><mi>y</mi></d<></math>"),
-        [("body", []), (f"{_MATHML}math", []), (f"{_MATHML}mi", [])],
+        [(f"{_XHTML}body", []), (f"{_MATHML}math", []), (f"{_MATHML}mi", [])],
         id="mathml-under-mathml",
     ),
     pytest.param(
         lambda: _body("<d<><x-y>t</x-y></d<>"),
-        [("body", []), ("x-y", [])],
+        [(f"{_XHTML}body", []), (f"{_XHTML}x-y", [])],
         id="custom-element-under-left-out-element",
     ),
     pytest.param(
         lambda: _body("<svg><d< xmlns:xlink='urn:other'><a xlink:href='u'>t</a></d<></svg>"),
-        [("body", []), (f"{_SVG}svg", []), (f"{_SVG}a", [_XLINK_HREF])],
+        [(f"{_XHTML}body", []), (f"{_SVG}svg", []), (f"{_SVG}a", [_XLINK_HREF])],
         id="xlink-under-left-out-element",
     ),
     pytest.param(
+        lambda: _body("<svg><d< xmlns:p='urn:p' xmlns:abcde='urn:e'><a xlink:href='u'><p:i>t</p:i></a></d<></svg>"),
+        [(f"{_XHTML}body", []), (f"{_SVG}svg", []), (f"{_SVG}a", [_XLINK_HREF])],
+        id="xmlns-attributes-on-left-out-element",
+    ),
+    pytest.param(
+        lambda: _body("<h:script xmlns:h='http://www.w3.org/1999/xhtml'><b>alert(1)</b></h:script>"),
+        [(f"{_XHTML}body", []), (f"{_XHTML}b", [])],
+        id="xmlns-attribute-naming-xhtml",
+    ),
+    pytest.param(
         lambda: _body(f"<svg>{'<d<>' * 10}<g/></svg>"),
-        [("body", []), (f"{_SVG}svg", []), (f"{_SVG}g", [])],
+        [(f"{_XHTML}body", []), (f"{_SVG}svg", []), (f"{_SVG}g", [])],
         id="deep-left-out-run",
     ),
     pytest.param(
         lambda: _first_in_body("<d<><svg><g/></svg><b>y</b></d<>"),
-        [(f"{_SVG}svg", []), (f"{_SVG}g", []), ("b", [])],
+        [(f"{_SVG}svg", []), (f"{_SVG}g", []), (f"{_XHTML}b", [])],
         id="left-out-root",
     ),
 )
@@ -183,38 +194,48 @@ def _names(output: str) -> list[tuple[str, list[str]]]:
     [
         pytest.param(
             "<a\x01b xmlns:p='urn:p' xmlns:e='' class='c'><p:x>t</p:x><p:y xmlns:p='urn:own'/></a\x01b>",
-            [("body", []), ("{urn:p}x", []), ("{urn:own}y", [])],
+            [("w", []), ("{urn:p}x", []), ("{urn:own}y", [])],
             id="prefix",
         ),
         pytest.param(
             "<svg><foreignObject><d< xmlns:p='urn:p'><b xmlns='urn:own' xmlns:e=''><p:i></p:i></b></d<>"
             "</foreignObject></svg>",
-            [("body", []), (f"{_SVG}svg", []), (f"{_SVG}foreignObject", []), ("b", []), ("{urn:p}i", [])],
+            [
+                ("w", []),
+                (f"{_SVG}svg", []),
+                (f"{_SVG}foreignObject", []),
+                ("b", []),
+                ("{urn:p}i", []),
+            ],
             id="child-declarations-not-written",
-        ),
-        pytest.param(
-            "<svg><d< xmlns:xlink='urn:other' xmlns:p='urn:p' xmlns:abcde='urn:e'><a xlink:href='u'><p:i/></a></d<>"
-            "</svg>",
-            [("body", []), (f"{_SVG}svg", []), (f"{_SVG}a", [_XLINK_HREF]), ("{urn:p}i", [])],
-            id="xlink-bound-by-the-child",
         ),
         pytest.param(
             "<div xmlns:p='urn:p'><a\x01b xmlns:p='urn:outer'><c\x01d xmlns:p='urn:inner'><p:x></p:x></c\x01d>"
             "<p:y></p:y></a\x01b><e\x01f xmlns:p='urn:leaf'></e\x01f><p:z></p:z></div>",
-            [("body", []), ("div", []), ("{urn:inner}x", []), ("{urn:outer}y", []), ("{urn:p}z", [])],
+            [("w", []), ("div", []), ("{urn:inner}x", []), ("{urn:outer}y", []), ("{urn:p}z", [])],
             id="nested-run-redeclares",
         ),
         pytest.param(
             "<div xmlns:p='urn:p'><a\x01b xmlns:p='urn:p'><p:x></p:x></a\x01b></div>",
-            [("body", []), ("div", []), ("{urn:p}x", [])],
+            [("w", []), ("div", []), ("{urn:p}x", [])],
             id="run-repeats-the-binding-in-scope",
         ),
     ],
 )
-def test_children_bind_the_prefix_a_left_out_element_declares(
+def test_moved_children_bind_the_prefix_a_left_out_element_declares(
     write: Callable[[Node], str], markup: str, expected: list[tuple[str, list[str]]]
 ) -> None:
-    assert _names(write(_body(markup))) == expected
+    assert _names(write(_moved_body(markup))) == expected
+
+
+def _moved_body(markup: str) -> Node:
+    # an HTML parse's xmlns:P attributes declare nothing, but an XML tree the elements move into reads them as
+    # declarations
+    holder = parse_xml("<w/>").root
+    assert holder is not None
+    for child in list(_body(markup).children):
+        holder.append(child)
+    return holder
 
 
 def _html_left_out() -> tuple[Node, Element]:
@@ -233,7 +254,7 @@ def _xml_left_out() -> tuple[Node, Element]:
 @pytest.mark.parametrize(
     ("build", "kept"),
     [
-        pytest.param(_html_left_out, [("body", []), ("b", [])], id="html-tree"),
+        pytest.param(_html_left_out, [(f"{_XHTML}body", []), (f"{_XHTML}b", [])], id="html-tree"),
         pytest.param(_xml_left_out, [("{urn:a}r", []), ("{urn:a}s", []), ("{urn:a}b", [])], id="xml-tree"),
     ],
 )
@@ -319,23 +340,22 @@ def _deep_left_out_run(depth: int) -> Element:
     ],
 )
 def test_serialize_xml_refuses_declaration_copies_past_their_allowance(write: Callable[[Node], str]) -> None:
-    with pytest.raises(ValueError, match="elements left out for their names exceed the allowance"):
-        write(_wide_left_out())
-
-
-def _wide_left_out() -> Node:
     declarations = " ".join(f'xmlns:n{index}="urn:{"x" * 60}{index}"' for index in range(64))
-    return parse(f"<a\x01b {declarations}>{'<i></i>' * 64}</a\x01b>")
+    with pytest.raises(ValueError, match="elements left out for their names exceed the allowance"):
+        write(_moved_body(f"<a\x01b {declarations}>{'<i></i>' * 64}</a\x01b>"))
 
 
 def test_xslt_reports_declaration_copies_past_their_allowance() -> None:
+    # xmlns attributes of an HTML parse declare nothing, so the declarations come from namespaced xsl:attribute
     sheet = parse_xml(
         '<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">'
         '<xsl:output method="xml" omit-xml-declaration="yes"/>'
-        '<xsl:template match="/"><out><xsl:copy-of select="//body/node()"/></out></xsl:template></xsl:stylesheet>'
+        '<xsl:template match="/"><out><xsl:for-each select="//body/*"><xsl:copy><xsl:for-each select="i">'
+        f'<xsl:attribute name="n" namespace="urn:{"x" * 60}{{position()}}">1</xsl:attribute></xsl:for-each>'
+        '<xsl:copy-of select="node()"/></xsl:copy></xsl:for-each></out></xsl:template></xsl:stylesheet>'
     )
     with pytest.raises(ValueError, match="elements left out for their names exceed the allowance"):
-        Transform(sheet)(_wide_left_out())
+        Transform(sheet)(parse(f"<a\x01b>{'<i></i>' * 64}</a\x01b>"))
 
 
 def test_minify_xml_writes_markup_inside_raw_text() -> None:
@@ -354,8 +374,32 @@ def test_minify_xml_writes_prefixed_markup_inside_raw_text() -> None:
     )
 
 
+def test_minify_xml_copies_declarations_of_a_left_out_element_inside_raw_text() -> None:
+    left_out = Element(
+        "1a",
+        {"xmlns:o": "urn:o", "xmlns:abcde": "urn:e", "xmlns": "urn:x", "xmlns:xlink": "urn:l"},
+        children=[Element("o:p", {"xmlns:abcde": "urn:f"}, children=[Text("x")])],
+    )
+    node = Element("div", children=[Element("script", children=[left_out])])
+    assert node.serialize(Html(xml=True, layout=Minify())) == (
+        '<div><script><o:p xmlns:o="urn:o" xmlns:abcde="urn:f">x</o:p></script></div>'
+    )
+
+
+def test_minify_xml_keeps_xml_and_xlink_names_inside_raw_text() -> None:
+    attrs = {"xml:base": "b", "xlink:href": "h", "xml:lang": "l"}
+    node = Element("div", children=[Element("script", children=[Element("xlink:s", attrs, children=[Text("x")])])])
+    assert node.serialize(Html(xml=True, layout=Minify())) == (
+        '<div><script><xlink:s xmlns:xlink="http://www.w3.org/1999/xlink" xml:base="b" xlink:href="h" xml:lang="l">x'
+        "</xlink:s></script></div>"
+    )
+
+
 def test_escaped_declaration_copies_count_toward_allowance() -> None:
+    # each child's text funds less than its escaped copies add and more than the unescaped estimate leaves out, so the
+    # allowance runs out between the estimate and the escaped count
     declarations = " ".join(f'xmlns:n{index}="{"&amp;" * 300}"' for index in range(5))
-    page = parse(f"<a\x01b {declarations}>{'<i></i>' * 32}</a\x01b>")
+    child = f"<i>{'x' * 50}</i>"
+    page = _moved_body(f"<a\x01b {declarations}>{child * 32}</a\x01b>")
     with pytest.raises(ValueError, match="elements left out for their names exceed the allowance"):
         page.serialize(Html(xml=True))

@@ -2,7 +2,7 @@
 
 A database driver error usually reaches a traced function wrapped one or two
 levels down (``raise QueryError(...) from timeout``). Recording only the top
-message makes a connection timeout read as a broken query, so spans and replay
+message makes a connection timeout read as a broken query, so spans and run
 results carry the deepest cause too.
 """
 

@@ -86,7 +86,7 @@ def graphql_params(url: str, body: Any) -> dict[str, Any]:
 def _refused(where: str) -> LinearCallRefusedError:
     return service_calls.refuse(
         LinearCallRefusedError(
-            f"A request to {where} was held back during replay so it never "
+            f"A request to {where} was held back during a scenario run so it never "
             "reaches Linear: the Linear sandbox is on, and it answers GraphQL "
             f"requests to {LINEAR_API_HOST}{GRAPHQL_PATH} made with requests or "
             "httpx only, and refuses the rest."
@@ -101,7 +101,7 @@ def run_linear_call(params: dict[str, Any]) -> Any:
     if client is None:
         raise service_calls.refuse(
             service_calls.ServiceCallHeldBackError(
-                f"{name} was held back during replay: no Bitfab client is set up."
+                f"{name} was held back during a scenario run: no Bitfab client is set up."
             )
         )
     call = service_calls.ServiceCall(

@@ -1,9 +1,9 @@
 # Python internals
-from enum import Enum
+from enum import StrEnum
 from typing import Protocol
 
 
-class FeatureFlag(str, Enum):
+class FeatureFlag(StrEnum):
     """Registry of WorkOS feature flag slugs."""
 
 

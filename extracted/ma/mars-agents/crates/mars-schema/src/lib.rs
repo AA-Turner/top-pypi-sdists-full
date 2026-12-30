@@ -43,6 +43,7 @@ pub mod links;
 pub mod markdown;
 
 pub mod mcp;
+pub(crate) mod mcp_parameter;
 pub mod mcp_server;
 pub mod mcp_servers;
 pub mod provider;
@@ -75,6 +76,7 @@ pub mod plugin_metadata;
 pub mod prepare;
 pub mod retired;
 mod set_aside;
+pub mod skill_graph;
 pub mod skill_overlay;
 pub mod toml_patch;
 pub mod version;

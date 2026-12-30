@@ -70,10 +70,10 @@ class RoutingGmmUnitTest(parameterized.TestCase):
         case.x_compact,
         case.w1,
         custom_plan=gmm_plan.RoutingGmmPlan(tile_n=tile_n),
-        **kwargs,
+        **kwargs,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     )
     expected = helper_reference.reference_routing_gmm(
-        case.x_compact, case.w1, **kwargs
+        case.x_compact, case.w1, **kwargs  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     )
     rows = routing.sorted_rows
     helper_assert.assert_close(
@@ -90,9 +90,9 @@ class RoutingGmmUnitTest(parameterized.TestCase):
     kwargs = dict(
         gather=routing.gather, fuse_act=fuse_act, **routing.kernel_kwargs
     )
-    actual = kernel.routing_gmm(case.x_compact, case.w1, **kwargs)
+    actual = kernel.routing_gmm(case.x_compact, case.w1, **kwargs)  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     expected = helper_reference.reference_routing_gmm(
-        case.x_compact, case.w1, **kwargs
+        case.x_compact, case.w1, **kwargs  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     )
     rows = routing.sorted_rows
     helper_assert.assert_close(
@@ -114,10 +114,10 @@ class RoutingGmmUnitTest(parameterized.TestCase):
         case.x_sorted_compact,
         case.w1,
         custom_plan=gmm_plan.RoutingGmmPlan(tile_n=tile_n),
-        **kwargs,
+        **kwargs,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     )
     expected = helper_reference.reference_routing_gmm(
-        case.x_sorted_compact, case.w1, **kwargs
+        case.x_sorted_compact, case.w1, **kwargs  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     )
     rows = routing.scattered_rows
     helper_assert.assert_close(
@@ -147,10 +147,10 @@ class RoutingGmmUnitTest(parameterized.TestCase):
         case.x_sorted_compact,
         case.w1,
         custom_plan=gmm_plan.RoutingGmmPlan(),
-        **kwargs,
+        **kwargs,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     )
     expected = helper_reference.reference_routing_gmm(
-        case.x_sorted_compact, case.w1, **kwargs
+        case.x_sorted_compact, case.w1, **kwargs  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     )
     rows = routing.scattered_rows
     helper_assert.assert_close(
@@ -186,10 +186,10 @@ class RoutingGmmUnitTest(parameterized.TestCase):
         case.x_compact,
         w1,
         custom_plan=gmm_plan.RoutingGmmPlan(tile_n=tile_n),
-        **kwargs,
+        **kwargs,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     )
     expected = helper_reference.reference_routing_gmm(
-        case.x_compact, w1, **kwargs
+        case.x_compact, w1, **kwargs  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     )
     rows = routing.sorted_rows
     helper_assert.assert_close(
@@ -220,10 +220,10 @@ class RoutingGmmUnitTest(parameterized.TestCase):
         case.x_compact,
         case.w1,
         custom_plan=gmm_plan.RoutingGmmPlan(fuse_up_and_down=fuse_up_and_down),
-        **kwargs,
+        **kwargs,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     )
     expected = helper_reference.reference_routing_gmm(
-        case.x_compact, case.w1, **kwargs
+        case.x_compact, case.w1, **kwargs  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     )
     rows = routing.scattered_rows
     helper_assert.assert_close(
@@ -242,11 +242,11 @@ class RoutingGmmUnitTest(parameterized.TestCase):
         case.x_sorted_compact,
         case.w1,
         out_format=_FP8_OUT_FORMAT,
-        **kwargs,
+        **kwargs,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     ).data
     self.assertEqual(actual.dtype, jnp.float8_e4m3fn)
     expected = helper_reference.reference_routing_gmm(
-        case.x_sorted_compact, case.w1, **kwargs
+        case.x_sorted_compact, case.w1, **kwargs  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     )
     rows = np.asarray(routing.scattered_rows)
     deq = np.asarray(gmm_test_lib.dequantize_rows(actual))[rows]
@@ -296,7 +296,7 @@ class RoutingGmmUnitTest(parameterized.TestCase):
         scatter=routing.scatter,
         out_format=_FP8_OUT_FORMAT,
         custom_plan=gmm_plan.RoutingGmmPlan(tile_n=tile_n, tile_m=tile_m),
-        **routing.kernel_kwargs,
+        **routing.kernel_kwargs,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     )
     num_blocks = case.w1.spec.out_size // tile_n
     self.assertEqual(out.spec.dtype, jnp.float8_e4m3fn)
@@ -308,7 +308,7 @@ class RoutingGmmUnitTest(parameterized.TestCase):
         case.x_sorted_compact,
         case.w1,
         scatter=routing.scatter,
-        **routing.kernel_kwargs,
+        **routing.kernel_kwargs,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     )
     rows = np.asarray(routing.scattered_rows)
     deq = np.asarray(
@@ -338,7 +338,7 @@ class RoutingGmmUnitTest(parameterized.TestCase):
         case.w1,
         scatter=routing.scatter,
         out_format=_FP8_OUT_FORMAT,
-        **routing.kernel_kwargs,
+        **routing.kernel_kwargs,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     ).data
     rows = np.asarray(routing.scattered_rows[:zeros])
     _, scales = gmm_test_lib.split_scaled_rows(actual)
@@ -358,10 +358,10 @@ class RoutingGmmUnitTest(parameterized.TestCase):
         x_compact,
         case.w1,
         out_format=_FP8_OUT_FORMAT,
-        **kwargs,
+        **kwargs,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     ).data
     expected = helper_reference.reference_routing_gmm(
-        x_compact, case.w1, **kwargs
+        x_compact, case.w1, **kwargs  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     )
     rows = np.asarray(routing.scattered_rows)
     expected = np.asarray(
@@ -381,14 +381,14 @@ class RoutingGmmUnitTest(parameterized.TestCase):
     kwargs = dict(scatter=routing.scatter, **routing.kernel_kwargs)
     # Output row `t * topk + k` is token t's k-th expert.
     expected = helper_reference.reference_routing_gmm(
-        case.x_sorted_compact, case.w1, **kwargs
+        case.x_sorted_compact, case.w1, **kwargs  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     )
     want = np.asarray(gmm_test_lib.to_large_layout(expected), np.float32)
     actual = kernel.routing_gmm(
         case.x_sorted_compact,
         case.w1,
         out_format=_FP8_OUT_FORMAT,
-        **kwargs,
+        **kwargs,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     ).data
     got = np.asarray(gmm_test_lib.dequantize_rows(actual))
     want = want.reshape(num_tokens, topk, -1).sum(axis=1)
@@ -428,10 +428,10 @@ class RoutingGmmUnitTest(parameterized.TestCase):
         case.x_compact,
         case.w1,
         custom_plan=gmm_plan.RoutingGmmPlan(fuse_up_and_down=fuse_up_and_down),
-        **kwargs,
+        **kwargs,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     )
     expected = helper_reference.reference_routing_gmm(
-        case.x_compact, case.w1, **kwargs
+        case.x_compact, case.w1, **kwargs  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     )
     rows = routing.scattered_rows
     helper_assert.assert_close(
@@ -514,10 +514,10 @@ class RoutingGmmUnitTest(parameterized.TestCase):
         case.x_compact,
         case.w1,
         custom_plan=gmm_plan.RoutingGmmPlan(x_quant_block_size=x_q_block_size),
-        **kwargs,
+        **kwargs,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     )
     expected = helper_reference.reference_routing_gmm(
-        case.x_compact, case.w1, **kwargs
+        case.x_compact, case.w1, **kwargs  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     )
     rows = routing.sorted_rows
     helper_assert.assert_close(
@@ -558,10 +558,10 @@ class RoutingGmmUnitTest(parameterized.TestCase):
         custom_plan=gmm_plan.RoutingGmmPlan(
             x_quant_block_size=512, fuse_up_and_down=fuse_up_and_down
         ),
-        **kwargs,
+        **kwargs,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     )
     expected = helper_reference.reference_routing_gmm(
-        case.x_compact, case.w1, **kwargs
+        case.x_compact, case.w1, **kwargs  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     )
     rows = routing.scattered_rows
     helper_assert.assert_close(
@@ -665,11 +665,11 @@ class RoutingGmmUnitTest(parameterized.TestCase):
         case.x_compact,
         w1,
         custom_plan=gmm_plan.RoutingGmmPlan(tile_k2=tile_k2, **plan_kwargs),
-        **kwargs,
+        **kwargs,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     )
     # Against the reference.
     expected = helper_reference.reference_routing_gmm(
-        case.x_compact, w1, **ref_kwargs
+        case.x_compact, w1, **ref_kwargs  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     )
     rows = np.asarray(routing.scattered_rows)
     if fp8_out:
@@ -736,10 +736,10 @@ class RoutingGmmUnitTest(parameterized.TestCase):
         case.x_compact,
         case.w1,
         custom_plan=gmm_plan.RoutingGmmPlan(fuse_up_and_down=fuse_up_and_down),
-        **kwargs,
+        **kwargs,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     )
     expected = helper_reference.reference_routing_gmm(
-        case.x_compact, case.w1, **kwargs
+        case.x_compact, case.w1, **kwargs  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     )
     rows = routing.scattered_rows
     helper_assert.assert_close(
@@ -791,10 +791,10 @@ class RoutingGmmUnitTest(parameterized.TestCase):
         case.x_compact,
         case.w1,
         custom_plan=gmm_plan.RoutingGmmPlan(fuse_up_and_down=True),
-        **kwargs,
+        **kwargs,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     )
     expected = helper_reference.reference_routing_gmm(
-        case.x_compact, case.w1, **kwargs
+        case.x_compact, case.w1, **kwargs  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     )
     rows = routing.scattered_rows
     np.testing.assert_allclose(
@@ -802,6 +802,91 @@ class RoutingGmmUnitTest(parameterized.TestCase):
         gmm_test_lib.to_large_layout(expected)[rows],
         rtol=1.5e-1,
         atol=1.5e-1,
+    )
+
+  @parameterized.named_parameters(
+      dict(
+          testcase_name="fp4_fused",
+          carrier_dtype=jnp.float4_e2m1fn,
+          fuse_up_and_down=None,
+      ),
+      dict(
+          testcase_name="fp4_unfused",
+          carrier_dtype=jnp.float4_e2m1fn,
+          fuse_up_and_down=False,
+      ),
+      dict(
+          testcase_name="int8_fused",
+          carrier_dtype=jnp.int8,
+          fuse_up_and_down=None,
+      ),
+  )
+  def test_carrier_weight_bitcast(
+      self,
+      carrier_dtype: jax.typing.DTypeLike,
+      fuse_up_and_down: bool | None,
+  ):
+    def _pack_carrier(w: jax.Array) -> jax.Array:
+      packing = jax.dtypes.itemsize_bits(carrier_dtype) // (
+          jax.dtypes.itemsize_bits(w.dtype)
+      )
+      if packing > 1:
+        w = w.reshape(w.shape[0], w.shape[1] // packing, packing, w.shape[2])
+        w = w.swapaxes(-1, -2)
+      return jax.lax.bitcast_convert_type(w, carrier_dtype)
+
+    shape = helper_shapes.MoEShape(
+        "bitcast_int4",
+        num_experts=8,
+        top_k=2,
+        hidden_size=2560,
+        intermediate_size=1024,
+        w_dtype=jnp.dtype(jnp.int4),
+        w_quant_block_size=512,
+    )
+    case = gmm_test_lib.GmmCase.make_case(
+        helper_cases.Case("bitcast_int4_64", shape, 64)
+    )
+    assert case.w2 is not None
+    w1_carrier = arg.SingleWeightWrapper.create(
+        _pack_carrier(case.w1.weight),
+        case.w1.scale,
+        case.w1.bias,
+        fused_gate_up=True,
+        logical_weight_dtype=jnp.int4,
+    )
+    w2_carrier = arg.SingleWeightWrapper.create(
+        _pack_carrier(case.w2.weight),
+        case.w2.scale,
+        case.w2.bias,
+        logical_weight_dtype=jnp.int4,
+    )
+    routing = case.routing
+    plan = gmm_plan.RoutingGmmPlan(fuse_up_and_down=fuse_up_and_down)
+    actual = kernel.routing_gmm(
+        case.x_compact,
+        w1_carrier,
+        w2=w2_carrier,
+        gather=routing.gather,
+        scatter=routing.scatter,
+        fuse_act="silu",
+        custom_plan=plan,
+        **routing.kernel_kwargs,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
+    )
+    expected = kernel.routing_gmm(
+        case.x_compact,
+        case.w1,
+        w2=case.w2,
+        gather=routing.gather,
+        scatter=routing.scatter,
+        fuse_act="silu",
+        custom_plan=plan,
+        **routing.kernel_kwargs,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
+    )
+    rows = routing.scattered_rows
+    np.testing.assert_array_equal(
+        gmm_test_lib.to_large_layout(actual)[rows],
+        gmm_test_lib.to_large_layout(expected)[rows],
     )
 
   @parameterized.product(fuse_up_and_down=[None, False])
@@ -835,10 +920,10 @@ class RoutingGmmUnitTest(parameterized.TestCase):
             fuse_up_and_down=fuse_up_and_down,
             matmul_dtype=jnp.int8,
         ),
-        **kwargs,
+        **kwargs,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     )
     expected = helper_reference.reference_routing_gmm(
-        case.x_compact, case.w1, **kwargs
+        case.x_compact, case.w1, **kwargs  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     )
     rows = routing.scattered_rows
     helper_assert.assert_close(
@@ -889,10 +974,166 @@ class RoutingGmmUnitTest(parameterized.TestCase):
         custom_plan=gmm_plan.RoutingGmmPlan(
             matmul_dtype=case.x.dtype, fuse_up_and_down=fuse_up_and_down
         ),
-        **kwargs,
+        **kwargs,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     )
     expected = helper_reference.reference_routing_gmm(
-        case.x_compact, case.w1, **kwargs
+        case.x_compact, case.w1, **kwargs  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
+    )
+    rows = routing.scattered_rows
+    helper_assert.assert_close(
+        gmm_test_lib.to_large_layout(actual)[rows],
+        gmm_test_lib.to_large_layout(expected)[rows],
+        rtol=5e-2,
+        atol=5e-2,
+    )
+
+  @parameterized.named_parameters(
+      dict(testcase_name="fused", fuse_up_and_down=True),
+      dict(testcase_name="unfused", fuse_up_and_down=False),
+  )
+  def test_bf16_scale(self, fuse_up_and_down: bool):
+    shape = helper_shapes.MoEShape(
+        "bf16_scale",
+        num_experts=8,
+        top_k=2,
+        hidden_size=2048,
+        intermediate_size=1024,
+        w_dtype=jnp.dtype(jnp.float8_e4m3fn),
+        w_quant_block_size=128,
+    )
+    case = gmm_test_lib.GmmCase.make_case(
+        helper_cases.Case("bf16_scale_256", shape, num_tokens=256),
+        weight_only=True,
+    )
+
+    def bf16_scale(
+        w: arg.SingleWeightWrapper[jax.Array], fused_gate_up: bool
+    ) -> arg.SingleWeightWrapper[jax.Array]:
+      # [g, num_blocks, 1, n] f32 -> [g, num_blocks // 2, 2, n] bf16.
+      assert w.scale is not None
+      g, num_blocks, _, n = w.scale.shape
+      scale = w.scale.astype(jnp.bfloat16).reshape(g, num_blocks // 2, 2, n)
+      return arg.SingleWeightWrapper.create(
+          w.weight, scale, fused_gate_up=fused_gate_up
+      )
+
+    case = dataclasses.replace(
+        case, w1=bf16_scale(case.w1, True), w2=bf16_scale(case.w2, False)
+    )
+    routing = case.routing
+    kwargs = dict(
+        w2=case.w2,
+        gather=routing.gather,
+        scatter=routing.scatter,
+        fuse_act="silu",
+        **routing.kernel_kwargs,
+    )
+    actual = kernel.routing_gmm(
+        case.x_compact,
+        case.w1,
+        custom_plan=gmm_plan.RoutingGmmPlan(
+            matmul_dtype=case.x.dtype, fuse_up_and_down=fuse_up_and_down
+        ),
+        **kwargs,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
+    )
+    expected = helper_reference.reference_routing_gmm(
+        case.x_compact, case.w1, **kwargs  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
+    )
+    rows = routing.scattered_rows
+    helper_assert.assert_close(
+        gmm_test_lib.to_large_layout(actual)[rows],
+        gmm_test_lib.to_large_layout(expected)[rows],
+        rtol=5e-2,
+        atol=5e-2,
+    )
+
+  def _nvfp4_case(self) -> gmm_test_lib.GmmCase:
+    """Returns a case with NVFP4 w1 and w2 and per-channel global scales."""
+    shape = helper_shapes.MoEShape(
+        "nvfp4",
+        num_experts=8,
+        top_k=2,
+        hidden_size=2048,
+        intermediate_size=1024,
+    )
+    case_spec = helper_cases.Case("nvfp4_256", shape, num_tokens=256)
+    helper_util.check_gmm_supported(
+        case_spec, w_dtype=jnp.float4_e2m1fn, weight_only=True
+    )
+    case = gmm_test_lib.GmmCase.make_case(case_spec)
+
+    def nvfp4(
+        w: arg.SingleWeightWrapper[jax.Array], fused_gate_up: bool
+    ) -> arg.SingleWeightWrapper[jax.Array]:
+      q, scale, global_scale = helper_inputs.nvfp4_quantize(w.weight)
+      return arg.SingleWeightWrapper.create(
+          q, scale, global_scale=global_scale, fused_gate_up=fused_gate_up
+      )
+
+    return dataclasses.replace(
+        case, w1=nvfp4(case.w1, True), w2=nvfp4(case.w2, False)
+    )
+
+  @parameterized.named_parameters(
+      # One N tile over the whole output: gate and up weights are fetched
+      # together.
+      dict(testcase_name="contiguous_gate_up", tile_n=1024),
+      # Four N tiles: gate and up weights are fetched as separate tiles.
+      dict(testcase_name="split_gate_up", tile_n=256),
+  )
+  def test_nvfp4_e4m3_scale_gather_gmm(self, tile_n: int):
+    case = self._nvfp4_case()
+    routing = case.routing
+    kwargs = dict(
+        gather=routing.gather, fuse_act="silu", **routing.kernel_kwargs
+    )
+    actual = kernel.routing_gmm(
+        case.x_compact,
+        case.w1,
+        custom_plan=gmm_plan.RoutingGmmPlan(tile_n=tile_n),
+        **kwargs,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
+    )
+    expected = helper_reference.reference_routing_gmm(
+        case.x_compact, case.w1, **kwargs  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
+    )
+    rows = routing.sorted_rows
+    helper_assert.assert_close(
+        gmm_test_lib.to_large_layout(actual)[rows],
+        gmm_test_lib.to_large_layout(expected)[rows],
+        rtol=5e-2,
+        atol=5e-2,
+    )
+
+  @parameterized.named_parameters(
+      # Fused with the whole k2 dim in one slice.
+      dict(testcase_name="fused", fuse_up_and_down=True, tile_k2=1024),
+      # Two separate gmm calls; k2 is not tiled.
+      dict(testcase_name="unfused", fuse_up_and_down=False, tile_k2=None),
+      # Two k2 slices of 32 block scale rows each.
+      dict(testcase_name="split_k2", fuse_up_and_down=True, tile_k2=512),
+  )
+  def test_nvfp4_e4m3_scale_gather_gmm_gmm_scatter(
+      self, fuse_up_and_down: bool, tile_k2: int | None
+  ):
+    case = self._nvfp4_case()
+    routing = case.routing
+    kwargs = dict(
+        w2=case.w2,
+        gather=routing.gather,
+        scatter=routing.scatter,
+        fuse_act="silu",
+        **routing.kernel_kwargs,
+    )
+    actual = kernel.routing_gmm(
+        case.x_compact,
+        case.w1,
+        custom_plan=gmm_plan.RoutingGmmPlan(
+            fuse_up_and_down=fuse_up_and_down, tile_k2=tile_k2
+        ),
+        **kwargs,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
+    )
+    expected = helper_reference.reference_routing_gmm(
+        case.x_compact, case.w1, **kwargs  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     )
     rows = routing.scattered_rows
     helper_assert.assert_close(
@@ -930,10 +1171,10 @@ class RoutingGmmUnitTest(parameterized.TestCase):
         case.x_compact,
         case.w1,
         out_format=None if out_dtype is None else _FP8_OUT_FORMAT,
-        **kwargs,
+        **kwargs,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     )
     expected = helper_reference.reference_routing_gmm(
-        case.x_compact, case.w1, **kwargs
+        case.x_compact, case.w1, **kwargs  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     )
     rows = np.asarray(routing.scattered_rows)
     expected_large = gmm_test_lib.to_large_layout(expected)[rows]
@@ -967,7 +1208,7 @@ class RoutingGmmUnitTest(parameterized.TestCase):
           gather=case.routing.gather,
           fuse_act="silu",
           custom_plan=custom_plan,
-          **case.routing.kernel_kwargs,
+          **case.routing.kernel_kwargs,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
       )
 
   def test_fuse_up_and_down_without_w2_raises(self):
@@ -979,7 +1220,7 @@ class RoutingGmmUnitTest(parameterized.TestCase):
           gather=case.routing.gather,
           fuse_act="silu",
           custom_plan=gmm_plan.RoutingGmmPlan(fuse_up_and_down=True),
-          **case.routing.kernel_kwargs,
+          **case.routing.kernel_kwargs,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
       )
 
   def test_tile_k2_without_fusion_raises(self):
@@ -991,7 +1232,7 @@ class RoutingGmmUnitTest(parameterized.TestCase):
           gather=case.routing.gather,
           fuse_act="silu",
           custom_plan=gmm_plan.RoutingGmmPlan(tile_k2=512),
-          **case.routing.kernel_kwargs,
+          **case.routing.kernel_kwargs,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
       )
     with self.assertRaisesRegex(ValueError, "tile_k2"):
       kernel.routing_gmm(
@@ -1004,7 +1245,7 @@ class RoutingGmmUnitTest(parameterized.TestCase):
           custom_plan=gmm_plan.RoutingGmmPlan(
               tile_k2=512, fuse_up_and_down=False
           ),
-          **case.routing.kernel_kwargs,
+          **case.routing.kernel_kwargs,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
       )
 
   @parameterized.named_parameters(
@@ -1031,8 +1272,8 @@ class RoutingGmmUnitTest(parameterized.TestCase):
           | case.routing.kernel_kwargs
           | dict(group_offset=jnp.uint32(case.routing.group_offset))
       )
-      expected = kernel.routing_gmm(x, case.w1, **kwargs)
-      actual = kernel.routing_gmm(x, case.w1, custom_plan=custom_plan, **kwargs)
+      expected = kernel.routing_gmm(x, case.w1, **kwargs)  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
+      actual = kernel.routing_gmm(x, case.w1, custom_plan=custom_plan, **kwargs)  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
       helper_assert.assert_bit_exact(
           gmm_test_lib.to_large_layout(actual)[written],
           gmm_test_lib.to_large_layout(expected)[written],
@@ -1056,11 +1297,11 @@ class RoutingGmmUnitTest(parameterized.TestCase):
         case.w1,
         out_format=_FP8_OUT_FORMAT,
         custom_plan=gmm_plan.RoutingGmmPlan(fuse_up_and_down=fuse_up_and_down),
-        **kwargs,
+        **kwargs,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     )
     self.assertEqual(actual.data.dtype, jnp.float8_e4m3fn)
     expected = helper_reference.reference_routing_gmm(
-        case.x_compact, case.w1, **kwargs
+        case.x_compact, case.w1, **kwargs  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     )
     rows = np.asarray(routing.scattered_rows)
     deq = np.asarray(
@@ -1094,15 +1335,15 @@ class RoutingGmmUnitTest(parameterized.TestCase):
         fuse_act="silu",
         **routing.kernel_kwargs,
     )
-    mixed_w2 = kernel.routing_gmm(case.x_compact, case.w1, **kwargs)
+    mixed_w2 = kernel.routing_gmm(case.x_compact, case.w1, **kwargs)  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     quant_w2 = kernel.routing_gmm(
         case.x_compact,
         case.w1,
         custom_plan=gmm_plan.RoutingGmmPlan(matmul_dtype=jnp.float8_e4m3fn),
-        **kwargs,
+        **kwargs,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     )
     expected = helper_reference.reference_routing_gmm(
-        case.x_compact, case.w1, **kwargs
+        case.x_compact, case.w1, **kwargs  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     )
     rows = routing.scattered_rows
     helper_assert.assert_close(
@@ -1119,7 +1360,7 @@ class RoutingGmmUnitTest(parameterized.TestCase):
     )
 
   @parameterized.parameters((False, True), (True, False))
-  def test_contiguous_fused_w_matches_split_tiles(
+  def test_fetch_contiguous_fused_w_matches_split_tiles(
       self, quant_w1: bool, has_bias: bool
   ) -> None:
     case = gmm_test_lib.GmmCase.make_case(
@@ -1132,7 +1373,7 @@ class RoutingGmmUnitTest(parameterized.TestCase):
         gather=routing.gather,
         fuse_act="silu",
         custom_plan=gmm_plan.RoutingGmmPlan(tile_n=None),
-        **routing.kernel_kwargs,
+        **routing.kernel_kwargs,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     )
     split = kernel.routing_gmm(
         case.x_compact,
@@ -1141,7 +1382,7 @@ class RoutingGmmUnitTest(parameterized.TestCase):
         fuse_act="silu",
         # Two N tiles, so the gate/up halves are fetched as separate tiles.
         custom_plan=gmm_plan.RoutingGmmPlan(tile_n=256),
-        **routing.kernel_kwargs,
+        **routing.kernel_kwargs,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     )
     rows = routing.sorted_rows
     helper_assert.assert_bit_exact(
@@ -1180,13 +1421,13 @@ class RoutingGmmUnitTest(parameterized.TestCase):
           custom_plan=gmm_plan.RoutingGmmPlan(
               tile_n=tile_n, smem_indices=False
           ),
-          **kwargs,
+          **kwargs,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
       )
       actual = kernel.routing_gmm(
           x,
           case.w1,
           custom_plan=gmm_plan.RoutingGmmPlan(tile_n=tile_n, smem_indices=True),
-          **kwargs,
+          **kwargs,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
       )
       helper_assert.assert_bit_exact(
           gmm_test_lib.to_large_layout(actual)[written],
@@ -1212,7 +1453,7 @@ class RoutingGmmUnitTest(parameterized.TestCase):
         custom_plan=gmm_plan.RoutingGmmPlan(
             fuse_up_and_down=False, smem_indices=False
         ),
-        **kwargs,
+        **kwargs,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     )
     actual = kernel.routing_gmm(
         case.x_compact,
@@ -1220,7 +1461,7 @@ class RoutingGmmUnitTest(parameterized.TestCase):
         custom_plan=gmm_plan.RoutingGmmPlan(
             fuse_up_and_down=False, smem_indices=True
         ),
-        **kwargs,
+        **kwargs,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     )
     rows = routing.scattered_rows
     helper_assert.assert_bit_exact(
@@ -1241,9 +1482,9 @@ class RoutingGmmUnitTest(parameterized.TestCase):
         fuse_act="silu",
         **routing.kernel_kwargs,
     )
-    actual = kernel.routing_gmm(case.x_compact, case.w1, **kwargs)
+    actual = kernel.routing_gmm(case.x_compact, case.w1, **kwargs)  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     expected = helper_reference.reference_routing_gmm(
-        case.x_compact, case.w1, **kwargs
+        case.x_compact, case.w1, **kwargs  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     )
     rows = routing.sorted_rows
     helper_assert.assert_close(
@@ -1285,13 +1526,13 @@ class RoutingGmmUnitTest(parameterized.TestCase):
         case.x_compact,
         case.w1,
         custom_plan=gmm_plan.RoutingGmmPlan(tile_n=tile_n, prefetched_x=False),
-        **kwargs,
+        **kwargs,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     )
     prefetched = kernel.routing_gmm(
         case.x_compact,
         case.w1,
         custom_plan=gmm_plan.RoutingGmmPlan(tile_n=tile_n, prefetched_x=True),
-        **kwargs,
+        **kwargs,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     )
     rows = routing.sorted_rows
     actual = np.asarray(gmm_test_lib.to_large_layout(prefetched)[rows])
@@ -1331,13 +1572,13 @@ class RoutingGmmUnitTest(parameterized.TestCase):
         case.x_compact,
         case.w1,
         custom_plan=gmm_plan.RoutingGmmPlan(prefetched_x=False, **plan_kwargs),
-        **kwargs,
+        **kwargs,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     )
     prefetched = kernel.routing_gmm(
         case.x_compact,
         case.w1,
         custom_plan=gmm_plan.RoutingGmmPlan(prefetched_x=True, **plan_kwargs),
-        **kwargs,
+        **kwargs,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     )
     rows = routing.sorted_rows
     actual = np.asarray(gmm_test_lib.to_large_layout(prefetched)[rows])
@@ -1367,7 +1608,7 @@ class RoutingGmmUnitTest(parameterized.TestCase):
         custom_plan=gmm_plan.RoutingGmmPlan(
             fuse_up_and_down=fuse_up_and_down, prefetched_x=False
         ),
-        **kwargs,
+        **kwargs,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     )
     prefetched = kernel.routing_gmm(
         case.x_compact,
@@ -1375,7 +1616,7 @@ class RoutingGmmUnitTest(parameterized.TestCase):
         custom_plan=gmm_plan.RoutingGmmPlan(
             fuse_up_and_down=fuse_up_and_down, prefetched_x=True
         ),
-        **kwargs,
+        **kwargs,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     )
     rows = np.asarray(routing.scattered_rows)
     actual = np.asarray(gmm_test_lib.to_large_layout(prefetched)[rows])
@@ -1428,26 +1669,26 @@ class RoutingGmmUnitTest(parameterized.TestCase):
         empty_shard.x_compact,
         empty_shard.w1,
         custom_plan=streaming_plan,
-        **empty_kwargs,
+        **empty_kwargs,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     )
     empty_prefetched = kernel.routing_gmm(
         empty_shard.x_compact,
         empty_shard.w1,
         custom_plan=prefetched_plan,
-        **empty_kwargs,
+        **empty_kwargs,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     )
     jax.block_until_ready(empty_prefetched.data)
     streaming = kernel.routing_gmm(
         active_shard.x_compact,
         active_shard.w1,
         custom_plan=streaming_plan,
-        **active_kwargs,
+        **active_kwargs,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     )
     prefetched = kernel.routing_gmm(
         active_shard.x_compact,
         active_shard.w1,
         custom_plan=prefetched_plan,
-        **active_kwargs,
+        **active_kwargs,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     )
 
     empty_rows = np.asarray(empty_shard.routing.scattered_rows)
@@ -1566,7 +1807,7 @@ class RoutingGmmUnitTest(parameterized.TestCase):
             x_quant_block_size=x_quant_block_size,
             fuse_up_and_down=fuse_up_and_down if with_w2 else None,
         ),
-        **kwargs,
+        **kwargs,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     )
     # Dynamic quantization with one block per row quantizes `x` the same way.
     expected_out = kernel.routing_gmm(
@@ -1580,7 +1821,7 @@ class RoutingGmmUnitTest(parameterized.TestCase):
             x_quant_block_size=hidden_size,
             fuse_up_and_down=fuse_up_and_down if with_w2 else None,
         ),
-        **kwargs,
+        **kwargs,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     )
     rows = (
         np.asarray(routing.scattered_rows)
@@ -1748,7 +1989,7 @@ class RoutingGmmUnitTest(parameterized.TestCase):
             prefetched_x=prefetched_x,
             fuse_up_and_down=fuse_up_and_down if with_w2 else None,
         ),
-        **kwargs,
+        **kwargs,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     )
     # Dynamic quantization with block_size=512 quantizes `x` the same way.
     expected_out = kernel.routing_gmm(
@@ -1762,10 +2003,10 @@ class RoutingGmmUnitTest(parameterized.TestCase):
             x_quant_block_size=block_size,
             fuse_up_and_down=fuse_up_and_down if with_w2 else None,
         ),
-        **kwargs,
+        **kwargs,  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     )
     ref_out = helper_reference.reference_routing_gmm(
-        x_bf16, case.w1, **ref_kwargs
+        x_bf16, case.w1, **ref_kwargs  # pyrefly: ignore[bad-argument-type] # https://github.com/jax-ml/jax/pull/14688
     )
     rows = (
         np.asarray(routing.scattered_rows)

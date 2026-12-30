@@ -7,7 +7,7 @@ mod opencode;
 pub(crate) mod plugin;
 mod table;
 
-pub use table::{TargetSpec, for_harness, spec};
+pub use table::{DirForm, TargetSpec, for_harness, spec};
 
 /// The keyed sections Mars writes entries into for `name`. A retired target has none a sync
 /// writes; `mars unlink` reads the MCP file earlier syncs wrote there to remove its entries.
@@ -27,6 +27,7 @@ pub fn keyed_sections(name: &str) -> Vec<(KeyedKind, KeyedSection)> {
 }
 
 pub use config_doc::SectionFormat;
+pub(crate) use config_doc::config_destination;
 pub use keyed_entries::{KeyedKind, KeyedSection};
 pub use mcp_file::McpFile;
 pub(crate) use plugin::HOOK_ENTRY_KIND;
@@ -82,6 +83,12 @@ impl HookEntry {
         format!("{HOOK_KEY_PREFIX}{}:{}", self.native_event, self.name)
     }
 
+    pub(crate) fn record(&self) -> crate::lock::ConfigEntryRecord {
+        crate::lock::ConfigEntryRecord {
+            emitted_json: serde_json::to_string(&self.entries).expect("JSON values serialize"),
+        }
+    }
+
     /// `(native event, name)` of a record key [`Self::key`] made.
     pub(crate) fn parse_key(key: &str) -> Option<(&str, &str)> {
         key.strip_prefix(HOOK_KEY_PREFIX)?.split_once(':')
@@ -92,6 +99,24 @@ impl HookEntry {
 /// native filename. Runs on every platform so generated packages stay portable.
 pub fn validate_agent_filename(name: &str) -> Result<(), String> {
     mars_schema::names::validate_filename(name).map_err(|why| format!("agent `{name}` {why}"))
+}
+
+/// Whether a config file at `path` that Mars recorded as `created`
+/// ([`crate::lock::InstalledRecords::created_files`]) is still its own:
+/// it is if it is not there yet (Mars writes it), or if it still holds one of Mars's entries.
+/// A symlink is always the user's: Mars writes through it and never creates or deletes one.
+/// One the user deleted and made again holds none, and is theirs. A file stops being Mars's once
+/// Mars has no entry left in it, so the record never outlives what made it true.
+pub(crate) fn still_created(
+    path: &std::path::Path,
+    created: bool,
+    existed: bool,
+    holds_an_entry: bool,
+) -> bool {
+    let is_symlink = path
+        .symlink_metadata()
+        .is_ok_and(|meta| meta.file_type().is_symlink());
+    !is_symlink && (!existed || (created && holds_an_entry))
 }
 
 /// Delete a config file Mars's change emptied, and its directory if that leaves it empty (Mars

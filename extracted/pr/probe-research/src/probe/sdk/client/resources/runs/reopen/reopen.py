@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 import uuid
 from collections.abc import Callable
+from dataclasses import dataclass
 from ......foundation.safe_warn import safe_warn as _diagnostics
 
 from probe.generated.enums import RunStatus
@@ -15,6 +16,30 @@ from ..... import errors
 # Late import to avoid a cycle at module load (Run needs Client, Client returns Run).
 from .....run.run import Run  # noqa: E402
 _TAKEOVER_DRAIN_SECONDS = 120.0
+#: How long a join's wait goes on with no answered read of its run, a hanging one included. It then reopens the run
+#: unread: `probe.init()`'s own budget waits out the outage.
+_JOIN_UNREAD_SECONDS = 30.0
+
+
+@dataclass(frozen=True)
+class JoinRequest:
+    """A job coming back by its run's id (`_reopen_for_attach`): what its reopen also asks the server. The wait before
+    it never refuses it (DESIGN.md "A job that joins")."""
+
+    is_token_alone: bool = False
+    should_check_same_job: bool = False
+
+
+class DataNotStored(errors.ConflictError):
+    """The server is still storing what the last attempt sent, or cannot say. ``why``: which, as a clause."""
+
+    def __init__(self, message: str, *, why: str) -> None:
+        super().__init__(message)
+        self.why = why
+
+
+class _HasNewerAttempt(Exception):
+    """Another process reopened the run while a join waited: nothing is left to wait for."""
 
 
 def _is_waited_for(op: dict) -> bool:
@@ -155,6 +180,7 @@ class ReopenMixin:
         writer: dict | None,
         expected_write_epoch: int | None = None,
         resolve_rewind: Callable[[], int] | None = None,
+        join: JoinRequest | None = None,
     ) -> dict:
         """Deliver what the incumbent left queued in this outbox, then reopen it: the receipt.
 
@@ -171,21 +197,25 @@ class ReopenMixin:
         every one of them.
 
         The incumbent's queued STATUS writes are held aside meanwhile, and
-        retired only once the reopen succeeds: then the relaunch owns the
-        verdict (and 1.10's fence would refuse them anyway). Any refusal or
-        error puts them back, so a relaunch that does NOT take over never
-        costs the incumbent its close (review of #2019, MED-A).
+        retired once the run has a newer attempt: this reopen's, or the one
+        another process made first. Any other refusal or error puts them
+        back, so a relaunch that does NOT take over never costs the incumbent
+        its close (review of #2019, MED-A).
+
+        ``join``: a job coming back by its run's id. What the wait cannot
+        settle is said, never a refusal.
 
         ``IncumbentCompleted`` (no rewind) when the incumbent completed: its
         queued close was delivered here, or it closed while the takeover
         waited (T14). A resume never appends onto a completed run."""
-        from .....delivery.transport.deadlines import without_patience
+        from .....delivery.transport.deadlines import pause_patience
 
         # Both long steps have their own bounds (PROBE_TAKEOVER_DRAIN_SEC and
         # PROBE_TAKEOVER_WAIT_SEC), and `probe.init()`'s budget (#2027,
         # PROBE_INIT_TIMEOUT_SEC) must not cut them off: a requeue that waits
         # for its dead incumbent to go quiet would otherwise die at 90 s with
-        # a DeadlineExceeded after doing most of the wait.
+        # a DeadlineExceeded after doing most of the wait. Paused, not only
+        # suspended: the reopen after a 100 s send still has its budget.
         steps: list[int] = []  # what `resolve_rewind` answered, for the echo check
 
         def resolve() -> int:
@@ -201,9 +231,18 @@ class ReopenMixin:
 
         is_rewind = rewind_to_step is not None or resolve_rewind is not None
         closes = self._queued_completed_close(old) if is_takeover else False
-        with without_patience():
-            held = self._drain_before_takeover(old)
         name = old.get("slug") or old.get("id")
+        with pause_patience():
+            try:
+                held = self._drain_before_takeover(old)
+            except Exception as exc:  # noqa: BLE001 -- a broken outbox is no reason to refuse a job its run
+                if join is None:
+                    raise
+                held = []
+                _diagnostics.warn(
+                    f"probe: could not send what the previous attempt of run {name} left on this machine "
+                    f"({type(exc).__name__}: {exc}); this job joins the run without it."
+                )
         if closes:
             # The incumbent FINISHED: its `completed` close was still queued
             # here, and the barrier just delivered it. A resume never appends
@@ -221,7 +260,7 @@ class ReopenMixin:
                 is_takeover = False  # a rewind of a completed run is a plain reopen
         try:
             if is_takeover:
-                with without_patience():
+                with pause_patience():
                     receipt = self._reopen_taking_over(
                         old,
                         session_id,
@@ -233,11 +272,15 @@ class ReopenMixin:
                         resolve_rewind=resolve if resolve_rewind is not None else None,
                     )
             else:
-                with without_patience():
-                    self._wait_for_incumbent_data(
-                        old, time.monotonic() + _takeover_wait_budget(), is_rewind=is_rewind
-                    )
-                if self._get_reopen_window_seconds(old) > self._REOPEN_MAX_AGE_SECONDS:
+                with pause_patience():
+                    if join is not None:
+                        if self._wait_before_join(old):
+                            expected_write_epoch = old.get("write_epoch")  # also after a queue's guess: never a third
+                    else:
+                        self._wait_for_incumbent_data(
+                            old, time.monotonic() + _takeover_wait_budget(), is_rewind=is_rewind
+                        )
+                if join is None and self._get_reopen_window_seconds(old) > self._REOPEN_MAX_AGE_SECONDS:
                     # C4: the 7 days were for a run with no data; what the drain just delivered may be its first. A run
                     # this read sees completed is `IncumbentCompleted`, so `auto` opens its linked retry.
                     fresh = self.get_run(old["id"])
@@ -249,9 +292,11 @@ class ReopenMixin:
                 receipt = self.reopen_run(
                     old["id"], session_id=session_id, writer=writer, expected_write_epoch=expected_write_epoch,
                     rewind_to_step=resolve() if resolve_rewind is not None else rewind_to_step,
+                    is_token_alone=join is not None and join.is_token_alone,
+                    should_check_same_job=join is not None and join.should_check_same_job,
                 )
         except errors.ConflictError as exc:
-            self._release_status_writes(held, retire=False)
+            self._release_status_writes(held, retire=bool(held) and self._has_newer_attempt(old, exc))
             if (
                 not is_rewind
                 and not isinstance(exc, IncumbentCompleted)
@@ -280,14 +325,33 @@ class ReopenMixin:
             )
         return receipt
 
-    def _wait_for_incumbent_data(self, old: dict, deadline: float, *, is_rewind: bool = False) -> None:
+    def _wait_before_join(self, old: dict) -> bool:
+        """`_wait_for_incumbent_data` for a job that joins ``old``: what is not stored in time, or cannot be read, is
+        said and the job goes on. Whether another process reopened the run meanwhile."""
+        name = old.get("slug") or old.get("id")
+        try:
+            self._wait_for_incumbent_data(old, time.monotonic() + _takeover_wait_budget(), is_join=True)
+        except _HasNewerAttempt:
+            return True
+        except DataNotStored as exc:
+            _diagnostics.warn(
+                f"probe: run {name}: {exc.why}. This job joins it now, so the server may refuse that data: "
+                f"`probe run check {name}` says what it refused."
+            )
+        return False
+
+    def _wait_for_incumbent_data(
+        self, old: dict, deadline: float, *, is_rewind: bool = False, is_join: bool = False
+    ) -> None:
         """Before a reopen moves the epoch: wait, until ``deadline`` (monotonic), for the server to STORE what the
         incumbent sent. Accepted data stored after the reopen is refused as a stale writer's, past the stored steps
         D17 fills (T14 smoke: a SIGTERM'd writer's last 13 points, applied 48 s after they were accepted). Still
-        storing at ``deadline``: ConflictError saying so. A server or team without the ingest queue serves no
+        storing at ``deadline``: DataNotStored. A server or team without the ingest queue serves no
         `ingest`: nothing waits. A fresh read showing the run closing `completed` (its writer's close kept for the data)
-        raises IncumbentCompleted unless this is a rewind: an older server's reopen would clear that close."""
+        raises IncumbentCompleted unless this is a rewind: an older server's reopen would clear that close.
+        ``is_join`` stops sooner: `_JOIN_UNREAD_SECONDS` since the last answered read, or `_HasNewerAttempt`."""
         from .....delivery.outbox.waiter import DeliveryIncomplete
+        from .....delivery.transport.deadlines import deadline_scope
         from .....run.closing.stored import describe_storing, has_reached, wait_for_stored_data
         from . import takeover  # its `_takeover_sleep`, looked up per wait: tests replace it
 
@@ -295,21 +359,44 @@ class ReopenMixin:
         seen: dict = {}
         target: list = []  # what was accepted when the wait began: a live writer's later data never holds it
 
+        answered_at = time.monotonic()
+
+        def build_unread() -> DataNotStored:
+            return DataNotStored(
+                f"run {name}: could not read whether the server stored what its previous attempt sent, so it was "
+                "not reopened (a reopen before then would make the server refuse that data). Retry in a minute, "
+                "or allow a longer wait with PROBE_TAKEOVER_WAIT_SEC.",
+                why="could not read whether the server stored what its previous attempt sent",
+            )
+
         def read_row() -> dict | None:
+            nonlocal answered_at
+            unread_deadline = answered_at + _JOIN_UNREAD_SECONDS if is_join else None
             try:
-                row = self.get_run(old["id"])
-            except errors.DeadlineExceeded:
-                raise  # the caller's own budget (probe.init's), not a read to retry
-            except errors.RosError:
+                with deadline_scope(unread_deadline):  # a join's read that hangs ends with its wait
+                    row = self.get_run(old["id"])
+            except errors.RosError as exc:
+                if unread_deadline is not None and time.monotonic() >= unread_deadline:
+                    raise build_unread() from exc
+                if isinstance(exc, errors.DeadlineExceeded):
+                    raise  # the caller's own budget (probe.init's), not a read to retry
                 return None
+            answered_at = time.monotonic()
             if isinstance(row, dict):
                 seen["row"] = row
+                if is_join and row.get("write_epoch") != old.get("write_epoch"):
+                    raise _HasNewerAttempt
                 if not is_rewind and row.get("closing_status") == RunStatus.completed.value:
                     raise IncumbentCompleted(
                         f"run {name!r} is closing completed: its writer finished it and the server is storing its "
                         "last data. Resuming would append onto a good record."
                     )
             return row
+
+        def sleep_until_next_read(seconds: float) -> None:
+            if is_join:
+                seconds = min(seconds, max(0.0, answered_at + _JOIN_UNREAD_SECONDS - time.monotonic()))
+            takeover._takeover_sleep(seconds)
 
         def is_storing() -> bool:
             ingest = (seen.get("row") or {}).get("ingest")
@@ -321,16 +408,12 @@ class ReopenMixin:
             left = deadline - time.monotonic()
             if left <= 0:
                 break
-            takeover._takeover_sleep(min(5.0, left))
+            sleep_until_next_read(min(5.0, left))
             if time.monotonic() >= deadline:
                 break
             row = read_row()
         if row is None:
-            raise errors.ConflictError(
-                f"run {name}: could not read whether the server stored what its previous attempt sent, so it was "
-                "not reopened (a reopen before then would make the server refuse that data). Retry in a minute, "
-                "or allow a longer wait with PROBE_TAKEOVER_WAIT_SEC."
-            )
+            raise build_unread()
         if isinstance((seen.get("row") or {}).get("ingest"), dict):
             target.append(seen["row"]["ingest"].get("accepted_offset"))
         if not is_storing():
@@ -345,19 +428,32 @@ class ReopenMixin:
         try:
             wait_for_stored_data(
                 read_row, row, run_ref=str(name), write_epoch=None, deadline=deadline,
-                on_progress=lambda _line: None, sleep=lambda seconds: takeover._takeover_sleep(seconds),
+                on_progress=lambda _line: None, sleep=sleep_until_next_read,
             )
         except DeliveryIncomplete:
             pass  # refusals of the incumbent's own: already lost, not a reason to wait or refuse
         if is_storing():
             ingest = seen["row"]["ingest"]
-            why = describe_storing(ingest)
-            raise errors.ConflictError(
-                f"run {name}: the server is still storing {int(ingest.get('pending_points') or 0)} point(s) its "
-                f"previous attempt sent{f' ({why})' if why else ''}. Reopening now moves the run to a new write epoch "
+            reason = describe_storing(ingest)
+            why = (f"the server is still storing {int(ingest.get('pending_points') or 0)} point(s) its previous attempt "
+                   f"sent{f' ({reason})' if reason else ''}")
+            raise DataNotStored(
+                f"run {name}: {why}. Reopening now moves the run to a new write epoch "
                 "and the server would refuse them, so it was not reopened. Retry in a minute, or allow a longer "
-                "wait with PROBE_TAKEOVER_WAIT_SEC."
+                "wait with PROBE_TAKEOVER_WAIT_SEC.",
+                why=why,
             )
+
+    def _has_newer_attempt(self, old: dict, exc: errors.ConflictError) -> bool:
+        """Whether another process reopened the run since ``old`` was read: the refusal's epoch, else one read. False
+        when neither says: a held close then goes back naming its own attempt, which the server fences."""
+        epoch, read_epoch = (exc.detail.get("write_epoch") if isinstance(exc.detail, dict) else None), old.get("write_epoch")
+        if epoch is None:
+            try:
+                epoch = self.get_run(old["id"]).get("write_epoch")
+            except errors.RosError:
+                return False
+        return isinstance(epoch, int) and isinstance(read_epoch, int) and epoch > read_epoch
 
     def _is_completed_now(self, old: dict) -> bool:
         """Whether the incumbent reads `completed` now (one read; False when it cannot be read)."""
@@ -403,8 +499,8 @@ class ReopenMixin:
         The incumbent's queued STATUS writes are HELD aside, never delivered
         by the barrier: a queued `completed` would close the run the relaunch
         is taking over (and fail it), a queued `failed` would mail a crash
-        notice. Returns their names; `_resume_run` retires them once the
-        reopen succeeds and puts them back otherwise. Data still lands, under
+        notice. Returns their names; `_drain_then_reopen` retires them once the
+        run has a newer attempt and puts them back otherwise. Data still lands, under
         the old epoch, before the reopen moves it.
 
         Bounded by ``PROBE_TAKEOVER_DRAIN_SEC`` (120), every request of every
@@ -496,7 +592,7 @@ class ReopenMixin:
         deadline = time.monotonic() + budget
         delays = backoff_delays(1_000_000, (0.5, 10.0))
         remaining: set[str] = set(before)
-        outage = False
+        outage = has_new_writer = False
         while remaining:
             for ref in sorted(refs):
                 if time.monotonic() >= deadline:
@@ -548,6 +644,11 @@ class ReopenMixin:
                     waited_for |= {op.get("op_id")}
                     origins.add(get_origin(op))
             if set(now_queued) - set(before):
+                if old.get("status") not in self._LIVE_RUN_STATUSES:
+                    # The run had ended: most likely a sibling rank reopened it and logs here. The hold waits for the
+                    # reopen's answer, or the old `failed` close would end the new attempt.
+                    remaining, has_new_writer = set(now_queued) & set(before), True
+                    break
                 # A live writer is appending: not a dead attempt's backlog, and
                 # its verdict is its own. Back at once, ahead of what it adds.
                 self._release_status_writes(held, retire=False)
@@ -565,6 +666,8 @@ class ReopenMixin:
             why = (
                 "the server could not be reached"
                 if outage
+                else "another process writes to the run on this machine"
+                if has_new_writer
                 else f"not delivered within {budget:g}s (PROBE_TAKEOVER_DRAIN_SEC)"
             )
             also = (

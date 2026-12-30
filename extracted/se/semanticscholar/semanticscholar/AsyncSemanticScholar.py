@@ -116,7 +116,7 @@ class AsyncSemanticScholar:
         :type: :class:`bool`
         '''
         return self._retry
-    
+
     @retry.setter
     def retry(self, retry: bool) -> None:
         '''
@@ -296,7 +296,8 @@ class AsyncSemanticScholar:
                 data_type=Author,
                 url=url,
                 fields=fields,
-                limit=limit
+                limit=limit,
+                headers=self.auth_header
             )
 
         return results
@@ -343,7 +344,8 @@ class AsyncSemanticScholar:
                 data_type=Citation,
                 url=url,
                 fields=fields,
-                limit=limit
+                limit=limit,
+                headers=self.auth_header
             )
 
         return results
@@ -390,7 +392,8 @@ class AsyncSemanticScholar:
                 data_type=Reference,
                 url=url,
                 fields=fields,
-                limit=limit
+                limit=limit,
+                headers=self.auth_header
             )
 
         return results
@@ -651,7 +654,8 @@ class AsyncSemanticScholar:
                 data_type=Paper,
                 url=url,
                 fields=fields,
-                limit=limit
+                limit=limit,
+                headers=self.auth_header
             )
 
         return results
@@ -964,8 +968,8 @@ class AsyncSemanticScholar:
         return Release(data)
 
     async def get_dataset_download_links(
-            self, 
-            release_id: str, 
+            self,
+            release_id: str,
             dataset_name: str
         ) -> Dataset:
         """

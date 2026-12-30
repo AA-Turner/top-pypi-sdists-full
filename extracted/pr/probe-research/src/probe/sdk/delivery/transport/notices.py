@@ -28,6 +28,7 @@ from probe.foundation.server_messages import (
 from probe.foundation.request_identity.request_identity import CLIENT_KIND_HEADER, CLIENT_VERSION_HEADER
 
 from ...agent_session import session_id_from_env
+from ...settings.deployment import get_docs_prefix, get_support_contact
 
 #: Posts a notice to a coding-agent session's mailbox (`probe.shared.mailbox.post_server_message`). The CLI
 #: sets it (`set_agent_poster`): the mailbox is a layer above the SDK, so a bare `import probe` has none.
@@ -148,7 +149,8 @@ class NoticeWatcher:
             try:
                 if self._is_closing:
                     raise RuntimeError("closing")
-                sys.stderr.write(TEXT_PERSON.format(message=render_server_message(message, surface)) + "\n")
+                text = render_server_message(message, surface, support=get_support_contact())
+                sys.stderr.write(TEXT_PERSON.format(message=text) + "\n")
                 sys.stderr.flush()
             except Exception:  # noqa: BLE001 -- not shown: another client shows it
                 claim.release()
@@ -184,15 +186,16 @@ def make_reader(transport: Any) -> Any:
 def _load_list(transport: Any, ledger: MessageLedger, revision: str, reader_factory: ReaderFactory) -> MessageList:
     """The set named `revision`: the account's saved copy when another client read it already, else one read."""
     kind = transport._client_headers.get(CLIENT_KIND_HEADER, "")
+    docs_prefix = get_docs_prefix(transport.settings.base_url)
     saved = ledger.load_list(kind)
     if saved is not None and saved.set_revision == revision:
-        return parse_message_list({"set_revision": saved.set_revision, "messages": saved.items})
+        return parse_message_list({"set_revision": saved.set_revision, "messages": saved.items}, docs_prefix)
     reader = reader_factory(transport)
     try:
         body = reader.get(MESSAGES_PATH)
     finally:
         reader.close()
-    listed = parse_message_list(body)
+    listed = parse_message_list(body, docs_prefix)
     items = body.get("messages") if isinstance(body, dict) and isinstance(body.get("messages"), list) else []
     ledger.save_list(listed.set_revision, items, kind, client_version=transport._client_headers.get(CLIENT_VERSION_HEADER))
     return listed

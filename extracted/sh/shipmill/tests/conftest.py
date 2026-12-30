@@ -10,7 +10,6 @@ from typing import Concatenate
 
 import pytest
 
-from shipmill.config import config_path
 from shipmill.domain.errors import ShipmillError
 from shipmill.domain.gate.worktrees import BranchPull, EndedPull
 from shipmill.domain.items.label import Labels
@@ -26,6 +25,7 @@ from shipmill.domain.release.hub_items import (
     Outcome,
     ShippedPull,
 )
+from shipmill.domain.release.rollback_mark import RollbackMark, read_mark
 from shipmill.domain.release.workflow_run import Forbidden, RunState
 from shipmill.forge.doctor_hub import LABELLED_LIMIT
 from shipmill.forge.merge_settings import MergeMethods
@@ -37,6 +37,7 @@ from shipmill.policy.private_file import PRIVATE_FILE
 from shipmill.policy.table import CONFIG_PATH
 
 from . import selection, testmap
+from .settings_files import settings_at
 from .shards import Shard
 
 type MadeItems = pytest.Item | pytest.Collector | list[pytest.Item | pytest.Collector] | None
@@ -367,6 +368,11 @@ class FakeGitHub:
     def deployment_statuses(self, deployment: int) -> list[DeploymentStatus]:
         return list(self.statuses[deployment])
 
+    def rollback_marks(self, environment: str) -> list[RollbackMark]:
+        found = [read_mark(d.id, s.description, s.created_at) for d in self.deployments(environment)
+                 for s in reversed(self.statuses[d.id])]  # fmt: skip
+        return [m for m in found if m is not None]
+
     def create_deployment_status(self, deployment: int, state: DeploymentState, description: str) -> None:
         self.status_writes.append((deployment, state, description))
         self._status(deployment, state, description, self.now)
@@ -399,7 +405,7 @@ class Repo:
 
     @property
     def policy(self) -> Policy:
-        return Policy.load(config_path(self.root))
+        return settings_at(self.root / CONFIG_PATH)
 
     @property
     def files(self) -> ReleaseFiles:
@@ -408,7 +414,7 @@ class Repo:
     @property
     def policy_file(self) -> str:
         """The policy file shipmill reads here, relative to the root"""
-        return str(config_path(self.root).relative_to(self.root))
+        return str(CONFIG_PATH)
 
     def at(self, when: dt.datetime) -> None:
         """Make the next commits and tags carry this time"""

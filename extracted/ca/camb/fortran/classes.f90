@@ -3,6 +3,7 @@
     use MpiUtils
     use Interpolation, only: TSpline1D, TCubicSpline, TLogRegularCubicSpline
     use IniObjects
+    use config, only: GlobalError, error_nonlinear
     implicit none
 
     type MatterTransferData
@@ -17,12 +18,17 @@
     procedure :: Free => MatterTransferData_Free
     end type MatterTransferData
 
+    real(dl), parameter :: tail_dlogk = 0.1_dl
+
     type MatterPowerData
         ! everything is a function of k/h
         integer :: num_k, num_z
+        integer :: var = 0 ! transfer function variable used for matpower, if set
         real(dl), dimension(:), allocatable :: log_kh, redshifts
         ! matpower is log(P_k)
         real(dl), dimension(:, :), allocatable :: matpower, ddmat
+        ! extrapolation of matpower from the last log_kh, at intervals of tail_dlogk (first index from 0)
+        real(dl), dimension(:, :), allocatable :: tail
         ! if NonLinear, nonlin_ratio =  sqrt(P_nonlinear/P_linear)
         ! function of k and redshift NonLinearScaling(k_index,z_index)
         real(dl), dimension(:, :), allocatable :: nonlin_ratio
@@ -82,6 +88,7 @@
     procedure :: Init => TNonLinearModel_Init
     procedure :: GetNonLinRatios => TNonLinearModel_GetNonLinRatios
     procedure :: GetNonLinRatios_All => TNonLinearModel_GetNonLinRatios_All
+    procedure :: HasVelocities => TNonLinearModel_HasVelocities
     end type TNonLinearModel
 
     type, extends(TCambComponent) :: TInitialPower
@@ -93,7 +100,7 @@
     end type TInitialPower
 
     type, extends(TCambComponent) :: TRecombinationModel
-        real(dl) :: min_a_evolve_Tm = 1/(1 + 900.) ! scale factor at which to start evolving Delta_TM
+        real(dl) :: min_a_evolve_Tm = 1._dl/(1 + 900._dl) ! scale factor at which to start evolving Delta_TM
     contains
     procedure :: Init => TRecombinationModel_init
     procedure :: x_e => TRecombinationModel_xe ! ionization fraction
@@ -172,12 +179,24 @@
     end subroutine TNonLinearModel_GetNonLinRatios
 
     subroutine TNonLinearModel_GetNonLinRatios_All(this, State, CAMB_Pk)
+    ! For models with HasVelocities, allocate and fill CAMB_Pk%nonlin_ratio_vv and CAMB_Pk%nonlin_ratio_vd.
+    ! This is called after GetNonLinRatios, so CAMB_Pk%nonlin_ratio is already set.
     class(TNonLinearModel) :: this
     class(TCAMBdata) :: State
     type(MatterPowerData), target :: CAMB_Pk
-    error stop 'GetNonLinRatios_all  not supported (no non-linear velocities)'
+
+    call GlobalError('NonLinearModel does not include non-linear velocities: ' // &
+        'use linear velocity power spectra, or PTHalofit', error_nonlinear)
 
     end subroutine TNonLinearModel_GetNonLinRatios_All
+
+    logical function TNonLinearModel_HasVelocities(this)
+    ! Whether GetNonLinRatios_All is supported
+    class(TNonLinearModel), intent(in) :: this
+
+    TNonLinearModel_HasVelocities = .false.
+
+    end function TNonLinearModel_HasVelocities
 
     function TInitialPower_ScalarPower(this, k)
     class(TInitialPower) :: this
@@ -283,10 +302,11 @@
     end subroutine TRecombinationModel_init
 
     function TRecombinationModel_dDeltaxe_dtau(this, a, Delta_xe, Delta_nH, Delta_Tm, hdot, kvb, adotoa)
-    ! d x_e/d tau
+    ! d Delta_xe/d tau for one or more modes, with perturbations of each mode in the array arguments
     class(TRecombinationModel) :: this
-    real(dl) TRecombinationModel_dDeltaxe_dtau
-    real(dl), intent(in) :: a, Delta_xe, Delta_nH, Delta_Tm, hdot, kvb, adotoa
+    real(dl), intent(in) :: a, adotoa
+    real(dl), intent(in), dimension(:) :: Delta_xe, Delta_nH, Delta_Tm, hdot, kvb
+    real(dl) TRecombinationModel_dDeltaxe_dtau(size(Delta_xe))
 
     call MpiStop('TRecombinationModel_dDeltaxe_dtau not implemented')
     TRecombinationModel_dDeltaxe_dtau = 0

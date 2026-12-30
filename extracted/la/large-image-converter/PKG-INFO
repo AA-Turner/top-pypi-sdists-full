@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: large-image-converter
-Version: 1.37.0
+Version: 1.37.1
 Summary: Converter for Large Image.
 Author: Kitware Inc
 Author-email: kitware@kitware.com
@@ -18,7 +18,7 @@ Classifier: Programming Language :: Python :: 3.15
 Requires-Python: >=3.10
 Description-Content-Type: text/x-rst
 License-File: LICENSE
-Requires-Dist: large-image-source-tiff>=1.37.0
+Requires-Dist: large-image-source-tiff>=1.37.1
 Requires-Dist: numpy
 Requires-Dist: pyvips
 Requires-Dist: tifftools
@@ -29,14 +29,14 @@ Requires-Dist: gdal; extra == "geospatial"
 Provides-Extra: psutil
 Requires-Dist: psutil; extra == "psutil"
 Provides-Extra: sources
-Requires-Dist: large-image[sources]>=1.37.0; extra == "sources"
+Requires-Dist: large-image[sources]>=1.37.1; extra == "sources"
 Provides-Extra: stats
 Requires-Dist: packaging; extra == "stats"
 Requires-Dist: scikit-image; extra == "stats"
 Provides-Extra: all
 Requires-Dist: glymur; extra == "all"
 Requires-Dist: gdal; extra == "all"
-Requires-Dist: large-image[sources]>=1.37.0; extra == "all"
+Requires-Dist: large-image[sources]>=1.37.1; extra == "all"
 Requires-Dist: packaging; extra == "all"
 Requires-Dist: psutil; extra == "all"
 Requires-Dist: scikit-image; extra == "all"

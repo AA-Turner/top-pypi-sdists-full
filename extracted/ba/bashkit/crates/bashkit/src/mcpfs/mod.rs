@@ -11,6 +11,7 @@
 //! /mcp/docs/tools/search_docs      one executable script per tool
 //! /mcp/docs/resources/foo/a/b/c    resource foo://a/b/c
 //! /mcp/docs/skills/demo/SKILL.md   MCP Skills extension
+//! /mcp/docs/events/mail.received/subscribe   MCP Events extension (not in mcpfs)
 //! /mcp/tools, /mcp/resources, ...  merged views across servers
 //! ```
 //!
@@ -42,9 +43,12 @@ mod builtin;
 mod catalog_budget;
 mod client;
 mod discovery;
+mod events;
 mod fs;
 #[cfg(feature = "http_client")]
 mod http;
+#[cfg(feature = "http_client")]
+mod routing;
 mod search;
 #[doc(hidden)]
 pub mod testing;
@@ -56,7 +60,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-pub use client::{McpClient, McpError, PROTOCOL_VERSION};
+use crate::time_compat::WallClock;
+
+pub use client::{McpClient, McpError, McpNotifications, PROTOCOL_VERSION};
 
 pub(crate) use builtin::Mcpfs as McpfsBuiltin;
 
@@ -80,7 +86,7 @@ pub struct McpLimits {
     /// Projected filesystem nodes across all servers (default 50,000).
     pub max_nodes: usize,
     /// Catalog bytes: decoded listings, generated scripts and the search
-    /// snapshot (default 8 MiB).
+    /// snapshot (default 16 MiB).
     pub max_catalog_bytes: usize,
     /// Cached resource contents per server, entries (default 256).
     pub cache_entries: usize,
@@ -98,7 +104,7 @@ impl Default for McpLimits {
     fn default() -> Self {
         Self {
             max_nodes: 50_000,
-            max_catalog_bytes: 8 * 1024 * 1024,
+            max_catalog_bytes: 16 * 1024 * 1024,
             cache_entries: 256,
             cache_bytes: 4 * 1024 * 1024,
             tool_timeout: discovery::REQUEST_TIMEOUT,
@@ -253,10 +259,12 @@ impl McpMount {
     /// set, else fresh.
     pub(crate) fn into_shared_fs(
         self,
+        clock: WallClock,
         #[cfg(feature = "http_client")] http: Option<Arc<crate::network::HttpClient>>,
     ) -> Arc<fs::McpFs> {
         let Some(shared) = self.shared.clone() else {
             return Arc::new(self.into_fs(
+                clock,
                 #[cfg(feature = "http_client")]
                 http,
             ));
@@ -264,6 +272,7 @@ impl McpMount {
         let mut slot = shared.lock().unwrap_or_else(|p| p.into_inner());
         slot.get_or_insert_with(|| {
             Arc::new(self.into_fs(
+                clock,
                 #[cfg(feature = "http_client")]
                 http,
             ))
@@ -278,6 +287,7 @@ impl McpMount {
     )]
     pub(crate) fn into_fs(
         self,
+        clock: WallClock,
         #[cfg(feature = "http_client")] http: Option<Arc<crate::network::HttpClient>>,
     ) -> fs::McpFs {
         let servers = self
@@ -296,7 +306,7 @@ impl McpMount {
                 }
             })
             .collect();
-        fs::McpFs::new(servers, !self.single, self.limits)
+        fs::McpFs::new(servers, !self.single, self.limits, clock)
     }
 }
 

@@ -16,6 +16,7 @@ from bitfab.mock_override import MockOverrideCtx, SpanNodeMeta
 from bitfab.sandbox import (
     SandboxStartCtx,
     sandbox_elapsed_ms,
+    sandbox_now,
     sandbox_state,
 )
 from bitfab.service_calls import ServiceCallHeldBackError, refuse
@@ -163,7 +164,7 @@ def gmail_message(fields: dict[str, Any]) -> dict[str, Any]:
             already has a ``payload`` is returned as Gmail sent it.
 
     When ``body`` is missing, the snippet stands in for it, and the message is
-    marked so the replay trace shows the body was not recorded.
+    marked so the run's trace shows the body was not recorded.
     """
     if "payload" in fields:
         return copy.deepcopy(fields)
@@ -701,7 +702,8 @@ def _shaped(
 def _clock_millis(state: dict[str, Any]) -> int:
     started = _millis(state.get("clock"))
     if started is None:
-        return int(datetime.datetime.now(datetime.timezone.utc).timestamp() * 1000)
+        now = sandbox_now() or datetime.datetime.now(datetime.timezone.utc)
+        return int(now.timestamp() * 1000)
     return started + sandbox_elapsed_ms()
 
 
@@ -1466,7 +1468,7 @@ def _history(state: dict[str, Any], params: dict[str, Any]) -> dict[str, Any]:
     if state.get("startedFrom") == RECORDED_CALLS:
         _note(
             state,
-            "the mailbox's history holds only the replay's own changes, not "
+            "the mailbox's history holds only the run's own changes, not "
             "those from before the original run",
         )
     start = int(params.get("startHistoryId") or 0)
@@ -1715,7 +1717,7 @@ def _refuse_unrecorded_mailbox(
         GmailNotRecordedError(
             f"The original trace has no Gmail recording, so the Gmail sandbox "
             f"has no mailbox to answer {method} from. The trace was probably "
-            "recorded before Gmail recording was turned on. To replay it, do one of these: build the "
+            "recorded before Gmail recording was turned on. To run it again, do one of these: build the "
             "mailbox from what your own functions returned, with "
             'gmail_sandbox(start=...) and ctx.recorded_spans("your_function"); '
             "read the real mailbox as it stood when the trace started, with "
@@ -1724,7 +1726,7 @@ def _refuse_unrecorded_mailbox(
             "output; or start from an empty mailbox, with "
             'sandboxes={"gmail": {"mode": "recorded", "when_no_recording": '
             '"empty"}}. Traces recorded with '
-            'Bitfab(sandboxes={"gmail": "recorded"}) replay without this.'
+            'Bitfab(sandboxes={"gmail": "recorded"}) run without this.'
         )
     )
 
@@ -1838,19 +1840,19 @@ class GoogleSandboxHttp:
         raise refuse(
             ServiceCallHeldBackError(
                 f"{uri} was sent through bitfab.google_sandbox_http, which never "
-                "reaches Google; only a replay item with a sandbox for this "
+                "reaches Google; only a scenario run with a sandbox for this "
                 "service can answer it."
             )
         )
 
 
 def google_sandbox_http(account: str | None = None) -> GoogleSandboxHttp:
-    """A transport for building a Google API client with no credentials during replay.
+    """A transport for building a Google API client with no credentials during a scenario run.
 
     ``build("gmail", "v1", http=bitfab.google_sandbox_http(account="me@x.com"))``
     builds a client whose calls the Gmail sandbox answers from ``account``'s
     mailbox. Nothing sent through it ever reaches Google: outside a sandboxed
-    replay each call raises. Use it where a replay has no real Google
+    run each call raises. Use it where a scenario run has no real Google
     credentials to build the client from.
 
     Args:
@@ -1862,11 +1864,11 @@ def google_sandbox_http(account: str | None = None) -> GoogleSandboxHttp:
 
 
 def gmail_sandbox_accounts() -> list[dict[str, Any]]:
-    """The accounts the Gmail sandbox has mailboxes for in this replay item.
+    """The accounts the Gmail sandbox has mailboxes for in this scenario run.
 
     Each is ``{"emailAddress": ..., **details}``, where ``details`` is what
-    ``start`` put on that mailbox. Empty outside a replay item or when the
-    Gmail sandbox is off. Use it to list connected accounts during a replay
+    ``start`` put on that mailbox. Empty outside a scenario run or when the
+    Gmail sandbox is off. Use it to list connected accounts during a scenario run
     that holds no real ones.
     """
     state = sandbox_state(GMAIL_SANDBOX_NAME)

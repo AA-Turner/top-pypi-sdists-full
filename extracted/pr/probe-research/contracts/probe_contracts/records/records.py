@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import copy
-from typing import Any
+from typing import Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, create_model
+
+from .field_facts import get_field_facts
 
 
 class Record(BaseModel):
@@ -43,7 +45,10 @@ class Record(BaseModel):
         fields: dict[str, Any] = {}
         for name in names:
             if name in overrides:
-                fields[name] = overrides[name]
+                annotation, default = overrides[name]
+                facts = get_field_facts(cls, name)
+                # An override replaces the field, not what the record says about it.
+                fields[name] = (annotation if facts is None else Annotated[annotation, facts], default)
             else:
                 info = cls.model_fields[name]
                 fields[name] = (info.annotation, copy.copy(info))

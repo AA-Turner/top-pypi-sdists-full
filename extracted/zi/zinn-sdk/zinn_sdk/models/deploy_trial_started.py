@@ -20,8 +20,12 @@ class DeployTrialStarted:
         url (str):  Example: https://shop-a1b2c3.zinncontainers.com.
         status (str):
         build_status (str): The newest build's state, empty before the first.
-        failure_code (str): A failed build's cause, with the codes of `ContainerBuild.failure_code`, or empty.
-        failure_file (str): The file, library or branch the cause names, or empty.
+        failure_code (str): Why the trial app does not work, or empty. A failed build: the codes of
+            `ContainerBuild.failure_code`. An app that was built and does not run (`status` is `deploying` or `failed`): the
+            cause found in its output, for example `needs_root` (the image has to start as root, which no app here may do:
+            use an image with a normal user) or `missing_env`, else the kind of crash (`exited`, `out_of_memory`,
+            `image_pull`, ...).
+        failure_file (str): The file, library, branch, variable or port the cause names, or empty.
         expires_at (datetime.datetime | None):
         claim_token (str): Shown once; only its hash is kept.
         claim_url (str):  Example: https://app.zinndigital.com/deploy/claim#TOKEN.

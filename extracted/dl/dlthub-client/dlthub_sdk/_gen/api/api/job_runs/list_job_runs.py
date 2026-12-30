@@ -1,9 +1,11 @@
+# Python internals
 import datetime
 from http import HTTPStatus
 from typing import Any
 from urllib.parse import quote
 from uuid import UUID
 
+# Other libraries
 import httpx
 
 from ... import errors
@@ -51,6 +53,7 @@ def _get_kwargs(
     downstream_job_runs_limit: int | None | Unset = UNSET,
     downstream_job_runs_category: JobCategory | None | Unset = UNSET,
 ) -> dict[str, Any]:
+
     params: dict[str, Any] = {}
 
     params["limit"] = limit
@@ -403,9 +406,9 @@ def sync_detailed(
     duration, upstream run (`previous_job_run_id`, giving the runs one run triggered), or a
     `created_at` window; sort with paired `sort` and `order` lists.
 
-    `trigger_kind` matches the kind of trigger a run fired with, which for a run started through
-    the API may be the job's default trigger, e.g. `schedule:`. Use `triggered_by` to find runs a
-    person started.
+    `trigger_kind` matches the kind of trigger a run fired with, which for a run a person started
+    by selecting triggers is the one that matched, e.g. `schedule:`. Use `triggered_by` to find runs
+    a person started.
 
     System runs, such as the dashboard job, are excluded unless `job_id` or
     `previous_job_run_id` names one, or `include_system_job_runs` is set. Naming a
@@ -413,8 +416,6 @@ def sync_detailed(
 
     Set `downstream_job_runs_limit` to attach, to each run, the runs its outcome
     triggered.
-
-    Requires the viewer role (or higher) in the workspace.
 
     Args:
         workspace_id (UUID):
@@ -562,9 +563,9 @@ def sync(
     duration, upstream run (`previous_job_run_id`, giving the runs one run triggered), or a
     `created_at` window; sort with paired `sort` and `order` lists.
 
-    `trigger_kind` matches the kind of trigger a run fired with, which for a run started through
-    the API may be the job's default trigger, e.g. `schedule:`. Use `triggered_by` to find runs a
-    person started.
+    `trigger_kind` matches the kind of trigger a run fired with, which for a run a person started
+    by selecting triggers is the one that matched, e.g. `schedule:`. Use `triggered_by` to find runs
+    a person started.
 
     System runs, such as the dashboard job, are excluded unless `job_id` or
     `previous_job_run_id` names one, or `include_system_job_runs` is set. Naming a
@@ -572,8 +573,6 @@ def sync(
 
     Set `downstream_job_runs_limit` to attach, to each run, the runs its outcome
     triggered.
-
-    Requires the viewer role (or higher) in the workspace.
 
     Args:
         workspace_id (UUID):
@@ -716,9 +715,9 @@ async def asyncio_detailed(
     duration, upstream run (`previous_job_run_id`, giving the runs one run triggered), or a
     `created_at` window; sort with paired `sort` and `order` lists.
 
-    `trigger_kind` matches the kind of trigger a run fired with, which for a run started through
-    the API may be the job's default trigger, e.g. `schedule:`. Use `triggered_by` to find runs a
-    person started.
+    `trigger_kind` matches the kind of trigger a run fired with, which for a run a person started
+    by selecting triggers is the one that matched, e.g. `schedule:`. Use `triggered_by` to find runs
+    a person started.
 
     System runs, such as the dashboard job, are excluded unless `job_id` or
     `previous_job_run_id` names one, or `include_system_job_runs` is set. Naming a
@@ -726,8 +725,6 @@ async def asyncio_detailed(
 
     Set `downstream_job_runs_limit` to attach, to each run, the runs its outcome
     triggered.
-
-    Requires the viewer role (or higher) in the workspace.
 
     Args:
         workspace_id (UUID):
@@ -873,9 +870,9 @@ async def asyncio(
     duration, upstream run (`previous_job_run_id`, giving the runs one run triggered), or a
     `created_at` window; sort with paired `sort` and `order` lists.
 
-    `trigger_kind` matches the kind of trigger a run fired with, which for a run started through
-    the API may be the job's default trigger, e.g. `schedule:`. Use `triggered_by` to find runs a
-    person started.
+    `trigger_kind` matches the kind of trigger a run fired with, which for a run a person started
+    by selecting triggers is the one that matched, e.g. `schedule:`. Use `triggered_by` to find runs
+    a person started.
 
     System runs, such as the dashboard job, are excluded unless `job_id` or
     `previous_job_run_id` names one, or `include_system_job_runs` is set. Naming a
@@ -883,8 +880,6 @@ async def asyncio(
 
     Set `downstream_job_runs_limit` to attach, to each run, the runs its outcome
     triggered.
-
-    Requires the viewer role (or higher) in the workspace.
 
     Args:
         workspace_id (UUID):

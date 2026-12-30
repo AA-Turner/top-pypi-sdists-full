@@ -534,8 +534,8 @@ impl MountableFs {
                 file_type: FileType::Directory,
                 size: 0,
                 mode: 0o755,
-                modified: crate::time_compat::SystemTime::now(),
-                created: crate::time_compat::SystemTime::now(),
+                modified: crate::time_compat::SystemTime::now(), // host-state-ok: the host's mount
+                created: crate::time_compat::SystemTime::now(),  // host-state-ok: the host's mount
             });
             match entries.iter_mut().find(|e| e.name == name) {
                 Some(entry) => entry.metadata = metadata,
@@ -655,6 +655,13 @@ impl FileSystem for MountableFs {
         fs.read_file_bounded(&resolved, charge).await
     }
 
+    async fn open_reader(&self, path: &Path) -> Result<Option<Box<dyn super::FileReader>>> {
+        // THREAT[TM-DOS-046]: Validate path before delegation
+        self.validate_path(path)?;
+        let (fs, resolved) = self.resolve(path);
+        fs.open_reader(&resolved).await
+    }
+
     async fn write_file(&self, path: &Path, content: &[u8]) -> Result<()> {
         // THREAT[TM-DOS-046]: Validate path before delegation
         self.validate_path(path)?;
@@ -769,7 +776,13 @@ impl FileSystem for MountableFs {
                 to_fs.symlink(&target, &to_resolved).await
             } else {
                 let content = from_fs.read_file(&from_resolved).await?;
-                to_fs.write_file(&to_resolved, &content).await
+                let is_new = to_fs.stat(&to_resolved).await.is_err();
+                to_fs.write_file(&to_resolved, &content).await?;
+                if is_new {
+                    // Not every backend keeps modes; the content is copied.
+                    let _ = to_fs.chmod(&to_resolved, meta.mode & 0o777).await;
+                }
+                Ok(())
             }
         }
     }
@@ -881,6 +894,21 @@ mod tests {
     }
     use super::*;
     use crate::fs::InMemoryFs;
+
+    /// A copy or a move to another mount takes the mode along (#3251).
+    #[tokio::test]
+    async fn modes_cross_mounts() {
+        let fs = MountableFs::new(Arc::new(InMemoryFs::new()));
+        fs.mount("/m", Arc::new(InMemoryFs::new())).unwrap();
+        let file = Path::new("/tmp/f");
+        fs.write_file(file, b"a").await.unwrap();
+        fs.chmod(file, 0o751).await.unwrap();
+        fs.copy(file, Path::new("/m/copy")).await.unwrap();
+        fs.rename(file, Path::new("/m/moved")).await.unwrap();
+        for path in ["/m/copy", "/m/moved"] {
+            assert_eq!(fs.stat(Path::new(path)).await.unwrap().mode, 0o751);
+        }
+    }
 
     #[test]
     fn test_rejects_self_mount() {

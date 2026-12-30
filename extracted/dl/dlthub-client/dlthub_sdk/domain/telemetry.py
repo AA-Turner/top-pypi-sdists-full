@@ -3,17 +3,10 @@
 from __future__ import annotations
 
 # Python internals
+from collections.abc import AsyncIterable, Awaitable, Iterable, Mapping
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
-from typing import (
-    TYPE_CHECKING,
-    Any,
-    AsyncIterable,
-    Awaitable,
-    Iterable,
-    Mapping,
-    overload,
-)
+from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING, Any, overload
 
 # Current package
 from dlthub_sdk._glue.base import Collection, Entity, Namespace
@@ -79,7 +72,7 @@ def _wire_moment(moment: datetime) -> datetime:
             "Pass an aware datetime, for example datetime.now(timezone.utc). Or "
             "attach its zone with .replace(tzinfo=...)."
         )
-    return moment.astimezone(timezone.utc).replace(tzinfo=None)
+    return moment.astimezone(UTC).replace(tzinfo=None)
 
 
 def _window(
@@ -94,7 +87,7 @@ def _window(
     Returns:
         The start and end, both zoneless.
     """
-    end = until or datetime.now(timezone.utc)
+    end = until or datetime.now(UTC)
     start = since or end - DEFAULT_WINDOW
     return _wire_moment(start), _wire_moment(end)
 

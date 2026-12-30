@@ -14,6 +14,7 @@ from ..types import UNSET, Unset
 if TYPE_CHECKING:
     from ..models.site_maker_publication_change_summary import SiteMakerPublicationChangeSummary
     from ..models.site_maker_publication_plugins import SiteMakerPublicationPlugins
+    from ..models.site_maker_sentence_type_0 import SiteMakerSentenceType0
 
 
 T = TypeVar("T", bound="SiteMakerPublication")
@@ -39,6 +40,9 @@ class SiteMakerPublication:
         live_url (str | Unset):
         error (str | Unset):
         hold_reason (str | Unset):
+        sentence (None | SiteMakerSentenceType0 | Unset): The catalogue form of the English sentence beside it: a
+            `refusal.*` `key` plus its `params`, so a screen can write it in the reader's language. Null when there is no
+            sentence or the platform did not write it; show the text as given then.
         backup_id (str | Unset): The backup taken before anything was overwritten. Empty when the publication destroyed
             nothing and therefore needed none.
         change_summary (SiteMakerPublicationChangeSummary | Unset): What the merge did, computed before anything was
@@ -59,6 +63,7 @@ class SiteMakerPublication:
     live_url: str | Unset = UNSET
     error: str | Unset = UNSET
     hold_reason: str | Unset = UNSET
+    sentence: None | SiteMakerSentenceType0 | Unset = UNSET
     backup_id: str | Unset = UNSET
     change_summary: SiteMakerPublicationChangeSummary | Unset = UNSET
     plugins: SiteMakerPublicationPlugins | Unset = UNSET
@@ -67,6 +72,8 @@ class SiteMakerPublication:
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.site_maker_sentence_type_0 import SiteMakerSentenceType0  # noqa: PLC0415
+
         id = str(self.id)
 
         build_id = str(self.build_id)
@@ -86,6 +93,14 @@ class SiteMakerPublication:
         error = self.error
 
         hold_reason = self.hold_reason
+
+        sentence: dict[str, Any] | None | Unset
+        if isinstance(self.sentence, Unset):
+            sentence = UNSET
+        elif isinstance(self.sentence, SiteMakerSentenceType0):
+            sentence = self.sentence.to_dict()
+        else:
+            sentence = self.sentence
 
         backup_id = self.backup_id
 
@@ -121,6 +136,8 @@ class SiteMakerPublication:
             field_dict["error"] = error
         if hold_reason is not UNSET:
             field_dict["hold_reason"] = hold_reason
+        if sentence is not UNSET:
+            field_dict["sentence"] = sentence
         if backup_id is not UNSET:
             field_dict["backup_id"] = backup_id
         if change_summary is not UNSET:
@@ -138,6 +155,7 @@ class SiteMakerPublication:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.site_maker_publication_change_summary import SiteMakerPublicationChangeSummary  # noqa: PLC0415
         from ..models.site_maker_publication_plugins import SiteMakerPublicationPlugins  # noqa: PLC0415
+        from ..models.site_maker_sentence_type_0 import SiteMakerSentenceType0  # noqa: PLC0415
 
         d = dict(src_dict)
         id = UUID(d.pop("id"))
@@ -159,6 +177,23 @@ class SiteMakerPublication:
         error = d.pop("error", UNSET)
 
         hold_reason = d.pop("hold_reason", UNSET)
+
+        def _parse_sentence(data: object) -> None | SiteMakerSentenceType0 | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                componentsschemas_site_maker_sentence_type_0 = SiteMakerSentenceType0.from_dict(data)
+
+                return componentsschemas_site_maker_sentence_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | SiteMakerSentenceType0 | Unset, data)
+
+        sentence = _parse_sentence(d.pop("sentence", UNSET))
 
         backup_id = d.pop("backup_id", UNSET)
 
@@ -191,6 +226,7 @@ class SiteMakerPublication:
             live_url=live_url,
             error=error,
             hold_reason=hold_reason,
+            sentence=sentence,
             backup_id=backup_id,
             change_summary=change_summary,
             plugins=plugins,

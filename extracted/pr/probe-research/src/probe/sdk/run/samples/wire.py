@@ -41,6 +41,7 @@ from ....generated.samples.samples import MAX_EXTRAS_BYTES, to_context_limit
 from ....generated.samples.task import MAX_TASK_DESCRIPTION_CHARS, MAX_TASK_NAME_CHARS
 from .dataset_row import DATASET_NAME_FEATURE, gate_dataset_name
 from .rollout import FILES_TO_LINK_FEATURE, gate_files_to_link
+from .tokens import TOKEN_COUNT_FEATURE, gate_token_count
 from ....generated.samples.turns import MAX_TOOL_DESCRIPTION_CHARS, MAX_TOOL_NAME_CHARS, MAX_TOOLS, MAX_TOOLS_BYTES
 from ....generated.text import to_valid_text
 
@@ -622,6 +623,7 @@ def gate_samples(client: Any, body: dict) -> dict:
     """The send-time gate (`OP_HANDLERS["samples_gate"]`): each `gate_*`, minus the reread parts they emptied."""
     gated = gate_turn_capture(client, gate_data_epoch(client, gate_task_family(client, gate_reread(client, body))))
     gated = gate_dataset_name(gated, lambda: _is_declared(client, DATASET_NAME_FEATURE))
+    gated = gate_token_count(gated, lambda: _is_declared(client, TOKEN_COUNT_FEATURE))
     return drop_emptied_rereads(body, gate_files_to_link(gated, lambda: _is_declared(client, FILES_TO_LINK_FEATURE)))
 
 

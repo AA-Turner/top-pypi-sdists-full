@@ -1,8 +1,10 @@
+# Python internals
 from http import HTTPStatus
 from typing import Any
 from urllib.parse import quote
 from uuid import UUID
 
+# Other libraries
 import httpx
 
 from ... import errors
@@ -17,6 +19,7 @@ from ...types import Response
 def _get_kwargs(
     workspace_id: UUID,
 ) -> dict[str, Any]:
+
     _kwargs: dict[str, Any] = {
         "method": "post",
         "url": "/api/v1/workspaces/{workspace_id}/configurations/-issue-upload".format(
@@ -93,8 +96,6 @@ def sync_detailed(
     `upload_url`, with `Authorization: Bearer <upload_token>`, within 10 minutes. The configuration
     exists, under `configuration_id`, only after the upload succeeds.
 
-    Requires the developer role (or higher) in the workspace.
-
     Args:
         workspace_id (UUID):
 
@@ -127,8 +128,6 @@ def sync(
     `upload_url`, with `Authorization: Bearer <upload_token>`, within 10 minutes. The configuration
     exists, under `configuration_id`, only after the upload succeeds.
 
-    Requires the developer role (or higher) in the workspace.
-
     Args:
         workspace_id (UUID):
 
@@ -155,8 +154,6 @@ async def asyncio_detailed(
     Prepares the upload of a new configuration. Send a multipart POST with `file` (the package) to
     `upload_url`, with `Authorization: Bearer <upload_token>`, within 10 minutes. The configuration
     exists, under `configuration_id`, only after the upload succeeds.
-
-    Requires the developer role (or higher) in the workspace.
 
     Args:
         workspace_id (UUID):
@@ -187,8 +184,6 @@ async def asyncio(
     Prepares the upload of a new configuration. Send a multipart POST with `file` (the package) to
     `upload_url`, with `Authorization: Bearer <upload_token>`, within 10 minutes. The configuration
     exists, under `configuration_id`, only after the upload succeeds.
-
-    Requires the developer role (or higher) in the workspace.
 
     Args:
         workspace_id (UUID):

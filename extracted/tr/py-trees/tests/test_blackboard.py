@@ -8,7 +8,10 @@
 # Imports
 ##############################################################################
 
+import gc
+import types
 import typing
+import uuid
 
 import pytest
 
@@ -256,6 +259,19 @@ def test_key_exists() -> None:
             assert "does not have read/write access" in str(context.value)
 
 
+def test_get_keys_named_like_client_attributes() -> None:
+    console.banner("Get Keys Named Like Client Attributes")
+    Blackboard.clear()
+    blackboard = py_trees.blackboard.Client(name="Writer")
+    for key in ("name", "namespace", "read", "set"):
+        blackboard.register_key(key=key, access=py_trees.common.Access.WRITE)
+        assert not blackboard.exists(key)
+        with pytest.raises(KeyError):
+            blackboard.get(key)
+        blackboard.set(key, "value of " + key)
+        assert blackboard.get(key) == "value of " + key == Blackboard.get(key)
+
+
 def test_nested_exists() -> None:
     console.banner("Nested Read")
     for create in blackboard_creators():
@@ -334,6 +350,35 @@ def test_nested_write() -> None:
             assert "KeyError" == context.typename
             py_trees.tests.print_assert_details("  substring match", "does not yet exist", f"{context.value}")
             assert "does not yet exist" in str(context.value)
+
+
+def test_deeply_nested_write() -> None:
+    console.banner("Deeply Nested Write")
+    Blackboard.clear()
+    client = py_trees.blackboard.Client(name="Client")
+    client.register_key(key="goal", access=py_trees.common.Access.WRITE)
+    position = types.SimpleNamespace(x=1)
+    goal = types.SimpleNamespace(pose=types.SimpleNamespace(position=position))
+    client.goal = goal
+    try:
+        assert client.set("goal.pose.position.x", 5)
+        py_trees.tests.print_assert_details("Client.set goal.pose.position.x", 5, client.get("goal.pose.position.x"))
+        assert client.get("goal.pose.position.x") == 5
+        assert not [name for name in vars(position) if "." in name]
+        assert "pose.position.x" not in vars(goal)
+        assert "position.x" not in vars(goal.pose)
+        assert not client.set("goal.missing.position.x", 1)
+        assert "missing.position.x" not in vars(goal)
+        Blackboard.set("goal.pose.position.x", 7)
+        py_trees.tests.print_assert_details(
+            "Blackboard.set goal.pose.position.x", 7, Blackboard.get("goal.pose.position.x")
+        )
+        assert Blackboard.get("goal.pose.position.x") == 7
+        with pytest.raises(AttributeError):
+            Blackboard.set("goal.missing.position.x", 1)
+        assert "missing.position.x" not in vars(goal)
+    finally:
+        client.unregister(clear=True)
 
 
 def test_key_filters() -> None:
@@ -430,6 +475,24 @@ def test_dicts() -> None:
             value = bar.dude["Bob"]
             print(f"Read Bob's score: {value} [{5}]")
             assert value == 5
+
+
+def test_activity_stream_keeps_newest_items() -> None:
+    console.banner("Activity Stream Overflow")
+    stream = py_trees.blackboard.ActivityStream(maximum_size=3)
+    for value in range(10):
+        stream.push(
+            py_trees.blackboard.ActivityItem(
+                key="foo",
+                client_name="Client",
+                client_id=uuid.uuid4(),
+                activity_type=py_trees.blackboard.ActivityType.WRITE.value,
+                current_value=value,
+            )
+        )
+    values = [item.current_value for item in stream.data]
+    py_trees.tests.print_assert_details("kept values", [7, 8, 9], values)
+    assert values == [7, 8, 9]
 
 
 def test_static_get_set() -> None:
@@ -716,3 +779,79 @@ def test_blackboard_static_names() -> None:
     print("Get 'bar' [{}]".format(Blackboard.get("bar")))
     assert Blackboard.get("bar") == "bar"
     assert Blackboard.get("/bar") == "bar"
+
+
+def test_garbage_collected_client_is_forgotten() -> None:
+    console.banner("Garbage Collected Client is Forgotten")
+    Blackboard.clear()
+    writer = py_trees.blackboard.Client(name="writer")
+    writer.register_key(key="/foo", access=py_trees.common.Access.WRITE)
+    writer.foo = "kept"
+    print("Drop the client")
+    del writer
+    gc.collect()
+    assert Blackboard.clients == {}
+    assert Blackboard.metadata == {}
+    assert Blackboard.storage == {"/foo": "kept"}
+
+
+def test_garbage_collected_client_keeps_other_clients_registered() -> None:
+    console.banner("Garbage Collected Client Keeps Other Clients Registered")
+    Blackboard.clear()
+    writer = py_trees.blackboard.Client(name="writer")
+    writer.register_key(key="/foo", access=py_trees.common.Access.WRITE)
+    reader = py_trees.blackboard.Client(name="reader")
+    reader.register_key(key="/foo", access=py_trees.common.Access.READ)
+    print("Drop the writer")
+    del writer
+    gc.collect()
+    assert Blackboard.clients == {reader.id(): "reader"}
+    assert Blackboard.metadata["/foo"].read == {reader.id()}
+    assert Blackboard.metadata["/foo"].write == set()
+
+
+def test_garbage_collected_exclusive_writer_does_not_block() -> None:
+    console.banner("Garbage Collected Exclusive Writer Does Not Block")
+    Blackboard.clear()
+
+    def register_exclusive_writer() -> None:
+        writer = py_trees.blackboard.Client(name="writer")
+        writer.register_key(key="/goal", access=py_trees.common.Access.EXCLUSIVE_WRITE)
+
+    register_exclusive_writer()
+    gc.collect()
+    print("Register a new exclusive writer - expecting no AttributeError")
+    register_exclusive_writer()
+
+
+def test_unregister_then_garbage_collect() -> None:
+    console.banner("Unregister then Garbage Collect")
+    Blackboard.clear()
+    writer = py_trees.blackboard.Client(name="writer")
+    writer.register_key(key="/foo", access=py_trees.common.Access.WRITE)
+    writer.unregister(clear=False)
+    other = py_trees.blackboard.Client(name="other")
+    other.register_key(key="/foo", access=py_trees.common.Access.WRITE)
+    del writer
+    gc.collect()
+    assert Blackboard.clients == {other.id(): "other"}
+    assert Blackboard.metadata["/foo"].write == {other.id()}
+
+
+def test_unregister_keys_remapped_to_the_same_storage_key() -> None:
+    console.banner("Unregister Keys Remapped to the Same Storage Key")
+    Blackboard.clear()
+    blackboard = py_trees.blackboard.Client(name="client")
+    blackboard.register_key(key="/storage", access=py_trees.common.Access.WRITE)
+    blackboard.register_key(key="alias", access=py_trees.common.Access.READ, remap_to="/storage")
+    blackboard.storage = "value"
+    print("Unregister the writer key, the alias must still be registered for reading")
+    blackboard.unregister_key("/storage", clear=False)
+    assert Blackboard.metadata["/storage"].read == {blackboard.id()}
+    assert Blackboard.metadata["/storage"].write == set()
+    assert blackboard.alias == "value"
+    print("Unregister the client - expecting no KeyError")
+    blackboard.unregister(clear=True)
+    assert Blackboard.clients == {}
+    assert Blackboard.metadata == {}
+    assert Blackboard.storage == {}

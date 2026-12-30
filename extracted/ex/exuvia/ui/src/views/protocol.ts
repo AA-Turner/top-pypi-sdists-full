@@ -15,11 +15,14 @@
  *   iframe → host   ready                       runtime loaded, send the view
  *   host → iframe   load {view, params, dark, refreshing, session}   compile `view.entry` and render it
  *   iframe → host   request {id, method, args}  table | json | query | params | setParams | download | doc | open
- *                                               | copyLink | share | run (the view's actions)
+ *                                               | copyLink | share | run | ask (the view's actions)
+ *                                               | editable | editableChanges | saveRows | undoRows | applyRows (the tables in `edits`)
  *   host → iframe   response {id, ok, ...}      the answer (Arrow bytes are transferred)
  *   host → iframe   changed {nodes, params}     outputs the view reads were replaced
  *   host → iframe   refreshing {nodes}          read nodes being re-run (live nodes, as the view opens)
  *   host → iframe   runUpdate {run}             status and progress of a tracked `run()` request
+ *   host → iframe   agent {turn, news}          the agent's answer to an `ask`, as it comes
+ *   host → iframe   tables {tables}             somebody changed these editable tables, or an edit was applied
  *   host → iframe   theme {dark}
  *   host → iframe   session {session}           who is looking, where, and what the view may ask for
  *   iframe → host   status {phase, ...}         compiled / rendered / an error with its file and line
@@ -30,6 +33,8 @@
  * Every message carries `channel: CHANNEL`; each side also checks the
  * sender (`event.source`), since the iframe's origin is the string "null".
  */
+
+import type { Column, EditColumn, EnteredRow, RowEdit, RowsShown, SavedRow, TableSave, TableState } from "../api";
 
 export const CHANNEL = "exuvia-view/1";
 
@@ -77,6 +82,8 @@ export interface ViewBundle {
   title: string;
   entry: string;
   reads: string[];
+  /** The editable tables it may show the editor of; absent: none. */
+  edits?: string[];
   /** The project documents it may read (`useDoc`), by short name; absent: none. */
   docs?: string[];
   /** What it may ask the page to do (`actions` in view.json); absent: nothing. */
@@ -101,7 +108,64 @@ export type Method =
   | "fileDownload"
   | "integrations"
   | "action"
+  | "askStop"
+  | "askReset"
+  | EditMethod
   | ActionKind;
+
+/** What a view asks of the editable tables its view.json names in `edits`. */
+const EDIT_METHODS = ["editable", "editableChanges", "saveRows", "undoRows", "applyRows"] as const;
+type EditMethod = (typeof EDIT_METHODS)[number];
+
+/** Which of a table's rows: a page of them, those that have `find` in them, `show` as the editor's filter. */
+export interface EditableAsk {
+  offset: number;
+  limit: number;
+  find: string;
+  show: RowsShown;
+}
+
+/** An editable table as a view gets it: how it is declared, where its last save is, and a page of rows. */
+export interface EditableData {
+  table: string;
+  description: string;
+  columns: EditColumn[];
+  key: string[];
+  apply: "auto" | "manual";
+  /** The node its rows are about, and the columns shown of it. */
+  source: { node: string; columns: Column[]; error: string | null; made_at?: number | null } | null;
+  state: TableState;
+  rows: { key: EnteredRow; source: Record<string, unknown> | null; row: (SavedRow & { problems?: { column: string | null; message: string }[] }) | null }[];
+  total: number;
+  counts: Partial<Record<RowsShown, number>>;
+  /** Why some of it is not shown to this person, if so. */
+  notice: string | null;
+  /** Whether this person may change its rows. */
+  canEdit: boolean;
+}
+
+export interface EditableChanges {
+  saves: TableSave[];
+  more: boolean;
+}
+
+/** A row a view asks to save; `isNew`: refused (`conflict`) when there is one, whoever entered it. */
+export type ViewEdit = RowEdit & { isNew?: boolean };
+
+/** What became of a row a view asked to save. */
+export interface RowOutcome {
+  ok: boolean;
+  /** The row as it is now: as saved, or with `conflict` as somebody else left it; null when there is none. */
+  row: SavedRow | null;
+  /** Why the table doesn't take it, by column; `""` is the row as a whole. */
+  errors?: Record<string, string>;
+  /** Somebody else changed the row since it was read, so nothing was saved: save again to put this in place of theirs. */
+  conflict?: boolean;
+  /** The save that changed it, which `undo` takes back; absent: nothing was to change. */
+  revision?: number;
+  /** The person was asked whether to delete that many rows, and said no. */
+  declined?: boolean;
+}
 
 export interface SearchOptions {
   q: string;
@@ -128,12 +192,12 @@ export interface SearchResult<T = Record<string, unknown>> {
 
 /**
  * What a view may ask the page to do, when its view.json lists it in
- * `actions`. The page does each in its own UI (a dialog the person
- * confirms, the clipboard), only after a click in the view, and only for
- * someone allowed to: the view itself changes nothing.
+ * `actions`. The page does each itself (starts the run, writes the
+ * clipboard, opens its own dialog), only after a click in the view, and
+ * only for someone allowed to: the view itself changes nothing.
  */
-export type ActionKind = "copyLink" | "share" | "run" | "openExternal" | "connect";
-export const ACTION_KINDS: readonly ActionKind[] = ["copyLink", "share", "run", "openExternal", "connect"];
+export type ActionKind = "copyLink" | "share" | "run" | "openExternal" | "connect" | "ask";
+export const ACTION_KINDS: readonly ActionKind[] = ["copyLink", "share", "run", "openExternal", "connect", "ask"];
 /** An entry in `view.json`'s `actions` list: a built-in page action or `"action:<name>"` for a declared project action. */
 export type ViewActionEntry = ActionKind | `action:${string}`;
 
@@ -200,7 +264,48 @@ export const NO_ACTIONS: Record<ActionKind, boolean> = {
   run: false,
   openExternal: false,
   connect: false,
+  ask: false,
 };
+
+/** A chart or a table in the agent's answer, with its rows. */
+export interface AgentFigure {
+  id: string;
+  title: string;
+  /** The query it was made with. */
+  sql: string;
+  /** A Vega-Lite spec without its data, which is `rows`; null for a table. */
+  chart: Record<string, unknown> | null;
+  columns: { name: string; type: string }[];
+  rows: Record<string, unknown>[];
+  /** There are more rows than these. */
+  truncated: boolean;
+  /** Why its rows could not be read, if so. */
+  error: string | null;
+}
+
+/** One thing in the agent's answer: words (Markdown), or a figure. */
+export type AgentPart = { type: "text"; text: string } | { type: "figure"; figure: AgentFigure };
+
+/** A message of a view's chat with the agent (`useAgent`). */
+export interface AgentMessage {
+  id: string;
+  role: "user" | "agent";
+  /** All its words, as Markdown. */
+  text: string;
+  /** Its words and figures, in order. */
+  parts: AgentPart[];
+  /** `working` until the answer is whole; `stopped` and `failed` keep what came before. */
+  status: "working" | "done" | "stopped" | "failed";
+  /** Why it failed, or could not be asked. */
+  error: string | null;
+}
+
+/** What the page tells a view of the answer to a message. `step`: what the agent is doing, null when it is thinking or writing. */
+export type AgentNews =
+  | { type: "text"; text: string }
+  | { type: "step"; text: string | null }
+  | { type: "figure"; figure: AgentFigure }
+  | { type: "end"; status: "done" | "stopped" | "failed"; error: string | null };
 
 /** What a view says is chosen or shown in it, for the agent (`useAgentContext`): JSON values by name. */
 export type AgentContext = Record<string, unknown>;
@@ -242,7 +347,7 @@ export interface DocText {
 export type DownloadFormat = "csv" | "xlsx" | "parquet" | "json";
 export const DOWNLOAD_FORMATS: readonly DownloadFormat[] = ["csv", "xlsx", "parquet", "json"];
 
-/** Why `run()` returned: work started, the person declined, everything was already fresh, or a target is already running. */
+/** Why `run()` returned: work started, the person declined (only where the project asks before each run), everything was already fresh, or a target is already running. */
 export type RunOutcome = "started" | "declined" | "already_fresh" | "already_running";
 
 /** Options for a view's `run()` action. */
@@ -414,7 +519,7 @@ export interface RequestArgs {
   copyLink: Record<string, never>;
   /** Open the project's Share dialog. */
   share: Record<string, never>;
-  /** Run read nodes, after the person confirms: these, or (none given) those missing or stale for the parameters shown; with `refresh`, re-run fresh targets and required upstream sources too. */
+  /** Run read nodes: these, or (none given) those missing or stale for the parameters shown; with `refresh`, re-run fresh targets and required upstream sources too. */
   run: { nodes?: string[]; refresh?: boolean };
   /** Ask the host to open an approved external HTTPS citation in a new tab after trusted confirmation (#738). */
   openExternal: ExternalLinkRef;
@@ -424,6 +529,16 @@ export interface RequestArgs {
   connect: { id: string };
   /** Invoke a declared project action (`actions/<name>.py`) after trusted host confirmation (requires `"action:<name>"` in `actions`). */
   action: { name: string; args?: Record<string, unknown> };
+  /** Ask the agent, in the view's own chat; `turn` is the frame's number for the answer, told in `agent` messages. */
+  ask: { text: string; turn: number };
+  askStop: Record<string, never>;
+  askReset: Record<string, never>;
+  editable: { table: string } & EditableAsk;
+  editableChanges: { table: string; before?: number; key?: EnteredRow };
+  /** Save rows as the person looking. Only once they have clicked or typed in the view. */
+  saveRows: { table: string; edits: ViewEdit[] };
+  undoRows: { table: string; revision: number };
+  applyRows: { table: string };
 }
 
 export interface ParamsState {
@@ -458,6 +573,16 @@ export interface ResultOf {
   integrations: ViewIntegration[];
   connect: ConnectResult;
   action: ActionResult;
+  ask: null;
+  askStop: null;
+  askReset: null;
+  editable: EditableData;
+  editableChanges: EditableChanges;
+  /** What became of each, in the order they came. */
+  saveRows: RowOutcome[];
+  /** `ok` false: some of its rows were changed again since. */
+  undoRows: { ok: boolean };
+  applyRows: null;
 }
 
 /** Where a view failed: compiling its files, or while running. */
@@ -540,6 +665,8 @@ export type ToFrame =
   | { channel: typeof CHANNEL; type: "changed"; nodes: string[]; params: ParamsState }
   | { channel: typeof CHANNEL; type: "refreshing"; nodes: string[] }
   | { channel: typeof CHANNEL; type: "runUpdate"; run: RunRequest }
+  | { channel: typeof CHANNEL; type: "agent"; turn: number; news: AgentNews }
+  | { channel: typeof CHANNEL; type: "tables"; tables: string[] }
   | { channel: typeof CHANNEL; type: "theme"; dark: boolean }
   | { channel: typeof CHANNEL; type: "session"; session: ViewSession }
   | { channel: typeof CHANNEL; type: "script"; id: number; steps: ViewStep[] };
@@ -565,6 +692,9 @@ const METHODS: ReadonlySet<string> = new Set<Method>([
   "fileDownload",
   "integrations",
   "action",
+  "askStop",
+  "askReset",
+  ...EDIT_METHODS,
   ...ACTION_KINDS,
 ]);
 
@@ -580,6 +710,19 @@ function fits(context: unknown): boolean {
     return false;
   }
 }
+
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const isCount = (v: unknown) => Number.isSafeInteger(v) && (v as number) >= 0;
+
+/** A row to save, as `saveRows` takes it (the server checks its values). */
+const isEdit = (e: unknown) =>
+  isObject(e) &&
+  isObject(e.key) &&
+  isCount(e.base) &&
+  (e.set === undefined || isObject(e.set)) &&
+  (e.unset === undefined || (Array.isArray(e.unset) && e.unset.every((c) => typeof c === "string"))) &&
+  (e.delete === undefined || typeof e.delete === "boolean") &&
+  (e.isNew === undefined || typeof e.isNew === "boolean");
 
 /** A well-formed message from a view frame (the host still checks the sender). */
 export function isToHost(data: unknown): data is ToHost {
@@ -613,6 +756,14 @@ export function isToHost(data: unknown): data is ToHost {
           (a.snippets === undefined || typeof a.snippets === "boolean") &&
           (a.filters === undefined || a.filters === null || (typeof a.filters === "object" && !Array.isArray(a.filters)))
         );
+      if ((EDIT_METHODS as readonly string[]).includes(d.method)) {
+        if (typeof a.table !== "string") return false;
+        if (d.method === "editable")
+          return isCount(a.offset) && isCount(a.limit) && typeof a.find === "string" && ["all", "missing", "entered", "unmatched"].includes(a.show as string);
+        if (d.method === "editableChanges") return (a.before === undefined || isCount(a.before)) && (a.key === undefined || isObject(a.key));
+        if (d.method === "saveRows") return Array.isArray(a.edits) && a.edits.length <= 2000 && a.edits.every(isEdit);
+        return d.method === "applyRows" || isCount(a.revision);
+      }
       if (d.method === "doc") return typeof a.name === "string";
       if (d.method === "open") return (OPEN_KINDS as readonly unknown[]).includes(a.kind) && typeof a.target === "string";
       if (d.method === "openExternal")
@@ -622,6 +773,7 @@ export function isToHost(data: unknown): data is ToHost {
           (a.node === undefined || typeof a.node === "string") &&
           (a.column === undefined || typeof a.column === "string")
         );
+      if (d.method === "ask") return typeof a.text === "string" && isCount(a.turn);
       if (d.method === "connect") return typeof a.id === "string" && a.id.trim().length > 0;
       if (d.method === "fileMeta") return typeof a.id === "string" && a.id.trim().length > 0;
       if (d.method === "filePreview" || d.method === "fileBytes" || d.method === "fileDownload")
@@ -646,5 +798,5 @@ export function isToHost(data: unknown): data is ToHost {
 }
 
 export function isToFrame(data: unknown): data is ToFrame {
-  return tagged(data) && ["runtime", "load", "response", "changed", "refreshing", "runUpdate", "theme", "session", "script"].includes(data.type);
+  return tagged(data) && ["runtime", "load", "response", "changed", "refreshing", "runUpdate", "agent", "tables", "theme", "session", "script"].includes(data.type);
 }

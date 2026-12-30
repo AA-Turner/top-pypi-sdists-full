@@ -615,7 +615,9 @@ def bodvar(body: int, item: str, dim: int) -> ndarray:
     :param item:
                 Item for which values are desired,
                 ("RADII", "NUT_PREC_ANGLES", etc.)
-    :param dim: Number of values returned.
+    :param dim: Number of values returned. bodvar_c cannot be given the
+                buffer size and writes every value of the item, so this
+                must be at least that many; prefer :func:`bodvcd`.
     :return: values
     """
     body = ctypes.c_int(body)
@@ -648,7 +650,7 @@ def bodvcd(bodyid: int, item: str, maxn: int) -> Tuple[int, ndarray]:
     values = stypes.empty_double_vector(maxn)
     maxn = ctypes.c_int(maxn)
     libspice.bodvcd_c(bodyid, item, maxn, ctypes.byref(dim), values)
-    return dim.value, stypes.c_vector_to_python(values)
+    return dim.value, stypes.c_vector_to_python(values)[0 : dim.value]
 
 
 @spice_error_check
@@ -672,7 +674,7 @@ def bodvrd(bodynm: str, item: str, maxn: int) -> Tuple[int, ndarray]:
     values = stypes.empty_double_vector(maxn)
     maxn = ctypes.c_int(maxn)
     libspice.bodvrd_c(bodynm, item, maxn, ctypes.byref(dim), values)
-    return dim.value, stypes.c_vector_to_python(values)
+    return dim.value, stypes.c_vector_to_python(values)[0 : dim.value]
 
 
 @spice_error_check
@@ -968,7 +970,9 @@ def chbigr(degp: int, cp: ndarray, x2s: ndarray, x: float) -> Tuple[float, float
     :param cp: Chebyshev coefficients of input expansion.
     :param x2s: Transformation parameters.
     :param x: Abscissa value of evaluation.
-    :return: Input expansion evaluated at xIntegral evaluated at x.
+    :return:
+            Input expansion evaluated at x.
+            Integral evaluated at x.
     """
     _degp = ctypes.c_int(degp)
     _cp = stypes.to_double_vector(cp)
@@ -989,11 +993,13 @@ def chbint(cp: ndarray, degp: int, x2s: ndarray, x: float) -> Tuple[float, float
 
     https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/chbint_c.html
 
-    :param cp: degp 1 Chebyshev polynomial coefficients.
+    :param cp: degp+1 Chebyshev polynomial coefficients.
     :param degp: Degree of polynomial.
     :param x2s: Transformation parameters of polynomial.
     :param x: Value for which the polynomial is to be evaluated.
-    :return: Value of the polynomial at xValue of the derivative of the polynomial at X.
+    :return:
+            Value of the polynomial at x.
+            Value of the derivative of the polynomial at x.
     """
     _cp = stypes.to_double_vector(cp)
     _degp = ctypes.c_int(degp)
@@ -1013,7 +1019,7 @@ def chbval(cp: ndarray, degp: int, x2s: ndarray, x: float) -> float:
 
     https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/chbval_c.html
 
-    :param cp: degp 1 Chebyshev polynomial coefficients.
+    :param cp: degp+1 Chebyshev polynomial coefficients.
     :param degp: Degree of polynomial.
     :param x2s: Transformation parameters of polynomial.
     :param x: Value for which the polynomial is to be evaluated.
@@ -2446,7 +2452,7 @@ def dasadc(
     _datlen = ctypes.c_int(datlen)
     sublen = epos - bpos + 1
     r = int((n + sublen - 1) // sublen)
-    _data = stypes.list_to_char_array_ptr(data, x_len=epos + 1, y_len=r)
+    _data = stypes.list_to_char_array_ptr(data, x_len=datlen, y_len=r)
     libspice.dasadc_c(_handle, _n, _bpos, _epos, _datlen, _data)
 
 
@@ -3668,7 +3674,7 @@ def dskn02(handle: int, dladsc: SpiceDLADescr, plid: int) -> ndarray:
 
 
 @spice_error_check
-def dskobj(dsk: str) -> SpiceCell:
+def dskobj(dsk: str, bodids: Optional[SpiceCell] = None) -> SpiceCell:
     """
     Find the set of body ID codes of all objects for which
     topographic data are provided in a specified DSK file.
@@ -3676,10 +3682,15 @@ def dskobj(dsk: str) -> SpiceCell:
     https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/dskobj_c.html
 
     :param dsk: Name of DSK file.
+    :param bodids: Optional Spice Int Cell.
     :return: Set of ID codes of objects in DSK file.
     """
     dsk = stypes.string_to_char_p(dsk)
-    bodids = stypes.SPICEINT_CELL(10000)
+    if bodids is None:
+        bodids = stypes.SPICEINT_CELL(10000)
+    else:
+        assert isinstance(bodids, stypes.SpiceCell)
+        assert bodids.is_int()
     libspice.dskobj_c(dsk, ctypes.byref(bodids))
     return bodids
 
@@ -3766,7 +3777,7 @@ def dskrb2(
 
 
 @spice_error_check
-def dsksrf(dsk: str, bodyid: int) -> SpiceCell:
+def dsksrf(dsk: str, bodyid: int, srfids: Optional[SpiceCell] = None) -> SpiceCell:
     """
     Find the set of surface ID codes for all surfaces associated with
     a given body in a specified DSK file.
@@ -3775,11 +3786,16 @@ def dsksrf(dsk: str, bodyid: int) -> SpiceCell:
 
     :param dsk: Name of DSK file.
     :param bodyid: Integer body ID code.
+    :param srfids: Optional Spice Int Cell.
     :return: Set of ID codes of surfaces in DSK file.
     """
     dsk = stypes.string_to_char_p(dsk)
     bodyid = ctypes.c_int(bodyid)
-    srfids = stypes.SPICEINT_CELL(10000)
+    if srfids is None:
+        srfids = stypes.SPICEINT_CELL(10000)
+    else:
+        assert isinstance(srfids, stypes.SpiceCell)
+        assert srfids.is_int()
     libspice.dsksrf_c(dsk, bodyid, ctypes.byref(srfids))
     return srfids
 
@@ -9179,7 +9195,7 @@ def lparse(inlist: str, delim: str, nmax: int) -> Iterable[str]:
     :return: Items in the list, left justified.
     """
     delim = stypes.string_to_char_p(delim)
-    lenout = ctypes.c_int(len(inlist))
+    lenout = ctypes.c_int(len(inlist) + 1)
     inlist = stypes.string_to_char_p(inlist)
     nmax = ctypes.c_int(nmax)
     items = stypes.empty_char_array(lenout, nmax)
@@ -10359,7 +10375,7 @@ def pckcov(pck: str, idcode: int, cover: Optional[SpiceCell] = None) -> SpiceCel
 
 
 @spice_error_check
-def pckfrm(pck: str, ids: SpiceCell) -> None:
+def pckfrm(pck: str, ids: Optional[SpiceCell] = None) -> SpiceCell:
     """
     Find the set of reference frame class ID codes of all frames
     in a specified binary PCK file.
@@ -10367,12 +10383,17 @@ def pckfrm(pck: str, ids: SpiceCell) -> None:
     https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/pckfrm_c.html
 
     :param pck: Name of PCK file.
-    :param ids: Set of frame class ID codes of frames in PCK file.
+    :param ids: Optional Spice Int Cell.
+    :return: Set of frame class ID codes of frames in PCK file.
     """
     pck = stypes.string_to_char_p(pck)
-    assert isinstance(ids, stypes.SpiceCell)
-    assert ids.dtype == 2
+    if ids is None:
+        ids = stypes.SPICEINT_CELL(1000)
+    else:
+        assert isinstance(ids, stypes.SpiceCell)
+        assert ids.is_int()
     libspice.pckfrm_c(pck, ctypes.byref(ids))
+    return ids
 
 
 @spice_error_check

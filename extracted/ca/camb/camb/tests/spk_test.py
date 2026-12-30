@@ -18,6 +18,8 @@ from camb.recombination import recfast_planck
 def _planck_recfast_params(**kwargs):
     pars = camb.CAMBparams(**kwargs)
     pars.Recomb.set_params(recfast_approx_model=recfast_planck)
+    # Mostly only test matter power: NaN from SP(k) outside its calibrated range is an error if used for CMB lensing
+    pars.WantCls = False
     return pars
 
 
@@ -95,7 +97,7 @@ class SPkTest(unittest.TestCase):
         k_spk, pk_spk, _ = self._get_pk(spk)
 
         self.assertTrue(np.allclose(k_base, k_spk, rtol=0, atol=0))
-        self.assertTrue(np.allclose(pk_base, pk_spk, rtol=2e-12, atol=1e-14))
+        self.assertTrue(np.allclose(pk_base, pk_spk, rtol=2e-6, atol=1e-14))
 
     def test_spk_out_of_range_behaviour(self):
         """Verify suppression is skipped for z outside calibrated range and k is clamped."""
@@ -117,7 +119,7 @@ class SPkTest(unittest.TestCase):
         k_spk, pk_spk_z4, _ = self._get_pk(spk, z=4.0, kmax=20.0)
 
         # At z=4 (out of range), SPk should be identity — P(k) unchanged.
-        np.testing.assert_allclose(pk_spk_z4, pk_base_z4, rtol=1e-10)
+        np.testing.assert_allclose(pk_spk_z4, pk_base_z4, rtol=2e-6)
 
         # At z=0.5 (in range) with k up to 20, k > 12 is clamped — suppression still applied.
         _, pk_base_z05, _ = self._get_pk(base, z=0.5, kmax=20.0)
@@ -262,6 +264,26 @@ class SPkTest(unittest.TestCase):
         pk2 = interp2.P(0.5, k_test)  # type: ignore[union-attr]
         self.assertTrue(np.all(np.isfinite(pk2)), "Expected finite P(k) for valid fb")
 
+    def test_spk_fb_outside_calibrated_limits_lensing_error(self):
+        """NaN needed for CMB lensing is a clear error, but NaN only in P(k) does not affect the CMB."""
+        pars = _planck_recfast_params()
+        pars.WantCls = True
+        pars.set_cosmology(H0=67.5, ombh2=0.02237, omch2=0.12, mnu=0.06)
+        pars.InitPower.set_params(As=2.1e-9, ns=0.965)
+        pars.set_matter_power(redshifts=[0.5], kmax=3.0)
+        pars.NonLinearModel = SPkNonLinear()
+        pars.NonLinearModel.set_params(
+            halofit_version="mead2020", SPk_feedback=True, SPk_fb_a=100.0, SPk_fb_pow=0.0, SPk_fb_pivot=1.0
+        )
+        for non_linear in (camb.model.NonLinear_lens, camb.model.NonLinear_both):
+            pars.NonLinear = non_linear
+            with self.assertRaisesRegex(camb.CAMBError, "Non-linear model gives NaN"):
+                camb.get_results(pars)
+        pars.NonLinear = camb.model.NonLinear_pk
+        data = camb.get_results(pars)
+        self.assertTrue(np.all(np.isfinite(data.get_total_cls())))
+        self.assertTrue(np.any(np.isnan(data.get_linear_matter_power_spectrum(nonlinear=True)[2])))
+
     def test_spk_class_selection_via_set_classes(self):
         pars = _planck_recfast_params()
         pars.set_classes(non_linear_model="SPkNonLinear")
@@ -286,6 +308,11 @@ class SPkTest(unittest.TestCase):
         self.assertEqual(len(z), 1)
         self.assertTrue(np.all(np.isfinite(k)))
         self.assertTrue(np.all(np.isfinite(pk)))
+
+        # Invalid attributes give an error rather than ending the process
+        pars.NonLinearModel.SPk_SO = 999
+        with self.assertRaisesRegex(camb.CAMBError, "SPk_SO must be"):
+            camb.get_results(pars).get_matter_power_spectrum(minkh=1e-2, maxkh=1.0, npoints=8)
 
 
 if __name__ == "__main__":

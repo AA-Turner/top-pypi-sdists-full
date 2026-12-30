@@ -20,12 +20,14 @@
 //! like a bare `echo`.
 
 use crate::error::Result;
+use crate::interpreter::Interpreter;
+use crate::interpreter::brace_expansion::BraceBudget;
 use crate::parser::Parser;
 use crate::parser::{
-    AssignmentValue, Command, CommandList, CompoundCommand, ParameterOp, Redirect, RedirectKind,
-    Script, SimpleCommand, Word, WordPart,
+    AssignmentValue, Command, CommandList, CompoundCommand, ListOperator, ParameterOp, Redirect,
+    RedirectKind, Script, SimpleCommand, Word, WordPart,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Maximum number of recorded commands plus redirects.
 ///
@@ -40,7 +42,7 @@ pub const MAX_ANALYSIS_NODES: usize = 4096;
 /// [`ScriptAnalysis::is_opaque`]. These are not opaque — the command they run
 /// *is* statically visible — so flagging them would make every `env FOO=1 cmd`
 /// prompt. Analysis resolves the ones bashkit runs (`builtin`, `command`,
-/// `exec`, `env`, `timeout`, `nohup`, `nice`, `flock`, `sudo`, `busybox`,
+/// `exec`, `env`, `timeout`, `nohup`, `nice`, `flock`, `sudo`, `busybox`, `stdbuf`,
 /// `xargs`) with the builtins' own argument parsers and reports the wrapped
 /// command as its own entry in [`ScriptAnalysis::commands`], so an allowlist
 /// check over `commands` already covers it. When the wrapped command cannot
@@ -178,8 +180,8 @@ pub struct ScriptAnalysis {
     /// `bash`/`sh`, a script file by path, `make`, an `awk` program that runs
     /// commands, a `trap` action, an `alias` definition, a prompt variable
     /// (`PS4`) or `${x@P}`, a `compgen -C`/`-F` callback, or (from
-    /// [`Bash::analyze`](crate::Bash::analyze)) a function or alias defined
-    /// by an earlier call. The payload's commands are not in `commands`.
+    /// [`Bash::analyze`](crate::Bash::analyze)) a function, alias or nameref
+    /// defined by an earlier call. The payload's commands are not in `commands`.
     pub has_interpreter_reentry: bool,
     /// Node budget hit — `commands` and `redirects` are incomplete.
     pub truncated: bool,
@@ -250,11 +252,27 @@ pub fn analyze_with_limits(
     max_depth: usize,
     max_fuel: usize,
 ) -> Result<ScriptAnalysis> {
+    analyze_in_shell(script, max_depth, max_fuel, false).map(|(analysis, _)| analysis)
+}
+
+/// [`analyze_with_limits`] for a shell that may already be `tracing`. Also
+/// returns the functions of the script that every call by their name reaches.
+pub(crate) fn analyze_in_shell(
+    script: &str,
+    max_depth: usize,
+    max_fuel: usize,
+    tracing: bool,
+) -> Result<(ScriptAnalysis, Vec<String>)> {
     reject_reserved_control_bytes(script)?;
     let ast = Parser::with_limits(script, max_depth, max_fuel).parse()?;
-    let analysis = analyze_ast_with_limits(&ast, max_depth, max_fuel);
+    // THREAT[TM-INT-001]: the walk calls builtins' argument parsers. Running a
+    // builtin catches its panics, so this must too: a host analyzes in its own
+    // process. An error denies the script.
+    let walk = || analyze_ast_with_limits(&ast, max_depth, max_fuel, tracing);
+    let (analysis, functions) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(walk))
+        .map_err(|_| crate::error::Error::Internal("script analysis failed".to_string()))?;
     validate_command_names(script, &analysis)?;
-    Ok(analysis)
+    Ok((analysis, functions))
 }
 
 /// Decision: analysis rejects raw bytes used internally as lexer/expansion
@@ -331,17 +349,31 @@ pub(crate) fn analyze_ast(script: &Script) -> ScriptAnalysis {
         script,
         crate::parser::DEFAULT_MAX_AST_DEPTH,
         crate::parser::DEFAULT_MAX_PARSER_OPERATIONS,
+        false,
     )
+    .0
 }
 
-fn analyze_ast_with_limits(script: &Script, max_depth: usize, max_fuel: usize) -> ScriptAnalysis {
+fn analyze_ast_with_limits(
+    script: &Script,
+    max_depth: usize,
+    max_fuel: usize,
+    tracing: bool,
+) -> (ScriptAnalysis, Vec<String>) {
     let mut walker = Walker {
+        may_trace: tracing,
         max_depth,
         max_fuel,
         ..Walker::default()
     };
-    walker.walk_commands(&script.commands, CommandPlacement::Direct);
-    walker.out
+    for command in &script.commands {
+        walker.walk_top_level(command);
+    }
+    if walker.computed_write && walker.may_trace {
+        walker.out.has_interpreter_reentry = true;
+    }
+    let functions = walker.reached_functions();
+    (walker.out, functions)
 }
 
 /// True when a command hands a script back to the interpreter: `eval`,
@@ -389,7 +421,35 @@ struct Walker {
     max_fuel: usize,
     /// Nesting of operand reparses; bounded like the parser's own depth.
     operand_depth: usize,
+    /// Writes a variable whose name is computed (`read "$v"`, a nameref), so
+    /// possibly `PS4`. That runs code only while tracing, so these two make a
+    /// script opaque together: `local -n out=$1` alone stays transparent.
+    computed_write: bool,
+    /// May turn tracing on (`set -x`, `set $opts`).
+    may_trace: bool,
+    /// Words and bytes brace expansion has produced so far.
+    brace_words: usize,
+    brace_bytes: usize,
+    /// See [`Walker::reached_functions`].
+    definitions: Vec<Definition>,
+    /// Names that `command f`, `exec f` or `unset f` keeps from reaching a
+    /// function; `None` for all (`unset "$x"`).
+    skipped: HashSet<Option<String>>,
 }
+
+/// A function that the script defines unless an error comes first.
+struct Definition {
+    name: String,
+    /// How many of `ScriptAnalysis::commands` come before it.
+    at: usize,
+    /// Set if it counts only for the calls in this range of them.
+    line: Option<std::ops::Range<usize>>,
+}
+
+/// THREAT[TM-DOS-022]: brace expansion multiplies text (`{1..9999}`), so one
+/// analysis expands at most this much. A word past it counts as computed.
+const MAX_BRACE_WORDS: usize = 4096;
+const MAX_BRACE_BYTES: usize = 1024 * 1024;
 
 impl Walker {
     /// Returns false once the node budget is spent.
@@ -406,6 +466,93 @@ impl Walker {
         for command in commands {
             self.walk_command(command, ctx);
         }
+    }
+
+    /// Walks a command of the script itself and notes the functions that it
+    /// surely defines: not those in an `if`, a subshell or `a && b`.
+    fn walk_top_level(&mut self, command: &Command) {
+        let Command::List(list) = command else {
+            if let Command::Function(def) = command {
+                self.define(&def.name, None);
+            }
+            return self.walk_command(command, CommandPlacement::Direct);
+        };
+        let known = self.definitions.len();
+        // Where the definitions after the last other command begin.
+        let mut start = None;
+        let commands = std::iter::once(&*list.first).chain(list.rest.iter().map(|(_, c)| c));
+        let ends = |i: usize| matches!(list.rest.get(i), None | Some((ListOperator::Semicolon, _)));
+        for (i, command) in commands.enumerate() {
+            let alone = (i == 0 || ends(i - 1)) && ends(i);
+            if let Command::Function(def) = command
+                && alone
+            {
+                self.define(&def.name, start);
+                self.walk_command(command, CommandPlacement::Direct);
+            } else {
+                self.walk_command(command, CommandPlacement::Direct);
+                start = Some(self.out.commands.len());
+            }
+        }
+        // An error in `a` abandons the rest of `a; f() { :; }`, but not the
+        // next line. So this `f` counts only for calls that come after `a` on
+        // its own line: `a` may fail with a `g() { f; }` before it defined.
+        let end = self.out.commands.len();
+        for definition in &mut self.definitions[known..] {
+            if let Some(line) = &mut definition.line {
+                line.end = end;
+            }
+        }
+    }
+
+    /// Notes a function, for calls from `start` on its line if that is given.
+    fn define(&mut self, name: &str, start: Option<usize>) {
+        if crate::interpreter::function_name_is_refused(name) {
+            return;
+        }
+        self.definitions.push(Definition {
+            name: name.to_owned(),
+            at: self.out.commands.len(),
+            line: start.map(|start| start..start),
+        });
+    }
+
+    /// Functions that every call by their name reaches.
+    ///
+    /// THREAT[TM-ESC-032]: a name that is neither a builtin nor a function at
+    /// that moment runs a script file from `PATH`, which analysis cannot see.
+    /// So a function counts only if it is surely defined, and if no call can
+    /// come first: neither a direct one nor one in the body of a function that
+    /// ran before the definition.
+    fn reached_functions(&self) -> Vec<String> {
+        if self.skipped.contains(&None) {
+            return Vec::new();
+        }
+        let functions: HashSet<&str> = self.out.functions.iter().map(String::as_str).collect();
+        // First and last call of each function, as indexes into `commands`.
+        let mut calls: HashMap<&str, (usize, usize)> = HashMap::new();
+        let mut first_run = usize::MAX;
+        for (at, command) in self.out.commands.iter().enumerate() {
+            if let Some(name) = command.name.as_deref()
+                && functions.contains(name)
+            {
+                calls.entry(name).or_insert((at, at)).1 = at;
+                if command.context != CommandPlacement::FunctionBody {
+                    first_run = first_run.min(at);
+                }
+            }
+        }
+        let reached = self.definitions.iter().filter(|definition| {
+            let Some(&(first, last)) = calls.get(definition.name.as_str()) else {
+                return true;
+            };
+            let too_early = first < definition.at && first_run < definition.at;
+            let line = definition.line.as_ref();
+            !too_early
+                && line.is_none_or(|line| line.contains(&first) && line.contains(&last))
+                && !self.skipped.contains(&Some(definition.name.clone()))
+        });
+        reached.map(|definition| definition.name.clone()).collect()
     }
 
     fn walk_command(&mut self, command: &Command, ctx: CommandPlacement) {
@@ -447,6 +594,7 @@ impl Walker {
                 }
             }
             CompoundCommand::For(cmd) => {
+                self.check_variable_target(&cmd.variable);
                 if let Some(words) = &cmd.words {
                     self.walk_words(words, ctx);
                 }
@@ -474,13 +622,17 @@ impl Walker {
                 }
             }
             CompoundCommand::Select(cmd) => {
+                self.check_variable_target(&cmd.variable);
                 self.walk_words(&cmd.words, ctx);
                 self.walk_commands(&cmd.body, ctx);
             }
             CompoundCommand::Subshell(commands) | CompoundCommand::BraceGroup(commands) => {
                 self.walk_commands(commands, ctx)
             }
-            CompoundCommand::Arithmetic(expr) => self.check_arithmetic(expr),
+            // Without its `"`, as it runs: `(( $"(cmd)" ))`.
+            CompoundCommand::Arithmetic(expr) => {
+                self.check_arithmetic(&crate::parser::arith_exec_text(expr))
+            }
             CompoundCommand::Time(cmd) => {
                 if let Some(format) = &cmd.format {
                     self.walk_word_parts(format, ctx);
@@ -519,7 +671,9 @@ impl Walker {
         // An assignment-only command (`FOO=1`) parses as a simple command whose
         // name word is empty. That is not a dynamic command — nothing is hidden
         // — so it reports `None` without setting the dynamic flag.
-        let mut name = literal_word(&simple.name);
+        let word = Arg::from_word(&simple.name);
+        // A command name is not globbed.
+        let mut name = if word.glob { word.shown } else { word.literal };
         let empty_name = name.as_deref() == Some("");
         if empty_name {
             name = None;
@@ -531,13 +685,14 @@ impl Walker {
             self.check_variable_target(&assignment.name);
             if let Some(index) = &assignment.index {
                 self.check_arithmetic(index);
+                self.walk_key(index, ctx);
             }
         }
 
-        let args: Vec<Arg> = simple.args.iter().map(Arg::from_word).collect();
+        let args = self.argument_words(&simple.args);
         self.out.commands.push(AnalyzedCommand {
             name: name.clone(),
-            args: args.iter().map(|a| a.literal.clone()).collect(),
+            args: args.iter().map(|a| a.shown.clone()).collect(),
             context: ctx,
             assignments: simple.assignments.iter().map(|a| a.name.clone()).collect(),
         });
@@ -574,11 +729,72 @@ impl Walker {
             if !self.budget() {
                 return;
             }
-            self.out.redirects.push(AnalyzedRedirect {
-                path: literal_word(&redirect.target),
-                mode,
-            });
+            // `> {,f}` opens `f`, and a glob opens what it matches.
+            let path = match self
+                .argument_words(std::slice::from_ref(&redirect.target))
+                .as_slice()
+            {
+                [target] if !target.glob => target.shown.clone(),
+                _ => None,
+            };
+            self.out.redirects.push(AnalyzedRedirect { path, mode });
         }
+    }
+
+    /// The arguments `words` give a command: brace expansion adds and removes
+    /// words before anything else runs, so `timeout {5,rm} f` runs `rm`.
+    ///
+    /// THREAT[TM-ESC-032]: uses the interpreter's own expander, like the
+    /// wrappers use the builtins' own parsers.
+    fn argument_words(&mut self, words: &[Word]) -> Vec<Arg> {
+        let mut args = Vec::with_capacity(words.len());
+        for word in words {
+            if !word
+                .parts
+                .iter()
+                .any(|p| matches!(p, WordPart::Literal(t) if t.contains('{')))
+            {
+                args.push(Arg::from_word(word));
+                continue;
+            }
+            let mut budget = BraceBudget::new(
+                MAX_BRACE_WORDS.saturating_sub(self.brace_words),
+                MAX_BRACE_BYTES.saturating_sub(self.brace_bytes),
+            );
+            // Only literal text takes part, so a copy need not carry the code
+            // in the other parts (`{1..999}$(…)`); it was walked already.
+            let mut outline = word.clone();
+            for part in &mut outline.parts {
+                if !matches!(
+                    part,
+                    WordPart::Literal(_) | WordPart::CompoundAssignment { .. }
+                ) {
+                    let name = if may_be_many_words(part) { "@" } else { "" };
+                    *part = WordPart::Variable(name.to_owned());
+                }
+            }
+            let expanded = Interpreter::brace_expand_word_within(&outline, &mut budget);
+            if budget.refused.is_some() {
+                self.brace_words = MAX_BRACE_WORDS;
+                args.push(Arg::unknown());
+                continue;
+            }
+            let Some(expanded) = expanded else {
+                args.push(Arg::from_word(word));
+                continue;
+            };
+            self.brace_words += expanded.len();
+            for word in &expanded {
+                let arg = Arg {
+                    // As for the interpreter, these are ordinary words.
+                    assigns: false,
+                    ..Arg::from_word(word)
+                };
+                self.brace_bytes += arg.shown.as_ref().map_or(0, String::len);
+                args.push(arg);
+            }
+        }
+        args
     }
 
     fn walk_words(&mut self, words: &[Word], ctx: CommandPlacement) {
@@ -597,7 +813,7 @@ impl Walker {
         } else {
             CommandPlacement::Substitution
         };
-        for part in &word.parts {
+        for (idx, part) in word.parts.iter().enumerate() {
             match part {
                 WordPart::CommandSubstitution(commands) => {
                     self.out.has_command_substitution = true;
@@ -617,9 +833,17 @@ impl Walker {
                 // reparsed by the interpreter when expanded (`${x:-$(cmd)}`),
                 // so walk them the same way rather than skipping them.
                 WordPart::ParameterExpansion {
-                    operator, operand, ..
+                    name,
+                    operator,
+                    operand,
+                    ..
                 } => {
-                    self.walk_operand(operand, ctx);
+                    self.walk_element_key(name, ctx);
+                    let quoted = Interpreter::part_is_quoted(word, idx);
+                    self.walk_operand(operator, operand, quoted, ctx);
+                    if matches!(operator, ParameterOp::AssignDefault) {
+                        self.check_variable_target(name);
+                    }
                     if let ParameterOp::ReplaceFirst {
                         pattern,
                         replacement,
@@ -629,23 +853,36 @@ impl Walker {
                         replacement,
                     } = operator
                     {
-                        self.walk_operand(pattern, ctx);
-                        self.walk_operand(replacement, ctx);
+                        // The anchor is not part of the pattern's text.
+                        let pattern = pattern.strip_prefix(['#', '%']).unwrap_or(pattern);
+                        self.walk_operand(operator, pattern, quoted, ctx);
+                        self.walk_operand(operator, replacement, quoted, ctx);
                     }
                 }
                 WordPart::IndirectExpansion { operand, .. } => {
-                    self.walk_operand(operand, ctx);
+                    self.walk_reparsed(operand, Parser::parse_word_string_with_limits, ctx);
                     // The indirection target is a runtime name; with a
                     // subscript it is evaluated arithmetically.
                     self.out.has_dynamic_commands = true;
                 }
                 WordPart::IndirectSuffix { suffix, .. } => {
-                    self.walk_operand(suffix, ctx);
+                    self.walk_reparsed(suffix, Parser::parse_word_string_with_limits, ctx);
                     self.out.has_dynamic_commands = true;
+                    // `${!r@P}` runs what the value holds, as `${x@P}` does.
+                    self.out.has_interpreter_reentry |= suffix.starts_with("@P");
                 }
                 // Subscripts and offsets are arithmetic.
-                WordPart::ArrayAccess { index, .. } => self.check_arithmetic(index),
-                WordPart::Substring { offset, length, .. } => {
+                WordPart::ArrayAccess { index, .. } => {
+                    self.check_arithmetic(index);
+                    self.walk_key(index, ctx);
+                }
+                WordPart::Length(name) => self.walk_element_key(name, ctx),
+                WordPart::Substring {
+                    name,
+                    offset,
+                    length,
+                } => {
+                    self.walk_element_key(name, ctx);
                     self.check_arithmetic(offset);
                     if let Some(length) = length {
                         self.check_arithmetic(length);
@@ -653,10 +890,20 @@ impl Walker {
                 }
                 // `${x@P}` expands the value as a prompt string, which runs
                 // any `$(…)` in it: the payload is data, not script text.
-                WordPart::Transformation { operator: 'P', .. } => {
-                    self.out.has_interpreter_reentry = true;
+                WordPart::Transformation { name, operator } => {
+                    self.walk_element_key(name, ctx);
+                    if *operator == 'P' {
+                        self.out.has_interpreter_reentry = true;
+                    }
                 }
-                _ => {}
+                // No wildcard: a new kind of word part must not compile until
+                // somebody decides here whether it can run a command.
+                WordPart::Literal(_)
+                | WordPart::Variable(_)
+                | WordPart::ArrayLength(_)
+                | WordPart::ArrayIndices { .. }
+                | WordPart::PrefixMatch { .. }
+                | WordPart::BadSubstitution(_) => {}
             }
         }
     }
@@ -664,7 +911,7 @@ impl Walker {
 
 /// How deep [`Walker::inspect_command`] follows wrappers (`sudo env nice …`).
 /// Past it the script is reported as dynamic.
-const MAX_WRAPPER_DEPTH: usize = 16;
+pub(crate) const MAX_WRAPPER_DEPTH: usize = 16;
 
 /// Variables whose value the interpreter later expands as a prompt string,
 /// running any `$(…)` in it (`PS4` under `set -x`; the others in `bash -i`).
@@ -675,23 +922,54 @@ const PROMPT_VARIABLES: &[&str] = &["PS0", "PS1", "PS2", "PS4", "PROMPT_COMMAND"
 const DECLARATION_BUILTINS: &[&str] = &["declare", "typeset", "local", "export", "readonly"];
 
 /// One argument, as analysis sees it before expansion.
+#[derive(Clone)]
 struct Arg {
-    /// Full text when every part is literal.
+    /// Full text when it is known.
     literal: Option<String>,
+    /// Text to report: `~` and a glob are shown as written.
+    shown: Option<String>,
     /// Leading literal text, up to the first expansion.
     prefix: String,
     /// Unquoted expansion: may split into any number of words.
     splits: bool,
+    /// Unquoted glob: becomes the names of any number of matching files,
+    /// which the script can create (`: > ./-exec; find / -exe? …`).
+    glob: bool,
     /// Name of a compound assignment argument (`declare -a x=(…)`).
     compound_name: Option<String>,
+    /// `name=…`, which a declaration builtin takes as one word.
+    assigns: bool,
 }
 
 impl Arg {
     fn from_word(word: &Word) -> Self {
-        let literal = literal_word(word);
+        let shown = literal_word(word);
+        let literal = shown.clone();
         let mut prefix = String::new();
         let mut splits = false;
         let mut compound_name = None;
+        // `~` is `$HOME`, which the script can set: `HOME=PS4; read ~`.
+        let tilde = matches!(shown.as_deref(), Some("~" | "~+" | "~-"));
+        if tilde && unquoted_text(word, |text| text.starts_with('~')) {
+            return Self {
+                shown,
+                splits: false,
+                ..Self::unknown()
+            };
+        }
+        let glob = word_globs(word);
+        if glob && let Some(text) = &shown {
+            let end = text
+                .find(['*', '?', '[', '@', '!', '+'])
+                .unwrap_or(text.len());
+            return Self {
+                prefix: text[..end].to_owned(),
+                shown,
+                glob,
+                assigns: Interpreter::is_decl_assignment_word(word),
+                ..Self::unknown()
+            };
+        }
         if literal.is_none() {
             // Only the literal run before the first expansion is a prefix.
             prefix = word
@@ -709,40 +987,79 @@ impl Arg {
                         compound_name = Some(name.clone());
                     }
                     _ => {
-                        let quoted = word.part_quoted.get(i).copied().unwrap_or(word.quoted);
-                        splits |= !quoted;
+                        // The rule of field splitting, so `v="$a"$b` splits.
+                        let quoted = Interpreter::part_is_quoted(word, i)
+                            && (!word.has_unquoted_glob || word.part_quoted.contains(&true));
+                        splits |= !quoted || may_be_many_words(part);
                     }
                 }
             }
         }
         Self {
             literal,
+            shown,
             prefix,
-            splits,
+            splits: splits || glob,
+            glob,
             compound_name,
+            assigns: Interpreter::is_decl_assignment_word(word),
         }
     }
 
     fn lit(text: impl Into<String>) -> Self {
+        let text = text.into();
         Self {
-            literal: Some(text.into()),
+            literal: Some(text.clone()),
+            shown: Some(text),
             prefix: String::new(),
             splits: false,
+            glob: false,
             compound_name: None,
+            assigns: false,
         }
     }
 
     fn unknown() -> Self {
         Self {
             literal: None,
+            shown: None,
             prefix: String::new(),
             splits: true,
+            glob: false,
             compound_name: None,
+            assigns: false,
         }
+    }
+
+    /// Computed, and could expand to an option.
+    fn may_be_option(&self) -> bool {
+        self.literal.is_none() && (self.prefix.is_empty() || self.prefix.starts_with('-'))
     }
 
     fn is(&self, text: &str) -> bool {
         self.literal.as_deref() == Some(text)
+    }
+
+    /// Whether one of the words this becomes could be `text`. A glob becomes
+    /// itself or matching names, so its literal ends must fit: `src/*` and
+    /// `*.rs` are never `-exec`.
+    fn may_be(&self, text: &str) -> bool {
+        if let Some(literal) = &self.literal {
+            return literal == text;
+        }
+        if !self.glob {
+            return true;
+        }
+        let Some(pattern) = &self.shown else {
+            return true;
+        };
+        let suffix = pattern
+            .rfind(['*', '?', ']', ')'])
+            .map_or("", |end| &pattern[end + 1..]);
+        // `shopt -s nocaseglob` matches either case.
+        let text = text.to_ascii_lowercase();
+        text.starts_with(&self.prefix.to_ascii_lowercase())
+            && text.ends_with(&suffix.to_ascii_lowercase())
     }
 }
 
@@ -754,6 +1071,80 @@ enum Wrapped {
     Command { argv: Vec<Arg>, from_source: bool },
     /// Runs something analysis cannot name.
     Unknown,
+}
+
+/// Whether `"part"` can become more than one word, as `"$@"` does. Errs
+/// toward true: `"${x:-$@}"` and a reference to `a[@]` do too.
+fn may_be_many_words(part: &WordPart) -> bool {
+    match part {
+        WordPart::Literal(_)
+        | WordPart::CommandSubstitution(_)
+        | WordPart::ProcessSubstitution { .. }
+        | WordPart::ArithmeticExpansion(_)
+        | WordPart::Length(_)
+        | WordPart::ArrayLength(_) => false,
+        WordPart::Variable(name) => name == "@",
+        WordPart::ArrayAccess { index, .. } => index.contains('@'),
+        // Only a default is a word of its own: the `@` in `"${x%@*}"` is text.
+        WordPart::ParameterExpansion {
+            name,
+            operator,
+            operand,
+            ..
+        } => {
+            let is_word = matches!(
+                operator,
+                ParameterOp::UseDefault
+                    | ParameterOp::AssignDefault
+                    | ParameterOp::UseReplacement
+                    | ParameterOp::Error
+            );
+            name.contains('@') || (is_word && operand.contains('@'))
+        }
+        WordPart::Substring { name, .. } | WordPart::Transformation { name, .. } => {
+            name.contains(['@', '!'])
+        }
+        _ => true,
+    }
+}
+
+/// `-W` of `compgen` and `complete`, alone or in an option cluster.
+fn is_word_list(arg: &Arg) -> bool {
+    match arg.literal.as_deref() {
+        Some(text) => text.starts_with('-') && text.contains('W'),
+        None => arg.may_be_option(),
+    }
+}
+
+/// Whether pathname expansion may replace `word`. `name[1]` counts: it is a
+/// pattern to every command but the declaration builtins.
+fn word_globs(word: &Word) -> bool {
+    unquoted_text(word, |text| {
+        let mut open = false;
+        let mut chars = text.chars();
+        while let Some(ch) = chars.next() {
+            match ch {
+                '\\' => {
+                    chars.next();
+                }
+                '*' | '?' => return true,
+                '[' => open = true,
+                ']' if open => return true,
+                _ => {}
+            }
+        }
+        // Across parts (`[$x]`) the closing bracket may be elsewhere.
+        (open && word.parts.len() > 1) || Interpreter::has_extglob_op(text)
+    })
+}
+
+/// Whether `test` holds for an unquoted literal piece of `word`.
+fn unquoted_text(word: &Word, test: impl Fn(&str) -> bool) -> bool {
+    (!word.quoted || word.has_unquoted_glob)
+        && word.parts.iter().enumerate().any(|(i, part)| {
+            let quoted = word.part_quoted.get(i).copied().unwrap_or(false);
+            matches!(part, WordPart::Literal(t) if !quoted && test(t))
+        })
 }
 
 impl Walker {
@@ -770,6 +1161,7 @@ impl Walker {
         if is_interpreter_reentry(Some(name)) {
             self.out.has_interpreter_reentry = true;
         }
+        self.inspect_tracing(name, args, depth > 0);
         match name {
             "trap" => self.inspect_trap(args),
             "alias" => {
@@ -782,13 +1174,37 @@ impl Walker {
                 }
             }
             // `-C cmd` / `-F func` run code for each completion.
-            "compgen" | "complete" => self.flag_option_letters(args, &['C', 'F']),
+            // `-W list` is expanded like a double-quoted string.
+            "compgen" | "complete" => {
+                self.flag_option_letters(args, &['C', 'F']);
+                for text in args.iter().filter_map(|a| a.literal.as_deref()) {
+                    if has_substitution_syntax(text) || text.contains("@P") {
+                        self.out.has_interpreter_reentry = true;
+                    }
+                }
+                if args.iter().any(|a| a.literal.is_none()) && args.iter().any(is_word_list) {
+                    self.out.has_interpreter_reentry = true;
+                }
+            }
+            // `-s` and `-e -` run a command from the history again.
+            "fc" => self.flag_option_letters(args, &['s', 'e']),
             // `-C callback` runs code every `-c` lines.
             "mapfile" | "readarray" => {
                 self.flag_option_letters(args, &['C']);
                 self.check_name_operands(args);
             }
             "read" | "getopts" => self.check_name_operands(args),
+            // `unset 'c[$(cmd)]'` expands the key of an associative array.
+            "unset" => {
+                // Without `-v` it can remove a function.
+                if !args.first().is_some_and(|a| a.is("-v")) {
+                    let names = args.iter().filter(|a| a.splits || !a.prefix.contains('['));
+                    self.skipped.extend(names.map(|a| a.literal.clone()));
+                }
+                for name in args.iter().filter_map(|a| a.literal.as_deref()) {
+                    self.check_arithmetic(name);
+                }
+            }
             "printf" => {
                 let mut iter = args.iter();
                 while let Some(arg) = iter.next() {
@@ -807,6 +1223,15 @@ impl Walker {
             }
             n if DECLARATION_BUILTINS.contains(&n) => self.inspect_declaration(args),
             "awk" | "gawk" | "mawk" | "nawk" => self.inspect_awk(args),
+            // `env PS4=… cmd`, like `PS4=… cmd`. With a computed argument
+            // the script is dynamic anyway (`via_parser`).
+            "env" => {
+                let known = args.iter().map_while(|a| a.literal.clone());
+                let known: Vec<String> = known.collect();
+                for name in crate::builtins::environ::env_assigned_names(&known) {
+                    self.check_variable_target(&name);
+                }
+            }
             _ => {}
         }
         // A path runs a script file whose commands are not in this one.
@@ -827,10 +1252,13 @@ impl Walker {
                         }
                         self.out.commands.push(AnalyzedCommand {
                             name: inner.clone(),
-                            args: rest.iter().map(|a| a.literal.clone()).collect(),
+                            args: rest.iter().map(|a| a.shown.clone()).collect(),
                             context: ctx,
                             assignments: Vec::new(),
                         });
+                    }
+                    if matches!(name, "command" | "exec") {
+                        self.skipped.extend(inner.clone().map(Some));
                     }
                     match inner {
                         Some(inner) => self.inspect_command(&inner, rest, ctx, depth + 1),
@@ -898,7 +1326,7 @@ impl Walker {
             }),
             // Not bashkit builtins (a host may register them): options are
             // not modelled, so any option makes the wrapped command unknown.
-            "doas" | "setsid" | "stdbuf" => {
+            "doas" | "setsid" => {
                 if args
                     .first()
                     .is_some_and(|a| a.literal.as_deref().is_none_or(|t| t.starts_with('-')))
@@ -926,13 +1354,7 @@ impl Walker {
                         }
                         Some(_) => {
                             return vec![Wrapped::Command {
-                                argv: vec![
-                                    Arg {
-                                        literal: arg.literal.clone(),
-                                        ..Arg::unknown()
-                                    },
-                                    Arg::lit("--help"),
-                                ],
+                                argv: vec![arg.clone(), Arg::lit("--help")],
                                 from_source: true,
                             }];
                         }
@@ -995,6 +1417,41 @@ impl Walker {
         }
     }
 
+    /// Records what decides whether tracing could run a `PS4` that the script
+    /// writes without naming it. `getopts` is no such write: one option letter
+    /// is too short to hold code.
+    fn inspect_tracing(&mut self, name: &str, args: &[Arg], wrapped: bool) {
+        let computed_write = match name {
+            "set" | "shopt" => {
+                self.may_trace |= may_enable_xtrace(name, args);
+                false
+            }
+            "read" => args.iter().any(|a| a.literal.is_none()),
+            // The names come from a file.
+            "dotenv" => true,
+            // `printf "$o" …` with `-v PS4` in `$o`.
+            "printf" => args.first().is_some_and(Arg::may_be_option),
+            n if DECLARATION_BUILTINS.contains(&n) => {
+                let nameref = args
+                    .iter()
+                    .map_while(|a| a.literal.as_deref().filter(|t| t.starts_with(['-', '+'])))
+                    .any(|options| options.contains('n'));
+                if nameref {
+                    for arg in args.iter().filter_map(|a| a.literal.as_deref()) {
+                        if let Some((_, target)) = arg.split_once('=') {
+                            self.check_variable_target(target);
+                        }
+                    }
+                }
+                // `command declare a=$x` and `declare a"="$x` split `$x`: more
+                // names.
+                nameref || args.iter().any(|a| a.splits && (wrapped || !a.assigns))
+            }
+            _ => false,
+        };
+        self.computed_write |= computed_write;
+    }
+
     /// `declare`/`local`/…: each operand names a variable, possibly with an
     /// arithmetic subscript the builtin evaluates.
     fn inspect_declaration(&mut self, args: &[Arg]) {
@@ -1003,16 +1460,28 @@ impl Walker {
                 self.check_variable_target(name);
                 continue;
             }
-            match &arg.literal {
+            // `declare a[1]=x`: an assignment operand is not globbed.
+            let assignment = arg
+                .shown
+                .as_ref()
+                .filter(|t| arg.glob && Interpreter::is_assignment_prefix(t));
+            match arg.literal.as_ref().or(assignment) {
                 Some(text) if text.starts_with('-') || text.starts_with('+') => {}
                 Some(text) => {
                     let name = text.split_once('=').map_or(text.as_str(), |(n, _)| n);
                     self.check_variable_target(name);
+                    if name.contains('[') {
+                        // The first `=` may sit in the key (`c[${q:=$(cmd)}]=1`).
+                        self.check_arithmetic(text);
+                    }
                 }
                 None => match arg.prefix.split_once('=') {
                     // `local x="$1"`: the name is literal, the value is data.
-                    Some((name, _)) => self.check_variable_target(name),
-                    None => self.out.has_dynamic_commands = true,
+                    // An `=` inside the key ends no name.
+                    Some((name, _)) if !name.contains('[') || name.ends_with(']') => {
+                        self.check_variable_target(name);
+                    }
+                    _ => self.out.has_dynamic_commands = true,
                 },
             }
         }
@@ -1054,24 +1523,65 @@ impl Walker {
 
     /// Arithmetic text the interpreter reparses at runtime; a substitution in
     /// it runs a command this AST does not retain. (A bare `$` is a variable
-    /// reference, not a dispatch.)
+    /// reference, not a dispatch.) `${PS4…}` in it may assign.
     fn check_arithmetic(&mut self, expr: &str) {
+        let mut references = expr.split("${").skip(1);
+        if references.any(|r| PROMPT_VARIABLES.iter().any(|name| r.starts_with(name))) {
+            self.out.has_interpreter_reentry = true;
+        }
+        // `${!r}`: the target is a runtime name, as in a word.
+        if expr.contains("${!") {
+            self.out.has_dynamic_commands = true;
+        }
         if has_substitution_syntax(expr) {
             self.out.has_command_substitution = true;
             self.out.has_dynamic_commands = true;
         }
     }
 
-    /// Parse an operand the interpreter reparses (`${x:-…}`) and walk it.
-    fn walk_operand(&mut self, operand: &str, ctx: CommandPlacement) {
-        if !operand.contains(['$', '`', '<', '>']) {
+    /// Walk an operand (`${x:-…}`) as the interpreter reads it, which is not
+    /// how it is written: `${s/b/'$'\'${PS4=$x}''}` assigns.
+    fn walk_operand(
+        &mut self,
+        operator: &ParameterOp,
+        operand: &str,
+        quoted: bool,
+        ctx: CommandPlacement,
+    ) {
+        let parse = |text: &str, max_depth, max_fuel| {
+            Interpreter::operand_as_expanded(operator, text, quoted, max_depth, max_fuel)
+        };
+        self.walk_reparsed(operand, parse, ctx);
+    }
+
+    /// The key in a part's name (`c[$(cmd)]` in `${c[$(cmd)]:-d}`).
+    fn walk_element_key(&mut self, name: &str, ctx: CommandPlacement) {
+        if let Some((_, key)) = name.split_once('[') {
+            self.walk_key(key.strip_suffix(']').unwrap_or(key), ctx);
+        }
+    }
+
+    /// THREAT[TM-ESC-032]: reading an associative array element expands its
+    /// key, so commands in the key run whatever operator follows. The array's
+    /// type is not known here; every subscript counts.
+    fn walk_key(&mut self, key: &str, ctx: CommandPlacement) {
+        self.walk_reparsed(key, Parser::parse_assoc_key, ctx);
+    }
+
+    fn walk_reparsed(
+        &mut self,
+        text: &str,
+        parse: impl Fn(&str, usize, usize) -> Word,
+        ctx: CommandPlacement,
+    ) {
+        if !text.contains(['$', '`', '<', '>']) {
             return;
         }
         if self.operand_depth >= self.max_depth.max(1) {
             self.out.has_dynamic_commands = true;
             return;
         }
-        let word = Parser::parse_word_string_with_limits(operand, self.max_depth, self.max_fuel);
+        let word = parse(text, self.max_depth, self.max_fuel);
         self.operand_depth += 1;
         self.walk_word_parts(&word, ctx);
         self.operand_depth -= 1;
@@ -1079,103 +1589,61 @@ impl Walker {
 
     /// `awk` runs commands through `system()`, `getline` from a command, and
     /// `print … | cmd`; `-f` loads a program analysis cannot see.
+    ///
+    /// THREAT[TM-ESC-032]: awk's own parsers read the arguments and the
+    /// program, so a `"` in a regex or a second `-e` hides nothing.
     fn inspect_awk(&mut self, args: &[Arg]) {
-        let mut i = 0;
-        while let Some(arg) = args.get(i) {
-            let Some(text) = arg.literal.as_deref() else {
-                // A computed option or program: unknown.
-                self.out.has_dynamic_commands = true;
-                return;
-            };
-            if text == "--" {
-                i += 1;
-                break;
-            }
-            if !text.starts_with('-') || text == "-" {
-                break;
-            }
-            if text.starts_with("-f") || text.starts_with("--file") || text.starts_with("--exec") {
-                self.out.has_interpreter_reentry = true;
-                return;
-            }
-            i += if matches!(text, "-v" | "-F" | "--assign" | "--field-separator") {
-                2
-            } else {
-                1
-            };
-        }
-        let Some(program) = args.get(i) else {
+        let computed = |a: &Arg| a.literal.is_none();
+        let Ok(awk) = crate::builtins::awk::programs(&placeholder_texts(args)) else {
+            // It runs nothing, unless a computed argument changes that.
+            self.out.has_dynamic_commands |= args.iter().any(computed);
             return;
         };
-        let Some(program) = program.literal.as_deref() else {
-            self.out.has_dynamic_commands = true;
-            return;
-        };
-        if program.contains("system") || awk_has_command_pipe(program) {
-            self.out.has_interpreter_reentry = true;
-        }
+        self.out.has_interpreter_reentry |= awk.may_run_commands;
+        // Of the computed arguments only a value (`-v n="$x"`) or an operand
+        // is harmless: not a program, and not text that splits into more.
+        let (read, operands) = args.split_at(args.len() - awk.operands);
+        // After `-e`, the first operand could still be an option, and the one
+        // after a glob too: a glob can become no word at all (`nullglob`).
+        let first = operands.iter().position(|a| !a.glob || a.may_be_option());
+        let may_be_read = first.is_some_and(|i| {
+            let dash = |text: &String| i > 0 && text.starts_with('-');
+            operands[i].may_be_option() || operands[i].literal.as_ref().is_some_and(dash)
+        });
+        let hides = read.iter().any(|a| computed(a) && a.splits)
+            || awk.text.contains(PLACEHOLDER)
+            || (!awk.positional && may_be_read);
+        self.out.has_dynamic_commands |= hides;
     }
 }
 
-/// True when an awk program pipes to or from a command (`print | "cmd"`,
-/// `"cmd" | getline`): a `|` outside strings and regex literals that is not
-/// half of `||`. Errs toward true on text it cannot classify.
-fn awk_has_command_pipe(program: &str) -> bool {
-    let chars: Vec<char> = program.chars().collect();
-    let mut i = 0;
-    // Last significant character outside strings/regexes, to tell a regex
-    // literal from division.
-    let mut prev: Option<char> = None;
-    while i < chars.len() {
-        let c = chars[i];
-        match c {
-            '"' => {
-                i += 1;
-                while i < chars.len() && chars[i] != '"' {
-                    i += if chars[i] == '\\' { 2 } else { 1 };
-                }
-                prev = Some('"');
-            }
-            '/' if prev.is_none_or(|p| "(,{};!~&|?:\n=".contains(p)) => {
-                i += 1;
-                let mut in_class = false;
-                while i < chars.len() {
-                    match chars[i] {
-                        '\\' => i += 1,
-                        '[' => in_class = true,
-                        ']' => in_class = false,
-                        '/' if !in_class => break,
-                        _ => {}
-                    }
-                    i += 1;
-                }
-                prev = Some('/');
-            }
-            '#' => {
-                while i < chars.len() && chars[i] != '\n' {
-                    i += 1;
-                }
-                continue;
-            }
-            '|' => {
-                if chars.get(i + 1) == Some(&'|') {
-                    i += 2;
-                    prev = Some('|');
-                    continue;
-                }
-                return true;
-            }
-            c if c.is_whitespace() && c != '\n' => {}
-            c => prev = Some(c),
-        }
-        i += 1;
+/// True when `set`/`shopt` with these arguments could turn on `set -x`. Any
+/// computed argument could: `set -o x$t`.
+fn may_enable_xtrace(name: &str, args: &[Arg]) -> bool {
+    if matches!(args, [sign, option] if sign.is("+o") && option.is("xtrace")) {
+        return false;
     }
-    false
+    args.iter()
+        // `set -- "$@"` sets positional parameters.
+        .take_while(|a| name != "set" || !a.is("--"))
+        .any(|a| match a.literal.as_deref() {
+            Some(text) => text == "xtrace" || (text.starts_with('-') && text.contains('x')),
+            None => true,
+        })
 }
 
 /// True when text the interpreter reparses could run a command.
+///
+/// `${x@P}` runs the substitutions in `x`. It counts whatever follows it, but
+/// only after a `$`: the key of `m[me@Paris]` is plain text.
 fn has_substitution_syntax(text: &str) -> bool {
-    text.contains("$(") || text.contains('`') || text.contains("<(") || text.contains(">(")
+    text.contains("$(")
+        || text.contains('`')
+        || text.contains("<(")
+        || text.contains(">(")
+        || text
+            .split_once('$')
+            .is_some_and(|(_, rest)| rest.contains("@P"))
 }
 
 /// The command starting at `args[start]` of a prefix wrapper.
@@ -1192,7 +1660,7 @@ fn prefix_command(args: &[Arg], start: usize) -> Vec<Wrapped> {
                 return vec![Wrapped::Unknown];
             }
             vec![Wrapped::Command {
-                argv: rest.iter().map(clone_arg).collect(),
+                argv: rest.to_vec(),
                 from_source: true,
             }]
         }
@@ -1200,20 +1668,33 @@ fn prefix_command(args: &[Arg], start: usize) -> Vec<Wrapped> {
     }
 }
 
-fn clone_arg(arg: &Arg) -> Arg {
-    Arg {
-        literal: arg.literal.clone(),
-        prefix: arg.prefix.clone(),
-        splits: arg.splits,
-        compound_name: arg.compound_name.clone(),
-    }
+/// Marks a computed argument: a control byte that `analyze` rejects in input,
+/// so it cannot collide.
+const PLACEHOLDER: char = '\u{1}';
+
+/// The texts of `args` for a builtin's parser, with a unique placeholder for
+/// each computed one.
+fn placeholder_texts(args: &[Arg]) -> Vec<String> {
+    let text = |(i, a): (usize, &Arg)| {
+        a.literal
+            .clone()
+            .unwrap_or_else(|| format!("{PLACEHOLDER}{i}{PLACEHOLDER}"))
+    };
+    args.iter().enumerate().map(text).collect()
+}
+
+/// The argument that a builtin's parser returned as `text`.
+fn restore_arg(text: &str, args: &[Arg]) -> Arg {
+    text.strip_prefix(PLACEHOLDER)
+        .and_then(|t| t.strip_suffix(PLACEHOLDER)?.parse::<usize>().ok())
+        .and_then(|i| args.get(i).cloned())
+        .unwrap_or_else(|| Arg::lit(text))
 }
 
 /// Resolve a wrapper with the builtin's own argument parser, so analysis and
 /// execution agree on where the wrapped command starts.
 ///
-/// Computed arguments are replaced by unique placeholders (control bytes that
-/// `analyze` rejects in input, so they cannot collide). A placeholder the
+/// Computed arguments are replaced by placeholders. A placeholder the
 /// parser consumed as an option or value could have changed the parse, so
 /// the result is then unknown. `parse` returns the argv and, for `xargs`, its
 /// `-I` replace string (`Some(None)` when it has none).
@@ -1221,12 +1702,7 @@ fn via_parser(
     args: &[Arg],
     parse: impl Fn(&[String]) -> std::result::Result<Option<(Vec<String>, Option<Option<String>>)>, ()>,
 ) -> Vec<Wrapped> {
-    let placeholder = |i: usize| format!("\u{1}{i}\u{1}");
-    let texts: Vec<String> = args
-        .iter()
-        .enumerate()
-        .map(|(i, a)| a.literal.clone().unwrap_or_else(|| placeholder(i)))
-        .collect();
+    let texts = placeholder_texts(args);
     let computed: Vec<usize> = args
         .iter()
         .enumerate()
@@ -1245,7 +1721,14 @@ fn via_parser(
         return vec![Wrapped::Unknown];
     };
     let is_suffix = texts[start..] == argv[..];
-    if computed.iter().any(|&i| !is_suffix || i <= start) {
+    // `busybox /bin/rm` runs `rm`: the name is only shortened.
+    let is_applet = !is_suffix
+        && texts.get(start).and_then(|t| t.rsplit('/').next()) == argv.first().map(String::as_str)
+        && texts.get(start + 1..) == argv.get(1..);
+    if computed
+        .iter()
+        .any(|&i| !(is_suffix || is_applet) || i <= start)
+    {
         // A computed wrapped-command name, or a computed option.
         return vec![Wrapped::Unknown];
     }
@@ -1253,27 +1736,38 @@ fn via_parser(
         return Vec::new();
     }
     let mut out: Vec<Arg> = if is_suffix {
-        args[start..].iter().map(clone_arg).collect()
+        args[start..].to_vec()
+    } else if is_applet {
+        let mut out = args[start..].to_vec();
+        out[0] = Arg::lit(argv[0].clone());
+        out
     } else {
         argv.iter().map(|t| Arg::lit(t.clone())).collect()
     };
-    let mut from_source = is_suffix;
+    let mut from_source = is_suffix || is_applet;
     if let Some(replace) = xargs_replace {
         if !is_suffix {
             // `xargs` alone runs `echo`; nothing of the script's is hidden.
             from_source = false;
         }
-        if let Some(replace) = replace
-            && out[0]
-                .literal
-                .as_deref()
-                .is_some_and(|n| n.contains(replace.as_str()))
-        {
-            // `xargs -I{} {}`: the command name comes from stdin.
-            return vec![Wrapped::Unknown];
+        if let Some(replace) = replace {
+            for arg in &mut out {
+                // An item from stdin takes its place, as one word.
+                if arg.literal.as_ref().is_some_and(|t| t.contains(&replace)) {
+                    *arg = Arg {
+                        splits: false,
+                        ..Arg::unknown()
+                    };
+                }
+            }
+            if out[0].literal.is_none() {
+                // `xargs -I{} {}`: the command name comes from stdin.
+                return vec![Wrapped::Unknown];
+            }
+        } else {
+            // Items read from stdin are appended.
+            out.push(Arg::unknown());
         }
-        // Items read from stdin are appended (or substituted).
-        out.push(Arg::unknown());
     }
     vec![Wrapped::Command {
         argv: out,
@@ -1281,54 +1775,100 @@ fn via_parser(
     }]
 }
 
+const FIND_ACTIONS: &[&str] = &["-exec", "-execdir", "-ok", "-okdir"];
+const FIND_TERMINATORS: &[&str] = &[";", r"\;", "+"];
+
 /// Commands `find … -exec CMD … ;` runs (also `-execdir`, `-ok`, `-okdir`,
 /// and the `{} +` batch form).
 fn find_exec_commands(args: &[Arg]) -> Vec<Wrapped> {
-    let terminator = |a: &Arg| a.is(";") || a.is(r"\;") || a.is("+");
-    // A computed argument could itself be `-exec` when a terminator follows,
-    // or split into a whole action when unquoted.
+    let may_end = |a: &Arg| FIND_TERMINATORS.iter().any(|t| a.may_be(t));
+    // `find ~ -name x`: even as `-exec`, `~` would run `-name`.
+    let starts_at_home = args
+        .first()
+        .is_some_and(|a| a.shown.as_deref() == Some("~"))
+        && args
+            .get(1)
+            .is_none_or(|a| a.literal.as_deref().is_some_and(|t| t.starts_with('-')));
+    // A computed argument could itself be `-exec` when a terminator, which may
+    // be computed too, follows (`"$a" "$b" "$c"`), or split into a whole action
+    // when unquoted. A glob splits only into names that fit its pattern.
+    let may_act = |a: &Arg| {
+        FIND_ACTIONS
+            .iter()
+            .chain(FIND_TERMINATORS)
+            .chain(&["{}"])
+            .any(|t| a.may_be(t))
+    };
+    let last_end = args.iter().rposition(may_end);
     if args
         .iter()
-        .any(|a| a.literal.is_none() && (a.splits || args.iter().any(terminator)))
+        .enumerate()
+        .skip(usize::from(starts_at_home))
+        .any(|(i, a)| a.literal.is_none() && may_act(a) && (a.splits || Some(i) < last_end))
     {
         return vec![Wrapped::Unknown];
     }
-    let mut out = Vec::new();
+    let argvs = match crate::builtins::find::exec_commands(&placeholder_texts(args)) {
+        Ok(argvs) => argvs
+            .iter()
+            .map(|argv| argv.iter().map(|text| restore_arg(text, args)).collect())
+            .collect(),
+        Err(()) => scan_find_actions(args),
+    };
+    // A glob can become no word at all (`nullglob`), or two, and shift which
+    // `-exec` is an action and which a value (`-name zz* -exec ! -exec cmd`).
+    // Then every `-exec` must be an action here, so that none is missed.
+    let is_action = |a: &&Arg| FIND_ACTIONS.iter().any(|t| a.is(t));
+    if args.iter().any(|a| a.literal.is_none())
+        && argvs.len() != args.iter().filter(is_action).count()
+    {
+        return vec![Wrapped::Unknown];
+    }
+    argvs
+        .into_iter()
+        .filter(|argv: &Vec<Arg>| !argv.is_empty())
+        .map(|mut argv| {
+            for arg in &mut argv {
+                // The path find substitutes for `{}`.
+                if arg.literal.as_ref().is_some_and(|t| t.contains("{}")) {
+                    *arg = Arg::unknown();
+                }
+            }
+            if argv[0].literal.is_none() {
+                return Wrapped::Unknown;
+            }
+            Wrapped::Command {
+                argv,
+                from_source: true,
+            }
+        })
+        .collect()
+}
+
+/// The actions of a `find` command that does not parse here: with a computed
+/// number (`-size 9*`), or a mistake, so that nothing runs.
+fn scan_find_actions(args: &[Arg]) -> Vec<Vec<Arg>> {
+    let mut found = Vec::new();
     let mut i = 0;
     while i < args.len() {
-        if !matches!(
-            args[i].literal.as_deref(),
-            Some("-exec" | "-execdir" | "-ok" | "-okdir")
-        ) {
+        if !FIND_ACTIONS.iter().any(|t| args[i].is(t)) {
             i += 1;
             continue;
         }
         let start = i + 1;
         let mut end = start;
-        while end < args.len() && !terminator(&args[end]) {
+        // As in find's parser, `+` ends an action only after `{}`.
+        while end < args.len()
+            && !(args[end].is(";")
+                || args[end].is(r"\;")
+                || args[end].is("+") && end > start && args[end - 1].is("{}"))
+        {
             end += 1;
         }
-        let argv: Vec<Arg> = args[start..end]
-            .iter()
-            .map(|a| match a.literal.as_deref() {
-                // The path find substitutes for `{}`.
-                Some(text) if text.contains("{}") => Arg::unknown(),
-                _ => clone_arg(a),
-            })
-            .collect();
-        if !argv.is_empty() {
-            if argv[0].literal.is_none() {
-                out.push(Wrapped::Unknown);
-            } else {
-                out.push(Wrapped::Command {
-                    argv,
-                    from_source: true,
-                });
-            }
-        }
+        found.push(args[start..end].to_vec());
         i = end + 1;
     }
-    out
+    found
 }
 
 /// A local file a network command would send, found by
@@ -1797,6 +2337,26 @@ mod tests {
     }
 
     #[test]
+    fn substitutions_in_an_extglob_group_are_walked() {
+        for script in [
+            "echo @(`rm x`)",
+            "echo @(\"`rm x`\")",
+            "echo @($(echo '('; rm x))",
+            "echo \"p\"@(a|$(echo \"it's\"; rm x))",
+        ] {
+            let found = a(script);
+            assert!(found.has_command_substitution, "{script}");
+            assert!(
+                found
+                    .commands
+                    .iter()
+                    .any(|c| c.name.as_deref() == Some("rm")),
+                "{script}"
+            );
+        }
+    }
+
+    #[test]
     fn backtick_substitution_is_walked() {
         let analysis = a("echo `curl http://x`");
         assert!(analysis.has_command_substitution);
@@ -1960,6 +2520,28 @@ mod tests {
     }
 
     #[test]
+    fn long_awk_programs_are_read_in_linear_time() {
+        let script = format!("awk 'BEGIN{{{}}}'", "x=1;".repeat(50_000));
+        let start = crate::time_compat::Instant::now();
+        assert!(!a(&script).is_opaque());
+        let elapsed = start.elapsed();
+        assert!(elapsed.as_secs() < 10, "took {elapsed:?}");
+    }
+
+    /// Awk's parser needs more stack than a small thread has.
+    #[test]
+    fn deep_awk_programs_fit_the_stack_of_a_thread() {
+        let (open, close) = ("(".repeat(90), ")".repeat(90));
+        let script = format!("awk 'BEGIN {{ print {open}1{close} }}'");
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(move || assert!(!a(&script).is_opaque()))
+            .expect("spawn")
+            .join()
+            .expect("transparent");
+    }
+
+    #[test]
     fn find_exec_and_man_report_their_commands() {
         let analysis = a("find . -name x -exec grep -l y {} + -execdir rm {} ';'");
         assert_eq!(analysis.command_names(), ["find", "grep", "rm"]);
@@ -1974,15 +2556,11 @@ mod tests {
 
     #[test]
     fn unmodelled_wrappers_report_or_go_dynamic() {
-        for (script, inner) in [
-            ("doas rm f", "rm"),
-            ("setsid rm f", "rm"),
-            ("stdbuf rm f", "rm"),
-        ] {
+        for (script, inner) in [("doas rm f", "rm"), ("setsid rm f", "rm")] {
             assert!(a(script).command_names().contains(&inner), "{script}");
         }
         assert!(a("doas eval x").has_interpreter_reentry);
-        for script in ["doas -u root rm f", "stdbuf -o0 rm f", "setsid $x rm"] {
+        for script in ["doas -u root rm f", "setsid $x rm"] {
             assert!(a(script).has_dynamic_commands, "{script}");
         }
     }
@@ -2099,16 +2677,42 @@ mod tests {
             "awk -f prog.awk f",
             "awk -v n=1 -f p f",
             "gawk 'BEGIN{system(\"x\")}'",
+            // Where strings, regexes and programs end is up to awk's parser.
+            "awk 'BEGIN { print /\"/; \"x\" | getline; y = \"\" }'",
+            "awk 'BEGIN { x = /[/\"]/; print | \"sort\" }'",
+            "awk -e 'BEGIN {}' -e 'BEGIN { \"x\" | getline }'",
+            "awk --source='BEGIN{system(\"x\")}'",
+            "awk {-e,'BEGIN{y=substr(1,2);system(\"x\")}'}",
+            // Calls the function that `f` names, `system` too.
+            "awk 'BEGIN { f = \"system\"; @f(\"x\") }'",
         ] {
             assert!(a(script).has_interpreter_reentry, "{script}");
         }
-        assert!(a("awk \"$prog\" f").has_dynamic_commands);
+        for script in [
+            "awk \"$prog\" f",
+            "awk -e \"$prog\" f",
+            // `$x` can hold `n=1 -f prog.awk`.
+            "awk -v $x '{print}' f",
+            "awk -v n=\"$n\"$x '{print}' f",
+            "awk -v n={1,2}\"$@\" '{print}' f",
+            "awk -v n=$x\"$n\" '{print}' f",
+            "awk -e '{print}' $x",
+            "awk -e '{print}' zz* -f prog.awk",
+        ] {
+            assert!(a(script).has_dynamic_commands, "{script}");
+        }
         for script in [
             "awk '{print $1}' f",
             "awk -F, '/a|b/{s+=$2} END{print s}' f",
             "awk '$1 ~ /x|y/ || $2 {print \"a|b\"}' f",
             "awk '{r = $1 / $2; print r} # a | b' f",
             "awk '$0 ~ /[|\\/]/' f",
+            "awk '{print \"system\", $1 /2/ 1}' f",
+            "awk -v n=\"$n\" -F \"$sep\" '{print n}' \"$f\" *.txt",
+            "awk -v n=\"$a\"b\"$c\" '{print n}' f",
+            "awk -v n=\"${x:0:3}\" -v m=\"${x%@*}\" -v o=\"${x//a/b}\" '{print n}' f",
+            "awk -e '{print}' f $x",
+            "awk -e '{print}' a*.txt",
         ] {
             assert!(!a(script).is_opaque(), "{script}");
         }

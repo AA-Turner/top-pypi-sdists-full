@@ -101,12 +101,12 @@ _CONNECT_URL = re.compile(r"wss?://[^\s\"'<>]+", re.IGNORECASE)
 
 
 class BrowserbaseNotRecordedError(ServiceCallHeldBackError):
-    """Raised during a replay when a Browserbase call cannot be served from the recording.
+    """Raised during a scenario run when a Browserbase call cannot be served from the recording.
 
     The session has no recording, Bitfab could not put the browser on it, the
-    call names no session this replay has open, or the connection that keeps
+    call names no session this run has open, or the connection that keeps
     the browser on the recording was lost. The message says which, and whether
-    the call was sent. The replay item fails even if your code catches this
+    the call was sent. The scenario run fails even if your code catches this
     error.
     """
 
@@ -216,10 +216,10 @@ def _refuse_if_replay_unknown(
         return
     raise _not_recorded(
         f"The Browserbase {tool} call was not sent, because it could have reached "
-        "the live site: a replay is running, and the call came from work started "
-        "outside the replayed function, such as a queue, pool or worker created "
-        "before the replay, so Bitfab cannot tell which replayed trace it belongs "
-        "to. Make the call from inside the replayed function, or turn the "
+        "the live site: a scenario is running, and the call came from work started "
+        "outside the function under test, such as a queue, pool or worker created "
+        "before the run, so Bitfab cannot tell which trace it belongs "
+        "to. Make the call from inside the function under test, or turn the "
         'Browserbase sandbox off with sandboxes={"browserbase": False}.'
     )
 
@@ -449,7 +449,7 @@ class _Recording:
             f"browserbase-sandbox-not-connected:{self.session_id}",
             "could not connect to a Browserbase session to record its web data "
             f"({type(error).__name__}: {error}). Its tool calls are still "
-            "recorded, without the responses, so the session cannot be replayed.",
+            "recorded, without the responses, so the session cannot be run again.",
         )
 
     def close(self) -> None:
@@ -809,7 +809,7 @@ def _already_ended(session_id: str | None) -> Any:
         "No Browserbase session is" if session_id is None else f"{session_id} is not"
     )
     return types.CallToolResult(
-        content=[types.TextContent(type="text", text=f"{which} open in this replay.")]
+        content=[types.TextContent(type="text", text=f"{which} open in this run.")]
     )
 
 
@@ -879,8 +879,8 @@ class _ReplayTurn:
         except Exception as error:
             raise _not_recorded(
                 "Bitfab could not read this trace's browser recording "
-                f"({self._describe(error)}), so the replay stopped before its "
-                "browser reached any site. Run the replay again."
+                f"({self._describe(error)}), so the run stopped before its "
+                "browser reached any site. Run it again."
             ) from error
         return recorded_sessions([span.output for span in spans])
 
@@ -896,7 +896,7 @@ class _ReplayTurn:
             raise _not_recorded(
                 "Bitfab could not check whether this trace's browser recording is "
                 f"on another trace ({type(error).__name__}: {error}), so the "
-                "replay stopped before its browser reached any site."
+                "run stopped before its browser reached any site."
             ) from error
         if not isinstance(saved, dict) or saved.get(RECORDING_TRACE_KEY) is None:
             return None
@@ -998,16 +998,16 @@ class _ReplayTurn:
         if closed is not None:
             return (
                 f"{not_sent}session {closed.session_id} was already closed in this "
-                "replay. Call start for a new session before using the browser again."
+                "run. Call start for a new session before using the browser again."
             )
         if named is None:
             return (
-                f"{not_sent}this replay has no Browserbase session open on this MCP "
+                f"{not_sent}this run has no Browserbase session open on this MCP "
                 "connection. Call start, and wait for it to return, before using "
                 "the browser."
             )
         return (
-            f"{not_sent}this replay never opened session {named}. A session ID saved "
+            f"{not_sent}this run never opened session {named}. A session ID saved "
             "from the original run names that run's browser. Use the ID that start "
             "returned in this run."
         )
@@ -1100,8 +1100,8 @@ class _ReplayTurn:
                 _START,
                 arguments,
                 f"The Browserbase start call was not sent, because session {named} "
-                "belongs to the original run or was already closed in this replay. "
-                "Leave sessionId out so the replay opens a session of its own.",
+                "belongs to the original run or was already closed in this run. "
+                "Leave sessionId out so the run opens a session of its own.",
             )
         redact = self._redact(_context(_START, arguments, None))
 
@@ -1160,7 +1160,7 @@ class _ReplayTurn:
                 f"Bitfab could not put Browserbase session {session_id} on its "
                 f"recording ({self._describe(error)}), so it asked Browserbase to "
                 "release the session before any call used it. Check the Browserbase API key and that "
-                "Browserbase is up, then run the replay again."
+                "Browserbase is up, then run it again."
             ) from error
         except BaseException:
             await self._release(target)
@@ -1179,9 +1179,9 @@ class _ReplayTurn:
                     f"{self._recorded_on} recorded {len(recordings)}, so there is no "
                     "recording to serve its pages from and the live site is never "
                     "used. Record the turn with "
-                    'Bitfab(sandboxes={"browserbase": "recorded"}), replay a '
+                    'Bitfab(sandboxes={"browserbase": "recorded"}), run a '
                     "trace that opens as many sessions, or turn the sandbox off "
-                    'for this replay with sandboxes={"browserbase": False}.'
+                    'for this run with sandboxes={"browserbase": False}.'
                 )
             )
         missing = recorded.missing_web_data()
@@ -1189,7 +1189,7 @@ class _ReplayTurn:
             raise refuse(
                 BrowserbaseNotRecordedError(
                     f"Browserbase session {index + 1} of {self._recorded_on} was "
-                    f"recorded without its responses, so it cannot be replayed: "
+                    f"recorded without its responses, so it cannot be run again: "
                     f"{missing}."
                 )
             )
@@ -1212,7 +1212,7 @@ class _ReplayTurn:
                     f"Browserbase session {index + 1} of {self._recorded_on} keeps "
                     "its responses on the traces of its steps, and one could not "
                     f"be read ({type(error).__name__}: {error}), so the session "
-                    "cannot be replayed."
+                    "cannot be run again."
                 )
             ) from error
 
@@ -1233,7 +1233,7 @@ class _ReplayTurn:
             return key, False
         warn_once(
             "browserbase-sandbox-request-body-key-differs",
-            "this turn's request bodies were hashed with a key this replay does "
+            "this turn's request bodies were hashed with a key this run does "
             "not have, so their hashes are ignored and requests to the same "
             "address are answered in the order they were recorded. Pass the "
             "request_body_key the recording used to match them by body.",
@@ -1265,8 +1265,8 @@ class _ReplayTurn:
             f"The connection that keeps Browserbase session {target.session_id} on "
             f"its recording {what_happened}, so its pages may have been able to "
             "reach the live site. Bitfab asked Browserbase to release the session at "
-            "once and failed this replay item. Check for anything the page could "
-            "have changed on the live site, then run the replay again."
+            "once and failed this scenario run. Check for anything the page could "
+            "have changed on the live site, then run it again."
         )
         self._session.fail(target.lost)
         self._begin_release(target)

@@ -37,6 +37,7 @@
 //! - A pipeline stage that prints matching lines streams them (see
 //!   L-PIPE-001); every path shares the same per-line engine (`FileScan`).
 
+use crate::shared_sort::SharedSort as _;
 use std::collections::VecDeque;
 
 use async_trait::async_trait;
@@ -92,6 +93,7 @@ struct GrepOptions {
     with_filename: Option<bool>,
     byte_offset: bool,
     null_data: bool,
+    line_buffered: bool,
     binary_files: BinaryFiles,
     directories: Directories,
     /// `-R`: follow every symlink while recursing.
@@ -225,6 +227,7 @@ impl GrepOptions {
             with_filename: None,
             byte_offset: false,
             null_data: false,
+            line_buffered: false,
             binary_files: BinaryFiles::Binary,
             directories: Directories::Read,
             dereference: false,
@@ -465,7 +468,8 @@ impl GrepOptions {
             "no-group-separator" => self.group_separator = None,
             // Output is uncolored and written per call; binary and unix
             // byte offsets are no-ops on POSIX.
-            "color" | "colour" | "line-buffered" | "binary" | "unix-byte-offsets" => {}
+            "color" | "colour" | "binary" | "unix-byte-offsets" => {}
+            "line-buffered" => self.line_buffered = true,
             "regexp" => self.patterns.push(value),
             "file" => self.pattern_files.push(value),
             "max-count" => self.max_count = Some(parse_max_count(&value)?),
@@ -600,6 +604,8 @@ struct FileScan<'n> {
     out_quiet_0: bool,
     done_on_match: bool,
     /// `-m` reached: only trailing context is left to print.
+    /// Offset after the match that `-m` stops at.
+    max_at: Option<u64>,
     max_reached: bool,
     binary: bool,
     nlines_first_null: usize,
@@ -631,6 +637,7 @@ impl<'n> FileScan<'n> {
             nlines_first_null: 0,
             encoding_error_output: false,
             done: opts.max_count == Some(0),
+            max_at: (opts.max_count == Some(0)).then_some(0),
         }
     }
 
@@ -695,6 +702,7 @@ impl<'n> FileScan<'n> {
             }
             if sh.opts.max_count.is_some_and(|m| self.nlines >= m) {
                 self.max_reached = true;
+                self.max_at = Some(self.byte_pos);
                 if self.pending == 0 || self.out_quiet {
                     self.done = true;
                 }
@@ -887,7 +895,13 @@ enum Source {
     Stdin(String),
     /// File contents, with the name to print.
     File(String, Vec<u8>),
+    /// A large file: its start, which tells whether it is binary, and the
+    /// rest to read as the search goes on.
+    Parts(String, Vec<u8>, crate::fs::FileParts),
 }
+
+/// What GNU grep looks at to tell whether a file is binary.
+const FIRST_BUFFER: u64 = 96 * 1024;
 
 /// Feed one input through a [`FileScan`]. Output goes to `stream` as it is
 /// produced when given (a pipeline stage), else accumulates in `out`.
@@ -902,11 +916,16 @@ async fn scan_input(
 ) -> Result<(usize, bool)> {
     let opts = sh.opts;
     let term = if opts.null_data { b'\0' } else { b'\n' };
+    let from_stdin = matches!(source, Source::Stdin(_));
     let (name, mut input, whole_binary) = match source {
         Source::Stdin(name) => (name, super::InputChunks::stdin(ctx)?, false),
         Source::File(name, bytes) => {
             let nul = bytes.contains(&0);
             (name, super::InputChunks::bytes(ctx, bytes)?, nul)
+        }
+        Source::Parts(name, start, rest) => {
+            let nul = start.contains(&0);
+            (name, super::InputChunks::file(ctx, start, rest)?, nul)
         }
     };
     let mut scan = FileScan::new(&name, opts);
@@ -921,12 +940,25 @@ async fn scan_input(
         if !scan.binary && piece.contains(&0) {
             scan.set_binary(opts);
         }
-        for record in piece.split_inclusive(|&b| b == term) {
+        let scan_nul = scan.binary;
+        // In a binary file a NUL ends a line for GNU grep, too.
+        let ends = |b: u8| b == term || b == 0 && scan_nul;
+        for record in piece.split_inclusive(|&b| ends(b)) {
             if scan.done {
                 break;
             }
-            let record = record.strip_suffix(&[term]).unwrap_or(record);
+            let record = match record {
+                [text @ .., end] if ends(*end) => text,
+                _ => record,
+            };
+            let mark = out.len();
             scan.feed(sh, record, out);
+            if sh.matcher.gave_up() {
+                // GNU grep stops here with status 2: this line is neither
+                // selected nor rejected.
+                out.truncate(mark);
+                break;
+            }
         }
         if let Some(s) = stream
             && !out.is_empty()
@@ -936,6 +968,26 @@ async fn scan_input(
             }
             out.clear();
         }
+        if sh.matcher.gave_up() {
+            errors.push_str(&super::cap_diagnostic(
+                format!("grep: {name}: exceeded PCRE's backtracking limit\n"),
+                1024,
+            ));
+            return Ok((scan.nlines, false));
+        }
+    }
+    // Without `-m`, a grep that ends at its first match reports how far it
+    // read; the shell rounds that up to the block it is part of.
+    let used = scan.max_at.or(scan.done.then_some(scan.byte_pos));
+    // `-m N` leaves a shared stdin right after its last match, whatever
+    // context follows (`while grep -m1 x; do ...; done < file`).
+    if from_stdin
+        && let Some(at) = used
+        && let Some(stdin) = ctx.stdin
+        && let Some(slot) = ctx.shell.as_ref().and_then(|s| s.stdin_consumed.as_ref())
+    {
+        let used = usize::try_from(at).map_or(stdin.len(), |at| at.min(stdin.len()));
+        slot.store(used, std::sync::atomic::Ordering::Release);
     }
     let n = scan.finish(sh, out, errors);
     if let Some(s) = stream
@@ -954,7 +1006,7 @@ impl Builtin for Grep {
     async fn execute(&self, ctx: Context<'_>) -> Result<ExecResult> {
         if let Some(r) = super::check_help_version_permuted(
             ctx.args,
-            "Usage: grep [OPTION]... PATTERNS [FILE]...\nSearch for PATTERNS in each FILE.\n\n  -E, --extended-regexp\t\tPATTERNS are extended regular expressions\n  -F, --fixed-strings\t\tPATTERNS are strings\n  -G, --basic-regexp\t\tPATTERNS are basic regular expressions (default)\n  -P, --perl-regexp\t\tPATTERNS are Perl regular expressions\n  -e, --regexp=PATTERNS\t\tuse PATTERNS for matching\n  -f, --file=FILE\t\ttake PATTERNS from FILE\n  -i, --ignore-case\t\tignore case distinctions\n      --no-ignore-case\t\tdo not ignore case distinctions (default)\n  -w, --word-regexp\t\tmatch only whole words\n  -x, --line-regexp\t\tmatch only whole lines\n  -z, --null-data\t\ta data line ends in 0 byte, not newline\n  -s, --no-messages\t\tsuppress error messages\n  -v, --invert-match\t\tselect non-matching lines\n  -m, --max-count=NUM\t\tstop after NUM selected lines\n  -b, --byte-offset\t\tprint the byte offset with output lines\n  -n, --line-number\t\tprint line number with output lines\n      --line-buffered\t\tflush output on every line (no-op)\n  -H, --with-filename\t\tprint file name with output lines\n  -h, --no-filename\t\tsuppress the file name prefix on output\n      --label=LABEL\t\tuse LABEL as the standard input file name prefix\n  -o, --only-matching\t\tshow only nonempty parts of lines that match\n  -q, --quiet, --silent\t\tsuppress all normal output\n      --binary-files=TYPE\tbinary, text or without-match\n  -a, --text\t\t\tequivalent to --binary-files=text\n  -I\t\t\t\tequivalent to --binary-files=without-match\n  -d, --directories=ACTION\tread, recurse or skip\n  -r, --recursive\t\tlike --directories=recurse\n  -R, --dereference-recursive\tlikewise, but follow all symlinks\n      --include=GLOB\t\tsearch only files that match GLOB\n      --exclude=GLOB\t\tskip files that match GLOB\n      --exclude-from=FILE\tskip files that match any GLOB in FILE\n      --exclude-dir=GLOB\tskip directories that match GLOB\n  -L, --files-without-match\tprint only names of FILEs with no selected lines\n  -l, --files-with-matches\tprint only names of FILEs with selected lines\n  -c, --count\t\t\tprint only a count of selected lines per FILE\n  -T, --initial-tab\t\tmake tabs line up (if needed)\n  -Z, --null\t\t\tprint 0 byte after FILE name\n  -B, --before-context=NUM\tprint NUM lines of leading context\n  -A, --after-context=NUM\tprint NUM lines of trailing context\n  -C, --context=NUM\t\tprint NUM lines of output context\n  -NUM\t\t\t\tsame as --context=NUM\n      --group-separator=SEP\tprint SEP on line between matches with context\n      --no-group-separator\tdo not print separator for matches with context\n      --color[=WHEN]\t\tuse markers to highlight (no-op)\n  --help\t\t\tdisplay this help and exit\n  --version\t\t\toutput version information and exit\n",
+            "Usage: grep [OPTION]... PATTERNS [FILE]...\nSearch for PATTERNS in each FILE.\n\n  -E, --extended-regexp\t\tPATTERNS are extended regular expressions\n  -F, --fixed-strings\t\tPATTERNS are strings\n  -G, --basic-regexp\t\tPATTERNS are basic regular expressions (default)\n  -P, --perl-regexp\t\tPATTERNS are Perl regular expressions\n  -e, --regexp=PATTERNS\t\tuse PATTERNS for matching\n  -f, --file=FILE\t\ttake PATTERNS from FILE\n  -i, --ignore-case\t\tignore case distinctions\n      --no-ignore-case\t\tdo not ignore case distinctions (default)\n  -w, --word-regexp\t\tmatch only whole words\n  -x, --line-regexp\t\tmatch only whole lines\n  -z, --null-data\t\ta data line ends in 0 byte, not newline\n  -s, --no-messages\t\tsuppress error messages\n  -v, --invert-match\t\tselect non-matching lines\n  -m, --max-count=NUM\t\tstop after NUM selected lines\n  -b, --byte-offset\t\tprint the byte offset with output lines\n  -n, --line-number\t\tprint line number with output lines\n      --line-buffered\t\tflush output on every line\n  -H, --with-filename\t\tprint file name with output lines\n  -h, --no-filename\t\tsuppress the file name prefix on output\n      --label=LABEL\t\tuse LABEL as the standard input file name prefix\n  -o, --only-matching\t\tshow only nonempty parts of lines that match\n  -q, --quiet, --silent\t\tsuppress all normal output\n      --binary-files=TYPE\tbinary, text or without-match\n  -a, --text\t\t\tequivalent to --binary-files=text\n  -I\t\t\t\tequivalent to --binary-files=without-match\n  -d, --directories=ACTION\tread, recurse or skip\n  -r, --recursive\t\tlike --directories=recurse\n  -R, --dereference-recursive\tlikewise, but follow all symlinks\n      --include=GLOB\t\tsearch only files that match GLOB\n      --exclude=GLOB\t\tskip files that match GLOB\n      --exclude-from=FILE\tskip files that match any GLOB in FILE\n      --exclude-dir=GLOB\tskip directories that match GLOB\n  -L, --files-without-match\tprint only names of FILEs with no selected lines\n  -l, --files-with-matches\tprint only names of FILEs with selected lines\n  -c, --count\t\t\tprint only a count of selected lines per FILE\n  -T, --initial-tab\t\tmake tabs line up (if needed)\n  -Z, --null\t\t\tprint 0 byte after FILE name\n  -B, --before-context=NUM\tprint NUM lines of leading context\n  -A, --after-context=NUM\tprint NUM lines of trailing context\n  -C, --context=NUM\t\tprint NUM lines of output context\n  -NUM\t\t\t\tsame as --context=NUM\n      --group-separator=SEP\tprint SEP on line between matches with context\n      --no-group-separator\tdo not print separator for matches with context\n      --color[=WHEN]\t\tuse markers to highlight (no-op)\n  --help\t\t\tdisplay this help and exit\n  --version\t\t\toutput version information and exit\n",
             Some("grep (bashkit) 0.1"),
             &[
                 "-e",
@@ -1079,17 +1131,16 @@ impl Builtin for Grep {
 
         // A pipeline stage that prints matching lines streams them: lines
         // go out as they are found, and `loop | grep y | head -1` ends with
-        // SIGPIPE. Options that summarize (-c, -l, -L, -q), look around (-A,
-        // -B, -C), offset (-b) or recurse keep the buffered path.
+        // SIGPIPE. Options that summarize (-c, -l, -L, -q), or recurse
+        // keep the buffered path.
         let stream = if !opts.recursive()
             && !opts.count_only
             && !opts.files_with_matches
             && !opts.files_without_match
             && !opts.quiet
-            && !opts.byte_offset
-            && !opts.context_requested()
         {
             ctx.stdout_stream()
+                .map(|out| out.unbuffered(opts.line_buffered))
         } else {
             None
         };
@@ -1166,6 +1217,10 @@ impl Builtin for Grep {
             if gone {
                 return Ok(ExecResult::err(errors, 141));
             }
+            if matcher.gave_up() {
+                read_failed = true;
+                break;
+            }
             if n > 0 {
                 any_match = true;
                 if opts.quiet {
@@ -1179,7 +1234,7 @@ impl Builtin for Grep {
         // stops at the first match without reaching the bad operand.
         // Bashkit reads operands lazily in order, so a later bad operand is
         // never reached; an earlier one already printed its message.
-        let exit_code = if opts.quiet && any_match {
+        let exit_code = if opts.quiet && any_match && !matcher.gave_up() {
             0
         } else if read_failed {
             2
@@ -1293,6 +1348,9 @@ async fn scan_file(
     size_hint: Option<u64>,
 ) -> Result<(usize, bool)> {
     ctx.consume_budget_work(1)?;
+    if sh.matcher.gave_up() {
+        return Ok((0, false));
+    }
     // A recursive walk already has the size from the directory listing; a
     // `stat` per file would double the round trips on remote backends.
     let size = match size_hint {
@@ -1305,6 +1363,21 @@ async fn scan_file(
             }
         },
     };
+    if size > crate::fs::PART_BYTES as u64
+        && let Some(mut parts) = ctx.open_parts(path).await?
+    {
+        let start = match parts.read_range(0, FIRST_BUFFER).await {
+            Ok(start) => start,
+            Err(e @ (crate::Error::ResourceLimit(_) | crate::Error::Cancelled)) => return Err(e),
+            Err(e) => {
+                read_error(sh.opts, name, &e, errors, read_failed);
+                return Ok((0, false));
+            }
+        };
+        let (start, _lease) = start.into_parts();
+        let source = Source::Parts(name.to_string(), start, parts);
+        return scan_input(ctx, sh, source, out, errors, stream).await;
+    }
     let size = usize::try_from(size).unwrap_or(usize::MAX);
     ctx.consume_budget_input(size)?;
     let _lease = ctx.lease_budget_bytes(size)?;
@@ -1344,7 +1417,7 @@ async fn scan_recursive(
     let opts = sh.opts;
     let root = crate::fs::normalize_path(root);
     let mut selected = 0usize;
-    if !matches!(sh.matcher, PatternMatcher::Fancy(_))
+    if !matches!(sh.matcher, PatternMatcher::Fancy { .. })
         && let Some(found) = try_indexed_search(ctx, opts, &root).await?
     {
         for path in found.paths.iter() {
@@ -1426,7 +1499,7 @@ async fn scan_recursive(
                 |bytes, entry| bytes.saturating_add(entry.name.capacity()),
             ),
         )?;
-        entries.sort_by(|a, b| a.name.cmp(&b.name));
+        entries.shared_sort_by(|a, b| a.name.cmp(&b.name));
         let mut subdirs = budgeted_vec(ctx)?;
         for entry in entries {
             ctx.consume_budget_work(1)?;
@@ -3052,23 +3125,37 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_grep_perl_catastrophic_backtrack_is_bounded() {
-        // TM-DOS-025: a classic catastrophic-backtracking pattern against a
-        // long non-matching line must terminate (backtrack-limit -> "no match")
-        // rather than hang the sandbox.
-        let haystack = format!("{}!", "a".repeat(40));
-        let result = run_grep(&["-P", r"(a+)+$"], Some(&haystack)).await.unwrap();
-        assert_eq!(result.exit_code, 1);
-        assert_eq!(result.stdout, "");
-    }
-
-    #[tokio::test]
-    async fn test_grep_bre_backreference_backtracking_is_bounded() {
-        // TM-DOS-025: BRE back-references run on the backtracking engine;
-        // a pathological pattern must still terminate.
-        let haystack = format!("{}!", "a".repeat(40));
-        let result = run_grep(&[r"\(a*\)*\1b$"], Some(&haystack)).await.unwrap();
-        assert_eq!(result.exit_code, 1);
+    async fn test_grep_backtracking_limit_is_an_error() {
+        // TM-DOS-025: catastrophic backtracking must terminate, and giving up
+        // is not "no match": GNU stops with this message and status 2. `-v`
+        // printed the line and `-c` counted 0 as if the search had finished.
+        let input = format!("ab\n{}!\nab\n", "a".repeat(40));
+        for args in [
+            &["-P", r"(a*)*\1c$|b"][..],
+            &["-vP", r"(a*)*\1c$|b"],
+            &["-oP", r"(a*)*\1c$|b"],
+            &["-cP", r"(a*)*\1c$"],
+            &["-LP", r"(a*)*\1c$"],
+            // BRE back-references run on the backtracking engine, too.
+            &[r"\(a*\)*\1b$"],
+        ] {
+            let r = run_grep(args, Some(&input)).await.unwrap();
+            assert_eq!(r.exit_code, 2, "{args:?}"); // debug-ok: assert-failure message
+            assert_eq!(
+                r.stderr, "grep: (standard input): exceeded PCRE's backtracking limit\n",
+                "{args:?}" // debug-ok: assert-failure message
+            );
+            assert!(!r.stdout.contains('!'), "{args:?}"); // debug-ok: assert-failure message
+        }
+        // What was selected before the limit stays, as in GNU grep.
+        let r = run_grep(&["-P", r"(a*)*\1c$|b"], Some(&input))
+            .await
+            .unwrap();
+        assert_eq!(r.stdout, "ab\n");
+        let r = run_grep(&["-qP", r"(a*)*\1c$|b"], Some(&input))
+            .await
+            .unwrap();
+        assert_eq!((r.exit_code, r.stderr.to_string()), (0, String::new()));
     }
 
     #[tokio::test]

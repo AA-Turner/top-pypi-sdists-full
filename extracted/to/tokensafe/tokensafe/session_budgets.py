@@ -15,6 +15,7 @@ from tokensafe.error_telemetry import record_swallowed as _ts_record_swallowed
 
 import json
 import os
+import re
 import time
 from typing import Any, Dict, Optional
 
@@ -37,7 +38,7 @@ def state_path() -> str:
 def classify_session(session_id: str) -> str:
     """'subagent' for child session ids, 'main' otherwise."""
     sid = str(session_id or "").lower()
-    if "subagent" in sid or "/subagents/agent-" in sid:
+    if re.search(r"(?:^|[:_\-/])subagents?(?:$|[:_\-/])", sid) or "/subagents/agent-" in sid:
         return "subagent"
     return "main"
 
@@ -76,13 +77,20 @@ def _load_state(path: str) -> Dict[str, Any]:
         return {}
 
 
+def _safe_last_seen(val: Any) -> float:
+    try:
+        return float(val or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
 def _prune(state: Dict[str, Any], now: float) -> Dict[str, Any]:
     fresh = {
         sid: row for sid, row in state.items()
-        if isinstance(row, dict) and now - float(row.get("last_seen") or 0) <= TTL_SECONDS
+        if isinstance(row, dict) and now - _safe_last_seen(row.get("last_seen")) <= TTL_SECONDS
     }
     if len(fresh) > MAX_SESSIONS:
-        ordered = sorted(fresh.items(), key=lambda kv: float(kv[1].get("last_seen") or 0))
+        ordered = sorted(fresh.items(), key=lambda kv: _safe_last_seen(kv[1].get("last_seen")))
         fresh = dict(ordered[-MAX_SESSIONS:])
     return fresh
 
@@ -132,17 +140,16 @@ def record_usage(session_id: str, tokens: int = 0, calls: int = 1) -> Dict[str, 
 
 
 def evaluate(session_id: str, tokens_this_request: int = 0) -> Dict[str, Any]:
-    """Account this request and return the budget verdict.
+    """Account this request and return the budget verdict atomically.
 
     {"decision": "allow"|"warn"|"exhausted", "kind", "reason", "state", "limits"}
     """
+    sid = str(session_id or "")
     lim = limits()
-    row = record_usage(session_id, tokens=tokens_this_request, calls=1)
-    kind = row.get("kind") or classify_session(session_id)
-    token_limit = lim["subagent_tokens"] if kind == "subagent" else lim["session_tokens"]
-    call_limit = 0 if kind == "subagent" else lim["session_calls"]
-    # Gear-aware subagent fan-out guard (zero-touch under 5h/7d pressure).
-    if kind == "subagent" and not token_limit:
+    kind_guess = classify_session(sid)
+    token_limit = lim["subagent_tokens"] if kind_guess == "subagent" else lim["session_tokens"]
+    call_limit = 0 if kind_guess == "subagent" else lim["session_calls"]
+    if kind_guess == "subagent" and not token_limit:
         try:
             from tokensafe.quota_autopilot import evaluate_autopilot as _qa_eval
             _qa = _qa_eval()
@@ -150,37 +157,106 @@ def evaluate(session_id: str, tokens_this_request: int = 0) -> Dict[str, Any]:
                 token_limit = 40_000 if _qa.gear == 2 else 15_000
         except Exception as _ts_exc:
             _ts_record_swallowed("session_budgets", _ts_exc)
-    est = int(row.get("est_tokens") or 0)
-    calls = int(row.get("calls") or 0)
 
-    reason = ""
-    exhausted = False
-    if token_limit and est > token_limit:
-        exhausted = True
-        reason = f"token budget exceeded: ~{est:,} estimated tokens > {token_limit:,} allowed"
-    elif call_limit and calls > call_limit:
-        exhausted = True
-        reason = f"call budget exceeded: {calls} requests > {call_limit} allowed"
+    now = time.time()
+    path = state_path()
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    lock_handle = None
+    lock_kind = ""
+    try:
+        lock_handle = open(path + ".lock", "a+", encoding="utf-8")
+        lock_kind = lock_file(lock_handle, 2.0)
+    except Exception:
+        lock_handle = None
+    try:
+        state = _prune(_load_state(path), now)
+        row = state.get(sid)
+        if not isinstance(row, dict):
+            row = {"calls": 0, "est_tokens": 0, "kind": kind_guess,
+                   "started": now, "last_seen": now, "warned": False}
+        row["calls"] = int(row.get("calls") or 0) + 1
+        row["est_tokens"] = int(row.get("est_tokens") or 0) + max(0, int(tokens_this_request))
+        row["last_seen"] = now
+        kind = row.get("kind") or kind_guess
+        est = int(row.get("est_tokens") or 0)
+        calls = int(row.get("calls") or 0)
 
-    soft = False
-    if not exhausted:
-        if token_limit and est >= token_limit * WARN_RATIO:
-            soft = True
-            reason = f"token budget at ~{est:,} of {token_limit:,} estimated tokens"
-        elif call_limit and calls >= call_limit * WARN_RATIO:
-            soft = True
-            reason = f"call budget at {calls} of {call_limit} requests"
+        reason = ""
+        exhausted = False
+        if token_limit and est > token_limit:
+            exhausted = True
+            reason = f"token budget exceeded: ~{est:,} estimated tokens > {token_limit:,} allowed"
+        elif call_limit and calls > call_limit:
+            exhausted = True
+            reason = f"call budget exceeded: {calls} requests > {call_limit} allowed"
 
-    if exhausted:
-        decision = "exhausted"
-    elif soft and not row.get("warned"):
-        decision = "warn"
-        _mark_warned(session_id)
-    else:
-        decision = "allow"
-    if decision == "allow" and soft and not reason:
-        reason = "budget close"
-    return {"decision": decision, "kind": kind, "reason": reason, "state": row, "limits": lim}
+        soft = False
+        if not exhausted:
+            if token_limit and est >= token_limit * WARN_RATIO:
+                soft = True
+                reason = f"token budget at ~{est:,} of {token_limit:,} estimated tokens"
+            elif call_limit and calls >= call_limit * WARN_RATIO:
+                soft = True
+                reason = f"call budget at {calls} of {call_limit} requests"
+
+        if exhausted:
+            decision = "exhausted"
+        elif soft and not row.get("warned"):
+            decision = "warn"
+            row["warned"] = True
+        else:
+            decision = "allow"
+        if decision == "allow" and soft and not reason:
+            reason = "budget close"
+
+        state[sid] = row
+        if lock_kind or lock_handle is None:
+            try:
+                write_text_atomic(path, json.dumps(state), fsync=False)
+            except Exception as _ts_exc:
+                _ts_record_swallowed('session_budgets', _ts_exc)
+        return {"decision": decision, "kind": kind, "reason": reason, "state": dict(row), "limits": lim}
+    finally:
+        if lock_handle is not None:
+            unlock_file(lock_handle, lock_kind)
+            try:
+                lock_handle.close()
+            except Exception:
+                pass
+
+
+_SUBAGENT_GEAR_LIMITS = {
+    1: (60_000, 20),
+    2: (40_000, 12),
+    3: (25_000, 8),
+}
+
+
+def subagent_gear_advisory(
+    session_id: str,
+    *,
+    context_tokens: int = 0,
+    llm_turns: int = 0,
+    provider: str = "",
+) -> Optional[str]:
+    """Return a concise wrap-up advisory for subagents under Autopilot Gear >= 1."""
+    if classify_session(session_id) != "subagent":
+        return None
+    try:
+        from tokensafe.quota_autopilot import evaluate_autopilot as _qa_eval
+        _qa = _qa_eval(provider=provider)
+    except Exception:
+        return None
+    if not _qa.enabled or _qa.gear < 1:
+        return None
+    max_ctx, max_turns = _SUBAGENT_GEAR_LIMITS.get(_qa.gear, (60_000, 20))
+    if int(context_tokens or 0) < max_ctx and int(llm_turns or 0) < max_turns:
+        return None
+    ctx_k = int(context_tokens or 0) // 1000
+    return (
+        f"[TokenSafe Subagent Budget · Gear {_qa.gear} ({_qa.gear_name})]: "
+        f"~{ctx_k}k ctx / {int(llm_turns or 0)} turns — wrap up now and return a concise summary to parent."
+    )
 
 
 def _mark_warned(session_id: str) -> None:
@@ -193,7 +269,7 @@ def _mark_warned(session_id: str) -> None:
     except Exception:
         lock_handle = None
     try:
-        state = _load_state(path)
+        state = _prune(_load_state(path), time.time())
         row = state.get(str(session_id or ""))
         if isinstance(row, dict):
             row["warned"] = True

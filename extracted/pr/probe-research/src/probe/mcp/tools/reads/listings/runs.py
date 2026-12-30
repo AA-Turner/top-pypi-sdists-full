@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 from .....shared.reads.search_contract import EntityType
+from .....shared.reads.status_labels import STATUS_LABEL_FIELD, add_status_labels
 from probe.mcp.tools.reads.browse import _annotate
 
 
@@ -15,6 +16,7 @@ class RunRowsMixin:
         "slug",
         "name",
         "status",
+        STATUS_LABEL_FIELD,
         "project_id",
         "experiment_id",
         "group_id",
@@ -29,6 +31,7 @@ class RunRowsMixin:
     _ROW_TEXT_CHARS = 180
 
     def _run_row(self, row: dict) -> dict:
+        row = add_status_labels(row, EntityType.RUN)
         node = {key: row.get(key) for key in self._RUN_ROW_FIELDS}
         if row.get("tags"):
             node["tags"] = row["tags"]

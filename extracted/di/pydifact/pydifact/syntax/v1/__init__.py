@@ -1,15 +1,15 @@
+from pydifact.constants import C, M
+from pydifact.control import Characters
+from pydifact.segments import Segment
 from pydifact.syntax.common import (
-    DataElement,
     CompositeDataElement,
+    DataElement,
     SyntaxVersionNumber,
 )
-from pydifact.constants import M, C
-from pydifact.segments import Segment
 
-__version__ = 1
+__version__ = "1"
 
 from .data import partner_identification_codes
-from ... import Characters
 
 
 class ServiceStringAdvice(DataElement):
@@ -199,18 +199,18 @@ class PartyNameComposite(CompositeDataElement):
     code = "C080"
     desc = "Identification of a transaction party by name, one to five lines. Party name may be formatted."
     schema = [
-        PartyName,
-        PartyName,
-        PartyName,
-        PartyName,
-        PartyName,
-        PartyNameFormat,
+        (PartyName, M, "an..35"),
+        (PartyName, C, "an..35"),
+        (PartyName, C, "an..35"),
+        (PartyName, C, "an..35"),
+        (PartyName, C, "an..35"),
+        (PartyNameFormat, C, "an..3"),
     ]
 
 
 class PartyIdentificationDetails(CompositeDataElement):
     code = "C082"
-    schema = [NameAndAddressLine]
+    schema = [(NameAndAddressLine, M, "an..35")]
 
 
 # ------------- Segments -------------

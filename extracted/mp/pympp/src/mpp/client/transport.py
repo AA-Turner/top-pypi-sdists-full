@@ -18,11 +18,13 @@ import functools
 import inspect
 import json
 import re
+import warnings
 import zlib
 from contextlib import suppress
 from dataclasses import dataclass
 from dataclasses import replace as _replace_dataclass
-from typing import TYPE_CHECKING, Any, cast
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Any, Final, Literal, NoReturn, cast
 
 import anyio
 import httpx
@@ -35,9 +37,11 @@ from mpp import (
     Credential,
     _body_digest,
     _https,
+    _x402,
 )
+from mpp import _payment_lifecycle as _lifecycle
 from mpp import runtime as _runtime
-from mpp._challenge_identity import same_challenge
+from mpp._challenge_identity import payment_key, same_challenge
 from mpp._defaults import DEFAULT_PAID_RETRY_TIMEOUT
 from mpp._parsing import (
     MAX_AUTHORIZATION_SIZE,
@@ -50,6 +54,17 @@ from mpp._pending_settlement import resume as resume_pending_settlement
 from mpp._proxy import EnvironmentProxyTransport, async_transport
 from mpp._spend_fee import limit_fee
 from mpp._typing import is_dict
+from mpp._x402 import (
+    CREDENTIAL_HEADERS as X402_CREDENTIAL_HEADERS,
+)
+from mpp._x402 import (
+    LEGACY_PAYMENT_SIGNATURE_HEADER,
+    PAYMENT_REQUIRED_HEADER,
+    PAYMENT_SIGNATURE_HEADER,
+    X402FormatError,
+    is_x402_challenge,
+)
+from mpp.amount import Amount
 from mpp.client import spend
 from mpp.client._identity import IdentityClient
 from mpp.client.spend import AssetLimit, Authorize
@@ -73,28 +88,28 @@ from mpp.runtime import (
     AttemptOutcome,
     ChallengeCandidate,
     ClientMethod,
+    OnChallenge,
     OrderChallenges,
     PaymentAttempt,
     PaymentRuntime,
-)
-from mpp.x402._client import CREDENTIAL_HEADERS as X402_CREDENTIAL_HEADERS
-from mpp.x402._client import is_x402_challenge, x402_challenges
-from mpp.x402._header import encode_payment_signature
-from mpp.x402._types import (
-    LEGACY_PAYMENT_SIGNATURE_HEADER,
-    PAYMENT_REQUIRED_HEADER,
-    PAYMENT_SIGNATURE_HEADER,
-    PaymentPayload,
-    X402FormatError,
 )
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 
     from mpp.identity import HeaderPairs, Prover
+    from mpp.x402._types import PaymentPayload
 
+
+ANY_ORIGIN: Final = "*"
+"""Pass as ``allowed_origins`` to pay a Challenge from whichever origin a request goes to.
+
+Without ``allowed_origins`` a client pays no origin. Use this only when every URL the client
+requests is trusted, as a URL chosen by someone else can then spend from your account."""
 
 _DEFAULT_MAX_PAYMENT_RETRIES = 3
+# Problems that don't say whether a payment settled, so only its credential may be sent again.
+_RESEND_PROBLEMS = (PaymentExpiredError.type, PaymentOutcomeUnknownError.type)
 _ORIGINAL_ORIGIN_EXTENSION = "mpp.original_origin"
 _PAYMENT_ATTEMPTED_EXTENSION = "mpp.payment_attempted"
 _CREDENTIAL_HEADERS = (AUTHORIZATION_HEADER, PAYMENT_AUTHORIZATION_HEADER)
@@ -152,12 +167,26 @@ def _origin(url: httpx.URL) -> tuple[str, str, int | None]:
     return (url.scheme, url.raw_host.decode("ascii"), port)
 
 
+def _is_zero_amount(value: object) -> bool:
+    """Whether a wire amount is zero as either parser reads it: ``Amount.parse`` (which signers
+    use, and which takes a zero-padded value of any length) or ``int()`` (which also reads
+    forms ``Amount.parse`` refuses, so a guard on it errs towards refusing)."""
+    try:
+        return Amount.parse(value).is_zero  # pyright: ignore[reportArgumentType]
+    except ValueError:
+        pass
+    try:
+        return int(value) == 0  # pyright: ignore[reportArgumentType]
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
 def _is_zero_tempo_charge(challenge: Challenge) -> bool:
     if challenge.method != "tempo" or challenge.intent != "charge":
         return False
     try:
-        return int(challenge.request["amount"]) == 0
-    except (KeyError, TypeError, ValueError, OverflowError):
+        return _is_zero_amount(challenge.request["amount"])
+    except (KeyError, TypeError):
         return False
 
 
@@ -194,12 +223,21 @@ def _realm_refused_prefix(
 
 
 def _payment_origins(
-    origins: Sequence[str] | None,
+    origins: Sequence[str] | Literal["*"] | None,
     *,
     parameter: str = "allowed_origins",
 ) -> frozenset[tuple[str, str, int | None]] | None:
-    if origins is None:
+    """Parse an origin allowlist into a set; the result ``None`` stands for any origin.
+
+    ``ANY_ORIGIN`` gives that; an unset option or an empty sequence gives an empty set."""
+    if origins == ANY_ORIGIN:
         return None
+    if origins is None:
+        return frozenset()
+    if isinstance(origins, str):
+        raise ValueError(
+            f"{parameter} must be a sequence of HTTP(S) origins or ANY_ORIGIN, not {origins!r}"
+        )
     result: set[tuple[str, str, int | None]] = set()
     for value in origins:
         url = httpx.URL(value)
@@ -228,10 +266,11 @@ async def _buffer_error_body(response: httpx.Response) -> None:
     The body is diagnostic only. One larger than 64 KiB, or still arriving after
     2 seconds, is cut to what arrived (or dropped if compressed, since a partial
     encoding cannot be decoded reliably) and flagged with
-    ``response.extensions["mpp.body_truncated"] = True``.
+    ``response.extensions["mpp.body_truncated"] = True``. One already in memory holds no
+    connection and is kept whole.
     """
     stream = response.stream
-    if not isinstance(stream, httpx.AsyncByteStream):
+    if isinstance(stream, httpx.ByteStream) or not isinstance(stream, httpx.AsyncByteStream):
         return
     body = bytearray()
     truncated = True
@@ -478,7 +517,7 @@ def _is_zero_echo(echo: ChallengeEcho) -> bool:
     if echo.method != "tempo" or echo.intent != "charge":
         return False
     try:
-        return int(_b64_decode(echo.request)["amount"]) == 0
+        return _is_zero_amount(_b64_decode(echo.request)["amount"])
     except Exception:
         return False
 
@@ -581,19 +620,77 @@ def _ordering_bound_offers(
     return ordered
 
 
-def _may_resend(sent: _SentCredential | None, method: ClientMethod, challenge: Challenge) -> bool:
-    """Whether the selected offer is the one the sent credential pays, so it may go again.
+async def _resume_credential(
+    create: Callable[[bool], Awaitable[Credential]],
+    attempts: int,
+    challenge: Challenge,
+    fee: int | None,
+    fee_check: Callable[[int], Awaitable[None]] | None,
+) -> Credential:
+    """Create a credential, resuming a Zone withdrawal still settling for the same Challenge
+    rather than paying it again under a new one (mppx), within the fee the spending options
+    counted."""
+    if fee is None or fee_check is None:
+        return await resume_pending_settlement(create, attempts)
+    with limit_fee(challenge, fee, fee_check):
+        return await resume_pending_settlement(create, attempts)
+
+
+def _offered_challenges(
+    response: httpx.Response,
+) -> tuple[list[Challenge], ParseError | X402FormatError | None]:
+    """The Challenges a 402 offers, and the last error that kept one from being read."""
+    # Handle multiple WWW-Authenticate headers (per RFC 9110)
+    challenges: list[Challenge] = []
+    parse_error: ParseError | X402FormatError | None = None
+    for header in response.headers.get_list("www-authenticate"):
+        for field in _payment_challenges(header):
+            try:
+                parsed = Challenge.from_www_authenticate(field)
+            except ParseError as error:
+                parse_error = error
+                continue
+            challenges.append(parsed)
+    # x402 offers from PAYMENT-REQUIRED; native challenges are preferred.
+    payment_required = response.headers.get(PAYMENT_REQUIRED_HEADER)
+    if payment_required is not None:
+        try:
+            challenges.extend(_x402.client.x402_challenges(payment_required))
+        except X402FormatError as error:
+            parse_error = parse_error or error
+    return challenges, parse_error
+
+
+def _stays_spendable(sent: _SentCredential | None) -> bool:
+    """Whether the credential sent stays spendable after a 402: an x402 or ``evm/charge``
+    authorization (EIP-3009) could be redeemed as well as a new payment."""
+    return sent is not None and (
+        is_x402_challenge(sent.challenge)
+        or (sent.challenge.method == "evm" and sent.challenge.intent == "charge")
+    )
+
+
+def _send_event(sent: _SentCredential | None, *, resent: bool) -> _lifecycle.Send:
+    """The lifecycle event for sending the credential ``sent``: the last one again when
+    ``resent``, for the Challenge it pays, unless it pays no offer this client can send it for,
+    in which case it counts as new."""
+    key = _send_key(sent)
+    return _lifecycle.Send(resent=True) if resent and key is not None else _lifecycle.Send(key=key)
+
+
+def _send_key(sent: _SentCredential | None) -> object | None:
+    """The lifecycle key of the offer the sent credential pays, or ``None`` when it pays none
+    this client can send it again for.
 
     A credential that echoes another Challenge than the one selected for it (a handler's, or a
     payment a method resumed) is never sent again (mppx Fetch).
     """
-    echo = getattr(sent.credential, "challenge", None) if sent is not None else None
-    return (
-        sent is not None
-        and sent.method is method
-        and not (isinstance(echo, ChallengeEcho) and echo.id != sent.challenge.id)
-        and same_challenge(challenge, sent.challenge)
-    )
+    if sent is None:
+        return None
+    echo = getattr(sent.credential, "challenge", None)
+    if isinstance(echo, ChallengeEcho) and echo.id != sent.challenge.id:
+        return None
+    return payment_key(sent.method, sent.challenge)
 
 
 def _echoes(echo: ChallengeEcho, challenge: Challenge) -> bool:
@@ -699,13 +796,14 @@ class PaymentTransport(httpx.AsyncBaseTransport):
     Without ``inner``, requests go direct, as with any transport given to
     ``httpx.AsyncClient``. With ``trust_env=True`` they use the proxies the environment
     names (``HTTP_PROXY``, ``HTTPS_PROXY``, ``ALL_PROXY``, ``NO_PROXY``), and requests to
-    loopback hosts still go direct. ``Mpp``, ``Client`` and ``SessionManager`` use the
+    loopback hosts still go direct. ``PaymentClient``, ``Client`` and ``SessionManager`` use the
     environment's proxies by default.
 
     Example:
         transport = PaymentTransport(
             methods=[tempo.charge(account=account)],
             inner=httpx.AsyncHTTPTransport(),
+            allowed_origins=["https://api.example.com"],
         )
 
         async with httpx.AsyncClient(transport=transport) as client:
@@ -719,7 +817,7 @@ class PaymentTransport(httpx.AsyncBaseTransport):
         events: EventDispatcher | None = None,
         *,
         runtime: PaymentRuntime | None = None,
-        allowed_origins: Sequence[str] | None = None,
+        allowed_origins: Sequence[str] | Literal["*"] | None = None,
         trusted_tempo_realms: Mapping[str, str] | None = None,
         max_payment_retries: int = _DEFAULT_MAX_PAYMENT_RETRIES,
         paid_retry_timeout: float | None = _PAID_RETRY_TIMEOUT_UNSET,
@@ -728,6 +826,7 @@ class PaymentTransport(httpx.AsyncBaseTransport):
         require_https: bool | None = None,
         max_payment: Sequence[AssetLimit] | None = None,
         authorize: Authorize | None = None,
+        on_challenge: OnChallenge | None = None,
         trust_env: bool = False,
     ) -> None:
         """Initialize the transport.
@@ -740,10 +839,13 @@ class PaymentTransport(httpx.AsyncBaseTransport):
                 re-encodes request bodies (such as compressing them) belongs in front of
                 this one, not inside it.
             allowed_origins: Exact HTTP(S) origins authorized for automatic payments.
-                Includes scheme and port. An empty sequence denies all payments;
-                ``None`` preserves unrestricted origin selection. Configure method
-                amount and recipient limits separately. Challenge realms are not
-                authenticated origins and are not compared with this allowlist.
+                Includes scheme and port. Without it (``None``, the default) or with an empty
+                sequence, no payment is made: the ``402`` raises a
+                :class:`~mpp.errors.PaymentError`.
+                Pass :data:`ANY_ORIGIN` (``"*"``) to pay any origin, only when every URL
+                you request is trusted. Configure method amount and recipient limits
+                separately. Challenge realms are not authenticated origins and are not
+                compared with this allowlist.
             trusted_tempo_realms: Explicit origin-to-realm pins for zero-amount
                 Tempo charges and Tempo session payments when a server uses a realm
                 other than its hostname.
@@ -780,6 +882,15 @@ class PaymentTransport(httpx.AsyncBaseTransport):
                 Challenge with the larger total, which replaces the first: the payment spends
                 only that one.
                 Neither option reads a challenge's description.
+            on_challenge: Decides whether to pay the selected challenge, before its credential
+                is created (mppx ``onChallenge``): a sync or async function given the
+                :class:`~mpp.Challenge`. Return ``False`` to decline: nothing is paid, no other
+                offer is tried and the ``402`` is returned with its body, which is cut past
+                64 KiB or 2 seconds and then flagged with
+                ``response.extensions["mpp.body_truncated"]``. ``True`` or ``None`` pays. What it
+                raises propagates, and nothing is paid. It runs after ``max_payment`` picks the
+                offer and before ``authorize``, each time a new credential would be created, so
+                not when the last credential is sent again.
             trust_env: Whether the default ``inner`` transport reads proxy settings from the
                 environment, like httpx's ``trust_env``. Off by default, so an enclosing
                 client's ``trust_env=False`` keeps requests direct. Ignored when ``inner``
@@ -817,6 +928,7 @@ class PaymentTransport(httpx.AsyncBaseTransport):
         self._require_https = _https.required() if require_https is None else require_https
         self._max_payment = tuple(max_payment) if max_payment is not None else None
         self._authorize = authorize
+        self._on_challenge = on_challenge
 
     def _direct(self) -> PaymentTransport:
         """This transport, or a copy sharing its settings and runtime that sends requests
@@ -899,11 +1011,17 @@ class PaymentTransport(httpx.AsyncBaseTransport):
         response, carried = await self._send(request, replayable=replayable)
         # The last credential sent, until the method settles its outcome (mppx Fetch).
         sent: _SentCredential | None = None
-        # Set once payment-expired or payment-outcome-unknown answers a sent credential: from then
-        # on only it may be sent again, for the same Challenge (mppx Fetch).
-        resend_only = False
-        # The credential payment-outcome-unknown answered: its payment may still settle, so a
-        # request that stops without a settled payment reports it (mppx Fetch).
+        # Declared so pyright doesn't infer them circularly through the loop below.
+        refused: _SentCredential | None
+        previous: _SentCredential | None
+        finished: _SentCredential | None
+        # Decides which Challenge may be paid and when a credential may be created or sent again.
+        # Once payment-expired or payment-outcome-unknown answers a sent credential, only it may
+        # be sent again, for the same Challenge (mppx Fetch).
+        lifecycle = _lifecycle.create(max_rounds=self._max_payment_retries)
+        # The credential payment-outcome-unknown answered (the lifecycle's ``unknown``): its
+        # payment may still settle, so a request that stops without a settled payment reports it
+        # (mppx Fetch).
         unknown: _SentCredential | None = None
         # Offers of this 402 refused when paid, because the fee their method quoted then took
         # them over max_payment: the 402 is answered again, and the refusal raised.
@@ -915,54 +1033,38 @@ class PaymentTransport(httpx.AsyncBaseTransport):
         fee_owner = object()
 
         try:
-            retry = 0
-            while retry < self._max_payment_retries:
+            while True:
                 if response.status_code != 402:
+                    lifecycle.dispatch(_lifecycle.Answer())
                     return response
-                # EIP-3009 authorizations remain spendable even after a 402 response.
-                if sent is not None and (
-                    is_x402_challenge(sent.challenge)
-                    or (sent.challenge.method == "evm" and sent.challenge.intent == "charge")
-                ):
-                    return response
+                # The credentials sent so far, which the 402's problem and a refusal after a paid
+                # retry (a 402 answering a credential) are read for.
+                retry = lifecycle.state.rounds
+                # The answer to the last round is final whatever it says: it is not read for
+                # more than the lifecycle's exhausted answer (mppx Fetch).
+                last_round = not retry < lifecycle.state.max_rounds
+                if not last_round:
+                    # EIP-3009 authorizations remain spendable even after a 402 response.
+                    if _stays_spendable(sent):
+                        return response
+                    if original_origin != current_origin:
+                        await self._refuse_redirect(request, response)
 
-                if original_origin != current_origin:
-                    error = PaymentError("Refusing to send payment credential across redirect")
-                    await self._events.emit(
-                        PAYMENT_FAILED,
-                        _client_payment_failed_payload(
-                            challenge=None,
-                            challenges=[],
-                            credential=None,
-                            error=error,
-                            method=None,
-                            request=request,
-                            response=response,
-                        ),
-                    )
-                    raise error
+                answer = None if last_round else await _sent_problem(response, request.method, sent)
+                # payment-expired and payment-outcome-unknown answering a zero-amount Tempo proof
+                # (which settles nothing) don't restrict the request to sending it again: a
+                # fresh one may still be signed.
+                problem = None if _is_zero_proof(sent) and answer in _RESEND_PROBLEMS else answer
+                state = lifecycle.dispatch(
+                    _lifecycle.ChallengeReceived(problem=problem, broadcast=_sent_push(sent))
+                )
+                # A 402 after the last paid retry is the server's final answer.
+                if state.reason == "exhausted":
+                    break
 
-                # Handle multiple WWW-Authenticate headers (per RFC 9110)
-                challenges: list[Challenge] = []
-                parse_error: ParseError | X402FormatError | None = None
-                for header in response.headers.get_list("www-authenticate"):
-                    for field in _payment_challenges(header):
-                        try:
-                            parsed = Challenge.from_www_authenticate(field)
-                        except ParseError as error:
-                            parse_error = error
-                            continue
-                        challenges.append(parsed)
-                # x402 offers from PAYMENT-REQUIRED; native challenges are preferred.
-                payment_required = response.headers.get(PAYMENT_REQUIRED_HEADER)
-                if payment_required is not None:
-                    try:
-                        challenges.extend(x402_challenges(payment_required))
-                    except X402FormatError as error:
-                        parse_error = parse_error or error
+                challenges, parse_error = _offered_challenges(response)
 
-                answer = await _sent_problem(response, request.method, sent)
-                if sent is not None and answer == InvalidChallengeError.type:
+                if state.reason == "invalid-challenge" and sent is not None:
                     # invalid-challenge answering a sent credential can mean it was already
                     # settled (a replay): paying a fresh Challenge could pay twice, so the
                     # 402 is final (mppx Fetch). A 402 to a paid HEAD has no body to say why,
@@ -982,22 +1084,16 @@ class PaymentTransport(httpx.AsyncBaseTransport):
                 # payment-expired answering a sent credential doesn't say whether it settled:
                 # a paid request sent again after its Challenge expired gets the same answer.
                 # payment-outcome-unknown offers no Challenge, and the payment may still settle.
-                # Either way only that credential may be sent again, for the rest of the
-                # request. A zero-amount Tempo proof settles nothing, so a fresh one may still
-                # be signed.
-                if answer in (
-                    PaymentExpiredError.type,
-                    PaymentOutcomeUnknownError.type,
-                ) and not _is_zero_proof(sent):
-                    resend_only = True
+                # Either way the lifecycle allows only that credential to be sent again, for the
+                # rest of the request.
                 # After payment-outcome-unknown the credential sent goes again as it is, for the
                 # offer it pays, without asking any hook (mppx Fetch). A push payment is not: like
                 # any 402 answering one, this one raises below with its transaction hash.
                 resend: _SentCredential | None = None
                 if (
-                    answer == PaymentOutcomeUnknownError.type
-                    and resend_only
-                    and not _sent_push(sent)
+                    state.status == "challenged"
+                    and state.resend_only
+                    and problem == PaymentOutcomeUnknownError.type
                 ):
                     resend = unknown = sent
 
@@ -1013,7 +1109,7 @@ class PaymentTransport(httpx.AsyncBaseTransport):
                 legacy = selection[1]
                 if (
                     sent is not None
-                    and _is_pushed(sent.credential)
+                    and state.reason == "broadcast"
                     and (candidates or answer == PaymentOutcomeUnknownError.type)
                 ):
                     # A push payment moved funds before the server answered: paying the new
@@ -1211,7 +1307,10 @@ class PaymentTransport(httpx.AsyncBaseTransport):
                     self._allowed_origins is not None
                     and current_origin not in self._allowed_origins
                 ):
-                    error = PaymentError("Payment origin is not allowed")
+                    error = PaymentError(
+                        "Payment origin is not allowed; add it to allowed_origins "
+                        "(or pass ANY_ORIGIN to pay any origin)"
+                    )
                     await self._events.emit(
                         PAYMENT_FAILED,
                         _client_payment_failed_payload(
@@ -1229,34 +1328,22 @@ class PaymentTransport(httpx.AsyncBaseTransport):
                 # A zero-amount Tempo proof or a Tempo session payment signs for the
                 # challenge realm. Do not let a different host obtain a credential that
                 # it can relay to the server named by that realm.
-                while _realm_refused(
-                    challenge, request.url, self._trusted_tempo_realms.get(current_origin)
-                ):
-                    kind = "Session" if challenge.intent == "session" else "Zero-amount"
-                    error = PaymentError(
-                        f"{kind} Tempo realm {challenge.realm!r} differs from "
-                        f"request host {request.url.host!r}; configure trusted_tempo_realms "
-                        "for a known server origin"
-                    )
-                    candidates = _without_offer(candidates, challenge)
-                    if candidates:
-                        challenge, matched_method = candidates[0].challenge, candidates[0].method
-                    else:
-                        await self._events.emit(
-                            PAYMENT_FAILED,
-                            _client_payment_failed_payload(
-                                challenge=challenge,
-                                challenges=challenges,
-                                credential=None,
-                                error=error,
-                                method=matched_method,
-                                request=request,
-                                response=response,
-                            ),
-                        )
-                        raise error from None
+                challenge, matched_method = await self._trusted_offer(
+                    candidates,
+                    challenge,
+                    matched_method,
+                    request,
+                    response,
+                    challenges,
+                    current_origin,
+                )
 
-                if resend_only and not _may_resend(sent, matched_method, challenge):
+                # After payment-expired or payment-outcome-unknown, only the Challenge the sent
+                # credential pays may be selected, and its credential goes again as it is.
+                selected = lifecycle.dispatch(
+                    _lifecycle.Select(key=payment_key(matched_method, challenge))
+                )
+                if selected.status == "done":
                     # Paying another Challenge could pay twice: the 402 is final (mppx Fetch).
                     if sent is not None:
                         # Cleared first, so the rejection is reported once.
@@ -1277,8 +1364,7 @@ class PaymentTransport(httpx.AsyncBaseTransport):
                     )
 
                 # Release the pool connection before callbacks can make auxiliary requests.
-                with suppress(Exception):
-                    await response.aclose()
+                await self._release(response, lifecycle, sent, matched_method, challenge)
 
                 if self._identity is not None:
                     # Provers prepare proofs for the selected Challenge before it is paid, from
@@ -1301,7 +1387,7 @@ class PaymentTransport(httpx.AsyncBaseTransport):
                     try:
                         settled = (
                             False
-                            if resend_only
+                            if lifecycle.state.resend_only
                             else await _settle_attempt(
                                 previous.attempt,
                                 AttemptOutcome(
@@ -1336,6 +1422,17 @@ class PaymentTransport(httpx.AsyncBaseTransport):
                     if same and not settled:
                         # The method still holds this credential's state: resend it.
                         reused, sent = previous.credential, previous
+
+                if await self._stays_unpaid(
+                    lifecycle,
+                    challenge,
+                    challenges,
+                    matched_method,
+                    request,
+                    response,
+                    reused=reused,
+                ):
+                    return response
 
                 # Set while the authorize hook runs: what it raises propagates as raised, never
                 # as the 402 an expired or invalid challenge returns.
@@ -1439,17 +1536,20 @@ class PaymentTransport(httpx.AsyncBaseTransport):
                         # The runtime sees the request even through an override that drops it.
                         with _Selecting(self._runtime, (challenge,), request):
                             try:
-                                # A Zone withdrawal still settling is resumed for this same
-                                # Challenge rather than paid again under a new one (mppx).
-                                if counted_fee is None or fee_check is None:
-                                    credential = await resume_pending_settlement(
-                                        create, self._max_payment_retries
-                                    )
-                                else:
-                                    with limit_fee(challenge, counted_fee, fee_check):
-                                        credential = await resume_pending_settlement(
-                                            create, self._max_payment_retries
-                                        )
+                                # The lifecycle allows one credential per Challenge round, and
+                                # none after payment-expired or payment-outcome-unknown.
+                                credential = await _lifecycle.create_credential(
+                                    lifecycle,
+                                    selected,
+                                    functools.partial(
+                                        _resume_credential,
+                                        create,
+                                        self._max_payment_retries,
+                                        challenge,
+                                        counted_fee,
+                                        fee_check,
+                                    ),
+                                )
                             except BaseException:
                                 # A credential that never reaches the server is rejected, so the
                                 # method releases its state, even when an event handler fails or
@@ -1468,7 +1568,7 @@ class PaymentTransport(httpx.AsyncBaseTransport):
                         )
                     if is_x402_challenge(challenge):
                         credential_header = PAYMENT_SIGNATURE_HEADER
-                        credential_value = encode_payment_signature(
+                        credential_value = _x402.header.encode_payment_signature(
                             cast("PaymentPayload", credential.payload)
                         )
                     else:
@@ -1487,7 +1587,13 @@ class PaymentTransport(httpx.AsyncBaseTransport):
                         rejoined=rejoined,
                         fee_refused=fee_refused,
                     ):
+                        # Nothing was signed or sent: the same 402 is answered again, from the
+                        # state it arrived in.
+                        lifecycle.rewind()
                         continue
+                    # The round ends here, so nothing more is created for it.
+                    if lifecycle.state.status in ("selected", "paying"):
+                        lifecycle.dispatch(_lifecycle.Failed())
                     await self._events.emit(
                         PAYMENT_FAILED,
                         _client_payment_failed_payload(
@@ -1524,6 +1630,9 @@ class PaymentTransport(httpx.AsyncBaseTransport):
                 # HTTPX redirects from the original request, not the inner retry.
                 request.extensions[_PAYMENT_ATTEMPTED_EXTENSION] = True
                 retry_request.extensions[_PAYMENT_ATTEMPTED_EXTENSION] = True
+                # A credential reused goes again as it is, for the Challenge it pays; unless it
+                # pays no offer this client can send it for, in which case it counts as new.
+                lifecycle.dispatch(_send_event(sent, resent=reused is not None))
                 try:
                     # Identity proofs bind to the Challenge the credential pays, which is
                     # an earlier one when a Zone withdrawal was resumed (mppx).
@@ -1547,6 +1656,7 @@ class PaymentTransport(httpx.AsyncBaseTransport):
                         # requests; the buffered body stays readable for the caller.
                         await _buffer_error_body(payment_response)
                 except (Exception, asyncio.CancelledError) as cause:
+                    lifecycle.dispatch(_lifecycle.Failed())
                     error = PaymentOutcomeUnknownError(
                         challenge,
                         cause,
@@ -1629,7 +1739,6 @@ class PaymentTransport(httpx.AsyncBaseTransport):
                     except asyncio.CancelledError as cancelled:
                         # Like a cancelled paid request, surface the credential.
                         raise error from cancelled
-                retry += 1
                 fee_refused.clear()
 
             # A push payment moved funds: hand back its transaction hash, as for an earlier
@@ -1700,6 +1809,78 @@ class PaymentTransport(httpx.AsyncBaseTransport):
                 )
             )
         return candidates, legacy
+
+    async def _release(
+        self,
+        response: httpx.Response,
+        lifecycle: _lifecycle.Lifecycle,
+        sent: _SentCredential | None,
+        method: ClientMethod,
+        challenge: Challenge,
+    ) -> None:
+        """Free a 402's connection. Its body stays readable when ``on_challenge`` may decline
+        ``challenge``, which returns it: not when the credential ``sent`` last is certain to go
+        again."""
+        resends = lifecycle.state.resend_only or (
+            sent is not None
+            and sent.attempt.settle is None
+            and sent.method is method
+            and same_challenge(challenge, sent.challenge)
+        )
+        with suppress(Exception):
+            if self._on_challenge is None or resends:
+                await response.aclose()
+            else:
+                await _buffer_error_body(response)
+
+    async def _stays_unpaid(
+        self,
+        lifecycle: _lifecycle.Lifecycle,
+        challenge: Challenge,
+        challenges: list[Challenge],
+        method: ClientMethod,
+        request: httpx.Request,
+        response: httpx.Response,
+        *,
+        reused: Credential | None,
+    ) -> bool:
+        """Whether a 402 is returned unpaid: ``on_challenge`` declined ``challenge``, or it is a
+        later round's expired one.
+
+        Asked before the runtime emits ``challenge.received``, whose handlers may supply a
+        credential, and only for a new credential, not when ``reused`` is sent again. An expired
+        challenge can't be paid, so the hook isn't asked about it (mppx); the first round's
+        raises. That, and what the hook raises, is reported as ``payment.failed``.
+        """
+        on_challenge = self._on_challenge
+        if on_challenge is None or reused is not None:
+            return False
+        asked = False
+        try:
+            if challenge.expires is not None:
+                _lifecycle.assert_unexpired(challenge.expires, challenge.id, datetime.now(UTC))
+            asked = True
+            if await _lifecycle.allows_payment(on_challenge, challenge):
+                return False
+        except Exception as error:
+            lifecycle.dispatch(_lifecycle.Failed())
+            await self._events.emit(
+                PAYMENT_FAILED,
+                _client_payment_failed_payload(
+                    challenge=challenge,
+                    challenges=challenges,
+                    credential=None,
+                    error=error,
+                    method=method,
+                    request=request,
+                    response=response,
+                ),
+            )
+            if not asked and lifecycle.state.rounds > 0:
+                return True
+            raise
+        lifecycle.dispatch(_lifecycle.Decline())
+        return True
 
     def _sent_credential(
         self,
@@ -1847,6 +2028,65 @@ class PaymentTransport(httpx.AsyncBaseTransport):
         challenges = list(_response_challenges(response))
         await self._report_unknown(unknown or sent, request, response, challenges)
 
+    async def _trusted_offer(
+        self,
+        candidates: list[ChallengeCandidate],
+        challenge: Challenge,
+        method: ClientMethod,
+        request: httpx.Request,
+        response: httpx.Response,
+        challenges: list[Challenge],
+        origin: tuple[str, str, int | None],
+    ) -> tuple[Challenge, ClientMethod]:
+        """The first of ``candidates``, starting from the selected one (``challenge`` and
+        ``method``), that this request's host may be paid for.
+
+        Raises:
+            PaymentError: After reporting it, if none is.
+        """
+        trusted_realm = self._trusted_tempo_realms.get(origin)
+        while _realm_refused(challenge, request.url, trusted_realm):
+            kind = "Session" if challenge.intent == "session" else "Zero-amount"
+            error = PaymentError(
+                f"{kind} Tempo realm {challenge.realm!r} differs from "
+                f"request host {request.url.host!r}; configure trusted_tempo_realms "
+                "for a known server origin"
+            )
+            candidates = _without_offer(candidates, challenge)
+            if not candidates:
+                await self._events.emit(
+                    PAYMENT_FAILED,
+                    _client_payment_failed_payload(
+                        challenge=challenge,
+                        challenges=challenges,
+                        credential=None,
+                        error=error,
+                        method=method,
+                        request=request,
+                        response=response,
+                    ),
+                )
+                raise error from None
+            challenge, method = candidates[0].challenge, candidates[0].method
+        return challenge, method
+
+    async def _refuse_redirect(self, request: httpx.Request, response: httpx.Response) -> NoReturn:
+        """Report and raise the refusal to send a payment credential across a redirect."""
+        error = PaymentError("Refusing to send payment credential across redirect")
+        await self._events.emit(
+            PAYMENT_FAILED,
+            _client_payment_failed_payload(
+                challenge=None,
+                challenges=[],
+                credential=None,
+                error=error,
+                method=None,
+                request=request,
+                response=response,
+            ),
+        )
+        raise error
+
     async def _report_attached(self, request: httpx.Request, response: httpx.Response) -> None:
         """Report a charge credential the caller attached whose payment may still settle: one
         payment-outcome-unknown answered, or one a paid HEAD's bodiless 402 answered. This
@@ -1857,10 +2097,17 @@ class PaymentTransport(httpx.AsyncBaseTransport):
         if credential is None:
             return
         echo = credential.challenge
-        if request.method.upper() == "HEAD":
+        head = request.method.upper() == "HEAD"
+        # The credential the caller attached is never sent again: the lifecycle says whether
+        # its payment may still settle.
+        lifecycle = _lifecycle.create(max_rounds=self._max_payment_retries, attached=True)
+        state = lifecycle.dispatch(
+            _lifecycle.ChallengeReceived(problem=None if head else await _problem_type(response))
+        )
+        if head:
             if _is_zero_echo(echo):
                 return
-        elif await _problem_type(response) != PaymentOutcomeUnknownError.type:
+        elif not state.unknown:
             return
         method = next(
             (m for m in self._runtime.methods if m.name == echo.method and m.intent == echo.intent),
@@ -2111,7 +2358,7 @@ def _accepted_keywords(function: Any, names: tuple[str, ...]) -> frozenset[str]:
     return frozenset(name for name in names if name in accepted)
 
 
-class Mpp:
+class PaymentClient:
     """Client payment engine: pays 402 challenges automatically over httpx.
 
     :attr:`payment_transport` is an httpx transport to plug into your own
@@ -2124,8 +2371,14 @@ class Mpp:
     ``trust_env`` is false.
 
     Example:
-        async with Mpp(methods=[tempo.charge(account=account)]) as mpp:
+        async with PaymentClient(
+            methods=[tempo.charge(account=account)],
+            allowed_origins=["https://api.example.com"],
+        ) as mpp:
             response = await mpp.fetch("https://api.example.com/resource")
+
+    Without ``allowed_origins`` (or :data:`ANY_ORIGIN`) it pays no origin; see
+    ``PaymentTransport``.
     """
 
     def __init__(
@@ -2133,7 +2386,7 @@ class Mpp:
         methods: Sequence[ClientMethod | Any] | None = None,
         *,
         runtime: PaymentRuntime | None = None,
-        allowed_origins: Sequence[str] | None = None,
+        allowed_origins: Sequence[str] | Literal["*"] | None = None,
         trusted_tempo_realms: Mapping[str, str] | None = None,
         max_payment_retries: int = _DEFAULT_MAX_PAYMENT_RETRIES,
         paid_retry_timeout: float | None = _PAID_RETRY_TIMEOUT_UNSET,
@@ -2142,6 +2395,7 @@ class Mpp:
         require_https: bool | None = None,
         max_payment: Sequence[AssetLimit] | None = None,
         authorize: Authorize | None = None,
+        on_challenge: OnChallenge | None = None,
         trust_env: bool = True,
     ) -> None:
         self.payment_transport = PaymentTransport(
@@ -2156,6 +2410,7 @@ class Mpp:
             require_https=require_https,
             max_payment=max_payment,
             authorize=authorize,
+            on_challenge=on_challenge,
             trust_env=trust_env,
         )
         self._client: httpx.AsyncClient | None = None
@@ -2196,11 +2451,29 @@ class Mpp:
         """Register a client payment event handler."""
         return self.payment_transport.on(name, handler)
 
-    async def __aenter__(self) -> Mpp:
+    async def __aenter__(self) -> PaymentClient:
         return self
 
     async def __aexit__(self, *args: Any) -> None:
         await self.aclose()
+
+
+if TYPE_CHECKING:
+    Mpp = PaymentClient
+
+# Deprecated name -> replacement, served by `__getattr__`; the public API snapshot reads it.
+_DEPRECATED_ALIASES = {"Mpp": "PaymentClient"}
+
+
+def __getattr__(name: str) -> Any:
+    if name == "Mpp":
+        warnings.warn(
+            "mpp.client.transport.Mpp is deprecated; use mpp.client.PaymentClient",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        return PaymentClient
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def _payment_challenges(value: str) -> list[str]:

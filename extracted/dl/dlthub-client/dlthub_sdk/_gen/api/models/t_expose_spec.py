@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+# Python internals
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, TypeVar, cast
+from typing import TYPE_CHECKING, Any, Self, TypeVar, cast
 
-from attrs import define as _attrs_define
-from attrs import field as _attrs_field
+# Other libraries
+from attrs import define as _attrs_define, field as _attrs_field
 
 from ..models.t_expose_spec_category_type_0 import TExposeSpecCategoryType0
 from ..models.t_expose_spec_interface_type_0 import TExposeSpecInterfaceType0
@@ -96,7 +97,7 @@ class TExposeSpec:
         return field_dict
 
     @classmethod
-    def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+    def from_dict(cls, src_dict: Mapping[str, Any]) -> Self:
         from ..models.t_job_object_input import TJobObjectInput  # noqa: PLC0415
 
         d = dict(src_dict)

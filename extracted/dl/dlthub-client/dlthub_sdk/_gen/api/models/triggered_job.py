@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+# Python internals
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, TypeVar, cast
+from typing import TYPE_CHECKING, Any, Self, TypeVar, cast
 from uuid import UUID
 
-from attrs import define as _attrs_define
-from attrs import field as _attrs_field
+# Other libraries
+from attrs import define as _attrs_define, field as _attrs_field
 
 from ..models.triggered_job_status_type_0 import TriggeredJobStatusType0
 from ..types import UNSET, Unset
@@ -23,7 +24,7 @@ class TriggeredJob:
     Attributes:
         job_id (UUID): The ID of the matched job.
         job_ref (str): The job reference of the matched job.
-        matched_triggers (list[str]): Every trigger that selected this job: its default trigger when named in `job_ids`,
+        matched_triggers (list[str]): Every trigger that selected this job: `manual:<job_ref>` when named in `job_ids`,
             plus any selector matches.
         trigger (str): The trigger the job fires with.
         job_run (JobRunResponse | None | Unset): The created run; `null` in dry-run mode or when skipped.
@@ -33,7 +34,8 @@ class TriggeredJob:
         status (str | TriggeredJobStatusType0 | Unset): Whether the job started a run: `triggered` if it did; otherwise
             why not. `skipped_fresh`: an upstream job is not fresh (see `reasons`). `skipped_upstream_pending`: an upstream
             job is triggered in the same request. `skipped_out_of_interval`: the run would fall outside the job's
-            `interval_start` / `interval_end`. `skipped_concurrency_limit`: the job is already running as many runs as it
+            `interval_start` / `interval_end`. `skipped_already_covered`: the job's last completed run already covers the
+            current period of its `schedule:`. `skipped_concurrency_limit`: the job is already running as many runs as it
             allows. `skipped_org_concurrency_limit`: the organization has reached its limit of concurrent runs.
             `skipped_trial_expired`: the organization's trial has ended. `skipped_minutes_limit`: the organization has used
             up its compute minutes. `skipped_workspace_archived`: the workspace is archived. Default:
@@ -116,7 +118,7 @@ class TriggeredJob:
         return field_dict
 
     @classmethod
-    def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+    def from_dict(cls, src_dict: Mapping[str, Any]) -> Self:
         from ..models.job_run_response import JobRunResponse  # noqa: PLC0415
 
         d = dict(src_dict)

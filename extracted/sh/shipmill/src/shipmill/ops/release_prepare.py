@@ -56,6 +56,14 @@ class BranchNote:
     text: str
 
 
+@dataclass(frozen=True, slots=True)
+class Cleaned:
+    """What cleanup did with the work branch; neither field set when origin had none"""
+
+    deleted: bool = False
+    left: str = ""  # the commit of a branch another run replaced, which stays
+
+
 def prepare(
     git: ReleaseGit,
     files: Files,
@@ -94,11 +102,13 @@ def prepare(
         if (stop := _held(runs, run)) is not None:
             return Prepared(changed, sha, False, found, stop)
         # the lease deletes the branch only while it is still the commit no run owns
-        if error := git.push(f"--force-with-lease=refs/heads/{work}:{found}", f":refs/heads/{work}"):
+        error = git.push(f"--force-with-lease=refs/heads/{work}:{found}", f":refs/heads/{work}")
+        if error and git.remote_branch(work) is not None:  # gone: it landed although git reported an error
             raise ShipmillError(f"deleting the orphaned {work} at {found[:12]} was rejected: {error}")
     elif git.remote_branch(BLOCKING_BRANCH) is not None:
         raise ShipmillError(blocked(work))
-    if error := git.push(f"{sha}:refs/heads/{work}"):
+    error = git.push(f"{sha}:refs/heads/{work}")
+    if error and git.remote_branch(work) != sha:  # at sha: it landed although git reported an error
         raise ShipmillError(f"pushing {work} was rejected: {error}")
     return Prepared(changed, sha, True, found or "")
 
@@ -137,11 +147,22 @@ def branch_note(prepared: Prepared, version: Version, run: ActionsRun | None) ->
     return BranchNote("warning", "Work branch held", text)
 
 
-def cleanup(git: ReleaseGit, version: Version) -> bool:
-    """Delete the release commit's work branch; whether there was one"""
+def cleanup(git: ReleaseGit, version: Version, sha: str | None = None) -> Cleaned:
+    """Delete the release commit's work branch while it is at sha, the commit this run made. One at another
+    commit is another run's (D-18) and stays. Without sha, as a land.yml older than #3800 runs it, the
+    branch's own run can't be told, so the commit found on origin is the one deleted"""
     work = work_branch(version)
-    if git.remote_branch(work) is None:
-        return False
-    if error := git.push(f":refs/heads/{work}"):
+    found = git.remote_branch(work)
+    if found is None:
+        return Cleaned()
+    if sha is not None and found != sha:
+        return Cleaned(left=found)
+    # the lease deletes the branch only while it is still at the commit read
+    error = git.push(f"--force-with-lease=refs/heads/{work}:{found}", f":refs/heads/{work}")
+    if not error:
+        return Cleaned(deleted=True)
+    now = git.remote_branch(work)
+    if now == found:
         raise ShipmillError(f"deleting {work} was rejected: {error}")
-    return True
+    # gone: the delete landed although git reported an error; moved: another run replaced it meanwhile
+    return Cleaned(deleted=True) if now is None else Cleaned(left=now)

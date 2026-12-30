@@ -115,11 +115,11 @@ class SelectiveReplayRuntime:
             or not isinstance(plan.get("unresolvedMustRun"), list)
         ):
             raise ValueError(
-                "Server did not return a compatible selective replay plan; update the server or disable experimental_selective_replay."
+                "Server did not return a compatible plan for experimental_selective_replay; update the server or stop passing it."
             )
         if plan.get("options") != expected:
             raise ValueError(
-                "Selective replay plan does not match requested must_run nodes."
+                "The experimental_selective_replay plan does not match requested must_run nodes."
             )
         self.plan = copy.deepcopy(plan)
         self.required = {_key(node) for node in expected["mustRun"]}
@@ -152,7 +152,7 @@ class SelectiveReplayRuntime:
                     and not isinstance(node["parentId"], str)
                 )
             ):
-                raise ValueError("Invalid selective replay node.")
+                raise ValueError("Invalid experimental_selective_replay node.")
             self.nodes[node["id"]] = node
             if node["parentId"] is not None:
                 self.children[node["parentId"]].append(node)
@@ -166,7 +166,9 @@ class SelectiveReplayRuntime:
                 )
         root = self.nodes.get(plan.get("rootId"))
         if not root or root["parentId"] is not None or not root["mustRun"]:
-            raise ValueError("Selective replay requires a live recorded root.")
+            raise ValueError(
+                "experimental_selective_replay requires a live recorded root."
+            )
         ids: set[str] = set()
         whole_trace = False
         for assertion in self.plan["assertions"]:
@@ -177,7 +179,9 @@ class SelectiveReplayRuntime:
                 or assertion["id"] in ids
                 or "target" not in assertion
             ):
-                raise ValueError("Invalid selective replay assertion requirements.")
+                raise ValueError(
+                    "Invalid experimental_selective_replay assertion requirements."
+                )
             ids.add(assertion["id"])
             target = assertion["target"]
             if target is None:
@@ -187,7 +191,9 @@ class SelectiveReplayRuntime:
                 "output",
                 "span",
             ):
-                raise ValueError("Invalid selective replay assertion target.")
+                raise ValueError(
+                    "Invalid experimental_selective_replay assertion target."
+                )
             if target["kind"] == "span":
                 occurrence = target.get("occurrence", "first")
                 if (
@@ -198,7 +204,9 @@ class SelectiveReplayRuntime:
                         or (type(occurrence) is int and occurrence >= 0)
                     )
                 ):
-                    raise ValueError("Invalid selective replay assertion target.")
+                    raise ValueError(
+                        "Invalid experimental_selective_replay assertion target."
+                    )
                 self.assertion_names.add(target["name"])
                 count = sum(
                     node["spanName"] == target["name"] for node in self.nodes.values()
@@ -210,7 +218,9 @@ class SelectiveReplayRuntime:
         if self.required - recorded_keys != {
             _key(node) for node in plan["unresolvedMustRun"]
         }:
-            raise ValueError("Selective replay plan has incomplete mustRun coverage.")
+            raise ValueError(
+                "The experimental_selective_replay plan has incomplete mustRun coverage."
+            )
         for node in self.nodes.values():
             ancestors = {node["id"]}
             required = _key(node) in self.required or bool(plan["unresolvedMustRun"])
@@ -223,15 +233,19 @@ class SelectiveReplayRuntime:
                     or parent_id in ancestors
                     or (node["mustRun"] and not parent["mustRun"])
                 ):
-                    raise ValueError("Invalid selective replay ancestry.")
+                    raise ValueError("Invalid experimental_selective_replay ancestry.")
                 ancestors.add(parent_id)
                 required |= _key(parent) in self.required
                 protected |= parent["spanName"] in self.assertion_names
                 parent_id = parent["parentId"]
             if plan["rootId"] not in ancestors or (required and not node["mustRun"]):
-                raise ValueError("Selective replay plan could hide required code.")
+                raise ValueError(
+                    "The experimental_selective_replay plan could hide required code."
+                )
             if protected and not node["mustRun"]:
-                raise ValueError("Selective replay plan could hide assertion evidence.")
+                raise ValueError(
+                    "The experimental_selective_replay plan could hide assertion evidence."
+                )
 
     def enter(
         self,
@@ -356,7 +370,7 @@ class SelectiveReplayRuntime:
                 {**decision, "action": "blocked", "reason": f"safety-conflict:{reason}"}
             )
             self.failure = RuntimeError(
-                f"Selective replay cannot execute or safely reuse safety-mocked node {span_name} ({reason})."
+                f"experimental_selective_replay cannot execute or safely reuse safety-mocked node {span_name} ({reason})."
             )
             raise self.failure
         if (

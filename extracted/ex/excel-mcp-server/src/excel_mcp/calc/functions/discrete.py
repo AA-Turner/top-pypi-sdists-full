@@ -4,13 +4,13 @@ import math
 from collections.abc import Iterator
 
 from excel_mcp.calc.costs import magnitude, per_count
-from excel_mcp.calc.functions.continuous import require
 from excel_mcp.calc.functions.distributions import binomial_masses
-from excel_mcp.calc.functions.helpers import OMITTED, Omitted, as_grid
+from excel_mcp.calc.functions.helpers import OMITTED, Omitted, as_grid, require
 from excel_mcp.calc.functions.math import naive_sum
 from excel_mcp.calc.registry import function
 from excel_mcp.calc.values import (
     NA,
+    VALUE,
     ExcelError,
     FormulaError,
     Scalar,
@@ -99,6 +99,9 @@ def binom_inv(trials: Scalar, p: Scalar, alpha: Scalar) -> float:
     n, probability, target = to_int(trials), to_number(p), to_number(alpha)
     require(n >= 0 and 0 < probability < 1 and 0 < target < 1)
     check_periods(n)
+    none = next(binomial_masses(0, 0, n, probability))
+    if none == target:  # Excel compares strictly at 0 successes only
+        return 1.0
     total = 0.0
     if target < 0.999:
         for k, mass in enumerate(binomial_masses(0, n, n, probability)):
@@ -125,7 +128,7 @@ def binom_dist_range(
     return naive_sum(binomial_masses(first, last, n, probability))
 
 
-@function("PROB", array=(0, 1), omitted={3: OMITTED})
+@function("PROB", array=(0, 1), omitted={0: VALUE, 1: VALUE, 3: OMITTED})
 def prob(
     x_range: Value, probabilities: Value, lower: Scalar, upper: Scalar | Omitted = OMITTED
 ) -> float:
@@ -135,12 +138,10 @@ def prob(
     for value in (*xs, *ps):
         if isinstance(value, ExcelError):
             raise FormulaError(value)
-    weights = [float(w) if is_number(w) else 0.0 for w in ps]  # pyright: ignore[reportArgumentType]
+    weights = [float(w) if is_number(w) else 0.0 for w in ps]
     low = to_number(lower)
     high = low if isinstance(upper, Omitted) else to_number(upper)
     require(-5e-16 <= sum(weights) - 1 <= 5e-15)  # the slack Excel allows around a total of 1
     return naive_sum(
-        w
-        for x, w in zip(xs, weights, strict=True)
-        if is_number(x) and low <= x <= high  # pyright: ignore[reportOperatorIssue]
+        w for x, w in zip(xs, weights, strict=True) if is_number(x) and low <= x <= high
     )

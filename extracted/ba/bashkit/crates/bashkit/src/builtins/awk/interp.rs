@@ -21,6 +21,7 @@
 //! - THREAT[TM-DOS-033]: loops are counted per loop and per run;
 //!   user-function recursion is capped by `AWK_MAX_CALL_DEPTH`.
 
+use crate::shared_sort::SharedSort as _;
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
@@ -34,6 +35,7 @@ use super::value::{Value, compare};
 use crate::builtins::limits::{
     AWK_MAX_CALL_DEPTH, AWK_MAX_FIELD_INDEX, AWK_MAX_STRING_BYTES, AWK_VARIABLE_OVERHEAD_BYTES,
 };
+use crate::interpreter::GrowStack;
 
 pub(super) type ArrId = usize;
 pub(super) type R<T> = Result<T, Unwind>;
@@ -83,6 +85,11 @@ impl AwkArray {
     pub(super) fn get(&self, k: &str) -> Option<&Elem> {
         let i = *self.map.get(k)?;
         self.entries[i].as_ref().map(|(_, e)| e)
+    }
+
+    fn get_mut(&mut self, k: &str) -> Option<&mut Elem> {
+        let i = *self.map.get(k)?;
+        self.entries[i].as_mut().map(|(_, e)| e)
     }
 
     pub(super) fn contains(&self, k: &str) -> bool {
@@ -219,7 +226,7 @@ pub(super) struct Interp {
     pub(super) rand: super::funcs::Rand,
     /// Set when the shared request budget ran out; the builtin returns it
     /// as an error so the dispatcher reports it.
-    pub(super) budget_error: Option<crate::limits::LimitExceeded>,
+    pub(super) request_error: Option<crate::error::Error>,
 }
 
 /// Number of the current record's fields that a read can address.
@@ -286,7 +293,7 @@ impl Interp {
             fatal: false,
             cur_loc: None,
             rand: super::funcs::Rand::new(),
-            budget_error: None,
+            request_error: None,
         };
         let mem: usize = interp
             .globals
@@ -316,7 +323,8 @@ impl Interp {
         if !self.fatal {
             self.fatal = true;
             let loc = self.location();
-            self.err_line(&format!("awk: {loc}fatal: {}", truncate(msg, 1000)));
+            let at = self.input_location();
+            self.err_line(&format!("awk: {loc}{at}fatal: {}", truncate(msg, 1000)));
         }
         Unwind::Fatal
     }
@@ -333,8 +341,13 @@ impl Interp {
     /// Stop because the shared request budget is exhausted; the builtin
     /// dispatcher reports it.
     pub(super) fn budget_exhausted(&mut self, e: crate::limits::LimitExceeded) -> Unwind {
+        self.request_failed(e.into())
+    }
+
+    /// Stop because the whole request ends.
+    pub(super) fn request_failed(&mut self, e: crate::error::Error) -> Unwind {
         self.fatal = true;
-        self.budget_error.get_or_insert(e);
+        self.request_error.get_or_insert(e);
         Unwind::Fatal
     }
 
@@ -345,7 +358,25 @@ impl Interp {
         }
     }
 
+    /// Which record was read last, as gawk says it.
+    fn input_location(&self) -> String {
+        if self.fnr <= 0.0 {
+            return String::new();
+        }
+        let name = match &self.globals[special::FILENAME as usize] {
+            Cell::Val(v) => self.to_str(v),
+            _ => String::new(),
+        };
+        let name = if name.is_empty() {
+            "-"
+        } else {
+            truncate(&name, 200)
+        };
+        format!("(FILENAME={name} FNR={}) ", self.fnr)
+    }
+
     pub(super) fn err_line(&mut self, s: &str) {
+        self.io.diagnosed = true;
         self.io.stderr.push_str(s);
         self.io.stderr.push('\n');
     }
@@ -1020,13 +1051,97 @@ impl Interp {
 
     // ----- expressions -----
 
+    /// `s = s a b` or `a[k] = a[k] b` as a statement: append to the variable in place. Building
+    /// the new value apart and storing it copies all of `s` each time, which
+    /// made collecting input line by line quadratic. `false` when `e` has any
+    /// other form; nothing was evaluated then.
+    pub(super) async fn append_in_place(&mut self, e: &Expr) -> R<bool> {
+        let Expr::Assign(target, None, rhs) = e else {
+            return Ok(false);
+        };
+        let Expr::Concat(..) = ungroup(rhs) else {
+            return Ok(false);
+        };
+        match &**target {
+            Expr::Var(var) => {
+                if matches!(var, VarRef::Global(i) if *i < special::COUNT) {
+                    return Ok(false);
+                }
+            }
+            Expr::Elem(..) if cannot_assign(target, 16) => {}
+            _ => return Ok(false),
+        }
+        // The left spine of the concatenation, last part first.
+        let mut parts = Vec::new();
+        let mut left = ungroup(rhs);
+        while let Expr::Concat(a, b) = left {
+            if !cannot_assign(b, 16) {
+                return Ok(false);
+            }
+            parts.push(&**b);
+            left = ungroup(a);
+        }
+        if !same_lvalue(left, target, 16) {
+            return Ok(false);
+        }
+        // Only reads so far, so the general path may start over from here.
+        let loc = self.resolve(target).await?;
+        if !matches!(self.string_at(&loc), Some(Value::Str(_))) {
+            return Ok(false);
+        }
+        let mut tail = String::new();
+        for part in parts.into_iter().rev() {
+            let value = self.eval(part).await?;
+            tail.push_str(&self.to_str(&value));
+            self.string_fits(tail.len())?;
+        }
+        let held = self.string_at(&loc).map_or(0, Value::heap_bytes);
+        self.string_fits(held + tail.len())?;
+        let text = match &loc {
+            Loc::Var(var) => match self.cell_mut(*var) {
+                Cell::Val(value) => Some(value),
+                Cell::Arr(_) => None,
+            },
+            Loc::Elem(id, key) => self
+                .arrays
+                .get_mut(*id)
+                .and_then(Option::as_mut)
+                .and_then(|a| a.get_mut(key))
+                .and_then(|e| match e {
+                    Elem::Val(value) => Some(value),
+                    Elem::Arr(_) => None,
+                }),
+            Loc::Field(_) => None,
+        };
+        if let Some(Value::Str(text)) = text {
+            text.push_str(&tail);
+            self.mem_bytes += tail.len();
+        }
+        Ok(true)
+    }
+
+    /// The value held by a variable or an existing element.
+    fn string_at(&self, loc: &Loc) -> Option<&Value> {
+        match loc {
+            Loc::Var(var) => match self.cell(*var) {
+                Cell::Val(value) => Some(value),
+                Cell::Arr(_) => None,
+            },
+            Loc::Elem(id, key) => match self.array(*id)?.get(key)? {
+                Elem::Val(value) => Some(value),
+                Elem::Arr(_) => None,
+            },
+            Loc::Field(_) => None,
+        }
+    }
+
     /// Evaluate; leaves are handled inline, the rest through a boxed future.
     pub(super) async fn eval(&mut self, e: &Expr) -> R<Value> {
         match e {
             Expr::Num(n) => Ok(Value::Num(*n)),
             Expr::Str(s) => Ok(Value::Str(s.clone())),
             Expr::Var(v) => self.get_var(*v),
-            _ => self.eval_boxed(e).await,
+            _ => GrowStack::boxed(self.eval_boxed(e)).await,
         }
     }
 
@@ -1292,7 +1407,9 @@ impl Interp {
         }
         match &s.kind {
             StmtKind::Expr(e) => Box::pin(async move {
-                self.eval(e).await?;
+                if !Box::pin(self.append_in_place(e)).await? {
+                    self.eval(e).await?;
+                }
                 Ok(Flow::Normal)
             }),
             StmtKind::Print(args, dest) => Box::pin(async move {
@@ -1312,7 +1429,7 @@ impl Interp {
                     }
                 }
                 line.push_str(&self.ors);
-                Box::pin(self.write_out(dest.as_ref(), line)).await?;
+                Box::pin(self.write_out("print", dest.as_ref(), line)).await?;
                 Ok(Flow::Normal)
             }),
             StmtKind::Printf(args, dest) => Box::pin(async move {
@@ -1327,7 +1444,7 @@ impl Interp {
                     Err(e) => return Err(self.fatal(&e.msg)),
                 };
                 self.string_fits(out.len())?;
-                Box::pin(self.write_out(dest.as_ref(), out)).await?;
+                Box::pin(self.write_out("printf", dest.as_ref(), out)).await?;
                 Ok(Flow::Normal)
             }),
             StmtKind::If(c, a, b) => Box::pin(async move {
@@ -1519,27 +1636,27 @@ impl Interp {
             _ => Value::Uninit,
         };
         match order.as_str() {
-            "@ind_str_asc" => keys.sort(),
-            "@ind_str_desc" => keys.sort_by(|a, b| b.cmp(a)),
-            "@ind_num_asc" => keys.sort_by(|a, b| num_cmp(a, b)),
-            "@ind_num_desc" => keys.sort_by(|a, b| num_cmp(b, a)),
-            "@val_str_asc" | "@val_type_asc" => keys.sort_by(|a, b| {
+            "@ind_str_asc" => keys.shared_sort(),
+            "@ind_str_desc" => keys.shared_sort_by(|a, b| b.cmp(a)),
+            "@ind_num_asc" => keys.shared_sort_by(|a, b| num_cmp(a, b)),
+            "@ind_num_desc" => keys.shared_sort_by(|a, b| num_cmp(b, a)),
+            "@val_str_asc" | "@val_type_asc" => keys.shared_sort_by(|a, b| {
                 self.to_str(&val(a))
                     .cmp(&self.to_str(&val(b)))
                     .then_with(|| a.cmp(b))
             }),
-            "@val_str_desc" | "@val_type_desc" => keys.sort_by(|a, b| {
+            "@val_str_desc" | "@val_type_desc" => keys.shared_sort_by(|a, b| {
                 self.to_str(&val(b))
                     .cmp(&self.to_str(&val(a)))
                     .then_with(|| b.cmp(a))
             }),
-            "@val_num_asc" => keys.sort_by(|a, b| {
+            "@val_num_asc" => keys.shared_sort_by(|a, b| {
                 val(a)
                     .to_num()
                     .total_cmp(&val(b).to_num())
                     .then_with(|| a.cmp(b))
             }),
-            "@val_num_desc" => keys.sort_by(|a, b| {
+            "@val_num_desc" => keys.shared_sort_by(|a, b| {
                 val(b)
                     .to_num()
                     .total_cmp(&val(a).to_num())
@@ -1586,7 +1703,7 @@ impl Interp {
                     self.rebuild_record()?;
                     let mut line = self.record.clone();
                     line.push_str(&self.ors);
-                    self.write_out(None, line).await?;
+                    self.write_out("print", None, line).await?;
                 }
                 Some(b) => {
                     self.exec_block(b).await?;
@@ -1664,7 +1781,62 @@ impl Interp {
         // Flush redirections and run pending output pipes, even after a
         // fatal error (gawk closes its files on exit too).
         self.close_all().await;
+        if self.io.broken {
+            return 141;
+        }
         if self.fatal { 2 } else { self.exit_code }
+    }
+}
+
+/// `e` without the parentheses around it.
+fn ungroup(mut e: &Expr) -> &Expr {
+    while let Expr::Group(inner) = e {
+        e = inner;
+    }
+    e
+}
+
+/// Does evaluating `e` surely leave every variable as it was? Deeply nested
+/// expressions count as "no".
+fn cannot_assign(e: &Expr, depth: usize) -> bool {
+    let Some(depth) = depth.checked_sub(1) else {
+        return false;
+    };
+    match e {
+        Expr::Num(_) | Expr::Str(_) | Expr::Regex(_) | Expr::Var(_) => true,
+        Expr::Field(e) | Expr::Neg(e) | Expr::Plus(e) | Expr::Not(e) | Expr::Group(e) => {
+            cannot_assign(e, depth)
+        }
+        Expr::Elem(_, groups) => groups.iter().flatten().all(|e| cannot_assign(e, depth)),
+        Expr::Binary(_, a, b) | Expr::Cmp(_, a, b) | Expr::Concat(a, b) => {
+            cannot_assign(a, depth) && cannot_assign(b, depth)
+        }
+        _ => false,
+    }
+}
+
+/// Do two expressions that assign nothing surely name the same variable or
+/// element? Anything but the usual forms of a subscript counts as "no".
+fn same_lvalue(a: &Expr, b: &Expr, depth: usize) -> bool {
+    let Some(depth) = depth.checked_sub(1) else {
+        return false;
+    };
+    match (ungroup(a), ungroup(b)) {
+        (Expr::Num(a), Expr::Num(b)) => a == b,
+        (Expr::Str(a), Expr::Str(b)) => a == b,
+        (Expr::Var(a), Expr::Var(b)) => a == b,
+        (Expr::Field(a), Expr::Field(b)) => same_lvalue(a, b, depth),
+        (Expr::Concat(a, c), Expr::Concat(b, d)) => {
+            same_lvalue(a, b, depth) && same_lvalue(c, d, depth)
+        }
+        (Expr::Elem(a, subs_a), Expr::Elem(b, subs_b)) => {
+            a == b
+                && subs_a.len() == subs_b.len()
+                && subs_a.iter().zip(subs_b).all(|(a, b)| {
+                    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same_lvalue(a, b, depth))
+                })
+        }
+        _ => false,
     }
 }
 

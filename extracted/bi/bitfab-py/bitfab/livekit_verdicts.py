@@ -117,7 +117,7 @@ def save_livekit_verdicts(
             f"{len(unconfirmed)} of {len(of_assertion)} traces the external "
             "assertion holding the scenario's agent_expectations is still a "
             "draft, so the verdict was not saved. Confirm it on those traces in "
-            "Bitfab, and later replays save LiveKit's verdict on it. First "
+            "Bitfab, and later scenario runs save LiveKit's verdict on it. First "
             f"trace: {unconfirmed[0]}",
         )
     if failures:
@@ -125,5 +125,5 @@ def save_livekit_verdicts(
             f"livekit-verdicts-unsaved:{experiment_id}",
             f"LiveKit graded the calls in experiment {experiment_id}, but its "
             f"verdicts on {len(failures)} of {len(of_assertion)} traces could not be "
-            f"saved to Bitfab. The replay itself is complete. First: {failures[0]}",
+            f"saved to Bitfab. The run itself is complete. First: {failures[0]}",
         )

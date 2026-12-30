@@ -323,6 +323,9 @@ class Branch:
     def displace(self, files: Sequence[str], now: dt.datetime) -> Path:
         raise AssertionError("a catch-up refreshes nothing")
 
+    def set_aside(self, now: dt.datetime) -> Path:
+        raise AssertionError("a catch-up refreshes nothing")
+
     def detach(self, branch: str) -> None:
         raise AssertionError("a catch-up refreshes nothing")
 
@@ -344,6 +347,9 @@ class Started:
 
     def process(self, pid: int) -> Process:
         return Process(pid, "Sun Oct  4 12:00:00 2026")
+
+    def own(self) -> Process:
+        return Process(77, None)
 
     def stop(self, session: str) -> None:
         raise AssertionError("no finished session waits to be stopped")

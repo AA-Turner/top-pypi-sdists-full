@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: tree-sitter-hcl
-Version: 1.2.0
+Version: 2.0.0
 Summary: HCL and terraform grammar for tree-sitter
 License: Apache-2.0
 Project-URL: Homepage, https://github.com/tree-sitter-grammars/tree-sitter-hcl

@@ -1,5 +1,9 @@
 from __future__ import annotations
-from ..helpers import extract_video_id_from_url, requests_cookie_to_playwright_cookie
+from ..helpers import (
+    _get_data,
+    extract_video_id_from_url,
+    requests_cookie_to_playwright_cookie,
+)
 from typing import TYPE_CHECKING, ClassVar, AsyncIterator, Optional
 from datetime import datetime
 import requests
@@ -20,10 +24,10 @@ class Video:
     """
     A TikTok Video class
 
-    Example Usage
-    ```py
-    video = api.video(id='7041997751718137094')
-    ```
+    Example:
+        .. code-block:: python
+
+            video = api.video(id='7041997751718137094')
     """
 
     parent: ClassVar[TikTokApi]
@@ -79,6 +83,8 @@ class Video:
         """
         Returns a dictionary of all data associated with a TikTok Video.
 
+        The video needs its url to be set.
+
         Note: This is slow since it requires an HTTP request, avoid using this if possible.
 
         Returns:
@@ -87,7 +93,7 @@ class Video:
         Raises:
             InvalidResponseException: If TikTok returns an invalid response, or one we don't understand.
 
-        Example Usage:
+        Example:
             .. code-block:: python
 
                 url = "https://www.tiktok.com/@davidteathercodes/video/7106686413101468970"
@@ -110,6 +116,7 @@ class Video:
         # extract tag <script id="SIGI_STATE" type="application/json">{..}</script>
         # extract json in the middle
 
+        video_info = None
         start = r.text.find('<script id="SIGI_STATE" type="application/json">')
         if start != -1:
             start += len('<script id="SIGI_STATE" type="application/json">')
@@ -123,8 +130,9 @@ class Video:
                 )
 
             data = json.loads(r.text[start:end])
-            video_info = data["ItemModule"][self.id]
-        else:
+            video_info = data.get("ItemModule", {}).get(str(self.id))
+
+        if video_info is None:
             # Try __UNIVERSAL_DATA_FOR_REHYDRATION__ next
 
             # extract tag <script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">{..}</script>
@@ -183,32 +191,44 @@ class Video:
         """
         Returns the bytes of a TikTok Video.
 
-        TODO:
-            Not implemented yet.
+        The video needs its data first. Call info() before this, or use a video that another method returned.
 
-        Example Usage:
+        Args:
+            stream (bool): If True, returns an async iterator of chunks instead of all the bytes.
+
+        Returns:
+            bytes: The video file, or an async iterator of bytes if stream is True.
+
+        Example:
             .. code-block:: python
 
-                video_bytes = await api.video(id='7041997751718137094').bytes()
+                video = api.video(url='https://www.tiktok.com/@davidteathercodes/video/7074717081563942186')
+                await video.info()
+                video_bytes = await video.bytes()
 
                 # Saving The Video
                 with open('saved_video.mp4', 'wb') as output:
                     output.write(video_bytes)
 
                 # Streaming (if stream=True)
-                async for chunk in api.video(id='7041997751718137094').bytes(stream=True):
-                    # Process or upload chunk
+                async for chunk in await video.bytes(stream=True):
+                    print(len(chunk))
         """
-        i, session = self.parent._get_session(**kwargs)        
+        if getattr(self, "as_dict", None) is None:
+            raise TypeError("You must call video.info() before video.bytes().")
+
+        i, session = self.parent._get_session(**kwargs)
         video_data = self.as_dict.get("video", {})
         downloadAddr = video_data.get("downloadAddr") or video_data.get("playAddr")
 
         cookies = await self.parent.get_session_cookies(session)
 
-        h = session.headers
-        h["range"] = "bytes=0-"
-        h["accept-encoding"] = "identity;q=1, *;q=0"
-        h["referer"] = "https://www.tiktok.com/"
+        h = {
+            **(session.headers or {}),
+            "range": "bytes=0-",
+            "accept-encoding": "identity;q=1, *;q=0",
+            "referer": "https://www.tiktok.com/",
+        }
 
         if stream:
 
@@ -236,7 +256,9 @@ class Video:
             except ValueError:
                 pass
 
-        self.create_time = datetime.fromtimestamp(timestamp)
+        self.create_time = (
+            None if timestamp is None else datetime.fromtimestamp(timestamp)
+        )
         self.stats = data.get("statsV2") or data.get("stats")
 
         author = data.get("author")
@@ -247,7 +269,7 @@ class Video:
         self.sound = self.parent.sound(data=data)
 
         self.hashtags = [
-            self.parent.hashtag(data=hashtag) for hashtag in data.get("challenges", [])
+            self.parent.hashtag(data=hashtag) for hashtag in data.get("challenges") or []
         ]
 
         if getattr(self, "id", None) is None:
@@ -261,17 +283,19 @@ class Video:
 
         Parameters:
             count (int): The amount of comments you want returned.
-            cursor (int): The the offset of comments from 0 you want to get.
+            cursor (int): TikTok's own value for the next page. The format depends on the
+                endpoint and can change. Most people should leave this alone and raise count.
+                On 2026-12-29 it was 20 after a page with 15 comments, so it does not count
+                the comments returned.
 
         Returns:
             async iterator/generator: Yields TikTokApi.comment objects.
 
-        Example Usage
-        .. code-block:: python
+        Example:
+            .. code-block:: python
 
-            async for comment in api.video(id='7041997751718137094').comments():
-                # do something
-        ```
+                async for comment in api.video(id='7041997751718137094').comments():
+                    print(comment.text)
         """
         found = 0
         while found < count:
@@ -293,11 +317,13 @@ class Video:
                     resp, "TikTok returned an invalid response."
                 )
 
-            for video in resp.get("comments", []):
-                yield self.parent.comment(data=video)
+            for video in _get_data(resp, "comments", found) or []:
+                yield self.parent.comment(data=video, video_id=self.id)
                 found += 1
+                if found >= count:
+                    return
 
-            if not resp.get("has_more", False):
+            if not found or not resp.get("has_more", False):
                 return
 
             cursor = resp.get("cursor")
@@ -309,21 +335,20 @@ class Video:
         Returns related videos of a TikTok Video.
 
         Parameters:
-            count (int): The amount of comments you want returned.
-            cursor (int): The the offset of comments from 0 you want to get.
+            count (int): The amount of videos you want returned.
+            cursor (int): Accepted but never sent to TikTok, so it has no effect.
 
         Returns:
             async iterator/generator: Yields TikTokApi.video objects.
 
-        Example Usage
-        .. code-block:: python
+        Example:
+            .. code-block:: python
 
-            async for related_videos in api.video(id='7041997751718137094').related_videos():
-                # do something
-        ```
+                async for video in api.video(id='7041997751718137094').related_videos():
+                    print(video.id)
         """
-        found = 0
-        while found < count:
+        seen = set()
+        while len(seen) < count:
             params = {
                 "itemID": self.id,
                 "count": 16,
@@ -341,9 +366,16 @@ class Video:
                     resp, "TikTok returned an invalid response."
                 )
 
-            for video in resp.get("itemList", []):
+            items = _get_data(resp, "itemList", seen) or []
+            new = {v.get("id"): v for v in items if v.get("id") not in seen}
+            if not new:
+                return
+
+            for video_id, video in new.items():
                 yield self.parent.video(data=video)
-                found += 1
+                seen.add(video_id)
+                if len(seen) >= count:
+                    return
 
     def __repr__(self):
         return self.__str__()

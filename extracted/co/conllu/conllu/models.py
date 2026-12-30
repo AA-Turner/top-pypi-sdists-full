@@ -152,7 +152,7 @@ class TokenList(T.List[Token]):
         if not hasattr(self, "metadata"):
             self.metadata = Metadata()
         if not isinstance(iterable, TokenList):
-            iterable = TokenList(iterable)
+            iterable = TokenList(iterable if isinstance(iterable, list) else list(iterable))
         super(TokenList, self).extend(iterable)
         self.metadata.update(iterable.metadata)
 
@@ -334,15 +334,15 @@ class TokenTree(object):
         return True
 
     def to_list(self):
-        if not self.token or "id" not in self.token:
-            raise ParseException("Could not flatten tree; missing 'id' field.")
+        tokens = []
+        for node, _ in self._walk():
+            if not node.token or "id" not in node.token:
+                raise ParseException("Could not flatten tree; missing 'id' field.")
+            # Leave out the fake root that to_tree() adds above multiple root nodes
+            if node.token["id"] != 0:
+                tokens.append(node.token)
 
-        # Leave out the fake root that to_tree() adds above multiple root nodes
-        token_list = [node.token for node, _ in self._walk() if node.token.get("id") != 0]
-        token_list = sorted(token_list, key=lambda t: t['id'])
-        token_list = TokenList(token_list, self.metadata)
-
-        return token_list
+        return TokenList(sorted(tokens, key=lambda t: t['id']), self.metadata)
 
     def serialize(self) -> str:
         return serialize(self.to_list())
@@ -441,7 +441,7 @@ class SentenceList(T.List[TokenList]):
         if not hasattr(self, "metadata"):
             self.metadata = Metadata()
         if not isinstance(iterable, SentenceList):
-            iterable = SentenceList(iterable)
+            iterable = SentenceList(iterable if isinstance(iterable, list) else list(iterable))
 
         super(SentenceList, self).extend(iterable)
 

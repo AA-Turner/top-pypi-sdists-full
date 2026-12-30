@@ -1,5 +1,7 @@
 #include <algorithm>
 #include <cstdint>
+#include <cstdlib>
+#include <cstring>
 #include <map>
 #include <type_traits>
 #include <string>
@@ -24,6 +26,52 @@ typedef struct TypeTreeReaderConfig
     PyObject *assetfile;
     bool has_registry;
 } TypeTreeReaderConfigT;
+
+static PyObject *s_annotationlib_get_annotations = nullptr;
+
+static PyObject *get_annotations_3_8(PyObject *clz)
+{
+    return PyObject_GetAttrString(clz, "__annotations__");
+}
+
+static PyObject *get_annotations_3_14(PyObject *clz)
+{
+    return PyObject_CallFunctionObjArgs(s_annotationlib_get_annotations, clz, nullptr);
+}
+
+static PyObject *(*get_annotations)(PyObject *) = get_annotations_3_8;
+
+static int prepare_get_annotations(PyObject *m)
+{
+    get_annotations = get_annotations_3_8;
+    s_annotationlib_get_annotations = nullptr;
+
+    PyObject *annotationlib = PyImport_ImportModule("annotationlib");
+    if (annotationlib == nullptr) {
+        // Expected on Python < 3.14; clear ImportError so fallback is clean.
+        PyErr_Clear();
+        return 0;
+    }
+
+    PyObject *fn = PyObject_GetAttrString(annotationlib, "get_annotations");
+    Py_DECREF(annotationlib);
+    if (fn == nullptr) {
+        PyErr_Clear();
+        return 0;
+    }
+
+    // Keep one owned reference for C++ calls, and transfer a second reference to the module dict.
+    Py_INCREF(fn);
+    if (PyModule_AddObject(m, "_get_annotations", fn) < 0) {
+        Py_DECREF(fn); // undo the extra INCREF; caller's ref on fn still needs cleanup
+        Py_DECREF(fn);
+        return -1;
+    }
+
+    s_annotationlib_get_annotations = fn;
+    get_annotations = get_annotations_3_14;
+    return 0;
+}
 
 std::string clean_name(const std::string &name)
 {
@@ -92,7 +140,7 @@ inline PyObject *read_bool_array(ReaderT *reader, int32_t count)
     {
         PyObject *value = *reader->ptr++ ? Py_True : Py_False;
         Py_INCREF(value);
-        PyList_SET_ITEM(list, i, value);
+        PyList_SetItem(list, i, value);
     }
     return list;
 }
@@ -117,7 +165,7 @@ inline PyObject *read_u8_array(ReaderT *reader, int32_t count)
     PyObject *list = PyList_New(count);
     for (auto i = 0; i < count; i++)
     {
-        PyList_SET_ITEM(list, i, PyLong_FromUnsignedLong(*reader->ptr++));
+        PyList_SetItem(list, i, PyLong_FromUnsignedLong(*reader->ptr++));
     }
     return list;
 }
@@ -143,7 +191,7 @@ inline PyObject *read_s8_array(ReaderT *reader, int32_t count)
     int8_t *ptr = (int8_t *)reader->ptr;
     for (auto i = 0; i < count; i++)
     {
-        PyList_SET_ITEM(list, i, PyLong_FromLong(*ptr++));
+        PyList_SetItem(list, i, PyLong_FromLong(*ptr++));
     }
     reader->ptr = (uint8_t *)ptr;
     return list;
@@ -254,7 +302,7 @@ inline PyObject *read_num_array(ReaderT *reader, int32_t count)
             PyErr_SetString(PyExc_TypeError, error_msg.c_str());
             return nullptr;
         }
-        PyList_SET_ITEM(list, i, item);
+        PyList_SetItem(list, i, item);
     }
     reader->ptr = (uint8_t *)ptr;
     return list;
@@ -322,18 +370,18 @@ inline PyObject *read_bytes(ReaderT *reader)
 template <bool swap>
 inline PyObject *read_pair(ReaderT *reader, TypeTreeNodeObject *node, TypeTreeReaderConfigT *config)
 {
-    if (PyList_GET_SIZE(node->m_Children) != 2)
+    if (PyList_Size(node->m_Children) != 2)
     {
         PyErr_SetString(PyExc_ValueError, "Pair node must have 2 children");
         return nullptr;
     }
 
-    PyObject *first = read_typetree_value<swap>(reader, (TypeTreeNodeObject *)PyList_GET_ITEM(node->m_Children, 0), config);
+    PyObject *first = read_typetree_value<swap>(reader, (TypeTreeNodeObject *)PyList_GetItem(node->m_Children, 0), config);
     if (first == nullptr)
     {
         return nullptr;
     }
-    PyObject *second = read_typetree_value<swap>(reader, (TypeTreeNodeObject *)PyList_GET_ITEM(node->m_Children, 1), config);
+    PyObject *second = read_typetree_value<swap>(reader, (TypeTreeNodeObject *)PyList_GetItem(node->m_Children, 1), config);
     if (second == nullptr)
     {
         Py_DECREF(first);
@@ -350,14 +398,14 @@ inline PyObject *read_pair(ReaderT *reader, TypeTreeNodeObject *node, TypeTreeRe
 template <bool swap>
 inline PyObject *read_pair_array(ReaderT *reader, TypeTreeNodeObject *node, TypeTreeReaderConfigT *config, int32_t count)
 {
-    if (PyList_GET_SIZE(node->m_Children) != 2)
+    if (PyList_Size(node->m_Children) != 2)
     {
         PyErr_SetString(PyExc_ValueError, "Pair node must have 2 children");
         return nullptr;
     }
 
-    TypeTreeNodeObject *first_child = (TypeTreeNodeObject *)PyList_GET_ITEM(node->m_Children, 0);
-    TypeTreeNodeObject *second_child = (TypeTreeNodeObject *)PyList_GET_ITEM(node->m_Children, 1);
+    TypeTreeNodeObject *first_child = (TypeTreeNodeObject *)PyList_GetItem(node->m_Children, 0);
+    TypeTreeNodeObject *second_child = (TypeTreeNodeObject *)PyList_GetItem(node->m_Children, 1);
 
     PyObject *list = PyList_New(count);
     if (list == nullptr)
@@ -379,7 +427,7 @@ inline PyObject *read_pair_array(ReaderT *reader, TypeTreeNodeObject *node, Type
             Py_DECREF(list);
             return nullptr;
         }
-        PyList_SET_ITEM(list, i, PyTuple_Pack(2, first, second)); // pack creates two strong references
+        PyList_SetItem(list, i, PyTuple_Pack(2, first, second)); // pack creates two strong references
         // so we need to decref both values here to bring their ref count back to 1
         Py_DECREF(first);
         Py_DECREF(second);
@@ -393,9 +441,9 @@ inline PyObject *read_class(ReaderT *reader, TypeTreeNodeObject *node, TypeTreeR
 {
     bool changed_registry = false;
     PyObject *value = PyDict_New(); // value: 1 refcount
-    for (int i = 0; i < PyList_GET_SIZE(node->m_Children); i++)
+    for (int i = 0; i < PyList_Size(node->m_Children); i++)
     {
-        TypeTreeNodeObject *child = (TypeTreeNodeObject *)PyList_GET_ITEM(node->m_Children, i); // no refcount change
+        TypeTreeNodeObject *child = (TypeTreeNodeObject *)PyList_GetItem(node->m_Children, i); // no refcount change
         if (child->_data_type == NodeDataType::ManagedReferencesRegistry)
         {
             if (config->has_registry)
@@ -439,17 +487,6 @@ inline PyObject *read_class(ReaderT *reader, TypeTreeNodeObject *node, TypeTreeR
     }
 
     return value;
-}
-
-static PyObject *_get_annotations = nullptr;
-
-inline PyObject *get_annotations(PyObject *clz)
-{
-#if PY_VERSION_HEX >= 0x030e0000
-    return PyObject_CallFunctionObjArgs(_get_annotations, clz, nullptr);
-#else
-    return PyObject_GetAttrString(clz, "__annotations__");
-#endif
 }
 
 inline PyObject *parse_class(PyObject *kwargs, TypeTreeNodeObject *node, TypeTreeReaderConfigT *config)
@@ -505,7 +542,7 @@ inline PyObject *parse_class(PyObject *kwargs, TypeTreeNodeObject *node, TypeTre
     // if __slots__ is defined, setattr for non-slots attributes will fail
     // so we can skip the extra field check
     slots = PyObject_GetAttrString(clz, "__slots__");
-    if (PyTuple_Check(slots) && PyTuple_GET_SIZE(slots) > 0)
+    if (PyTuple_Check(slots) && PyTuple_Size(slots) > 0)
     {
         Py_XDECREF(slots);
         goto PARSE_CLASS_UNKNOWN;
@@ -520,9 +557,9 @@ inline PyObject *parse_class(PyObject *kwargs, TypeTreeNodeObject *node, TypeTre
         goto PARSE_CLASS_CLEANUP;
     }
     extras = PyDict_New();
-    for (int i = 0; i < PyList_GET_SIZE(node->m_Children); i++)
+    for (int i = 0; i < PyList_Size(node->m_Children); i++)
     {
-        TypeTreeNodeObject *child = (TypeTreeNodeObject *)PyList_GET_ITEM(node->m_Children, i); // - borrowed ref +/- 0
+        TypeTreeNodeObject *child = (TypeTreeNodeObject *)PyList_GetItem(node->m_Children, i); // - borrowed ref +/- 0
         if (PyDict_Contains(annotations, child->_clean_name) == 1)
         {
             continue;
@@ -631,7 +668,7 @@ TypeTreeNodeObject *get_ref_type_node(PyObject *ref_object, PyObject *assetsfile
         return nullptr;
     }
 
-    if (PyUnicode_GET_LENGTH(cls) == 0)
+    if (PyUnicode_GetLength(cls) == 0)
     {
         Py_DECREF(ref_types);
         Py_DECREF(cls);
@@ -749,9 +786,9 @@ PyObject *read_typetree_value(ReaderT *reader, TypeTreeNodeObject *node, TypeTre
     {
         value = PyDict_New();
         PyObject *child_value;
-        for (int i = 0; i < PyList_GET_SIZE(node->m_Children); i++)
+        for (int i = 0; i < PyList_Size(node->m_Children); i++)
         {
-            TypeTreeNodeObject *child = (TypeTreeNodeObject *)PyList_GET_ITEM(node->m_Children, i);
+            TypeTreeNodeObject *child = (TypeTreeNodeObject *)PyList_GetItem(node->m_Children, i);
             if (child->_data_type == NodeDataType::ReferencedObjectData)
             {
                 TypeTreeNodeObject *ref_node = get_ref_type_node(value, config->assetfile);
@@ -808,15 +845,15 @@ PyObject *read_typetree_value(ReaderT *reader, TypeTreeNodeObject *node, TypeTre
     }
     default:
         TypeTreeNodeObject *child = nullptr;
-        if (PyList_GET_SIZE(node->m_Children) > 0)
+        if (PyList_Size(node->m_Children) > 0)
         {
-            child = (TypeTreeNodeObject *)PyList_GET_ITEM(node->m_Children, 0);
+            child = (TypeTreeNodeObject *)PyList_GetItem(node->m_Children, 0);
         }
 
         if (child && child->_data_type == NodeDataType::Array)
         {
             // array
-            if (PyList_GET_SIZE(child->m_Children) != 2)
+            if (PyList_Size(child->m_Children) != 2)
             {
                 PyErr_SetString(PyExc_ValueError, "Array node must have 2 children");
                 return nullptr;
@@ -832,7 +869,7 @@ PyObject *read_typetree_value(ReaderT *reader, TypeTreeNodeObject *node, TypeTre
                 return nullptr;
             }
 
-            child = (TypeTreeNodeObject *)PyList_GET_ITEM(child->m_Children, 1);
+            child = (TypeTreeNodeObject *)PyList_GetItem(child->m_Children, 1);
             if (std::find(std::begin(SUPPORTED_VALUE_ARRAY_READ_TYPES), std::end(SUPPORTED_VALUE_ARRAY_READ_TYPES), child->_data_type) == std::end(SUPPORTED_VALUE_ARRAY_READ_TYPES))
             {
                 value = PyList_New(length);
@@ -848,7 +885,7 @@ PyObject *read_typetree_value(ReaderT *reader, TypeTreeNodeObject *node, TypeTre
                         Py_DECREF(value);
                         return nullptr;
                     }
-                    PyList_SET_ITEM(value, i, item);
+                    PyList_SetItem(value, i, item);
                 }
             }
             else
@@ -1099,17 +1136,23 @@ static const std::map<const char *, NodeDataType> typeToNodeDataType = {
     {"ManagedReferencesRegistry", NodeDataType::ManagedReferencesRegistry},
 };
 
-static inline NodeDataType get_node_data_type(PyObject *py_type)
+static inline bool get_node_data_type(PyObject *py_type, NodeDataType &out)
 {
     if (py_type == Py_None)
     {
-        return NodeDataType::unk;
+        out = NodeDataType::unk;
+        return false;
+    }
+    Py_ssize_t type_size = 0;
+    const char* type = PyUnicode_AsUTF8AndSize(py_type, &type_size);
+    if (type == nullptr) {
+        return true;
     }
 
-    const char *type = PyUnicode_AsUTF8(py_type);
     if (type[0] == 'P' && type[1] == 'P' && type[2] == 't' && type[3] == 'r' && type[4] == '<')
     {
-        return NodeDataType::PPtr;
+        out = NodeDataType::PPtr;
+        return false;
     }
     else
     {
@@ -1117,11 +1160,13 @@ static inline NodeDataType get_node_data_type(PyObject *py_type)
         {
             if (strcmp(it->first, type) == 0)
             {
-                return it->second;
+                out = it->second;
+                return false;
             }
         }
     }
-    return NodeDataType::unk;
+    out = NodeDataType::unk;
+    return false;
 }
 
 static int TypeTreeNode_init(TypeTreeNodeObject *self, PyObject *args, PyObject *kwargs)
@@ -1138,6 +1183,7 @@ static int TypeTreeNode_init(TypeTreeNodeObject *self, PyObject *args, PyObject 
         "m_Index",
         "m_MetaFlag",
         "m_RefTypeHash",
+        "_clean_name",
         nullptr};
 
     // ensure all fields are set to 0
@@ -1155,7 +1201,7 @@ static int TypeTreeNode_init(TypeTreeNodeObject *self, PyObject *args, PyObject 
     self->m_RefTypeHash = nullptr;
     self->_clean_name = nullptr;
 
-    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "O!O!O!O!O!|OOOOOO", (char **)kwlist,
+    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "O!O!O!O!O!|OOOOOOO", (char **)kwlist,
                                      // required fields
                                      &PyLong_Type, &self->m_Level,
                                      &PyUnicode_Type, &self->m_Type,
@@ -1168,7 +1214,8 @@ static int TypeTreeNode_init(TypeTreeNodeObject *self, PyObject *args, PyObject 
                                      &self->m_VariableCount,
                                      &self->m_Index,
                                      &self->m_MetaFlag,
-                                     &self->m_RefTypeHash))
+                                     &self->m_RefTypeHash,
+                                     &self->_clean_name))
     {
         return -1;
     }
@@ -1209,12 +1256,23 @@ static int TypeTreeNode_init(TypeTreeNodeObject *self, PyObject *args, PyObject 
     set_none_if_null_n_incref(&self->m_RefTypeHash);
 
     // set private fields required for fast access
-    self->_data_type = get_node_data_type(self->m_Type);
+    if (get_node_data_type(self->m_Type, self->_data_type)){
+        return -1;
+    }
     self->_align = (self->m_MetaFlag != Py_None && PyLong_AsLong(self->m_MetaFlag) & 0x4000);
 
-    std::string sname = PyUnicode_AsUTF8(self->m_Name);
-    std::string sclean_name = clean_name(sname);
-    self->_clean_name = PyUnicode_FromString(sclean_name.c_str()); // comes with strong ref
+    if (self->_clean_name == nullptr){
+        Py_ssize_t sname_size = 0;
+        const char* sname_c = PyUnicode_AsUTF8AndSize(self->m_Name, &sname_size);
+        if (sname_c == nullptr) {
+            return -1;
+        }
+        const std::string sname(sname_c, static_cast<std::size_t>(sname_size));
+        std::string sclean_name = clean_name(sname);
+        self->_clean_name = PyUnicode_FromString(sclean_name.c_str()); // comes with strong ref
+    } else {
+        Py_INCREF(self->_clean_name);
+    }
     return 0;
 }
 
@@ -1244,40 +1302,44 @@ static PyMemberDef TypeTreeNode_members[] = {
     {nullptr} /* Sentinel */
 };
 
-static PyTypeObject TypeTreeNodeType = []() -> PyTypeObject
-{
-    PyTypeObject type = {
-#if PY_VERSION_HEX >= 0x03080000
-        PyVarObject_HEAD_INIT(nullptr, 0)
-#else
-        PyObject_HEAD_INIT(nullptr) 0
-#endif
-    };
-    type.tp_name = "TypeTreeHelper.TypeTreeNode";
-    type.tp_doc = "TypeTreeNode objects";
-    type.tp_basicsize = sizeof(TypeTreeNodeObject);
-    type.tp_itemsize = 0;
-    type.tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE;
-    type.tp_new = PyType_GenericNew;
-    type.tp_init = (initproc)TypeTreeNode_init;
-    type.tp_members = TypeTreeNode_members;
-    type.tp_finalize = (destructor)TypeTreeNode_finalize;
-    type.tp_repr = (reprfunc)TypeTreeNode_repr;
-    return type;
-}();
+static PyType_Slot TypeTreeNode_slots[] = {
+    {Py_tp_doc, (void*)"TypeTreeNode objects"},
+    {Py_tp_new, (void*)PyType_GenericNew},
+    {Py_tp_init, (void*)TypeTreeNode_init},
+    {Py_tp_members, (void*)TypeTreeNode_members},
+    {Py_tp_finalize, (void*)TypeTreeNode_finalize},
+    {Py_tp_repr, (void*)TypeTreeNode_repr},
+    {0, nullptr}
+};
+
+static PyType_Spec TypeTreeNode_spec = {
+    "TypeTreeHelper.TypeTreeNode",
+    sizeof(TypeTreeNodeObject),
+    0,
+    Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE,
+    TypeTreeNode_slots
+};
+
+static PyObject* TypeTreeNodeType = nullptr;
 
 int add_typetreenode_to_module(PyObject *m)
 {
-    if (PyType_Ready(&TypeTreeNodeType) < 0)
+    TypeTreeNodeType = PyType_FromSpec(&TypeTreeNode_spec);
+    if (TypeTreeNodeType == nullptr) {
+        Py_DECREF(m);
         return -1;
-    Py_INCREF(&TypeTreeNodeType);
-    PyModule_AddObject(m, "TypeTreeNode", (PyObject *)&TypeTreeNodeType);
-#if PY_VERSION_HEX >= 0x030e0000
-    PyObject *annotationlib = PyImport_ImportModule("annotationlib");
-    _get_annotations = PyObject_GetAttrString(annotationlib, "get_annotations");
-    PyModule_AddObject(m, "_get_annotations", _get_annotations); // steals ref
-    Py_INCREF(_get_annotations);
-    Py_DECREF(annotationlib);
-#endif
+    }
+
+    Py_INCREF(TypeTreeNodeType);
+    if (PyModule_AddObject(m, "TypeTreeNode", TypeTreeNodeType) < 0) {
+        Py_DECREF(TypeTreeNodeType);
+        Py_DECREF(TypeTreeNodeType);
+        Py_DECREF(m);
+        return -1;
+    }
+
+    if (prepare_get_annotations(m) != 0){
+        return -1;
+    }
     return 0;
 }

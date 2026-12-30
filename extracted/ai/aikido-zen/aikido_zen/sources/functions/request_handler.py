@@ -20,11 +20,6 @@ outer_request_state = contextvars.ContextVar("outer_request_state", default=None
 def request_handler(stage, status_code=0, discover_route=True):
     """This will check for rate limiting, Allowed IP's, useful routes, etc."""
     try:
-        if stage == "init":
-            cache = get_cache()
-            context = ctx.get_current_context()
-            if context and cache and not cache.is_bypassed_ip(context.remote_address):
-                cache.stats.increment_total_hits()
         if stage == "pre_response":
             return pre_response()
         if stage == "post_response":
@@ -40,6 +35,7 @@ def pre_response():
     - Checks if the IP is allowed to access the route (route-specific)
     - Checks if the IP is in an allowlist (if that exists)
     - Checks if the IP is in a blocklist (if that exists)
+    - Checks if Sidequest blocks the IP, because it caused an attack wave
     - Checks if the user agent is blocked (if the regex exists)
     """
     context = ctx.get_current_context()
@@ -77,6 +73,10 @@ def pre_response():
         if reason:
             return f"Your IP address is blocked due to {reason} (Your IP: {ip})", 403
 
+        if cache.sidequest.has(ip):
+            msg = f"Your IP address is blocked due to suspicious activity. (Your IP: {ip})"
+            return msg, 403
+
     if lists.is_user_agent_blocked(context.get_user_agent(), stats):
         msg = "You are not allowed to access this resource because you have been identified as a bot."
         return msg, 403
@@ -112,13 +112,11 @@ def post_response(status_code, discover_route=True):
         if ipc and event:
             ipc.send_message_async(put_event.generate(event))
 
-    # Check if the current route is useful for API discovery
-    is_curr_route_useful = discover_route and is_useful_route(
-        status_code,
-        context.route,
-        context.method,
-    )
-    if is_curr_route_useful:
+    # Check if the current route is useful for the request count and API discovery
+    if not is_useful_route(status_code, context.route, context.method):
+        return
+    cache.count_request(context)
+    if discover_route:
         cache.routes.increment_route(route_metadata)
 
         # api spec generation

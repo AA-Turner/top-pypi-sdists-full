@@ -105,8 +105,12 @@ def either_or(
 
     .. code-block:: python
 
-        task_one = py_trees.behaviours.TickCounter(name="Subtree 1", duration=2)
-        task_two = py_trees.behaviours.TickCounter(name="Subtree 2", duration=2)
+        task_one = py_trees.behaviours.TickCounter(
+            name="Subtree 1", duration=2, completion_status=py_trees.common.Status.SUCCESS
+        )
+        task_two = py_trees.behaviours.TickCounter(
+            name="Subtree 2", duration=2, completion_status=py_trees.common.Status.SUCCESS
+        )
         either_or = py_trees.idioms.either_or(
             name="EitherOr",
             conditions=[
@@ -140,7 +144,6 @@ def either_or(
         conditions: list of triggers that ultimately select the subtree to enable
         subtrees: list of subtrees to tick from in the either_or operation
         name: the name to use for this idiom's root behaviour
-        preemptible: whether the subtrees may preempt (interrupt) each other
         namespace: this idiom's private variables will be put behind this namespace
 
     Raises:

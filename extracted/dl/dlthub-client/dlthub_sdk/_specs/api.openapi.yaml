@@ -29,8 +29,7 @@ components:
           description: Preview which runs would be cancelled, without cancelling them.
           type: boolean
         job_run_ids:
-          description: Runs to cancel; a run that is already finished or being cancelled
-            is skipped.
+          description: Runs to cancel; a finished run with no retry waiting is skipped.
           items:
             format: uuid
             type: string
@@ -43,17 +42,19 @@ components:
     CancelJobRunsResponse:
       properties:
         failed:
-          description: Requested runs that do not exist in the workspace.
+          description: Requested runs that do not exist in the workspace or that an
+            external runner controls.
           items:
             $ref: '#/components/schemas/BulkItemFailure'
           type: array
         skipped:
-          description: Runs already finished or already being cancelled.
+          description: Runs already finished with no retry waiting.
           items:
             $ref: '#/components/schemas/CancelledJobRun'
           type: array
         succeeded:
-          description: Runs moved to `cancelling` (or that would be, in dry-run).
+          description: Runs cancelled or whose waiting retry was dropped (or would
+            be, in dry-run).
           items:
             $ref: '#/components/schemas/CancelledJobRun'
           type: array
@@ -167,8 +168,9 @@ components:
           description: The ref of the externally controlled job the run belongs to.
           type: string
         previous_job_run_id:
-          description: For a follow-up, the id of the upstream run it follows; lineage
-            only.
+          description: The id of the upstream run this run follows. With a `schedule:`,
+            `every:` or `once:` trigger it marks a freshness wake-up, which is declined
+            while the job's last completed run covers its period.
           oneOf:
           - format: uuid
             type: string
@@ -184,18 +186,31 @@ components:
           oneOf:
           - type: integer
           - type: 'null'
+        scheduled_at:
+          description: For a tick of the job's schedule, the time it was planned for;
+            now when missing or in the future. The shown next run of an `every:` job
+            is counted from it, that of a `schedule:` job always from now; the run's
+            interval never uses it. Ignored when `trigger` is not a tick.
+          oneOf:
+          - format: date-time
+            type: string
+          - type: 'null'
         started_at:
-          description: When the external runner started the run.
-          format: date-time
-          type: string
+          description: 'Deprecated and ignored: the end report says when the run started.'
+          oneOf:
+          - format: date-time
+            type: string
+          - type: 'null'
         trigger:
-          description: What fired the run.
+          description: 'What fired the run: the job''s own `schedule:`, `every:` or
+            `once:` trigger for a tick of its schedule, `job.success:<job_ref>` or
+            `job.fail:<job_ref>` for a follow-up, `manual:<job_ref>` for a manual
+            run.'
           type: string
       required:
       - dlt_version
       - external_id
       - job_ref
-      - started_at
       - trigger
       title: CreateExternalJobRunRequest
       type: object
@@ -775,7 +790,8 @@ components:
             type: string
           - type: 'null'
         started_at:
-          description: When the run started; `null` until it has.
+          description: When the run started; `null` until it has. While an external
+            run is running, when its external runner reported the start.
           oneOf:
           - format: date-time
             type: string
@@ -1066,7 +1082,8 @@ components:
             type: string
           - type: 'null'
         started_at:
-          description: When the run started; `null` until it has.
+          description: When the run started; `null` until it has. While an external
+            run is running, when its external runner reported the start.
           oneOf:
           - format: date-time
             type: string
@@ -1138,8 +1155,33 @@ components:
       required: []
       title: ExternalRunDetails
       type: object
+    ExternalRunExitReason:
+      description: Why an external run failed or was cancelled, as its external runner
+        decided.
+      enum:
+      - user
+      - user_transient
+      - system
+      - timeout
+      title: ExternalRunExitReason
+      type: string
     FinishExternalJobRunRequest:
       properties:
+        exit_code:
+          description: The exit code of the job, when the external runner has one.
+            dltHub derives the exit reason from it when `exit_reason` is not set.
+          maximum: 2147483647
+          minimum: -2147483648
+          oneOf:
+          - type: integer
+          - type: 'null'
+        exit_reason:
+          description: 'Why a failed or cancelled run ended, as the external runner
+            decided: `system` when its own infrastructure failed, `timeout` when it
+            stopped the job at its timeout. Ignored for a completed run.'
+          oneOf:
+          - $ref: '#/components/schemas/ExternalRunExitReason'
+          - type: 'null'
         external_details:
           description: Merged into the start report's, at most 16 KB together; shown
             and never billed. `error` says why a failed run failed.
@@ -1147,9 +1189,17 @@ components:
           - $ref: '#/components/schemas/ExternalRunDetails'
           - type: 'null'
         finished_at:
-          description: When the external runner ended the run.
+          description: When the job's code ended. The run's duration is the time from
+            `started_at` to `finished_at`.
           format: date-time
           type: string
+        started_at:
+          description: When the external runner started the job's code; may be before
+            the start report. Without it, the run starts with its start report.
+          oneOf:
+          - format: date-time
+            type: string
+          - type: 'null'
         status:
           description: How the run ended, as the external runner decided.
           enum:
@@ -1541,7 +1591,8 @@ components:
             type: string
           - type: 'null'
         started_at:
-          description: When the run started; `null` until it has.
+          description: When the run started; `null` until it has. While an external
+            run is running, when its external runner reported the start.
           oneOf:
           - format: date-time
             type: string
@@ -1712,8 +1763,8 @@ components:
           anyOf:
           - $ref: '#/components/schemas/RunProvider'
           - type: string
-          description: Run provider for runs using this job version (e.g. 'tower',
-            'modal', 'local')
+          description: Run provider for runs using this job version (e.g. 'modal',
+            'local')
         retry_policy:
           description: The job's retry settings. `execute.retry` wins over `__retry*`
             tags. `null` when neither is set, or the one in force is malformed.
@@ -2106,6 +2157,13 @@ components:
           oneOf:
           - type: string
           - type: 'null'
+        dataplane_url:
+          description: Base URL of the organization's data plane, `https://<dataplane_id>.dlthub.com`,
+            where the Dataplane, Logs and Telemetry APIs are served; `null` until
+            a region is set.
+          oneOf:
+          - type: string
+          - type: 'null'
         description:
           description: Free-text description of the organization; `null` when none
             is set.
@@ -2126,6 +2184,7 @@ components:
       required:
       - created_at
       - dataplane_id
+      - dataplane_url
       - description
       - id
       - name
@@ -2459,10 +2518,9 @@ components:
       title: RunPackageEntryPoint
       type: object
     RunProvider:
-      description: 'Where a job asks to run: `dlthub`, `modal`, `tower`, or `local`
-        in local development.'
+      description: 'Where a job asks to run: `dlthub`, `modal`, or `local` in local
+        development.'
       enum:
-      - tower
       - modal
       - local
       - dlthub
@@ -2907,8 +2965,8 @@ components:
             compute minutes, interval bounds) are not evaluated.
           type: boolean
         job_ids:
-          description: Jobs to trigger, each fired via its `default_trigger` (or `manual:<ref>`
-            when it has none). At least one of `job_ids` or `selectors` must be non-empty.
+          description: Jobs to trigger, each fired as `manual:<job_ref>`. At least
+            one of `job_ids` or `selectors` must be non-empty.
           oneOf:
           - items:
               format: uuid
@@ -3003,8 +3061,8 @@ components:
             type: string
           - type: 'null'
         matched_triggers:
-          description: 'Every trigger that selected this job: its default trigger
-            when named in `job_ids`, plus any selector matches.'
+          description: 'Every trigger that selected this job: `manual:<job_ref>` when
+            named in `job_ids`, plus any selector matches.'
           items:
             type: string
           type: array
@@ -3037,10 +3095,11 @@ components:
             why not. `skipped_fresh`: an upstream job is not fresh (see `reasons`).
             `skipped_upstream_pending`: an upstream job is triggered in the same request.
             `skipped_out_of_interval`: the run would fall outside the job''s `interval_start`
-            / `interval_end`. `skipped_concurrency_limit`: the job is already running
-            as many runs as it allows. `skipped_org_concurrency_limit`: the organization
-            has reached its limit of concurrent runs. `skipped_trial_expired`: the
-            organization''s trial has ended. `skipped_minutes_limit`: the organization
+            / `interval_end`. `skipped_already_covered`: the job''s last completed
+            run already covers the current period of its `schedule:`. `skipped_concurrency_limit`:
+            the job is already running as many runs as it allows. `skipped_org_concurrency_limit`:
+            the organization has reached its limit of concurrent runs. `skipped_trial_expired`:
+            the organization''s trial has ended. `skipped_minutes_limit`: the organization
             has used up its compute minutes. `skipped_workspace_archived`: the workspace
             is archived.'
         trigger:
@@ -3600,9 +3659,6 @@ paths:
 
         available data planes with `list_dataplanes`.
 
-
-        Requires the organization owner role.
-
         '
       operationId: set_region_organization
       parameters:
@@ -3737,7 +3793,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
           description: Internal Server Error
-      summary: OrganizationMe
+      summary: GetOrganizationMe
       tags:
       - me
       - organizations
@@ -3933,11 +3989,8 @@ paths:
         set with `set_region_organization`.
 
 
-        Answers 409 when a trial organization already has its one workspace besides
-        playgrounds.
-
-
-        Requires the organization member or owner role.
+        Answers 409 when a trial or pay-as-you-go organization already has its one
+        workspace besides playgrounds.
 
         '
       operationId: create_workspace
@@ -4014,9 +4067,6 @@ paths:
 
         Gets information about a workspace.
 
-
-        Requires the viewer role (or higher) in the workspace.
-
         '
       operationId: get_workspace
       parameters:
@@ -4081,9 +4131,6 @@ paths:
 
 
         Answers 400 for a playground workspace and 409 for an archived one.
-
-
-        Requires the workspace owner role.
 
         '
       operationId: update_workspace
@@ -4164,9 +4211,6 @@ paths:
         400 for a
 
         playground.
-
-
-        Requires the workspace owner role.
 
         '
       operationId: archive_workspace
@@ -4266,9 +4310,6 @@ paths:
 
         carry the zero UUID as `id` and version 0.
 
-
-        Requires the developer role (or higher) in the workspace.
-
         '
       operationId: deploy_workspace
       parameters:
@@ -4334,7 +4375,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
           description: Internal Server Error
-      summary: Deploy
+      summary: DeployWorkspace
       tags:
       - workspaces
   /api/v1/workspaces/{workspace_id}/-issue-dataplane-token:
@@ -4355,9 +4396,6 @@ paths:
         a new one
 
         before `expires_at`.
-
-
-        Requires the viewer role (or higher) in the workspace.
 
         '
       operationId: issue_dataplane_token_workspace
@@ -4423,9 +4461,6 @@ paths:
         Unarchives a workspace, restoring write access and recomputing schedules.
 
         Answers 409 if the workspace is not archived.
-
-
-        Requires the workspace owner role.
 
         '
       operationId: unarchive_workspace
@@ -4498,9 +4533,6 @@ paths:
         first unless `sort`
 
         is given.
-
-
-        Requires the viewer role (or higher) in the workspace.
 
         '
       operationId: list_configurations
@@ -4666,9 +4698,6 @@ paths:
 
         exists, under `configuration_id`, only after the upload succeeds.
 
-
-        Requires the developer role (or higher) in the workspace.
-
         '
       operationId: issue_upload_configuration
       parameters:
@@ -4738,9 +4767,6 @@ paths:
 
         Gets the latest and therefore active configuration for a workspace.
 
-
-        Requires the viewer role (or higher) in the workspace.
-
         '
       operationId: get_configuration_latest
       parameters:
@@ -4804,9 +4830,6 @@ paths:
 
         Gets a configuration for a workspace by its ID. Find one by version number
         with `list_configurations`.
-
-
-        Requires the viewer role (or higher) in the workspace.
 
         '
       operationId: get_configuration
@@ -4880,9 +4903,6 @@ paths:
         unless `sort`
 
         is given.
-
-
-        Requires the viewer role (or higher) in the workspace.
 
         '
       operationId: list_deployments
@@ -5048,9 +5068,6 @@ paths:
 
         exists, under `deployment_id`, only after the upload succeeds.
 
-
-        Requires the developer role (or higher) in the workspace.
-
         '
       operationId: issue_upload_deployment
       parameters:
@@ -5120,9 +5137,6 @@ paths:
 
         Gets the latest and therefore active deployment for a workspace.
 
-
-        Requires the viewer role (or higher) in the workspace.
-
         '
       operationId: get_deployment_latest
       parameters:
@@ -5186,9 +5200,6 @@ paths:
 
         Gets a deployment for a workspace by its ID. Find one by version number with
         `list_deployments`.
-
-
-        Requires the viewer role (or higher) in the workspace.
 
         '
       operationId: get_deployment
@@ -5288,9 +5299,6 @@ paths:
         when the data plane can''t start it: the run stays recorded, and a retried
         report starts it.
 
-
-        Requires `manage_external_runs`: the owner of the workspace''s organization.
-
         '
       operationId: create_external_job_run
       parameters:
@@ -5377,9 +5385,6 @@ paths:
 
         Gets a run of an externally controlled job by ID; never carries a bootstrap.
 
-
-        Requires the viewer role (or higher) in the workspace.
-
         '
       operationId: get_external_job_run
       parameters:
@@ -5452,22 +5457,26 @@ paths:
         Preview: may change before it joins the public API.
 
 
-        Reports how an external run ended. Merges `external_details` into the start''s
-        (16 KB at most)
+        Reports how an external run ended and when it ran: its duration is the time
+        from `started_at`,
 
-        and ends the run with `status` at `finished_at`; a run that already ended,
-        e.g. failed by its
+        or from its start report without one, to `finished_at`. Merges `external_details`
+        into the
 
-        timeout, keeps its status and still takes the details.
+        start''s (16 KB at most) and ends the run with `status`, with `exit_reason`,
+        or the exit reason
+
+        that `exit_code` gives; a completed run has no exit reason. A run that already
+        ended, e.g.
+
+        cancelled by its timeout, keeps its status and still takes the details and
+        the times.
 
 
         404 for an unknown run, 400 for a run that is not external or details over
         the limit, 500 when
 
         the end can''t be applied, which a retried report may fix.
-
-
-        Requires `manage_external_runs`: the owner of the workspace''s organization.
 
         '
       operationId: finish_external_job_run
@@ -5563,12 +5572,12 @@ paths:
 
 
         `trigger_kind` matches the kind of trigger a run fired with, which for a run
-        started through
+        a person started
 
-        the API may be the job''s default trigger, e.g. `schedule:`. Use `triggered_by`
-        to find runs a
+        by selecting triggers is the one that matched, e.g. `schedule:`. Use `triggered_by`
+        to find runs
 
-        person started.
+        a person started.
 
 
         System runs, such as the dashboard job, are excluded unless `job_id` or
@@ -5582,9 +5591,6 @@ paths:
         Set `downstream_job_runs_limit` to attach, to each run, the runs its outcome
 
         triggered.
-
-
-        Requires the viewer role (or higher) in the workspace.
 
         '
       operationId: list_job_runs
@@ -6080,11 +6086,10 @@ paths:
         `job_concurrency_limit`, `organization_concurrency_limit` (409), `trial_expired`,\n\
         `compute_minutes_exhausted` (403), or `run_not_started` for any other reason\
         \ (409). An\nexternally controlled job answers 409 with `externally_controlled`:\
-        \ its external runner\nstarts it.\n\nRequires the viewer role (or higher)\
-        \ in the workspace. Viewers may run only jobs that declare\nread or no data\
-        \ access; a job that declares write access needs the developer role and answers\n\
-        403. A job definition that declares no access is judged by its profile: `access`\
-        \ reads, any\nother profile writes.\n"
+        \ its external runner\nstarts it.\n\nA job that declares write access answers\
+        \ 403 to a caller who may only read data. A job\ndefinition that declares\
+        \ no access is judged by its profile: `access` reads, any other profile\n\
+        writes.\n"
       operationId: create_job_run
       parameters:
       - deprecated: false
@@ -6163,25 +6168,25 @@ paths:
       deprecated: false
       description: '
 
-        Requests cancellation of the given runs in a single transaction. Each run
-        moves to
+        Requests cancellation of the given runs in a single transaction. Each active
+        run moves to
 
-        `cancelling` and then to `cancelled` once stopped.
+        `cancelling` and then to `cancelled` once stopped. A failed run that is waiting
+        to retry
 
-
-        Answers a receipt: `succeeded` runs were moved to `cancelling`, `skipped`
-        runs were already
-
-        finished or already being cancelled, and `failed` lists ids that name no run
-        in the
-
-        workspace or an active external run, which its external runner cancels. Use
-        `dry_run=true`
-
-        to preview without cancelling.
+        stays `failed`, and that retry does not start.
 
 
-        Requires the developer role (or higher) in the workspace.
+        Answers a receipt: `succeeded` runs were cancelled or had a waiting retry
+        dropped,
+
+        `skipped` runs were already finished with no retry waiting, and `failed` lists
+        ids that
+
+        name no run in the workspace or an active external run, which its external
+        runner cancels.
+
+        Use `dry_run=true` to preview without cancelling.
 
         '
       operationId: cancel_job_runs
@@ -6258,9 +6263,6 @@ paths:
 
         Gets a run for a workspace by ID.
 
-
-        Requires the viewer role (or higher) in the workspace.
-
         '
       operationId: get_job_run
       parameters:
@@ -6332,16 +6334,18 @@ paths:
         Requests cancellation of a run. The run moves to `cancelling` and then to
         `cancelled` once
 
-        stopped. A run that is already finished or cancelling answers 400. An active
-        external run
+        stopped. A failed run that is waiting to retry stays `failed`, and that retry
+        does not
+
+        start; cancelling any attempt of that run does the same. A finished run with
+        no retry
+
+        waiting answers 400. An active external run
 
         (one with an `external_id`) answers 409 with `externally_controlled`: its
         external runner
 
         cancels it.
-
-
-        Requires the developer role (or higher) in the workspace.
 
         '
       operationId: cancel_job_run
@@ -6435,9 +6439,6 @@ paths:
 
         Archived and live jobs are both listed unless `is_archived` says which to
         keep.
-
-
-        Requires the viewer role (or higher) in the workspace.
 
         '
       operationId: list_jobs
@@ -6866,32 +6867,35 @@ paths:
       description: '
 
         Triggers jobs by `job_ids` and/or by `selectors`. A job named in `job_ids`
-        fires its
+        fires
 
-        `default_trigger`, or `manual:<job_ref>` if it has none. A selector is matched
-        against each
+        `manual:<job_ref>`. A selector is matched against each job''s triggers with
+        shell-style
 
-        job''s triggers with shell-style wildcards, e.g. `tag:backfill`, `schedule:*`,
+        wildcards, e.g. `tag:backfill`, `schedule:*`, `manual:jobs.my_module.*`; a
+        bare trigger type
 
-        `manual:jobs.my_module.*`; a bare trigger type like `schedule` means `schedule:*`,
-        and `batch`
+        like `schedule` means `schedule:*`, and `batch` (or `job`), `interactive`
+        and `stream` select
 
-        (or `job`), `interactive` and `stream` select every trigger of jobs of that
-        type. A job
+        every trigger of jobs of that type. A job matched by a selector fires the
+        trigger it matched.
 
-        matched by a selector fires the trigger it matched. When a job is matched
-        both by id and by
+        When several matched, `manual:<job_ref>` wins, then the job''s `default_trigger`.
+        Archived jobs
 
-        selector, it fires its `default_trigger` if that is among the matched triggers,
-        otherwise
+        are never matched, and neither are externally controlled ones: their external
+        runner starts
 
-        one of the matched triggers. Archived jobs are never matched, and neither
-        are externally
+        them, and one named in `job_ids` is listed in `failed`.
 
-        controlled ones: their external runner starts them, and one named in `job_ids`
-        is listed in
 
-        `failed`.
+        A job that fires its `schedule:` trigger is treated as by the scheduler: when
+        its last completed
+
+        run already covers the schedule''s current period, it is skipped with `skipped_already_covered`.
+
+        `refresh` starts it anyway.
 
 
         Jobs start upstream first, and each must pass the freshness check: a job whose
@@ -6922,16 +6926,13 @@ paths:
         creating runs.
 
 
-        Requires the viewer role (or higher) in the workspace. Viewers may run only
-        jobs that declare
+        A single job that declares write access rejects the whole request with 403
+        when the caller may
 
-        read or no data access; a job that declares write access needs the developer
-        role, and a single
+        only read data. A job definition that declares no access is judged by its
+        profile: `access`
 
-        such job rejects the whole request with 403. A job definition that declares
-        no access is judged
-
-        by its profile: `access` reads, any other profile writes.
+        reads, any other profile writes.
 
 
         Each job runs under its own profile. The deprecated `profile` is accepted
@@ -7014,9 +7015,6 @@ paths:
       description: '
 
         Gets a job for a workspace by its ID. Find a job by its ref with `list_jobs`.
-
-
-        Requires the viewer role (or higher) in the workspace.
 
         '
       operationId: get_job
@@ -7112,9 +7110,6 @@ paths:
         runner until it is
 
         unarchived or a deploy lists it again. Idempotent.
-
-
-        Requires the developer role (or higher) in the workspace.
 
         '
       operationId: archive_job
@@ -7215,9 +7210,6 @@ paths:
 
         otherwise a deploy leaves it alone. The public URL is untouched. Idempotent.
 
-
-        Requires the developer role (or higher) in the workspace.
-
         '
       operationId: pause_job
       parameters:
@@ -7307,9 +7299,6 @@ paths:
         no public URL, and a deploy that makes a job externally controlled clears
         its URL.
 
-
-        Requires the developer role (or higher) in the workspace.
-
         '
       operationId: publish_job
       parameters:
@@ -7392,9 +7381,6 @@ paths:
 
         `externally_controlled`. Idempotent.
 
-
-        Requires the developer role (or higher) in the workspace.
-
         '
       operationId: resume_job
       parameters:
@@ -7474,9 +7460,6 @@ paths:
 
         definition; a pause is not restored. Idempotent.
 
-
-        Requires the developer role (or higher) in the workspace.
-
         '
       operationId: unarchive_job
       parameters:
@@ -7555,9 +7538,6 @@ paths:
         the job is
 
         no longer reachable through its public URL, and `public_url` is `null`.
-
-
-        Requires the developer role (or higher) in the workspace.
 
         '
       operationId: unpublish_job
@@ -7641,9 +7621,6 @@ paths:
 
         Also records this workspace as your latest, which `get_me` returns in `latest_workspace`.
 
-
-        Requires the viewer role (or higher) in the workspace.
-
         '
       operationId: get_workspace_me
       parameters:
@@ -7697,7 +7674,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
           description: Internal Server Error
-      summary: WorkspaceMe
+      summary: GetWorkspaceMe
       tags:
       - me
       - workspaces
@@ -7716,9 +7693,6 @@ paths:
         member
 
         role are not listed.
-
-
-        Requires the viewer role (or higher) in the workspace.
 
         '
       operationId: list_workspace_members

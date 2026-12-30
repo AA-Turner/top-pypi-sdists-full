@@ -34,7 +34,7 @@ from cayu.runtime._task_store_operation_boundary import (
     raise_task_store_operation_failure,
     task_store_verified_task_worker_capability_is_complete,
 )
-from cayu.runtime.application_lifecycle import ApplicationAdmissionsSealed
+from cayu.runtime.application_lifecycle import ApplicationAdmissionsSealed, ReleaseDraining
 from cayu.runtime.work_attempt_lifecycle import (
     WorkAttemptLifecycleSettlement,
     WorkAttemptPreEntrySettlementEvidence,
@@ -46,6 +46,8 @@ from cayu.runtime.work_attempt_lifecycle import (
 )
 from cayu.sessions.records import SessionStatus
 from cayu.sessions.requests import RunRequest
+from cayu.tasks._terminalization import _keep_store_loss_recognizable
+from cayu.tasks._worker_store_calls import mark_store_failure
 from cayu.tasks.admission import (
     WORK_ATTEMPT_ADMISSION_LEASE_MAX_SECONDS,
     WorkAttemptAdmission,
@@ -337,9 +339,10 @@ class VerifiedTaskWorker:
         ):
             raise ValueError("VerifiedTaskWorker accepts queue scope filters, not display filters.")
         if selected.types is not None:
-            if len(selected.types) > 1:
+            if len(selected.types) == 1:
+                selected = selected.model_copy(update={"type": selected.types[0], "types": None})
+            elif not isinstance(handler, _RegisteredHandlers):
                 raise ValueError("VerifiedTaskWorker claims one task type; give type, not types.")
-            selected = selected.model_copy(update={"type": selected.types[0], "types": None})
         self.app = app
         self._completion = app._verified_completion
         self.store = app.task_store
@@ -360,6 +363,7 @@ class VerifiedTaskWorker:
         self._adapter_runner = LeasedAdapterRunner[None]()
         self._closed = False
         self._recovery_cursor: str | None = None
+        self._recovery_type_index = 0
         from cayu.tasks._group_maintenance import TaskGroupMaintenance
 
         self._group_maintenance = TaskGroupMaintenance.for_store(self.store)
@@ -389,7 +393,7 @@ class VerifiedTaskWorker:
         mutation: str | None = None,
     ) -> _T:
         outcome = await capture_task_store_operation(
-            lambda factory=factory: self._boxed(factory),
+            lambda factory=factory: _keep_store_loss_recognizable(lambda: self._boxed(factory)),
             operation_name=name,
             redactor=self.app._secret_redactor,
             mutation_store=self.store if mutation is not None else None,
@@ -397,7 +401,7 @@ class VerifiedTaskWorker:
         )
         del factory
         if outcome.failure is not None:
-            raise_task_store_operation_failure(outcome.failure)
+            raise_task_store_operation_failure(mark_store_failure(self.store, outcome.failure))
         if outcome.result is None:
             raise RuntimeError("Verified worker operation returned no result.")
         return outcome.result[0]
@@ -783,7 +787,11 @@ class VerifiedTaskWorker:
     async def _run_claimed(self, task: Task) -> int:
         """Run one task this worker's id has claimed until it settles; 1 once handled."""
 
-        step = await self._run_owned(lambda: self._step_with(lambda: self._run_claimed_task(task)))
+        # The generic worker holds admission through this claim. A second
+        # selection check could strand a task it has already taken.
+        step = await self._run_owned(
+            lambda: self.app._run_worker_cleanup(lambda: self._run_claimed_task(task))
+        )
         return 0 if step is None else step.handled
 
     async def _recover_one(self) -> int:
@@ -795,12 +803,18 @@ class VerifiedTaskWorker:
         """
 
         async def discover() -> DurableWorkerStep:
-            while True:
-                step = await self._discover_unfinished_attempt()
-                if step is not None:
-                    return step
-                if self._recovery_cursor is None:
-                    return DurableWorkerStep(idle=True)
+            # Store discovery accepts a single type. Finish each scoped scan
+            # before advancing, so a cursor never skips rows of another type.
+            type_count = len(self.query.types) if self.query.types else 1
+            for _ in range(type_count):
+                while True:
+                    step = await self._discover_unfinished_attempt()
+                    if step is not None:
+                        return step
+                    if self._recovery_cursor is None:
+                        break
+                self._recovery_type_index = (self._recovery_type_index + 1) % type_count
+            return DurableWorkerStep(idle=True)
 
         step = await self._run_owned(lambda: self._step_with(discover))
         return 0 if step is None else step.handled
@@ -1039,6 +1053,8 @@ class VerifiedTaskWorker:
             return DurableWorkerStep(stop=True)
         try:
             return await self.app._run_worker_step(action)
+        except ReleaseDraining:
+            return DurableWorkerStep(stop=True)
         except ApplicationAdmissionsSealed:
             # Only this worker's own closing app is shutdown; nothing terminal
             # was recorded, and the claim expires and is reclaimed as after a
@@ -1107,7 +1123,11 @@ class VerifiedTaskWorker:
         # One immutable-ID candidate per step keeps discovery bounded. A live
         # verifier does not prevent this same step from claiming unrelated work.
         scope = TaskAggregateFilter(
-            type=self.query.type,
+            type=(
+                self.query.types[self._recovery_type_index]
+                if self.query.types is not None
+                else self.query.type
+            ),
             session_id=self.query.session_id,
             parent_task_id=self.query.parent_task_id,
             assigned_agent_name=self.query.assigned_agent_name,
@@ -2315,8 +2335,11 @@ def registered_verified_task_worker(
         return None
     scope = None
     if query is not None:
+        if query.has_work_contract is False:
+            return None
         scope = TaskQuery(
-            type=query.type if query.types is None or len(query.types) != 1 else query.types[0],
+            type=query.type,
+            types=query.types,
             session_id=query.session_id,
             parent_task_id=query.parent_task_id,
             assigned_agent_name=query.assigned_agent_name,

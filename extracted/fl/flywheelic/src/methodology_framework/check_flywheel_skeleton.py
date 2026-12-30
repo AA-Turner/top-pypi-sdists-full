@@ -16,14 +16,18 @@ import json
 import sys
 from pathlib import Path
 
+import yaml
+
 from methodology_framework.build_playbook import (
     extract_bindings,
     extract_version,
     find_unreplaced,
+    load_bindings_config,
     substitute,
 )
 from methodology_framework.flywheel_skeleton import (
     MANIFEST_PATH,
+    STORY_PR_SUITE_PATH,
     SkeletonValidationResult,
     check_manifest_class_b_exclusion,
     check_manifest_shape,
@@ -35,7 +39,11 @@ from methodology_framework.flywheel_workflow_refs import (
     check_workflow_refs,
     format_mismatch,
 )
-from methodology_framework.materialize_flywheel_skeleton import _safe_skeleton_path
+from methodology_framework.materialize_flywheel_skeleton import (
+    _render_story_pr_suite,
+    _safe_skeleton_path,
+    _suite_lane_pin,
+)
 
 # The only wrapper allowed to carry no upstream Flywheel ``uses:`` ref: the
 # version guard runs entirely locally. Every other wrapper must reference an
@@ -148,6 +156,26 @@ def _check_playbook_bindings(repo_root: Path) -> list[str]:
     return []
 
 
+def _check_story_pr_suite(repo_root: Path) -> list[str]:
+    workflow = repo_root / STORY_PR_SUITE_PATH
+    bindings_path = repo_root / ".flywheel/playbook-bindings.yml"
+    manifest_path = repo_root / MANIFEST_PATH
+    if not all(path.is_file() for path in (workflow, bindings_path, manifest_path)):
+        return []
+    try:
+        bindings = load_bindings_config(bindings_path.read_text(encoding="utf-8"))
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        version = manifest.get("flywheel_package_version") if isinstance(manifest, dict) else None
+        if not isinstance(version, str):
+            raise ValueError(f"{MANIFEST_PATH} must specify flywheel_package_version")
+        expected = _render_story_pr_suite(version, _suite_lane_pin(bindings))
+        if yaml.safe_load(workflow.read_text(encoding="utf-8")) != yaml.safe_load(expected):
+            return [f"{STORY_PR_SUITE_PATH}: differs from the managed render; rematerialize it"]
+    except (OSError, ValueError, yaml.YAMLError) as exc:
+        return [f"{STORY_PR_SUITE_PATH}: cannot validate suite workflow: {exc}"]
+    return []
+
+
 def validate_skeleton(repo_root: Path) -> SkeletonValidationResult:
     """Run all skeleton validation checks and return aggregated results."""
     result = SkeletonValidationResult()
@@ -163,7 +191,7 @@ def validate_skeleton(repo_root: Path) -> SkeletonValidationResult:
         result.missing_files += check_router_skill_files(repo_root)
     except ValueError as exc:
         result.playbook_errors.append(f"Router skill: {exc}")
-    result.content_errors = check_skeleton_content(repo_root)
+    result.content_errors = check_skeleton_content(repo_root) + _check_story_pr_suite(repo_root)
     return result
 
 

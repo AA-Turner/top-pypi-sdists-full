@@ -71,6 +71,12 @@ from cayu.runtime._fork_refusals import (
     FORK_ORPHANED_CALL_REFUSAL,
     fork_allowance_refusal,
 )
+from cayu.runtime._held_tool_call_stop import (
+    ASKED_CHECKPOINT_KEY,
+    still_asked_for,
+    withdrawn,
+)
+from cayu.runtime._held_tool_calls import without_hold_marks
 from cayu.runtime._interruption_coordinator import (
     _PENDING_SESSION_INTERRUPT_CHECKPOINT_KEY,
 )
@@ -87,6 +93,12 @@ from cayu.runtime._tool_invocation.context import (
 from cayu.runtime._tool_invocation.hooks import (
     _redact_event_for_invocation,
 )
+from cayu.runtime._tool_invocation.planned_runs import (
+    approved_plan_refusal,
+    decide_with_plan,
+    decision_strength,
+    plans_runs,
+)
 from cayu.runtime._tool_round_staging import (
     _event_with_tool_round_authority,
     _redactor_for_tool_calls,
@@ -99,7 +111,10 @@ from cayu.sessions._checkpoint_mutations import runtime_publication_checkpoint_v
 from cayu.sessions._checkpoint_secret_validation import (
     require_secret_free_durable_object as _require_secret_free_durable_object,
 )
-from cayu.sessions._tool_call_proposal_record import session_held_tool_call
+from cayu.sessions._tool_call_proposal_record import (
+    session_held_tool_call,
+    session_tool_call_proposal,
+)
 from cayu.sessions.event_queries import EventQuery
 from cayu.sessions.fork_overlays import carries_fork_overlay
 from cayu.sessions.records import Session, SessionStatus
@@ -261,6 +276,20 @@ def _taint_policy(policy: ToolPolicy) -> TaintAwareToolPolicy | None:
     return found[0] if len(found) == 1 else None
 
 
+def _policys_own(result: Any) -> ToolPolicyResult:
+    """A policy's result, checked, without the marks only the runtime writes."""
+
+    return without_hold_marks(tool_execution.validate_tool_policy_result(result))
+
+
+def _ask_instead_of_holding(decided: ToolPolicyResult) -> ToolPolicyResult:
+    """Require an approval where a call can't be held: a person decides either way."""
+
+    if decided.decision is not ToolPolicyDecision.HOLD:
+        return decided
+    return decided.model_copy(update={"decision": ToolPolicyDecision.REQUIRE_APPROVAL})
+
+
 def _ask_when_held(session: Session, decided: ToolPolicyResult) -> ToolPolicyResult:
     """Require an approval where the policy allows a call that another session held.
 
@@ -279,14 +308,42 @@ def _ask_when_held(session: Session, decided: ToolPolicyResult) -> ToolPolicyRes
     )
 
 
+_STOPPED_BEFORE_ASKED = (
+    "Not run: the conversation that made this call was stopped before a person was asked."
+)
+
+
 # These built-ins own content-free command validation before effects.
 # Their schemas are provider hints; replacing the preflight would lose
 # selector/process denial codes and their repair instructions.
 _SELF_VALIDATING_TOOLS = (ExecCommandTool, RunCommandTool, ApplyPatchTool)
 
+_UNAVAILABLE_TOOL_ARGUMENTS_ERROR = (
+    "Invalid arguments: the arguments were not a valid JSON object. "
+    "Correct the call; approval cannot repair invalid arguments."
+)
 
-def _registered_tool_argument_error(registered_tool, arguments):
-    if registered_tool is None or isinstance(registered_tool.tool, _SELF_VALIDATING_TOOLS):
+
+def unavailable_arguments_policy_result() -> ToolPolicyResult:
+    """Return a fresh policy denial for a call whose wire arguments could not be decoded."""
+    return ToolPolicyResult(
+        decision=ToolPolicyDecision.DENY,
+        reason=_UNAVAILABLE_TOOL_ARGUMENTS_ERROR,
+        metadata={"reason": "invalid_arguments"},
+    )
+
+
+def _registered_tool_argument_error(
+    registered_tool,
+    arguments,
+    *,
+    arguments_state: Literal["finalized", "unavailable"] = "finalized",
+):
+    if registered_tool is None:
+        return None
+    if arguments_state == "unavailable":
+        return _UNAVAILABLE_TOOL_ARGUMENTS_ERROR
+    if isinstance(registered_tool.tool, _SELF_VALIDATING_TOOLS):
         return None
     error = tool_argument_validation_error(arguments, registered_tool.schema)
     return registered_tool.tool._argument_error(arguments) if error is None else error
@@ -313,11 +370,13 @@ class ToolInvocationAdmission:
         event_writer: RuntimeEventWriter,
         secret_redactor: SecretRedactor,
         clock: Callable[[], datetime],
+        tool_timeout_seconds: float | None = None,
     ) -> None:
         self._session_store = session_store
         self._event_writer = event_writer
         self._secret_redactor = secret_redactor
         self._clock = clock
+        self._tool_timeout_seconds = tool_timeout_seconds
 
     def _targeted_tool_use_request(
         self,
@@ -497,6 +556,7 @@ class ToolInvocationAdmission:
                 id=call.id,
                 name=model_tool_name,
                 arguments=copy_durable_json_value(call.transcript_arguments, "arguments"),
+                arguments_state=call.arguments_state,
                 targeted_tool_grant_id=call.targeted_tool_grant_id,
                 model_tool_name=model_tool_name,
                 targeted_tool_rejection=rejected_targeted_tool_invocation(
@@ -736,7 +796,7 @@ class ToolInvocationAdmission:
                     )
                 ):
                     rejection_reason = TargetedToolUseRejectionReason.CATALOGUE_DRIFT
-                elif not validate_effective_tool_arguments(
+                elif call.arguments_state == "unavailable" or not validate_effective_tool_arguments(
                     effective_arguments,
                     descriptor.input_schema_copy(),
                 ):
@@ -926,7 +986,7 @@ class ToolInvocationAdmission:
                 continue
             if descriptor is None:  # pragma: no cover - explicit rejection above
                 raise AssertionError("Callable targeted grant lost its registered descriptor.")
-            if not validate_effective_tool_arguments(
+            if call.arguments_state == "unavailable" or not validate_effective_tool_arguments(
                 effective_arguments,
                 descriptor.input_schema_copy(),
             ):
@@ -1192,6 +1252,101 @@ class ToolInvocationAdmission:
         approved_arguments: bool = False,
         inner_tool: runtime_records.RegisteredTool | None = None,
         place: ToolPlace | None = None,
+        with_plan: bool = True,
+        may_hold: bool = False,
+    ) -> ToolPolicyResult:
+        """Authorize one call, and with it the runs its tool plans (``Tool.planned_runs``).
+
+        The arguments are ``_authorize_one``'s. A planned run is asked about like the run
+        itself, marked as a dry run: a policy that counts calls counts the run when it is made.
+        ``with_plan=False`` asks about the call alone. A run the policy would hold holds the call.
+        """
+
+        # A proposal's session asks its person there, for the call and for its runs.
+        may_hold = may_hold and (
+            inner_tool is not None or session_tool_call_proposal(session.metadata) is None
+        )
+
+        async def one(
+            call: runtime_records.ToolCallRequest,
+            labels: Iterable[str] | None,
+            inner: runtime_records.RegisteredTool | None,
+            at: ToolPlace | str | None,
+            dry: bool,
+        ) -> ToolPolicyResult:
+            return await self._authorize_one(
+                session=session,
+                registered_agent=registered_agent,
+                registered_environment=registered_environment,
+                tool_call=call,
+                request_metadata=request_metadata,
+                taint_labels=labels,
+                tool_round_id=tool_round_id,
+                recorded_scope=recorded_scope,
+                dry_run=dry,
+                reauthorization=reauthorization,
+                approved_arguments=approved_arguments,
+                inner_tool=inner,
+                place=at,
+                may_hold=may_hold,
+            )
+
+        decided = await one(tool_call, taint_labels, inner_tool, place, dry_run)
+        tool = registered_agent.executable_tool(tool_call.name) if inner_tool is None else None
+        if (
+            not with_plan
+            or tool is None
+            or not plans_runs(tool)
+            or decided.decision is ToolPolicyDecision.DENY
+        ):
+            return decided
+        return await decide_with_plan(
+            decided,
+            tool=tool,
+            tool_call=tool_call,
+            proposal_only=registered_agent.proposal_tool_names,
+            taint_labels=taint_labels or (),
+            labels_from=lambda name: _taint_labels_for_source_tool(
+                registered_agent, name, policy_result=None
+            ),
+            ask=lambda inner, call, at, labels: one(call, labels, inner, at, True),
+            redactor=self._secret_redactor,
+            time_limit=self._tool_timeout_seconds,
+        )
+
+    async def plan_still_approved(
+        self,
+        registered_agent: runtime_records.RegisteredAgentState,
+        tool_call: runtime_records.ToolCallRequest,
+    ) -> bool:
+        """Whether the call's tool still plans the runs stored with the call."""
+
+        return (
+            await approved_plan_refusal(
+                registered_agent.executable_tool(tool_call.name),
+                tool_call,
+                time_limit=self._tool_timeout_seconds,
+            )
+            is None
+        )
+
+    async def _authorize_one(
+        self,
+        *,
+        session: Session,
+        registered_agent: runtime_records.RegisteredAgentState,
+        registered_environment: runtime_records.RegisteredEnvironment | None,
+        tool_call: runtime_records.ToolCallRequest,
+        request_metadata: dict[str, Any],
+        taint_labels: Iterable[str] | None,
+        tool_round_id: str | None,
+        recorded_scope: PendingToolApproval | PendingUserInput | None,
+        dry_run: bool,
+        reauthorization: bool,
+        approved_arguments: bool,
+        inner_tool: runtime_records.RegisteredTool | None,
+        place: ToolPlace | str | None,
+        may_hold: bool,
     ) -> ToolPolicyResult:
         """Authorize one call; ``recorded_scope`` replays a pause's own environment scope.
 
@@ -1201,13 +1356,19 @@ class ToolInvocationAdmission:
         its re-check marker, and only ``approved_arguments`` (a re-check of
         arguments a person approved) both re-check markers; request metadata can't.
         ``inner_tool`` is a tool another tool runs in ``place``, not the one the agent
-        registered under that name.
+        registered under that name. Of a planned run's place only the name exists yet.
+        Only a caller that says ``may_hold`` gets ``HOLD`` back. For any other, a call the
+        policy would hold requires an approval, and so does one that a proposal's session makes.
         """
 
         registered_tool = (
             registered_agent.executable_tool(tool_call.name) if inner_tool is None else inner_tool
         )
-        error = _registered_tool_argument_error(registered_tool, tool_call.arguments)
+        error = _registered_tool_argument_error(
+            registered_tool,
+            tool_call.arguments,
+            arguments_state=tool_call.arguments_state,
+        )
         if error is not None:
             return ToolPolicyResult(
                 decision=ToolPolicyDecision.DENY,
@@ -1258,10 +1419,11 @@ class ToolInvocationAdmission:
             metadata=policy_metadata,
         )
         if place is not None:
-            request.place = place.name
-            request.workspace_id = getattr(place.workspace, "id", None)
+            workspace = None if isinstance(place, str) else place.workspace
+            request.place = place if isinstance(place, str) else place.name
+            request.workspace_id = getattr(workspace, "id", None)
             request.workspace_id_explicit = (
-                getattr(place.workspace, "workspace_id_explicit", False) is True
+                getattr(workspace, "workspace_id_explicit", False) is True
             )
         argument_sets = (
             (request.arguments,)
@@ -1277,18 +1439,18 @@ class ToolInvocationAdmission:
         if len(argument_sets) == 1:
             if argument_sets[0] is not request.arguments:
                 request.arguments = copy_durable_json_value(argument_sets[0], "policy arguments")
-            decided = tool_execution.validate_tool_policy_result(
-                await registered_agent.tool_policy.authorize(request)
-            )
+            decided = _policys_own(await registered_agent.tool_policy.authorize(request))
+            if not may_hold:
+                decided = _ask_instead_of_holding(decided)
             return _ask_when_held(session, decided) if may_wait else decided
         selected: ToolPolicyResult | None = None
         metadata: dict[str, Any] = {}
+        windows: list[float] = []
+        replay_after_worker_loss: list[bool] = []
         for arguments in argument_sets:
             projected = request.model_copy(deep=True)
             projected.arguments = copy_durable_json_value(arguments, "policy arguments")
-            result = tool_execution.validate_tool_policy_result(
-                await registered_agent.tool_policy.authorize(projected)
-            )
+            result = _policys_own(await registered_agent.tool_policy.authorize(projected))
             if result.decision is ToolPolicyDecision.DENY:
                 return result
             # One batch has one approval/evidence record. Distinct gates or
@@ -1301,24 +1463,42 @@ class ToolInvocationAdmission:
                     reason="Batch targets require different policy evidence; call them separately.",
                 )
             metadata.update(result.metadata)
-            if selected is None:
+            # One person answers for every part, so the shortest window of any is the call's,
+            # whichever decision is taken for it; replay after worker loss holds only if every
+            # approval-requiring part opted in.
+            if result.decision is not ToolPolicyDecision.ALLOW:
+                if result.approval_expires_in_seconds is not None:
+                    windows.append(result.approval_expires_in_seconds)
+                replay_after_worker_loss.append(result.replay_after_worker_loss)
+            if selected is None or decision_strength(result) > decision_strength(selected):
                 selected = result
-            elif result.decision is ToolPolicyDecision.REQUIRE_APPROVAL:
-                if selected.decision is ToolPolicyDecision.REQUIRE_APPROVAL:
-                    expiries = [
-                        value
-                        for value in (
-                            selected.approval_expires_in_seconds,
-                            result.approval_expires_in_seconds,
-                        )
-                        if value is not None
-                    ]
-                    selected.approval_expires_in_seconds = min(expiries) if expiries else None
-                else:
-                    selected = result
         assert selected is not None
-        selected = selected.model_copy(update={"metadata": metadata})
+        selected = selected.model_copy(
+            update={
+                "metadata": metadata,
+                "approval_expires_in_seconds": min(windows, default=None),
+                **(
+                    {"replay_after_worker_loss": all(replay_after_worker_loss)}
+                    if selected.decision is ToolPolicyDecision.REQUIRE_APPROVAL
+                    and replay_after_worker_loss
+                    else {}
+                ),
+            }
+        )
+        if not may_hold:
+            selected = _ask_instead_of_holding(selected)
         return _ask_when_held(session, selected) if may_wait else selected
+
+    async def refuse_after_stop(
+        self, session: Session, decided: ToolPolicyResult
+    ) -> ToolPolicyResult:
+        """Deny a call that is about to wait when the conversation that held it was stopped."""
+
+        if decided.decision is not ToolPolicyDecision.REQUIRE_APPROVAL or await still_asked_for(
+            self._session_store, session
+        ):
+            return decided
+        return ToolPolicyResult(decision=ToolPolicyDecision.DENY, reason=_STOPPED_BEFORE_ASKED)
 
     async def prior_taint_labels(
         self,
@@ -1406,6 +1586,10 @@ class ToolInvocationAdmission:
             raise RuntimeError("Session already has a pending tool approval.")
 
         round_ttls = [policy_result.approval_expires_in_seconds]
+        replay_after_worker_loss = (
+            policy_result.decision is ToolPolicyDecision.REQUIRE_APPROVAL
+            and policy_result.replay_after_worker_loss
+        )
         if policy_outcomes is not None:
             round_ttls.extend(
                 outcome.result.approval_expires_in_seconds
@@ -1413,10 +1597,23 @@ class ToolInvocationAdmission:
                 if outcome.result is not None
                 and outcome.result.decision == ToolPolicyDecision.REQUIRE_APPROVAL
             )
+            replay_after_worker_loss = replay_after_worker_loss and all(
+                outcome.result.replay_after_worker_loss
+                for outcome in policy_outcomes
+                if outcome.result is not None
+                and outcome.result.decision == ToolPolicyDecision.REQUIRE_APPROVAL
+            )
         bounded_ttls = [ttl for ttl in round_ttls if ttl is not None]
+        requested_at = self._clock()
         expires_at: datetime | None = None
         if bounded_ttls:
-            expires_at = self._clock() + timedelta(seconds=min(bounded_ttls))
+            expires_at = requested_at + timedelta(seconds=min(bounded_ttls))
+        pending_calls = approval_support.pending_tool_call_approvals(
+            tool_calls=tool_calls,
+            policy_outcomes=policy_outcomes,
+            active_taint_by_id=active_taint_by_id,
+            redactor=redactor,
+        )
         approval = PendingToolApproval(
             approval_id=str(uuid4()),
             **tool_round_identity.payload(),
@@ -1429,10 +1626,7 @@ class ToolInvocationAdmission:
             workspace_id_explicit=_workspace_id_explicit(registered_environment),
             task_id=task_id,
             execution_profile_fingerprint=pending_round.execution_profile_fingerprint,
-            publish_arguments=_tool_round_publishes_arguments(
-                registered_agent,
-                tool_calls,
-            ),
+            publish_arguments=_tool_round_publishes_arguments(registered_agent, pending_calls),
             secret_resolution_scope=(
                 pending_approval_reader.tool_round_secret_resolution_scope(pending_round)
             ),
@@ -1442,12 +1636,7 @@ class ToolInvocationAdmission:
             metadata=copy_durable_metadata(
                 redactor.redact_json_values(policy_result.metadata),
             ),
-            tool_calls=approval_support.pending_tool_call_approvals(
-                tool_calls=tool_calls,
-                policy_outcomes=policy_outcomes,
-                active_taint_by_id=active_taint_by_id,
-                redactor=redactor,
-            ),
+            tool_calls=pending_calls,
             structured_output=copy_structured_output_spec(structured_output),
             thinking=thinking,
             max_steps=max_steps,
@@ -1461,6 +1650,7 @@ class ToolInvocationAdmission:
             ),
             retry_policy=copy_retry_policy(retry_policy) if retry_policy is not None else None,
             expires_at=expires_at,
+            replay_after_worker_loss=replay_after_worker_loss,
             approval_context=await approval_context(
                 session_store=self._session_store,
                 session_id=session.id,
@@ -1535,6 +1725,12 @@ class ToolInvocationAdmission:
                 if current_checkpoint is None
                 else copy_durable_record(current_checkpoint, "checkpoint")
             )
+            if session_held_tool_call(session) is not None:
+                if withdrawn(current):
+                    raise RuntimeError(_STOPPED_BEFORE_ASKED)
+                # The store compares each key that this changes: a stop that withdraws the
+                # proposal from here on makes the publication fail.
+                current[ASKED_CHECKPOINT_KEY] = True
             if (
                 current.get(pending_rounds.PENDING_TOOL_ROUND_CHECKPOINT_KEY)
                 != source_round_payload
@@ -1619,6 +1815,7 @@ class ToolInvocationAdmission:
                 _event_with_tool_round_authority(
                     Event(
                         type=EventType.TOOL_CALL_APPROVAL_REQUESTED,
+                        timestamp=requested_at,
                         session_id=session.id,
                         agent_name=registered_agent.spec.name,
                         environment_name=_environment_name(registered_environment),
@@ -1790,8 +1987,11 @@ class ToolInvocationAdmission:
 
         if durable_tool_calls is not None:
             if [
-                (call.tool_call_id, call.tool_name, call.arguments) for call in durable_tool_calls
-            ] != [(call.id, call.name, call.arguments) for call in tool_calls]:
+                (call.tool_call_id, call.tool_name, call.arguments, call.arguments_state)
+                for call in durable_tool_calls
+            ] != [
+                (call.id, call.name, call.arguments, call.arguments_state) for call in tool_calls
+            ]:
                 raise RuntimeError(
                     "Durable recovery policy calls do not match the pending tool round."
                 )
@@ -1860,6 +2060,12 @@ class ToolInvocationAdmission:
                 policy_result = restored
                 policy_evidence = ToolPolicyEvidence.AUTHORITATIVE
                 active_taint_labels[tool_call.id] = durable_taint_labels[tool_call.id]
+            elif tool_call.arguments_state == "unavailable":
+                # Calls whose wire arguments could not be decoded are always
+                # refused before any policy runs, so recovery never has an
+                # ambiguous policy outcome for them.
+                policy_result = unavailable_arguments_policy_result()
+                policy_evidence = ToolPolicyEvidence.AUTHORITATIVE
             else:
                 policy_result = None
                 policy_evidence = ToolPolicyEvidence.AMBIGUOUS
@@ -1918,6 +2124,25 @@ class ToolInvocationAdmission:
                 pending_approval=None,
                 active_taint_labels=active_taint_labels,
             )
+        if (
+            authoritative_approval_tool_call or ambiguous_tool_call
+        ) is not None and not await still_asked_for(self._session_store, session):
+            # A held call has its session to itself, so the refusal is about that one call.
+            refusal = ToolPolicyResult(
+                decision=ToolPolicyDecision.DENY, reason=_STOPPED_BEFORE_ASKED
+            )
+            return runtime_records.ToolRoundPolicyPlan(
+                outcomes=[
+                    runtime_records.ToolCallPolicyOutcome(
+                        call=outcome.call,
+                        result=refusal,
+                        evidence=ToolPolicyEvidence.AUTHORITATIVE,
+                    )
+                    for outcome in policy_outcomes
+                ],
+                pending_approval=None,
+                active_taint_labels=active_taint_labels,
+            )
         # A durable REQUIRE_APPROVAL decision must own the visible gate even
         # when an earlier sibling is ambiguous. Otherwise a "continue safely"
         # acknowledgement for the ambiguous call could also execute the
@@ -1973,13 +2198,16 @@ def _tool_dispatch_authority_is_current(
 
 def _tool_round_publishes_arguments(
     registered_agent: runtime_records.RegisteredAgentState,
-    tool_calls: list[runtime_records.ToolCallRequest],
+    calls: list[PendingToolCallApproval],
 ) -> bool:
-    """Require every paused call to permit one shared argument projection."""
+    """Require every paused call, and each run it plans, to permit one shared projection."""
 
-    for tool_call in tool_calls:
-        registered_tool = registered_agent.executable_tool(tool_call.name)
+    for call in calls:
+        registered_tool = registered_agent.executable_tool(call.tool_name)
         if registered_tool is None or not registered_tool.publish_arguments:
+            return False
+        inner_tools = {inner.name: inner for inner in registered_tool.runs_tools}
+        if not all(inner_tools[run.tool_name].publish_arguments for run in call.planned_runs):
             return False
     return True
 

@@ -32,7 +32,10 @@ class StatusHoldsMixin:
         Aside means the dead-letter folder, marked as a hold: no drain delivers
         from there, and if this process dies mid-barrier the op is still
         VISIBLE (`probe outbox status`, `probe outbox retry`) and the next
-        relaunch's barrier puts an expired hold back. Under the drain lock, so a
+        relaunch's barrier puts an expired hold back. Only closes of the attempt
+        ``old`` was read on: a newer attempt's is its own. One naming no attempt is
+        held naming that one, so put back late it can never end a newer attempt (the
+        server lets a close with no epoch through). Under the drain lock, so a
         worker can never be delivering one of them at the same moment; if a
         worker holds the lock for more than a few seconds, nothing is held and
         the barrier may deliver them, as before 2.3."""
@@ -43,10 +46,12 @@ class StatusHoldsMixin:
         # a finished run (review of #2019; `_resume_run` then refuses, as a
         # resume of a completed run does). Every other verdict is the dead
         # attempt's, which a requeue continues.
+        epoch = old.get("write_epoch")
         doomed = [
             name
             for name, op in ops.items()
-            if (
+            if (epoch is None or (op.get("body") or {}).get("write_epoch") in (None, epoch))
+            and ((
                 op.get("method") == "PATCH"
                 and "status" in (op.get("body") or {})
                 and (op.get("body") or {}).get("status") != "completed"
@@ -58,7 +63,7 @@ class StatusHoldsMixin:
                 op.get("method") == "POST"
                 and str(op.get("path") or "").endswith("/release")
                 and (op.get("body") or {}).get("exit_status") != "completed"
-            )
+            ))
         ]
         if not doomed:
             return []
@@ -110,6 +115,8 @@ class StatusHoldsMixin:
                     "put back if it does not"
                 )
                 op["blocking"] = False
+                if epoch is not None:
+                    op["body"] = {**(op.get("body") or {}), "write_epoch": epoch}
                 self._move_op(path, self.journal.failed_dir / name, op)
                 remember_failed_run(self.journal.failed_dir / name, op)
                 held.append(name)

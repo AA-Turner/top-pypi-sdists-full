@@ -155,6 +155,9 @@ class TestTemplateDefaults:
         [
             "methodology/templates/story.md",
             "packaged:templates/stories/_template.md",
+            "packaged:templates/seed/loop-smoke.template.md",
+            "tests/fixtures/review_evals/07-retro-candidate-rules/resources/base/"
+            "methodology/templates/story.md",
         ],
     )
     def test_defaults_match_the_shipped_template(self, source: str) -> None:
@@ -167,7 +170,10 @@ class TestTemplateDefaults:
             content = (REPO_ROOT / source).read_text(encoding="utf-8")
         fields = post_exec_fields(content)
         assert fields is not None
-        assert fields == dict(TEMPLATE_DEFAULTS), (
+        expected = dict(TEMPLATE_DEFAULTS)
+        if source == "packaged:templates/seed/loop-smoke.template.md":
+            del expected["implementation_pr"]
+        assert fields == expected, (
             "the gate's default definition drifted from the story template's post-exec block"
         )
 
@@ -176,6 +182,25 @@ class TestTemplateDefaults:
 
     def test_populated_block_does_not_read_as_default(self) -> None:
         assert not is_default_post_exec_block(story(POPULATED_SECTION))
+
+    @pytest.mark.parametrize("field", ["base_run", "passing_run"])
+    def test_regression_evidence_alone_counts_as_populated(self, field: str) -> None:
+        section = DEFAULT_SECTION.replace(f'{field}: ""', f'{field}: "pytest -q; quoted summary"')
+        assert not is_default_post_exec_block(story(section))
+
+    def test_empty_regression_evidence_values_count_as_absent(self) -> None:
+        section = DEFAULT_SECTION.replace('base_run: ""', "base_run:").replace(
+            'passing_run: ""', 'passing_run: "  "'
+        )
+        assert is_default_post_exec_block(story(section))
+
+    @pytest.mark.parametrize("value", ["false", "{base_run: false}", "{typo: ''}"])
+    def test_malformed_regression_evidence_is_not_a_template_default(self, value: str) -> None:
+        section = DEFAULT_SECTION.replace(
+            'regression_evidence:\n  base_run: ""\n  passing_run: ""',
+            f"regression_evidence: {value}",
+        )
+        assert not is_default_post_exec_block(story(section))
 
     def test_not_applicable_block_does_not_read_as_default(self) -> None:
         assert not is_default_post_exec_block(story(NOT_APPLICABLE_SECTION))

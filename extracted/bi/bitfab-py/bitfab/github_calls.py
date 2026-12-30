@@ -249,7 +249,7 @@ def _content(result: dict[str, Any]) -> bytes:
 def response_from_result(result: Any, request: Any) -> requests.Response:
     if not isinstance(result, dict) or not isinstance(result.get("status"), int):
         raise TypeError(
-            "A GitHub call answered during replay must return "
+            "A GitHub call answered during a scenario run must return "
             '{"status": int, "headers": {...}, "json": ...}; got '
             f"{type(result).__name__}."
         )
@@ -417,7 +417,7 @@ def save_whole_reads(params: dict[str, Any], request: Any) -> None:
 def _refused(what: str) -> GitHubCallRefusedError:
     return service_calls.refuse(
         GitHubCallRefusedError(
-            f"{what} was refused during replay so it never reaches GitHub: the "
+            f"{what} was refused during a scenario run so it never reaches GitHub: the "
             "GitHub sandbox is on, and it answers calls to "
             f"{', '.join(sorted(GITHUB_API_HOSTS))} made with requests only, "
             "refusing GitHub calls made with httpx or aiohttp."

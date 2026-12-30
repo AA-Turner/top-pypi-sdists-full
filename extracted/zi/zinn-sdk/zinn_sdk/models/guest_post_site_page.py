@@ -27,8 +27,8 @@ class GuestPostSitePage:
         per_page (int):
         applied (GuestPostSitePageApplied):
         revealed (bool):
-        niche_options (list[GuestPostSitePageNicheOptionsItem] | Unset): Every niche on a row this caller can see, with
-            its row count (for the picker).
+        niche_options (list[GuestPostSitePageNicheOptionsItem] | Unset): Every niche a visible site accepts, with its
+            row count (for the picker). A niche the site refuses is not counted.
     """
 
     data: list[GuestPostSite]

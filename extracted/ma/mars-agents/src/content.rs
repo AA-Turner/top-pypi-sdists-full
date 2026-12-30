@@ -28,13 +28,16 @@
 //! path as sync's exclusion reads it). Nothing from it is installed or recorded.
 
 use crate::layout::Layout;
-use std::collections::HashSet;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use crate::diagnostic::Diagnostic;
 use crate::error::{ConfigError, MarsError};
 use mars_schema::item::ItemKind;
 use mars_schema::names::ItemName;
+use mars_schema::skill_graph::Declared;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ContentScope {
@@ -78,12 +81,14 @@ pub(crate) struct ContentRoots {
     provided_exclude: Vec<ItemName>,
     /// Warnings emitted when loading the primary root's lock failed.
     warnings: Vec<Diagnostic>,
+    /// What [`Self::declared`] has read.
+    declared: RefCell<HashMap<String, Option<Rc<Declared>>>>,
 }
 
 #[derive(Debug)]
 struct InstalledLayer {
     root: ContentRoot,
-    lock: crate::lock::LockFile,
+    lock: crate::lock::InstalledRecords,
     claims: Claims,
 }
 
@@ -216,10 +221,10 @@ impl ContentRoots {
         };
         let root = match crate::lock::load(&primary_root.layout) {
             Ok(lock) => {
-                let claims = Claims::read(&primary_root, &lock);
+                let claims = Claims::read(&primary_root, &lock.installed);
                 Some(InstalledLayer {
                     root: primary_root,
-                    lock,
+                    lock: lock.installed,
                     claims,
                 })
             }
@@ -241,6 +246,7 @@ impl ContentRoots {
             provided_root,
             provided_exclude,
             warnings,
+            declared: RefCell::default(),
         })
     }
 
@@ -260,6 +266,24 @@ impl ContentRoots {
 
     pub(crate) fn skill(&self, skill: &str) -> Lookup {
         self.lookup(ItemKind::Skill, skill)
+    }
+
+    /// The `skills` and `subagents` of the installed `skill`, read once. `None` for a skill that is
+    /// missing or cannot be read, which whoever loads it reports.
+    pub(crate) fn declared(&self, skill: &str) -> Option<Rc<Declared>> {
+        if let Some(known) = self.declared.borrow().get(skill) {
+            return known.clone();
+        }
+        let read = || {
+            let content = std::fs::read_to_string(self.skill(skill).found()?).ok()?;
+            let valid = mars_schema::skill::read(&content).into_valid().ok()?;
+            Some(Rc::new(Declared::from(&valid.fields)))
+        };
+        let declared = read();
+        self.declared
+            .borrow_mut()
+            .insert(skill.to_owned(), declared.clone());
+        declared
     }
 
     /// Reads the winner sync recorded in the primary root's lock and store. When that record is a
@@ -378,7 +402,7 @@ impl ContentRoots {
 
 impl Claims {
     /// Host records (`_provided-*`) redirect to `--provided-root` in place.
-    fn read(root: &ContentRoot, lock: &crate::lock::LockFile) -> Self {
+    fn read(root: &ContentRoot, lock: &crate::lock::InstalledRecords) -> Self {
         let mut claims = Self::default();
         let mut owned = HashSet::new();
         let user_level = root.layout.kind() == crate::layout::RootKind::User;

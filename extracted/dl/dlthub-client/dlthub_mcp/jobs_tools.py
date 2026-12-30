@@ -7,7 +7,6 @@ not to be confused with a dlt pipeline run, which telemetry records.
 from __future__ import annotations
 
 # Python internals
-from typing import Optional
 from uuid import UUID
 
 # Current package
@@ -88,7 +87,7 @@ def dlthub_get_job(
 @with_mcp_tool_telemetry()
 @tool
 def dlthub_list_job_runs(
-    job_ref: Optional[str] = None,
+    job_ref: str | None = None,
     limit: int = PAGE_SIZE,
     offset: int = 0,
     environment: TEnvironmentArgument = None,

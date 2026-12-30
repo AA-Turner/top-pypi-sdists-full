@@ -21,9 +21,156 @@ becomes an independent `q_len = 1` row whose page table lists its attended
 blocks followed by the partial tail block that holds the token itself.
 """
 
+import functools
+
 import jax
+from jax import lax
+from jax.experimental import pallas as pl
+from jax.experimental.pallas import tpu as pltpu
 import jax.numpy as jnp
 from tokamax._src.ops.experimental.qsa.common import config as config_lib
+
+
+def _pallas_lookup_pages_kernel(
+    # Inputs.
+    tables_ref,  # [row_tile, padded_pps] i32
+    logical_ref,  # [row_tile, padded_cols] i32
+    # Outputs.
+    out_ref,  # [row_tile, padded_cols] i32
+    *,
+    num_chunks: int,
+    col_tile: int,
+    lane_tile: int,
+) -> None:
+  """Gathers `tables[r, logical[r, c]]` via 128-lane VMEM chunked lookups."""
+  padded_cols = logical_ref.shape[1]
+  lane_bits = lane_tile.bit_length() - 1
+  lane_mask = lane_tile - 1
+
+  def _lookup_tile(col_start: jax.Array | int, width: int) -> None:
+    logical = logical_ref[:, pl.ds(col_start, width)]
+    chunk_id = lax.shift_right_logical(logical, jnp.int32(lane_bits))
+    lane_idx = lax.bitwise_and(logical, jnp.int32(lane_mask))
+    out = jnp.take_along_axis(
+        tables_ref[:, :lane_tile],
+        lane_idx,
+        axis=1,
+        mode="promise_in_bounds",
+        wrap_negative_indices=False,
+    )
+    for c in range(1, num_chunks):
+      gathered = jnp.take_along_axis(
+          tables_ref[:, c * lane_tile : (c + 1) * lane_tile],
+          lane_idx,
+          axis=1,
+          mode="promise_in_bounds",
+          wrap_negative_indices=False,
+      )
+      out = jnp.where(chunk_id == jnp.int32(c), gathered, out)
+    out_ref[:, pl.ds(col_start, width)] = out
+
+  full_tiles = padded_cols // col_tile
+  rem_cols = padded_cols % col_tile
+  if full_tiles == 1:
+    _lookup_tile(0, col_tile)
+  elif full_tiles > 1:
+    lax.fori_loop(
+        0,
+        full_tiles,
+        lambda tile_idx, _: _lookup_tile(tile_idx * col_tile, col_tile),
+        None,
+    )
+  if rem_cols > 0:
+    _lookup_tile(full_tiles * col_tile, rem_cols)
+
+
+@jax.named_scope("pallas_lookup_pages")
+def _pallas_lookup_pages(
+    tables: jax.Array,
+    logical_page: jax.Array,
+    *,
+    row_tile: int = 8,
+    interpret: bool = False,
+) -> jax.Array:
+  """TPU Pallas VMEM gather for `take_along_axis(tables, logical_page, 1)`.
+
+  Each row tile keeps its entire page table resident in VMEM and processes
+  `logical_page` in 512-column tiles using TPU's 128-lane dynamic gather across
+  `cdiv(pages_per_seq, 128)` table chunks.
+
+  Args:
+    tables: `int32[rows, pages_per_seq]` physical page tables (cast to `int32`
+      if needed).
+    logical_page: `int32[rows, cols]` in-range column indices (cast to `int32`
+      if needed).
+    row_tile: Rows per Pallas VMEM tile (typically `tpu_info.num_sublanes`).
+    interpret: Whether to run Pallas in CPU interpret mode.
+
+  Returns:
+    `int32[rows, cols]` selected page IDs.
+  """
+  lane_tile = 128
+  max_col_tile = 512
+
+  if tables.ndim != 2 or logical_page.ndim != 2:
+    raise ValueError(
+        f"Expected 2D tables and logical_page, got {tables.shape} and"
+        f" {logical_page.shape}."
+    )
+  num_rows, pages_per_seq = tables.shape
+  if logical_page.shape[0] != num_rows:
+    raise ValueError(
+        f"Expected matching row counts, got tables.shape={tables.shape} and"
+        f" logical_page.shape={logical_page.shape}."
+    )
+  cols = logical_page.shape[1]
+  if num_rows == 0 or cols == 0:
+    return jnp.empty((num_rows, cols), dtype=jnp.int32)
+  if pages_per_seq <= 0:
+    raise ValueError(
+        f"Expected pages_per_seq > 0 for non-empty lookup, got {tables.shape}."
+    )
+  if tables.dtype != jnp.int32:
+    tables = tables.astype(jnp.int32)
+  if logical_page.dtype != jnp.int32:
+    logical_page = logical_page.astype(jnp.int32)
+
+  padded_rows = config_lib.align_to(num_rows, row_tile)
+  num_chunks = config_lib.cdiv(pages_per_seq, lane_tile)
+  padded_pps = num_chunks * lane_tile
+  padded_cols = config_lib.align_to(cols, lane_tile)
+
+  if padded_rows != num_rows or padded_pps != pages_per_seq:
+    tables = jnp.pad(
+        tables, ((0, padded_rows - num_rows), (0, padded_pps - pages_per_seq))
+    )
+  if padded_rows != num_rows or padded_cols != cols:
+    logical_page = jnp.pad(
+        logical_page, ((0, padded_rows - num_rows), (0, padded_cols - cols))
+    )
+
+  col_tile = min(padded_cols, max_col_tile)
+  out = pl.pallas_call(
+      functools.partial(
+          _pallas_lookup_pages_kernel,
+          num_chunks=num_chunks,
+          col_tile=col_tile,
+          lane_tile=lane_tile,
+      ),
+      in_specs=[
+          pl.BlockSpec((row_tile, padded_pps), lambda r: (r, 0)),
+          pl.BlockSpec((row_tile, padded_cols), lambda r: (r, 0)),
+      ],
+      out_specs=pl.BlockSpec((row_tile, padded_cols), lambda r: (r, 0)),
+      grid=(padded_rows // row_tile,),
+      out_shape=jax.ShapeDtypeStruct((padded_rows, padded_cols), tables.dtype),
+      compiler_params=pltpu.CompilerParams(
+          dimension_semantics=("parallel",),
+      ),
+      interpret=interpret,
+      name="qsa_lookup_pages",
+  )(tables, logical_page)
+  return out[:num_rows, :cols]
 
 
 @jax.named_scope("one_hot_lookup")
@@ -58,17 +205,14 @@ def _one_hot_lookup(tables: jax.Array, logical_page: jax.Array) -> jax.Array:
   )
 
 
-def _lookup_pages(
+def _xla_lookup_pages(
     tables: jax.Array,
     logical_page: jax.Array,
     *,
     max_elements: int = 1 << 24,
     min_rows: int = 8,
 ) -> jax.Array:
-  """`take_along_axis(tables, logical_page, axis=1)` for page tables.
-
-  Scalar gathers of thousands of page IDs are slow on TPU, so lookups run as
-  chunked one-hot matmuls, falling back to a flat gather for very wide tables.
+  """Chunked one-hot matmul fallback for `_lookup_pages` on non-TPU backends.
 
   Args:
     tables: `int32[rows, pages_per_seq]` non-negative page tables.
@@ -87,6 +231,28 @@ def _lookup_pages(
   if chunk >= num_rows:
     return _one_hot_lookup(tables, logical_page)
   if chunk < min_rows:
+    min_cols = 128
+    col_chunk = max_elements // max(1, min(num_rows, min_rows) * pages_per_seq)
+    col_chunk = (col_chunk // min_cols) * min_cols
+    if min_cols <= col_chunk < cols:
+      full_cols = (cols // col_chunk) * col_chunk
+      lp_chunks = logical_page[:, :full_cols].reshape(num_rows, -1, col_chunk)
+      out = jax.lax.map(
+          lambda lp: _xla_lookup_pages(
+              tables, lp, max_elements=max_elements, min_rows=min_rows
+          ),
+          jnp.swapaxes(lp_chunks, 0, 1),
+      )
+      out = jnp.swapaxes(out, 0, 1).reshape(num_rows, full_cols)
+      if full_cols < cols:
+        rest = _xla_lookup_pages(
+            tables,
+            logical_page[:, full_cols:],
+            max_elements=max_elements,
+            min_rows=min_rows,
+        )
+        out = jnp.concatenate([out, rest], axis=1)
+      return out
     row_offset = jnp.arange(num_rows, dtype=jnp.int32)[:, None] * pages_per_seq
     return jnp.take(tables.reshape(-1), row_offset + logical_page, axis=0)
   full_rows = num_rows // chunk * chunk
@@ -103,6 +269,40 @@ def _lookup_pages(
     rest = _one_hot_lookup(tables[full_rows:], logical_page[full_rows:])
     out = jnp.concatenate([out, rest], axis=0)
   return out
+
+
+def _lookup_pages(
+    tables: jax.Array,
+    logical_page: jax.Array,
+) -> jax.Array:
+  """`take_along_axis(tables, logical_page, axis=1)` for page tables.
+
+  On TPU v4+ with 128-lane VREGs (`num_sublanes` a positive multiple of 8),
+  runs a Pallas VMEM chunked gather (`_pallas_lookup_pages`). On other
+  backends, falls back to chunked one-hot matmuls (`_xla_lookup_pages`).
+
+  Args:
+    tables: `int32[rows, pages_per_seq]` non-negative page tables.
+    logical_page: `int32[rows, cols]` in-range column indices.
+
+  Returns:
+    `int32[rows, cols]` selected page IDs.
+  """
+  try:
+    tpu_info = pltpu.get_tpu_info()
+  except (ValueError, RuntimeError):
+    tpu_info = None
+  if (
+      tpu_info is not None
+      and tpu_info.generation >= 4
+      and tpu_info.num_sublanes >= 8
+      and tpu_info.num_sublanes % 8 == 0
+      and tpu_info.num_lanes == 128
+  ):
+    return _pallas_lookup_pages(
+        tables, logical_page, row_tile=tpu_info.num_sublanes
+    )
+  return _xla_lookup_pages(tables, logical_page)
 
 
 def physical_slots(
@@ -198,10 +398,10 @@ def build_virtual_page_table(
 
   * Dense rows (`complete <= topk_blocks`) attend blocks `0 .. complete - 1` in
     order (ignoring `blocks`), followed by the tail block. `kv_len = L`.
-  * Sparse rows attend their `n` selected `blocks` (`n = topk_blocks` unless
-    the selection carries suffix `-1` padding), followed by the tail block
-    right after them. `kv_len = n * cr + tail`; `-1` slots are excluded from
-    `kv_len` and attention.
+  * Sparse rows (`complete > topk_blocks`) always supply `topk_blocks` block IDs
+    (any negative entries clamp to block 0), followed by the tail block at
+    column `topk_blocks`. `kv_len = topk_blocks * cr + tail` depends solely on
+    `query_lengths` so XLA can CSE the attention schedule across layers.
 
   The tail block is always placed last, so the only partially filled virtual
   page of a row is its final page. Columns are padded to
@@ -217,10 +417,8 @@ def build_virtual_page_table(
     blocks: `int32[num_tokens, topk_blocks]` selected block IDs. Dense rows
       (`complete <= topk_blocks`) and padding rows ignore `blocks`, which may be
       `-1` padded there. Sparse rows (`complete > topk_blocks`) supply
-      non-negative block IDs as a prefix, optionally followed by `-1` padding
-      when fewer than `topk_blocks` blocks were selected; the number of
-      non-negative entries sets the prefix length, and a negative entry inside
-      that prefix is clamped to block 0.
+      `topk_blocks` block IDs; any negative entries are clamped to block 0 so
+      `kv_lens` depends solely on `query_lengths`.
     query_lengths: `int32[num_tokens]` causal length `L` (`0` for padding).
     req_tables: `int32[num_tokens, pages_per_seq]` page table of each token's
       request.
@@ -249,8 +447,11 @@ def build_virtual_page_table(
   tail = lengths % cr
   is_dense = complete <= topk
   cols = jnp.arange(active_cols, dtype=jnp.int32)[None, :]
+  count = jnp.minimum(complete, topk)
+  num_used = count + (tail > 0)
+  valid = cols < num_used[:, None]
 
-  def _dense_pages(_) -> tuple[jax.Array, jax.Array]:
+  def _dense_pages(_) -> jax.Array:
     # Dense rows read block `c` in column `c`: page `c // B`, slot `c % B`.
     blocks_per_page = page_size // cr
     needed = config_lib.cdiv(active_cols, blocks_per_page)
@@ -266,14 +467,11 @@ def build_virtual_page_table(
         jnp.maximum(prefix, 0), blocks_per_page, axis=1
     )[:, :active_cols]
     pages = phys_page * blocks_per_page + cols % blocks_per_page
-    return pages.astype(jnp.int32), complete
+    return pages.astype(jnp.int32)
 
-  def _sparse_pages(_) -> tuple[jax.Array, jax.Array]:
-    # Sparse rows attend their valid prefix of selected blocks; suffix `-1`
-    # padding (fewer than `topk_blocks` selectable blocks) is excluded.
-    sparse_count = jnp.sum(blocks >= 0, axis=-1, dtype=jnp.int32)
-    count = jnp.where(is_dense, complete, jnp.minimum(complete, sparse_count))
-    valid = cols < (count + (tail > 0))[:, None]
+  def _sparse_pages(_) -> jax.Array:
+    # Sparse rows place all `topk` selected blocks at `0 .. topk - 1` and the
+    # tail block at column `count` (`topk`), clamping negative block IDs to 0.
     padded_blocks = jnp.pad(blocks, ((0, 0), (0, 1)))
     groups = jnp.where(is_dense[:, None], cols, padded_blocks)
     groups = jnp.where(cols == count[:, None], complete[:, None], groups)
@@ -281,17 +479,17 @@ def build_virtual_page_table(
     pages = logical_blocks_to_virtual_pages(
         safe_groups, req_tables, page_size=page_size, compress_ratio=cr
     )
-    return pages.astype(jnp.int32), count
+    return pages.astype(jnp.int32)
 
-  pages, count = jax.lax.cond(
+  pages = jax.lax.cond(
       jnp.all(is_dense), _dense_pages, _sparse_pages, None
   )
-  num_used = count + (tail > 0)
-  valid = cols < num_used[:, None]
   page_indices = jnp.where(valid, pages, 0).astype(jnp.int32)
   if num_cols > active_cols:
     page_indices = jnp.pad(
         page_indices, ((0, 0), (0, num_cols - active_cols))
     )
+  # Compute `kv_lens` from `query_lengths` alone (independent of `blocks` and
+  # the `lax.cond`) so XLA CSEs `rpa_metadata_schedule` across layers.
   kv_lens = (count * cr + tail).astype(jnp.int32)
   return page_indices, kv_lens

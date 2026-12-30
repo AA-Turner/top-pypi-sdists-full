@@ -82,6 +82,23 @@ def test_wrapper_templates_exist() -> None:
     assert (WRAPPER_ROOT / _GUARD_WRAPPER).exists()
 
 
+def test_test_folder_pr_wrapper_forwards_to_the_reusable_check() -> None:
+    workflow = _load_yaml(WRAPPER_ROOT / "flywheel-test-folder-pr-check.yml")
+    assert _workflow_call_inputs(workflow)["stories_dir"]["default"] == "docs/stories"
+    job = workflow["jobs"]["test-folder-pr-check"]
+    assert job == {
+        "needs": "version-guard",
+        "permissions": {"contents": "read"},
+        "uses": f"invoice-cloud/Flywheel/.github/workflows/test-folder-pr-check.yml@"
+        f"{_project_version_ref()}",
+        "with": {
+            "stories_dir": "${{ inputs.stories_dir }}",
+            "install_from_local": False,
+            "flywheel_version": _project_version(),
+        },
+    }
+
+
 def test_wrapper_inventory_covers_every_shipped_template() -> None:
     """Every shipped wrapper template is under pin/guard assertions.
 
@@ -91,6 +108,27 @@ def test_wrapper_inventory_covers_every_shipped_template() -> None:
     """
     shipped = {path.name for path in WRAPPER_ROOT.glob("*.yml")}
     assert shipped == set(WRAPPER_FILES) | {_GUARD_WRAPPER}
+
+
+def test_evidence_wrapper_version_guards_the_advisory_check() -> None:
+    name = "flywheel-test-story-evidence-gate.yml"
+    workflow = _load_yaml(WRAPPER_ROOT / name)
+    assert set(_workflow_call_inputs(workflow)) == {"stories_dir"}
+    assert workflow["jobs"]["version-guard"] == {
+        "uses": "./.github/workflows/flywheel-version-guard.yml",
+        "with": {"wrapper_file": f".github/workflows/{name}"},
+    }
+    assert workflow["jobs"]["test-story-evidence-gate"] == {
+        "needs": "version-guard",
+        "permissions": {"checks": "read", "contents": "read"},
+        "uses": "invoice-cloud/Flywheel/.github/workflows/test-story-evidence-gate.yml@"
+        f"{_project_version_ref()}",
+        "with": {
+            "stories_dir": "${{ inputs.stories_dir }}",
+            "install_from_local": False,
+            "flywheel_version": _project_version(),
+        },
+    }
 
 
 def test_version_file_template_exists_and_pins_current_release() -> None:

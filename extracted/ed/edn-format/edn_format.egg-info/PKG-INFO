@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: edn_format
-Version: 0.9.0
+Version: 0.10.0
 Summary: EDN format reader and writer in Python
 Home-page: https://github.com/swaroopch/edn_format
 Author: Swaroop C H

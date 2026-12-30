@@ -6,24 +6,33 @@ and variables, and putting a project in one; groups.py).
 
 from __future__ import annotations
 
+import asyncio
 import html
 import time as _time
+from dataclasses import replace
 from typing import Any, Callable
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
-from . import auth, locks, mail
+from . import auth, locks, mail, tables
 from .envvars import EnvError, public as envvars_public
 from .project import NODE_NAME
 from .routes_apps import APP_SCOPE
 from .routes_base import EnvVarReq
-from .sharing import GRANT_ROLES, LINK_COOKIE, MAX_LINK_DAYS, at_least
+from .sharing import GRANT_ROLES, LINK_COOKIE, MAX_LINK_DAYS, VIEWER_OPTIONS, at_least
+from .table_grants import refusal
+
+
+class ViewerOptions(BaseModel):
+    run: bool | None = None  # viewers can run what a view offers
+    chat: bool | None = None  # viewers can chat with the agent, which only reads
 
 
 class SharingPatch(BaseModel):
     general: str | None = None  # private | view | edit
+    viewers: ViewerOptions | None = None  # what viewers can do besides look; one left out stays as it is
     owner: str | None = None  # a user id: hand the project over
 
 
@@ -53,6 +62,7 @@ class LinkReq(BaseModel):
 
 class AccessReq(BaseModel):
     role: str = "viewer"
+    option: str | None = None  # run | chat, asked for by a viewer, in place of a role
     message: str = ""
 
 
@@ -71,6 +81,16 @@ class PublisherCreate(BaseModel):
 class PublisherPatch(BaseModel):
     name: str | None = None
     nodes: list[str] | None = None
+
+
+class TableEditorAdd(BaseModel):
+    user: str | None = None  # a user id, or
+    email: str | None = None  # the email of someone who has signed in
+    tables: list[str] = Field(min_length=1, max_length=200)
+
+
+class TableEditorPatch(BaseModel):
+    tables: list[str] = Field(min_length=1, max_length=200)
 
 
 def _sharing_routes(app: FastAPI, hub: Any, require: Callable[[str, str], str], store: Callable[[], Any]) -> None:
@@ -100,6 +120,7 @@ def _sharing_routes(app: FastAPI, hub: Any, require: Callable[[str, str], str], 
         if manage:
             out["links"] = sh.links(project)
             out["requests"] = sh.requests(project) if sh.people else []
+            out["option_requests"] = sh.option_requests(project) if sh.people else []
         return out
 
     @app.get("/api/projects/{project}/sharing")
@@ -110,7 +131,8 @@ def _sharing_routes(app: FastAPI, hub: Any, require: Callable[[str, str], str], 
 
     @app.patch("/api/projects/{project}/sharing")
     def sharing_patch(project: str, body: SharingPatch) -> dict[str, Any]:
-        """Change general access (``private``, ``view``, ``edit``) or hand
+        """Change general access (``private``, ``view``, ``edit``), what
+        viewers can do besides look (``viewers``: ``run``, ``chat``) or hand
         the project to another owner (the old owner stays on as an editor)."""
         sh = store()
         require(project, "owner")
@@ -120,6 +142,16 @@ def _sharing_routes(app: FastAPI, hub: Any, require: Callable[[str, str], str], 
                 if reason := hub.check_sharing_broadening(project, proposed_general=body.general):
                     raise HTTPException(409, reason)
                 sh.set_general(project, body.general)
+            if body.viewers is not None:
+                people_on(sh)
+                for option in VIEWER_OPTIONS:
+                    on = getattr(body.viewers, option)
+                    if on is None:
+                        continue
+                    waiting = sh.set_viewer_option(project, option, on, by=by())
+                    mail.HubNotices(sh.users).option_on(
+                        waiting, option, name=hub.project_name(project), link=mail.project_link(project),
+                    )
             if body.owner is not None:
                 people_on(sh)
                 if reason := hub.check_sharing_broadening(project, new_owner=body.owner):
@@ -196,9 +228,26 @@ def _sharing_routes(app: FastAPI, hub: Any, require: Callable[[str, str], str], 
             raise HTTPException(404, f"no link {lid}")
         return answer(project)
 
+    def ask_option(sh: Any, project: str, ident: auth.Identity, option: str, message: str) -> dict[str, Any]:
+        if option not in VIEWER_OPTIONS:
+            raise HTTPException(400, f"option must be one of {', '.join(VIEWER_OPTIONS)}")
+        if not at_least(sh.role(project, replace(ident, link=None)), "viewer"):
+            raise HTTPException(400, f"ask for view access to {project} first")
+        if sh.viewer_may(project, ident, option):
+            raise HTTPException(400, f"you can already {mail.OPTION_WORDS[option]} in {project}")
+        if sh.request_option(project, ident.uid or "", option, message):  # asking again sends nothing new
+            mail.HubNotices(sh.users).requested(
+                sh.rules(project).owner_id, ident.uid or "", option, message,
+                name=hub.project_name(project), link=mail.project_link(project),
+                admin_link=mail.admin_project_link(project),
+            )
+        return {"ok": True, "requested_options": sh.options_asked(project, ident.uid or "")}
+
     @app.post("/api/projects/{project}/sharing/requests", status_code=201)
     def sharing_request(project: str, body: AccessReq) -> dict[str, Any]:
-        """Ask the owner for ``role`` on a project you can't open (or only view)."""
+        """Ask the owner for ``role`` on a project you can't open (or only
+        view), or, as a viewer, for an ``option``: to ``run`` what its views
+        offer, or to ``chat`` with the agent."""
         from .hub import PROJECT_ID
         from .sharing import RANK
 
@@ -209,6 +258,8 @@ def _sharing_routes(app: FastAPI, hub: Any, require: Callable[[str, str], str], 
             raise HTTPException(403, "sign in to request access")
         if not PROJECT_ID.match(project) or not hub.exists(project):
             raise HTTPException(404, f"no project {project}")
+        if body.option is not None:
+            return ask_option(sh, project, ident, body.option, body.message)
         if body.role not in GRANT_ROLES:
             raise HTTPException(400, f"role must be one of {', '.join(GRANT_ROLES)}")
         role = sh.current_role(project)
@@ -244,14 +295,15 @@ def _sharing_routes(app: FastAPI, hub: Any, require: Callable[[str, str], str], 
         return answer(project)
 
     @app.delete("/api/projects/{project}/sharing/requests/{uid}")
-    def sharing_dismiss(project: str, uid: str) -> dict[str, Any]:
-        """Dismiss a request (the owner), or withdraw your own."""
+    def sharing_dismiss(project: str, uid: str, option: str | None = None) -> dict[str, Any]:
+        """Dismiss a request (the owner), or withdraw your own: for access,
+        or with ``option`` the one for ``run`` or ``chat``."""
         sh = store()
         ident = auth.current()
         mine = bool(ident and ident.uid == uid)
         if not mine:
             require(project, "owner")
-        if not sh.drop_request(project, uid):
+        if not (sh.drop_request(project, uid) if option is None else sh.drop_option_request(project, uid, option)):
             raise HTTPException(404, f"no request from {uid}")
         return answer(project) if not mine else {"ok": True}
 
@@ -292,6 +344,8 @@ def _sharing_routes(app: FastAPI, hub: Any, require: Callable[[str, str], str], 
             node = graph.nodes.get(n)
             if node is None:
                 raise HTTPException(400, f"no node named {n} in project {project}")
+            if node.editable:
+                raise HTTPException(400, f"node {n} is an editable table: people enter its rows, so nothing is pushed to it")
             if not node.push:
                 raise HTTPException(400, f"node {n} is not a push node (push=True is required)")
         return clean
@@ -314,7 +368,7 @@ def _sharing_routes(app: FastAPI, hub: Any, require: Callable[[str, str], str], 
         role = require(project, "viewer")
         manage = role == "owner"
         graph = Project(hub.root / project).load()
-        push_nodes = sorted(n.name for n in graph.nodes.values() if n.push)
+        push_nodes = sorted(n.name for n in graph.nodes.values() if n.push and not n.editable)
         grants = (
             [_enrich_publisher(r) for r in hub.publishers.list_for_project(project, include_revoked=include_revoked)]
             if manage and hub.publishers is not None
@@ -402,6 +456,109 @@ def _sharing_routes(app: FastAPI, hub: Any, require: Callable[[str, str], str], 
         if not hub.publishers.revoke(project, grant_id):
             raise HTTPException(404, f"no active publisher grant {grant_id}")
         return {"ok": True, "id": grant_id, "revoked": True}
+
+    # -- who fills in an editable table without editing the project (table_grants.py) --
+
+    def _sources(project: str, ws: Any, names: list[str]) -> dict[str, str | None]:
+        """The tables to give, each with the node its rows are about. 400 for one that can't be."""
+        out: dict[str, str | None] = {}
+        for name in names:
+            try:
+                node = tables.table(ws, name)
+            except KeyError as e:
+                raise HTTPException(400, str(e.args[0])) from e
+            except tables.TableError as e:
+                raise HTTPException(400, str(e)) from e
+            if reason := refusal(hub.app_access, project, ws.graph, name):
+                raise HTTPException(400, reason)
+            out[name] = node.editable["rows_from"]
+        return out
+
+    def _table_editors(project: str, ws: Any) -> dict[str, Any]:
+        ws.graph = ws.project.load()
+        editable = {n.name: n for n in ws.graph.nodes.values() if n.editable and not n.parse_error}
+        people = []
+        for g in hub.table_grants.list_for_project(project):
+            u = hub.users.get(g["user_id"]) if hub.users is not None else None
+            people.append({
+                "id": g["id"], "user": {"id": g["user_id"], "name": u.name if u else g["user_id"], "email": u.email if u else None},
+                "created_at": g["created_at"], "created_by": g["created_by"], "last_used": g["last_used"],
+                # Why each does not do what it did when it was given, if so.
+                "tables": [
+                    {"name": t, "problem": "gone" if t not in editable else "source" if editable[t].editable["rows_from"] not in (None, src) else None}
+                    for t, src in sorted(g["tables"].items())
+                ],
+            })
+        return {
+            "project": project, "editors": people,
+            "tables": [
+                {"name": n.name, "source": n.editable["rows_from"], "shows": tables.shown_columns(ws, n.editable),
+                 "refused": refusal(hub.app_access, project, ws.graph, n.name)}
+                for n in sorted(editable.values(), key=lambda n: n.name)
+            ],
+        }
+
+    async def _table_ws(project: str) -> Any:
+        await asyncio.to_thread(require, project, "owner")
+        return (await hub.get(project)).ws
+
+    @app.get("/api/projects/{project}/table-editors")
+    async def table_editors(project: str) -> dict[str, Any]:
+        """Who may fill in which editable tables without being an editor, and
+        the tables there are, each with the columns it shows of the node it is about."""
+        ws = await _table_ws(project)
+        return await asyncio.to_thread(_table_editors, project, ws)
+
+    @app.post("/api/projects/{project}/table-editors", status_code=201)
+    async def table_editors_add(project: str, body: TableEditorAdd) -> dict[str, Any]:
+        """Let someone who has signed in fill in ``tables``, beside any they
+        have. Giving one again approves the node it is about now."""
+        ws = await _table_ws(project)
+
+        def give() -> dict[str, Any]:
+            if hub.users is None:
+                raise HTTPException(400, "nobody signs in on this hub (see EXUVIA_AUTH), so there is nobody to give a table to")
+            if not body.user and not body.email:
+                raise HTTPException(400, "give user (a user id) or email")
+            u = hub.users.get(body.user) if body.user else hub.users.by_email(body.email or "")
+            if u is None:
+                raise HTTPException(404, f"no user {body.user or body.email}: they have to sign in once first")
+            if reason := hub.check_sharing_broadening(project, add_user_id=u.id):
+                raise HTTPException(409, reason)
+            try:
+                grant, new = hub.table_grants.give(
+                    project, u.id, _sources(project, ws, body.tables), created_by=auth.current_id(), created_by_user=by())
+            except ValueError as e:
+                raise HTTPException(400, str(e)) from e
+            if new:
+                mail.HubNotices(hub.users).tables_given(u.id, new, name=hub.project_name(project), project=project)
+            return {"id": grant["id"], **_table_editors(project, ws)}
+
+        return await asyncio.to_thread(give)
+
+    @app.patch("/api/projects/{project}/table-editors/{grant_id}")
+    async def table_editors_update(project: str, grant_id: str, body: TableEditorPatch) -> dict[str, Any]:
+        """Leave a person these of their tables, and take the others back."""
+        ws = await _table_ws(project)
+
+        def change() -> dict[str, Any]:
+            try:
+                grant = hub.table_grants.keep(project, grant_id, body.tables)
+            except ValueError as e:
+                raise HTTPException(409, str(e)) from e
+            if grant is None:
+                raise HTTPException(404, f"no table editor {grant_id}")
+            return _table_editors(project, ws)
+
+        return await asyncio.to_thread(change)
+
+    @app.delete("/api/projects/{project}/table-editors/{grant_id}")
+    async def table_editors_remove(project: str, grant_id: str) -> dict[str, Any]:
+        """Take a person's tables back, at once. What they entered stays."""
+        ws = await _table_ws(project)
+        if not await asyncio.to_thread(hub.table_grants.revoke, project, grant_id):
+            raise HTTPException(404, f"no table editor {grant_id}")
+        return await asyncio.to_thread(_table_editors, project, ws)
 
 
 def _group_routes(app: FastAPI, hub: Any, require: Callable[[str, str], str], role_on: Callable[[str], str | None]) -> None:

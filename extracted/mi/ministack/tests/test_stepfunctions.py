@@ -1509,7 +1509,7 @@ def test_sfn_aws_sdk_lambda_write_actions_and_pascal_outputs(sfn_sync, lam):
     }
     # This dispatch test uses an uncreated subnet. Lambda cannot resolve its
     # VPC, so the response has the empty read-only VpcId field.
-    response_vpc_config = {**vpc_config, "VpcId": ""}
+    response_vpc_config = {**vpc_config, "VpcId": "", "Ipv6AllowedForDualStack": False}
     create_zip = _make_zip_b64("def handler(e, c): return {'version': 1}")
     update_zip = _make_zip_b64("def handler(e, c): return {'version': 2}")
     sm_arn = None
@@ -6703,6 +6703,26 @@ def test_sfn_aws_sdk_rdsdata_path_mapping():
     assert rds_data_paths["BeginTransaction"] == "/BeginTransaction"
     assert rds_data_paths["CommitTransaction"] == "/CommitTransaction"
     assert rds_data_paths["RollbackTransaction"] == "/RollbackTransaction"
+
+
+def test_sfn_aws_sdk_rdsdata_error_named_only_in_the_header(monkeypatch):
+    """A statement timeout has no __type in its body; the state still fails with the exception's name."""
+    from ministack import app
+    from ministack.services import stepfunctions
+
+    async def _timed_out(*_args):
+        return 400, {
+            "Content-Type": "application/json",
+            "x-amzn-errortype":
+                "StatementTimeoutException:http://internal.amazon.com/coral/com.amazon.rdsdataservice/",
+        }, b'{"dbConnectionId":52893,"message":"Request timed out"}'
+
+    monkeypatch.setitem(app.SERVICE_HANDLERS, "rds-data", _timed_out)
+    with pytest.raises(stepfunctions._ExecutionError) as exc:
+        stepfunctions._dispatch_aws_sdk_rest_json(
+            {"protocol": "rest-json", "service_key": "rds-data"}, "rdsdata", "executeStatement", {})
+    assert exc.value.error == "RdsData.StatementTimeoutException"
+    assert exc.value.cause == "Request timed out"
 
 
 # ---------------------------------------------------------------------------
@@ -13120,6 +13140,65 @@ def test_sfn_opensearch_config_progress_and_versions_tasks(opensearch_run_task, 
 
         compat = _os_output(opensearch_run_task("getCompatibleVersions", {"DomainName": name}))
         assert compat["CompatibleVersions"][0]["SourceVersion"] == "OpenSearch_2.13"
+    finally:
+        try:
+            opensearch.delete_domain(DomainName=name)
+        except Exception:
+            pass
+
+
+def test_sfn_opensearch_upgrade_and_dry_run_progress_tasks(opensearch_run_task, opensearch):
+    """Step Functions aws-sdk:opensearch upgradeDomain, getUpgradeStatus, getUpgradeHistory,
+    and describeDryRunProgress routes + StartTimestamp ISO-8601 normalization."""
+    name = f"sfn-os-upg-{_uuid_mod.uuid4().hex[:8]}"
+    try:
+        opensearch.create_domain(DomainName=name, EngineVersion="OpenSearch_2.13")
+
+        dry = _os_output(
+            opensearch_run_task(
+                "updateDomainConfig",
+                {
+                    "DomainName": name,
+                    "ClusterConfig": {"InstanceCount": 2},
+                    "DryRun": True,
+                    "DryRunMode": "Verbose",
+                },
+            )
+        )
+        assert dry["DryRunProgressStatus"]["DryRunId"]
+        dry_prog = _os_output(
+            opensearch_run_task("describeDryRunProgress", {"DomainName": name})
+        )
+        assert dry_prog["DryRunProgressStatus"]["DryRunStatus"] == "succeeded"
+        assert _OS_ISO_MILLIS.match(dry_prog["DryRunProgressStatus"]["CreationDate"])
+
+        check = _os_output(
+            opensearch_run_task(
+                "upgradeDomain",
+                {"DomainName": name, "TargetVersion": "OpenSearch_2.15", "PerformCheckOnly": True},
+            )
+        )
+        assert check["PerformCheckOnly"] is True
+
+        upgraded = _os_output(
+            opensearch_run_task(
+                "upgradeDomain",
+                {"DomainName": name, "TargetVersion": "OpenSearch_2.15"},
+            )
+        )
+        assert upgraded["TargetVersion"] == "OpenSearch_2.15"
+        assert _OS_ISO_MILLIS.match(upgraded["ChangeProgressDetails"]["StartTime"])
+
+        status = _os_output(opensearch_run_task("getUpgradeStatus", {"DomainName": name}))
+        assert status["UpgradeStep"] == "UPGRADE"
+        assert status["StepStatus"] == "SUCCEEDED"
+
+        history = _os_output(
+            opensearch_run_task("getUpgradeHistory", {"DomainName": name, "MaxResults": 5})
+        )
+        assert len(history["UpgradeHistories"]) == 2
+        for entry in history["UpgradeHistories"]:
+            assert _OS_ISO_MILLIS.match(entry["StartTimestamp"])
     finally:
         try:
             opensearch.delete_domain(DomainName=name)

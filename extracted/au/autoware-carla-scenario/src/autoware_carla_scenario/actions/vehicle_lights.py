@@ -9,7 +9,7 @@ from ..conditions.base import BaseCondition, find_actor_in_list
 from ..control_domain import ControlDomain
 from ..entity_role import EntityRole
 from ..utils.turn_indicator import is_vehicle
-from ..utils.vehicles import LIGHT_SETTINGS, set_vehicle_lights
+from ..utils.vehicles import LIGHT_SETTINGS, set_vehicle_lights, vehicle_light_bits
 from .base import BaseAction, TickTiming
 
 if TYPE_CHECKING:
@@ -30,13 +30,18 @@ class VehicleLightsAction(BaseAction):
     as they are, as :class:`~.turn_indicator.TurnIndicatorAction` leaves the beams: an
     indicator turned on later does not put the beams out.  The lights stay so
     until set again; nothing the framework runs rewrites them, an ego that
-    commands its own indicators (Autoware, ROS 2, a driver policy) included.
+    commands its own indicators (Autoware, ROS 2, a driver policy) included,
+    nor the TrafficManager, which lights the vehicles it drives but stops
+    lighting this one as the action fires
+    (:meth:`~autoware_carla_scenario.traffic.base.TrafficBackend.take_lights`).
     What a camera sees: CARLA renders a light only where the blueprint has it.
     CARLA has one fog light bit, for the front and the rear fog lights
     together.
 
     It takes the vehicle's lighting domain (:class:`ControlDomain`), as the
-    turn indicators do.
+    turn indicators do, but only the bits of the lights it switches: one
+    switching the indicators, or other lights, in the same tick does not
+    conflict with it, one switching any of the same lights does (#4441).
 
     Args:
         entity_name: ``role_name`` of the vehicle.
@@ -118,6 +123,15 @@ class VehicleLightsAction(BaseAction):
     def _control_claims(self) -> list[tuple[str, ControlDomain]]:
         """The vehicle's lights: its lighting domain."""
         return [(str(self._entity_name), ControlDomain.LIGHTING)]
+
+    def _control_bits(self, domain: ControlDomain) -> int:
+        """The light state bits of the lights it switches; none it leaves
+        ``unchanged``."""
+        bits = 0
+        for (_, setting), bit in zip(self._lights(), vehicle_light_bits()):
+            if setting != "unchanged":
+                bits |= bit
+        return bits
 
     def execute(self, world: "carla.World") -> None:
         """Switch the named vehicle's lights."""

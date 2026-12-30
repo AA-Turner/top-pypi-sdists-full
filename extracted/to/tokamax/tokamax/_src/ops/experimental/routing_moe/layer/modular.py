@@ -15,11 +15,12 @@
 """Modular MoE entry point accepting pre-computed top-k weights and indices."""
 
 import functools
+import typing
 
 import jax
 from jax import numpy as jnp
 from jax import sharding
-from tokamax._src.ops.experimental.routing_moe.collective import packed_gather
+from tokamax._src.ops.experimental.routing_moe.collective import kernel as collective
 from tokamax._src.ops.experimental.routing_moe.combine import kernel as combine
 from tokamax._src.ops.experimental.routing_moe.common import arg
 from tokamax._src.ops.experimental.routing_moe.common import extended_tpu_info
@@ -43,8 +44,8 @@ def _prepare_inputs(
   num_ep_shards = jax.lax.axis_size(cfg.spec.ep_axis)
   if ep_shard_idx is None:
     ep_shard_idx = jax.lax.axis_index(cfg.spec.ep_axis)
-  elif not jnp.isscalar(ep_shard_idx):
-    ep_shard_idx = ep_shard_idx[0]
+  else:
+    ep_shard_idx = jnp.atleast_1d(ep_shard_idx)[0]
   global_num_experts = local_num_experts * num_ep_shards
 
   # Calculate starting expert group offset of the current shard.
@@ -105,19 +106,18 @@ def _routing_moe_local(
   x_compact = pack.input_pack(x, cfg.gmm_in_format, plan=cfg.plan.pack_plan)
 
   if cfg.spec.use_sp and cfg.spec.reduction_axis:
-    # Step 3: If input is not replicated (SP), perform all-gather.
-    if cfg.plan.remote_scatter:
-      x_compact, (topk_indices,) = packed_gather.all_gather_data(
-          x_compact,
-          (topk_indices,),
-          axis_name=cfg.spec.reduction_axis,
-      )
-    else:
-      x_compact, (topk_indices, topk_weights) = packed_gather.all_gather_data(
-          x_compact,
-          (topk_indices, topk_weights),
-          axis_name=cfg.spec.reduction_axis,
-      )
+    # Step 3: If input is not replicated (SP), perform input collective.
+    x_compact, topk_indices, gathered_weights = collective.collect_inputs(
+        x_compact,
+        topk_indices,
+        None if cfg.plan.remote_scatter else topk_weights,
+        ep_axis=cfg.spec.ep_axis,
+        tp_axis=cfg.spec.tp_axis,
+        num_local_experts=local_num_experts,
+        plan=cfg.plan.collective_plan,
+    )
+    if gathered_weights is not None:
+      topk_weights = gathered_weights
 
   # Step 4: Sort indices and compute expert group sizes.
   # NOTE: Unlike topk, index sorting has to be done after all-gather to ensure
@@ -138,9 +138,20 @@ def _routing_moe_local(
   gmm_res = gmm.routing_gmm(
       x=x_compact,
       w=arg.SingleWeightWrapper.create(
-          w1, w1_scale, w1_bias, fused_gate_up=True
+          w1,
+          w1_scale,
+          w1_bias,
+          decontiguize=cfg.spec.w1.decontiguize,
+          fused_gate_up=True,
+          logical_weight_dtype=cfg.spec.w1.dtype,
       ),
-      w2=arg.SingleWeightWrapper.create(w2, w2_scale, w2_bias),
+      w2=arg.SingleWeightWrapper.create(
+          w2,
+          w2_scale,
+          w2_bias,
+          decontiguize=cfg.spec.w2.decontiguize,
+          logical_weight_dtype=cfg.spec.w2.dtype,
+      ),
       group_sizes=group_sizes,
       gather=arg.RoutingWrapper.create(topk_argsort_indices // topk),
       scatter=arg.RoutingWrapper.create(
@@ -187,6 +198,8 @@ def _routing_moe_local(
       )
     case config.OutputCollective.ALL_REDUCE:
       return jax.lax.psum(out, axis_name=cfg.spec.reduction_axis)
+    case _:
+      typing.assert_never(cfg.output_collective)
 
 
 @jax.jit(
@@ -198,6 +211,9 @@ def _routing_moe_local(
         "use_sp",
         "reduce_output",
         "plan",
+        "logical_weight_dtype",
+        "w1_decontiguize",
+        "w2_decontiguize",
     )
 )
 def routing_moe(
@@ -218,6 +234,10 @@ def routing_moe(
     reduce_output: bool = True,
     plan: moe_plan_lib.RoutingMoEPlan | None = None,
     ep_shard_idx: jax.Array | None = None,
+    *,
+    logical_weight_dtype: jax.typing.DTypeLike | None = None,
+    w1_decontiguize: bool = False,
+    w2_decontiguize: bool = False,
 ) -> jax.Array:
   """Route tokens in hidden_states into each expert based on routing.
 
@@ -227,9 +247,8 @@ def routing_moe(
     topk_indices: expert indices of selected experts [num_tokens, topk]
     w1: first moe weights [num_experts, hidden_size, intermediate_size * 2]
     w2: second moe weights [num_experts, intermediate_size, hidden_size]
-    w1_scale: optional w1 scale, `[num_experts, num_blocks, 1,
-      intermediate_size * 2]` or block-scaled `[num_experts, scale_rows,
-      intermediate_size * 2]`.
+    w1_scale: optional w1 scale, `[num_experts, num_blocks, 1, intermediate_size
+      * 2]` or block-scaled `[num_experts, scale_rows, intermediate_size * 2]`.
     w2_scale: optional w2 scale, `[num_experts, num_blocks, 1, hidden_size]` or
       block-scaled `[num_experts, scale_rows, hidden_size]`.
     w1_bias: optional bias of w1 [num_experts, 1, intermediate_size * 2]
@@ -242,6 +261,13 @@ def routing_moe(
     reduce_output: reduce output across devices.
     plan: optional MoE layer execution plan.
     ep_shard_idx: optional int32 [num_shards] that holds each ep_shard's index.
+    logical_weight_dtype: optional logical weight dtype to bitcast w1 and w2 to
+      inside the kernel without an HBM copy. Storage bitwidth must be an integer
+      multiple of logical bitwidth, with packed elements along axis 1.
+    w1_decontiguize: whether to permute `w1` activations online for
+      decontiguized block-scaled `w1`.
+    w2_decontiguize: whether to permute `w2` activations online for
+      decontiguized block-scaled `w2`.
 
   Returns:
     Output of moe operation. [num_tokens, hidden_size] if reduce_output=True,
@@ -269,9 +295,20 @@ def routing_moe(
       quant=None,
   )
   w1_spec = arg.SingleWeightWrapper.create(
-      w1, w1_scale, w1_bias, fused_gate_up=True
+      w1,
+      w1_scale,
+      w1_bias,
+      decontiguize=w1_decontiguize,
+      fused_gate_up=True,
+      logical_weight_dtype=logical_weight_dtype,
   ).spec
-  w2_spec = arg.SingleWeightWrapper.create(w2, w2_scale, w2_bias).spec
+  w2_spec = arg.SingleWeightWrapper.create(
+      w2,
+      w2_scale,
+      w2_bias,
+      decontiguize=w2_decontiguize,
+      logical_weight_dtype=logical_weight_dtype,
+  ).spec
   moe_spec = moe_spec_lib.RoutingMoESpec.create(
       x=x_spec,
       topk=topk_indices.shape[1],
@@ -284,19 +321,17 @@ def routing_moe(
       use_sp=use_sp,
       reduce_output=reduce_output,
   )
+  tpu_info = extended_tpu_info.get_extended_tpu_info(mesh=mesh)
   resolved_plan = moe_plan_lib.ResolvedMoEPlan.create(
       plan,
       spec=moe_spec,
-      tpu_info=extended_tpu_info.get_extended_tpu_info(mesh=mesh),
+      tpu_info=tpu_info,
   )
   cfg = config.RoutingMoEConfig(spec=moe_spec, plan=resolved_plan)
 
   # PartitionSpec leaves match None inputs because None has no PyTree leaves.
   return jax.shard_map(
-      functools.partial(
-          _routing_moe_local,
-          cfg=cfg,
-      ),
+      functools.partial(_routing_moe_local, cfg=cfg),
       mesh=mesh,
       in_specs=(
           moe_spec.act_pspec,

@@ -9,6 +9,7 @@ from . import constants, model, recombination
 from ._config import config
 from .baseconfig import CAMBError as CAMBError
 from .baseconfig import CAMBUnknownArgumentError, CAMBValueError, camblib, filepath_to_fortran, np
+from .initialpower import InitialPowerLaw
 from .model import CAMBparams
 from .results import CAMBdata
 from .results import ClTransferData as ClTransferData
@@ -62,11 +63,11 @@ def get_results(params):
 
 def get_bispectrum(params, bispectrum_params=None, output_root=""):
     """
-    Calculate local primordial and/or CMB lensing bispectrum outputs.
+    Calculate primordial and/or CMB lensing bispectrum outputs, see :func:`.bispectrum.get_bispectrum`.
 
     :param params: :class:`.model.CAMBparams` instance
     :param bispectrum_params: optional :class:`.bispectrum.BispectrumParams` instance or dict
-    :param output_root: filename prefix for requested large file outputs
+    :param output_root: filename prefix for file outputs, or None to only return slices
     :return: :class:`.bispectrum.BispectrumResult`
     """
     if isinstance(params, dict):
@@ -166,14 +167,14 @@ def set_params(cp=None, verbose=False, **params):
 
     * :meth:`.model.CAMBparams.set_accuracy`
     * :meth:`.model.CAMBparams.set_classes`
-    * :meth:`.recombination.RecombinationModel.set_params` (or equivalent if a different recombination class used)
+    * :meth:`.recombination.Recfast.set_params` (or equivalent if a different recombination class used)
     * :meth:`.dark_energy.DarkEnergyEqnOfState.set_params` (or equivalent if a different dark energy model class used)
     * :meth:`.reionization.TanhReionization.set_extra_params` (or equivalent if a different reionization class used)
     * :meth:`.model.CAMBparams.set_cosmology`
     * :meth:`.model.CAMBparams.set_matter_power`
     * :meth:`.model.CAMBparams.set_for_lmax`
     * :meth:`.initialpower.InitialPowerLaw.set_params`  (or equivalent if a different initial power model class used)
-    * :meth:`.nonlinear.Halofit.set_params`
+    * :meth:`.nonlinear.Halofit.set_params` (or equivalent if a different non-linear model class used)
 
     :param params: the values of the parameters
     :param cp: use this CAMBparams instead of creating a new one
@@ -209,12 +210,15 @@ def set_params(cp=None, verbose=False, **params):
     do_set(cp.Reion.set_extra_params)
     do_set(cp.set_cosmology)
     do_set(cp.set_matter_power)
-    do_set(cp.set_for_lmax)
+    if "DoLensing" in params:
+        # set_for_lmax depends on whether lensing is wanted
+        cp.DoLensing = params["DoLensing"]
+        used_params.add("DoLensing")
+    if params.keys() & _get_setter_spec(cp.set_for_lmax).keys() != {"nonlinear"}:
+        # (nonlinear is also an argument of set_matter_power, so can be used without lmax)
+        do_set(cp.set_for_lmax)
     do_set(cp.InitPower.set_params)
     do_set(cp.NonLinearModel.set_params)
-
-    if cp.InitPower.has_tensors():
-        cp.WantTensors = True
 
     if unused_params := set(params) - used_params:
         if "share_delta_neff" in unused_params:
@@ -238,6 +242,9 @@ def set_params(cp=None, verbose=False, **params):
                 setattr(obj, par, params[k])
             else:
                 raise CAMBUnknownArgumentError(f"Unrecognized parameter: {k}")
+
+    if "WantTensors" not in params and cp.InitPower.has_tensors():
+        cp.WantTensors = True
     return cp
 
 
@@ -357,6 +364,8 @@ def validate_ini_file(filename):
         subprocess.run(command, capture_output=True, text=True, check=True)
     except subprocess.CalledProcessError as error:
         err = "\n".join(filter(None, [error.stdout, error.stderr])).replace("ERROR STOP", "").strip()
+        # there may be no output, e.g. from a segmentation fault (negative return code)
+        err = err or f"Reading .ini file failed with return code {error.returncode}"
     if err:
         raise CAMBValueError(err + f" ({filename})")
     return True
@@ -390,6 +399,9 @@ def run_ini(ini_filename, no_validate=False):
 def read_ini(ini_filename, no_validate=False):
     """
     Get a :class:`.model.CAMBparams` instance using parameter specified in a .ini parameter file.
+
+    This also sets global settings used by later calculations: for example `planck_2018.ini` sets
+    ``camb.config.lensing_method`` to the method of the Planck analysis (the default is used if it is not in the file).
 
     :param ini_filename: path of the .ini file to read, or a full URL to download from
     :param no_validate: do not pre-validate the ini file (faster, but may crash kernel if error)
@@ -466,7 +478,8 @@ def get_matter_power_interpolator(
        it does not provide a separately calibrated nonlinear model for each
        pair of transfer variables.
 
-    This function recalculates results from scratch with the given parameters.
+    This function recalculates results from scratch with the given parameters, calculating only the matter transfer
+    functions (not the CMB).
     If you already have a :class:`~.results.CAMBdata` result object, you should instead
     use :meth:`~.results.CAMBdata.get_matter_power_interpolator`
     (call :meth:`.model.CAMBparams.set_matter_power` as needed to set up the required ranges for the matter power
@@ -475,9 +488,9 @@ def get_matter_power_interpolator(
     :param params: :class:`.model.CAMBparams` instance
     :param zmin: minimum z (use 0 or smaller than you want for good interpolation)
     :param zmax: maximum z (use larger than you want for good interpolation)
-    :param nz_step: number of log steps to sample in z (default 100; max allowed 226)
+    :param nz_step: number of log steps to sample in z (default 100; max allowed 256)
     :param zs: instead of zmin, zmax, and nz_step, can specify an explicit array of z values to spline from
-    :param kmax: maximum k
+    :param kmax: maximum k in :math:`{\rm Mpc}^{-1}` (with ``nonlinear=True`` the power is calculated to at least 1)
     :param nonlinear: include non-linear correction from halo model
     :param var1: variable i (index, or name of variable; default delta_tot)
     :param var2: variable j (index, or name of variable; default delta_tot)
@@ -485,7 +498,8 @@ def get_matter_power_interpolator(
                          otherwise :math:`{\rm Mpc}^{3}`
     :param k_hunit: if true, matter power is a function of k/h, if false, just k (both :math:`{\rm Mpc}^{-1}` units)
     :param return_z_k: if true, return interpolator, z, k where z, k are the grid used
-    :param k_per_logint: specific uniform sampling over log k (if not set, uses optimized irregular sampling)
+    :param k_per_logint: specific uniform sampling over log k (if not set, uses optimized irregular sampling, or 30 if
+                         the initial power spectrum is not a power law, so that primordial features are sampled)
     :param log_interp: if true, interpolate log of power spectrum (unless any values are negative in which case ignored)
     :param extrap_kmax: if set, use power law extrapolation beyond kmax to extrap_kmax (useful for tails of integrals)
     :return: An object PK based on :class:`~scipy:scipy.interpolate.RectBivariateSpline`, that can be called
@@ -497,8 +511,16 @@ def get_matter_power_interpolator(
 
     if zs is None:
         zs = zmin + np.exp(np.log(zmax - zmin + 1) * np.linspace(0, 1, nz_step)) - 1
-    pars.set_matter_power(redshifts=zs, kmax=kmax, k_per_logint=k_per_logint, silent=True)
+    # the non-linear correction needs the power to smaller scales than a small kmax (without a CMB calculation
+    # to provide them)
+    kmax_calc = max(kmax, 1.0) if nonlinear else kmax
+    if k_per_logint is None and not isinstance(pars.InitPower, InitialPowerLaw):
+        # the optimized sampling has only a few points per log k on large scales (where transfer functions are smooth)
+        k_per_logint = 30
+    pars.set_matter_power(redshifts=zs, kmax=kmax_calc, k_per_logint=k_per_logint, silent=True)
     pars.NonLinear = model.NonLinear_none
+    # only the matter transfer functions are needed: calculating the CMB as well would take most of the time
+    pars.WantCls = False
     results = get_results(pars)
 
     return results.get_matter_power_interpolator(

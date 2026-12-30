@@ -8,6 +8,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable
 
+from skylos.deadcode.build_hooks import find_build_hooks
+from skylos.deadcode.plugin_methods import find_method_plugin_targets
 from skylos.deadcode.plugin_registry import (
     find_literal_plugin_registry_targets,
     find_nested_dict_getattr_targets,
@@ -23,6 +25,7 @@ from skylos.deadcode.decorated_classes import (
     find_kept_classes,
 )
 from skylos.deadcode.class_protocol_liveness import find_class_protocol_members
+from skylos.deadcode.mixin_dispatch import mixin_callbacks
 from skylos.deadcode.model_liveness import find_model_members
 from skylos.deadcode.exec_namespace_liveness import find_exec_namespace_targets
 from skylos.deadcode.string_references import (
@@ -109,6 +112,7 @@ class LivenessRescue:
 @dataclass
 class LivenessReport:
     rescued: list[LivenessRescue] = field(default_factory=list)
+    entrypoint_hints: dict[tuple[str, int, str], str] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         rescued_items: list[dict[str, Any]] = []
@@ -180,8 +184,12 @@ def apply_dead_code_liveness(
         _mark(target, reason, report)
     _rescue_registration_methods(classes, class_methods, report)
     start_phase(progress_callback, "framework entry points")
+    for target, reason in find_build_hooks(definitions, parsed_files, root):
+        _mark(target, reason, report)
+        target.heuristic_refs["framework_root"] = 1.0
     for target, reason in find_framework_entrypoint_targets(
         definitions, parsed_files, root, exclude_folders=exclude_folders,
+        entrypoint_hints=report.entrypoint_hints,
         progress_callback=progress_callback,
     ):
         _mark(target, reason, report)
@@ -210,6 +218,8 @@ def apply_dead_code_liveness(
         _mark(target, reason, report)
     start_phase(progress_callback, "dynamic registrations")
     for target in find_literal_plugin_registry_targets(definitions, parsed_files):
+        _mark(target, "literal_plugin_registry", report)
+    for target in find_method_plugin_targets(definitions, parsed_files):
         _mark(target, "literal_plugin_registry", report)
     for target in find_nested_dict_getattr_targets(definitions, parsed_files):
         _mark(target, "nested_dict_getattr_registry", report)
@@ -260,6 +270,11 @@ def apply_external_protocol_liveness(definitions, project_root, files, report) -
     root = Path(project_root).resolve()
     parsed = parse_python_files(_python_files(root, files))
     callbacks = find_external_protocol_callbacks(definitions, parsed, root)
+    dynamic_calls = set()
+    for target, caller, dynamic in mixin_callbacks(definitions, root):
+        callbacks.append((target, caller))
+        if dynamic:
+            dynamic_calls.add((id(target), id(caller)))
     if not callbacks:
         return
     nodes = {
@@ -307,7 +322,7 @@ def apply_external_protocol_liveness(definitions, project_root, files, report) -
     proven = {
         id(target)
         for target, caller in callbacks
-        if caller is None or id(caller) in survivors & strong
+        if caller is None or (id(caller) in survivors and id(caller) in strong)
     }
     by_name = defaultdict(list)
     for key, defn in nodes.items():
@@ -369,7 +384,7 @@ def apply_external_protocol_liveness(definitions, project_root, files, report) -
         for target, caller in callbacks:
             if caller is None:
                 target.heuristic_refs["top_level_execution"] = 1.0
-            elif id(caller) in survivors | reached:
+            elif id(caller) in survivors or id(caller) in reached:
                 caller.calls.add(target.name)
                 target.called_by.add(caller.name)
         # Preserve the plugin finder's own root policy. Only newly proven
@@ -386,8 +401,10 @@ def apply_external_protocol_liveness(definitions, project_root, files, report) -
             _mark(target, "literal_plugin_registry", report)
     for target, caller in callbacks:
         if id(target) in reached and (
-            caller is None or id(caller) in survivors | reached
+            caller is None or id(caller) in survivors or id(caller) in reached
         ):
+            if (id(target), id(caller)) in dynamic_calls:
+                target.heuristic_refs["dynamic_pattern"] = 1.0
             target.heuristic_refs["dead_code_liveness:external_protocol"] = 1.0
             if not any(
                 item.name == target.name and item.reason == "external_protocol"
@@ -748,6 +765,24 @@ def _qualified_documented_method_keys(
     return referenced
 
 
+def _sphinx_role_method_name(raw_target: str) -> str | None:
+    target = raw_target.strip()
+    if not target:
+        return None
+    if target.endswith(">") and "<" in target:
+        target = target.rsplit("<", 1)[-1][:-1].strip()
+    target = target.lstrip("~!")
+    if target.endswith("()"):
+        target = target[:-2]
+    target = target.lstrip(".")
+    if not target or any(char.isspace() for char in target):
+        return None
+    segments = target.split(".")
+    if any(not segment for segment in segments):
+        return None
+    return segments[-1]
+
+
 def _sphinx_documented_method_keys(
     text: str,
     by_method: dict[str, set[tuple[str, str]]],
@@ -755,14 +790,10 @@ def _sphinx_documented_method_keys(
     referenced: set[tuple[str, str]] = set()
     if ":meth:`" not in text:
         return referenced
-    role_targets = {
-        match.group(1) for match in re.finditer(r"(?=:meth:`([^`]*)`)", text)
-    }
-    if not role_targets:
-        return referenced
-    for method_name, keys in by_method.items():
-        if any(target.endswith(method_name) for target in role_targets):
-            referenced.update(keys)
+    for match in re.finditer(r"(?=:meth:`([^`]*)`)", text):
+        method_name = _sphinx_role_method_name(match.group(1))
+        if method_name is not None:
+            referenced.update(by_method.get(method_name, ()))
     return referenced
 
 
@@ -801,6 +832,8 @@ def _rescue_unique_external_attr_calls(
     parsed_files: list[ParsedPythonFile],
     report: LivenessReport,
 ) -> None:
+    if not class_methods:
+        return
     candidates = []
     for owner, methods in class_methods.items():
         if not _owner_live(classes, owner):

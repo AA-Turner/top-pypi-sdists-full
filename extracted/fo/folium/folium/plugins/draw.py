@@ -1,11 +1,15 @@
+from typing import Any, Final
+
 from branca.element import MacroElement
 
 from folium.elements import JSCSSMixin
+from folium.map import FeatureGroup
 from folium.template import Template
+from folium.utilities import JsCode, TypePosition
 
 # Each corner maps to the pair of CSS edge offsets that pins the export button
 # there. "topright" reproduces the historical hard-coded placement exactly.
-_EXPORT_POSITION_CSS = {
+_EXPORT_POSITION_CSS: Final[dict[TypePosition, str]] = {
     "topright": "top: 90px;\n                    right: 10px;",
     "topleft": "top: 90px;\n                    left: 10px;",
     "bottomright": "bottom: 20px;\n                    right: 10px;",
@@ -13,7 +17,7 @@ _EXPORT_POSITION_CSS = {
 }
 
 
-def _export_position_to_css(export_position):
+def _export_position_to_css(export_position: TypePosition) -> str:
     try:
         return _EXPORT_POSITION_CSS[export_position]
     except KeyError:
@@ -48,6 +52,8 @@ class Draw(JSCSSMixin, MacroElement):
     draw_options : dict, optional
         The options used to configure the draw toolbar. See
         http://leaflet.github.io/Leaflet.draw/docs/leaflet-draw-latest.html#drawoptions
+        Use `JsCode` for options that need a Javascript object, such as the icon of
+        the markers.
     edit_options : dict, optional
         The options used to configure the edit toolbar. See
         https://leaflet.github.io/Leaflet.draw/docs/leaflet-draw-latest.html#editpolyoptions
@@ -102,8 +108,8 @@ class Draw(JSCSSMixin, MacroElement):
         {% macro script(this, kwargs) %}
             var options = {
               position: {{ this.position|tojson }},
-              draw: {{ this.draw_options|tojson }},
-              edit: {{ this.edit_options|tojson }},
+              draw: {{ this.draw_options|tojavascript }},
+              edit: {{ this.edit_options|tojavascript }},
             }
             {%- if this.feature_group  %}
                 var drawnItems_{{ this.get_name() }} =
@@ -126,8 +132,10 @@ class Draw(JSCSSMixin, MacroElement):
                 var coords = JSON.stringify(layer.toGeoJSON());
                 {%- if this.show_geometry_on_click %}
                 layer.on('click', function() {
-                    alert(coords);
-                    console.log(coords);
+                    // Read the geometry now, so edits made after drawing show up.
+                    var geometry = JSON.stringify(layer.toGeoJSON());
+                    alert(geometry);
+                    console.log(geometry);
                 });
                 {%- endif %}
 
@@ -172,17 +180,27 @@ class Draw(JSCSSMixin, MacroElement):
         )
     ]
 
+    export: bool
+    feature_group: FeatureGroup | None
+    filename: str
+    position: TypePosition
+    export_position_css: str
+    show_geometry_on_click: bool
+    draw_options: dict[str, Any]
+    edit_options: dict[str, Any]
+    on: dict[str, JsCode]
+
     def __init__(
         self,
-        export=False,
-        feature_group=None,
-        filename="data.geojson",
-        position="topleft",
-        export_position="topright",
-        show_geometry_on_click=True,
-        draw_options=None,
-        edit_options=None,
-        on=None,
+        export: bool = False,
+        feature_group: FeatureGroup | None = None,
+        filename: str = "data.geojson",
+        position: TypePosition = "topleft",
+        export_position: TypePosition = "topright",
+        show_geometry_on_click: bool = True,
+        draw_options: dict[str, Any] | None = None,
+        edit_options: dict[str, Any] | None = None,
+        on: dict[str, JsCode] | None = None,
     ):
         super().__init__()
         self._name = "DrawControl"

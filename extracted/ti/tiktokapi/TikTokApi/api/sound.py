@@ -1,5 +1,6 @@
 from __future__ import annotations
 from ..exceptions import *
+from ..helpers import _get_data
 from typing import TYPE_CHECKING, ClassVar, Iterator, Optional
 
 if TYPE_CHECKING:
@@ -12,10 +13,10 @@ class Sound:
     """
     A TikTok Sound/Music/Song.
 
-    Example Usage
+    Example:
         .. code-block:: python
 
-            song = api.song(id='7016547803243022337')
+            sound = api.sound(id='7016547803243022337')
     """
 
     parent: ClassVar[TikTokApi]
@@ -51,9 +52,10 @@ class Sound:
             dict: The raw data returned by TikTok.
 
         Raises:
+            EmptyResponseException: If TikTok refuses the request.
             InvalidResponseException: If TikTok returns an invalid response, or one we don't understand.
 
-        Example Usage:
+        Example:
             .. code-block:: python
 
                 sound_info = await api.sound(id='7016547803243022337').info()
@@ -66,7 +68,6 @@ class Sound:
             )
 
         url_params = {
-            "msToken": kwargs.get("ms_token"),
             "musicId": id,
         }
 
@@ -80,6 +81,7 @@ class Sound:
         if resp is None:
             raise InvalidResponseException(resp, "TikTok returned an invalid response.")
 
+        _get_data(resp, "musicInfo")
         self.as_dict = resp
         self.__extract_from_data()
         return resp
@@ -90,19 +92,21 @@ class Sound:
 
         Args:
             count (int): The amount of videos you want returned.
-            cursor (int): The the offset of videos from 0 you want to get.
+            cursor (int): TikTok's own value for the next page. The format depends on the
+                endpoint and can change. Most people should leave this alone and raise count.
 
         Returns:
             async iterator/generator: Yields TikTokApi.video objects.
 
         Raises:
+            EmptyResponseException: If TikTok refuses the request.
             InvalidResponseException: If TikTok returns an invalid response, or one we don't understand.
 
-        Example Usage:
+        Example:
             .. code-block:: python
 
                 async for video in api.sound(id='7016547803243022337').videos():
-                    # do something
+                    print(video.id)
         """
         id = getattr(self, "id", None)
         if id is None:
@@ -130,11 +134,13 @@ class Sound:
                     resp, "TikTok returned an invalid response."
                 )
 
-            for video in resp.get("itemList", []):
+            for video in _get_data(resp, "itemList", found) or []:
                 yield self.parent.video(data=video)
                 found += 1
+                if found >= count:
+                    return
 
-            if not resp.get("hasMore", False):
+            if not found or not resp.get("hasMore", False):
                 return
 
             cursor = resp.get("cursor")
@@ -158,7 +164,7 @@ class Sound:
                 self.cover_large = data.get("musicInfo").get("music").get("coverLarge")
                 self.duration = data.get("musicInfo").get("music").get("duration")
 
-        if "music" in keys:
+        if data.get("music"):
             self.title = data.get("music").get("title")
             self.id = data.get("music").get("id")
             self.original = data.get("music").get("original")
@@ -169,7 +175,7 @@ class Sound:
         if "stats" in keys:
             self.stats = data.get("stats")
 
-        if getattr(self, "id", None) is None:
+        if getattr(self, "id", None) is None and "liveRoomInfo" not in keys:
             Sound.parent.logger.error(f"Failed to create Sound with data: {data}\n")
 
     def __repr__(self):

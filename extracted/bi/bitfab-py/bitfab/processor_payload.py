@@ -8,7 +8,7 @@ non-serializable value; doing it silently with ``to_json_safe`` hides a lossy
 capture. These helpers do it in one place: sanitize via ``to_json_safe_report``
 (so a model is dumped, not stubbed) and, when a value could only be captured as
 a placeholder, mark the span (a ``serialization_degraded`` error) or warn for
-the trace, so a degraded capture is surfaced as non-replayable instead of being
+the trace, so a degraded capture is surfaced as non-runnable instead of being
 dropped or shipped silently. The HTTP boundary stays as the final net.
 """
 
@@ -108,7 +108,7 @@ def finalize_trace_payload(
         )
         logger.warning(
             "Bitfab: trace %s held %d non-serializable value(s) (%s); they were "
-            "captured as placeholders, so the trace may not be replayable.",
+            "captured as placeholders, so the trace may not be runnable.",
             trace_id,
             len(dropped) if dropped else 1,
             names,

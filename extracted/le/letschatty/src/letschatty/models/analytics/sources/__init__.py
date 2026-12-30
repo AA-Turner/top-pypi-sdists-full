@@ -15,4 +15,5 @@ from .coexistence_echo_source import CoexistenceEchoSource
 from .meta_post import MetaPostSource
 from .meta_ad_inferred import MetaAdInferredSource
 from .instagram_sources import InstagramOrganicSource, InstagramBusinessEchoSource
-Source = Union[OtherSource, PureAd, WhatsAppDefaultSource, TopicDefaultSource, UTMSource, PureAdUtmSource, GoogleAdUtmSource, TemplateSource, ContactImportSource, CoexistenceEchoSource, MetaPostSource, MetaAdInferredSource, InstagramOrganicSource, InstagramBusinessEchoSource]
+from .instagram_interaction_sources import InstagramCommentSource, InstagramStorySource
+Source = Union[OtherSource, PureAd, WhatsAppDefaultSource, TopicDefaultSource, UTMSource, PureAdUtmSource, GoogleAdUtmSource, TemplateSource, ContactImportSource, CoexistenceEchoSource, MetaPostSource, MetaAdInferredSource, InstagramOrganicSource, InstagramBusinessEchoSource, InstagramCommentSource, InstagramStorySource]

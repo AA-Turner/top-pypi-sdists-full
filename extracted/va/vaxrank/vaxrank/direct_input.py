@@ -586,6 +586,130 @@ def attach_direct_nc_orf_candidates(
     return nc_orf_dataset
 
 
+def _iter_dsl_nodes(node):
+    """Yield *node* and every nested Topiary ``DSLNode`` descendant."""
+    from topiary.ranking.nodes import DSLNode
+
+    if not isinstance(node, DSLNode):
+        return
+    yield node
+    for attr in dir(node):
+        if attr.startswith("_"):
+            continue
+        try:
+            val = getattr(node, attr)
+        except Exception:
+            continue
+        if isinstance(val, DSLNode):
+            yield from _iter_dsl_nodes(val)
+        elif isinstance(val, (list, tuple)):
+            for item in val:
+                if isinstance(item, DSLNode):
+                    yield from _iter_dsl_nodes(item)
+
+
+def _dsl_expression_is_row_local_mhc(expr, criteria_map=None) -> bool:
+    """True when *expr* only references row-local MHC predictor measurements."""
+    if expr is None:
+        return True
+    from topiary.ranking.nodes import Column, Includes, IsIn
+    from topiary.ranking.parser import parse
+
+    try:
+        node = parse(expr, criteria=criteria_map) if isinstance(expr, str) else expr
+    except Exception:
+        return False
+    for child in _iter_dsl_nodes(node):
+        if isinstance(child, (Column, Includes)):
+            return False
+        if isinstance(child, IsIn) and isinstance(child.target, str):
+            return False
+        if getattr(child, "scope", ""):
+            return False
+    return True
+
+
+def can_prefilter_direct_predictions(
+    epitope_config,
+    *,
+    mode: str = "input",
+    hitlist_local_evidence: bool = False,
+    output_policy_dir=None,
+) -> bool:
+    """Whether pooled direct prediction can apply ``epitope_config`` before self/WT work.
+
+    In unified runs (``--vcf`` + ``--input-manifest``), ``prepare_reports`` later
+    scores each report's rows with ``epitope_config``. When ``epitope_config``
+    depends only on row-local MHC prediction measurements (such as default
+    logistic affinity, ``openvax-v1``, ``presentation-v1``, ``presentation-ba-v1``,
+    or pure-MHC DSL filters/scores) and no deferred additive models, Hitlist/MS
+    evidence, or policy decision directory exports are active, applying
+    ``epitope_config`` inside ``run_direct_variants`` eliminates non-binders
+    before exact-self lookups, WT comparator prediction, and dataset construction
+    with identical surviving binders and rankings (#1397).
+
+    Parameters
+    ----------
+    epitope_config : EpitopeConfig
+        Active epitope scoring and filtering configuration.
+    mode : str, default "input"
+        Normalized external prediction mode (``"input"``, ``"additive"``, ``"fresh"``).
+    hitlist_local_evidence : bool, default False
+        Whether deferred Hitlist local evidence annotation is enabled.
+    output_policy_dir : str or Path, optional
+        When set, preserve full unfiltered criterion audits for export.
+
+    Returns
+    -------
+    bool
+    """
+    from .allele_evidence import POLICY_ALL
+
+    if mode != "input":
+        return False
+    if hitlist_local_evidence or output_policy_dir:
+        return False
+    if epitope_config.ms_evidence is not None:
+        return False
+    if epitope_config.allele_free_evidence != POLICY_ALL:
+        return False
+    if not _dsl_expression_is_row_local_mhc(epitope_config.filter_expr):
+        return False
+    if not _dsl_expression_is_row_local_mhc(epitope_config.score_expr):
+        return False
+    if epitope_config.selection_policy is not None:
+        from topiary import SelectionPolicy
+        from topiary.ranking.parser import parse
+
+        try:
+            policy = SelectionPolicy.from_dict(epitope_config.selection_policy)
+        except Exception:
+            return False
+        if policy.ranking_by:
+            return False
+        criteria_map = {}
+        for criterion in policy.criteria:
+            if not _dsl_expression_is_row_local_mhc(criterion.expression, criteria_map):
+                return False
+            if criterion.applies_to is not None and not _dsl_expression_is_row_local_mhc(
+                criterion.applies_to, criteria_map
+            ):
+                return False
+            try:
+                criteria_map[criterion.name] = (
+                    parse(criterion.expression, criteria=criteria_map)
+                    if isinstance(criterion.expression, str)
+                    else criterion.expression
+                )
+            except Exception:
+                return False
+        if not _dsl_expression_is_row_local_mhc(policy.score_by, criteria_map):
+            return False
+        if not _dsl_expression_is_row_local_mhc(policy.filter_by, criteria_map):
+            return False
+    return True
+
+
 def run_direct_variants(
     args,
     *,
@@ -1136,6 +1260,7 @@ def run_direct_variants(
         tumor_sample_name=getattr(args, 'tumor_sample_name', None),
     )
 
+    dna_vaf_map = None
     if getattr(args, 'detect_apm_variants', True):
         from .apm_variants import detect_dna_mhc_and_apm_variants
         apm_pol = hook_load_config(args).get('apm_variants')
@@ -1143,6 +1268,7 @@ def run_direct_variants(
             loaded_variants,
             tumor_sample_name=getattr(args, 'tumor_sample_name', None),
         )
+        state.dna_vaf_by_variant = dna_vaf_map
         apm_detection = detect_dna_mhc_and_apm_variants(
             loaded_variants,
             isovar_results=isovar_results,
@@ -1166,15 +1292,35 @@ def run_direct_variants(
         hitlist_lookup = MSLookup(epitope_config.ms_evidence)
     prediction_config = epitope_config
     if epitope_dataset is not None and not capture_native:
-        from msgspec.structs import replace as struct_replace
-        prediction_config = struct_replace(epitope_config, selection_policy=None, filter_expr=None,
-                                           score_expr='1.0', min_epitope_score=0, ms_evidence=None)
+        from .external_rescoring import normalize_external_prediction_mode
+
+        external_mode = normalize_external_prediction_mode(
+            getattr(args, 'external_policy', None)
+            or getattr(args, 'external_predictions', 'keep')
+        )
+        if not can_prefilter_direct_predictions(
+            epitope_config,
+            mode=external_mode,
+            hitlist_local_evidence=bool(getattr(args, 'hitlist_local_evidence', False)),
+            output_policy_dir=getattr(args, 'output_policy_dir', None),
+        ):
+            from msgspec.structs import replace as struct_replace
+            prediction_config = struct_replace(
+                epitope_config,
+                selection_policy=None,
+                filter_expr=None,
+                score_expr='1.0',
+                min_epitope_score=0,
+                ms_evidence=None,
+            )
     policy_evaluations = []
     patient_background = prepared_background or direct_patient_background(args, epitope_config, isovar_results)
     ref_fallback_arg = getattr(args, 'reference_fallback', None)
     legacy_fallback_arg = getattr(args, 'allow_dna_only_fallback', None)
     effective_fallback = resolve_reference_fallback(ref_fallback_arg, legacy_fallback_arg)
-    min_rna_alt_arg = getattr(args, 'min_rna_alt_reads', None)
+    min_rna_alt_arg = getattr(args, 'fallback_min_alt_reads', None)
+    if min_rna_alt_arg is None:
+        min_rna_alt_arg = getattr(args, 'min_rna_alt_reads', None)
     min_flank_aa_arg = getattr(args, 'min_flank_aa', None)
     raw_topiary_frames: list[Any] = []
     direct_window_scope = getattr(args, "vaxrank_window_scope", None) or (
@@ -1213,7 +1359,9 @@ def run_direct_variants(
         proxy_expression_lookup=proxy_expression_lookup,
         **({'epitope_dataset': epitope_dataset} if epitope_dataset is not None else {}),
         **({'defer_window_selection': False} if capture_native else {}),
-        **({'policy_evaluations': policy_evaluations} if epitope_config.selection_policy else {}),
+        **({'policy_evaluations': policy_evaluations} if (
+            prediction_config.selection_policy and (capture_native or epitope_dataset is None)
+        ) else {}),
         **({'patient_background': patient_background} if patient_background is not None else {}),
         **({'annotate': hitlist_lookup} if hitlist_lookup is not None else {}),
         **({'germline_variants': patient_normal} if patient_normal is not None else {}),
@@ -1264,9 +1412,18 @@ def run_direct_variants(
             evidence = epitope_dataset.selection.setdefault('source_evidence', {})
             for provenance in epitope_dataset.provenance:
                 evidence.setdefault(provenance.input_id, {})['hitlist_local_queries'] = hitlist_lookup.queries
-        capture_direct_sources(epitope_dataset, vaxrank_results,
-            dna_vaf_by_variant=hook_dna_vaf(
-                loaded_variants, tumor_sample_name=getattr(args, 'tumor_sample_name', None)))
+        capture_direct_sources(
+            epitope_dataset,
+            vaxrank_results,
+            dna_vaf_by_variant=(
+                dna_vaf_map
+                if dna_vaf_map is not None
+                else hook_dna_vaf(
+                    loaded_variants,
+                    tumor_sample_name=getattr(args, 'tumor_sample_name', None),
+                )
+            ),
+        )
         epitope_dataset.policy_evaluations = policy_evaluations
         if run_policy is not None:
             epitope_dataset.selection['run_configuration'] = run_policy
@@ -1396,8 +1553,13 @@ def prepare_direct_report(
         run_kwargs['variants_already_filtered'] = True
     runner = direct_runner or run_direct_variants
     results = _invoke_direct_runner(runner, args, run_kwargs, state)
-    dna_vaf = extract_dna_vaf_by_variant(
-        variants, tumor_sample_name=getattr(args, 'tumor_sample_name', None))
+    dna_vaf = (
+        state.dna_vaf_by_variant
+        if state.dna_vaf_by_variant is not None
+        else extract_dna_vaf_by_variant(
+            variants, tumor_sample_name=getattr(args, 'tumor_sample_name', None)
+        )
+    )
     from .construct_replay import capture_direct_sources
     capture_direct_sources(dataset, results, dna_vaf_by_variant=dna_vaf)
     # Preserve shared MutantProteinFragment object identity across epitopes
@@ -1428,8 +1590,13 @@ def prepare_direct_report(
         return cached
 
     def canonical_predictions(peptide):
-        return tuple(replace(p, allele=norm_allele(p.allele))
-                     for p in peptide.predictions_flat())
+        flat = peptide.predictions_flat()
+        if all(p.allele == norm_allele(p.allele) for p in flat):
+            return flat
+        return tuple(
+            p if p.allele == (na := norm_allele(p.allele)) else replace(p, allele=na)
+            for p in flat
+        )
     observed = sorted({norm_allele(p.allele)
                        for e in dataset.epitopes for p in e.predictions_flat() if p.allele})
     provenance = replace(provenance, observed_mhc_alleles=tuple(observed))
@@ -1444,33 +1611,59 @@ def prepare_direct_report(
     if frame.empty:
         frame = dataset.result.df.copy()
     if not frame.empty:
+        pred_ids = frame['prediction_id'].tolist()
+        mut_frags = dataset.mutation_fragments
+        antigens_map = dataset.antigens
         fields = ('n_rna_alt', 'n_rna_ref', 'n_rna_overlapping',
                   'n_rna_supporting_protein_sequence', 'rna_evidence_method',
                   'rna_evidence_subject', 'sequence_source',
                   'sequence_source_version', 'dna_vaf')
-        for field in fields:
-            frame[field] = frame.prediction_id.map(
-                {key: getattr(fragment, field) for key, fragment in dataset.mutation_fragments.items()})
-        gene_names = {key: fragment.gene_name for key, fragment in dataset.mutation_fragments.items()}
-        for key, antigen in dataset.antigens.items():
-            gene_names.setdefault(key, antigen.display_gene_name)
-        frame['gene_name'] = frame.prediction_id.map(gene_names)
-        if any(getattr(f, 'proxy_expression_cancer_code', '') for f in updated_fragments.values()):
-            for field in ('proxy_expression_tpm', 'proxy_expression_cancer_code', 'proxy_expression_source'):
-                frame[field] = frame.prediction_id.map(
-                    {key: getattr(fragment, field) for key, fragment in dataset.mutation_fragments.items()})
+        frag_cols: dict[str, list[Any]] = {f: [] for f in fields}
+        has_proxy = any(getattr(f, 'proxy_expression_cancer_code', '') for f in updated_fragments.values())
+        proxy_fields = ('proxy_expression_tpm', 'proxy_expression_cancer_code', 'proxy_expression_source')
+        if has_proxy:
+            for f in proxy_fields:
+                frag_cols[f] = []
+        gene_name_col: list[Any] = []
+        antigen_fields = ('gene_id', 'transcript_ids', 'protein_ids', 'species', 'source_identifier')
+        antigen_cols: dict[str, list[Any]] = {f: [] for f in antigen_fields}
+        for pid in pred_ids:
+            frag = mut_frags.get(pid)
+            ag = antigens_map.get(pid)
+            if frag is not None:
+                for f in fields:
+                    frag_cols[f].append(getattr(frag, f))
+                if has_proxy:
+                    for f in proxy_fields:
+                        frag_cols[f].append(getattr(frag, f))
+                gene_name_col.append(frag.gene_name)
+            else:
+                for f in fields:
+                    frag_cols[f].append(None)
+                if has_proxy:
+                    for f in proxy_fields:
+                        frag_cols[f].append(None)
+                gene_name_col.append(ag.display_gene_name if ag is not None else None)
+            if ag is not None:
+                for f in antigen_fields:
+                    antigen_cols[f].append(getattr(ag, f))
+            else:
+                for f in antigen_fields:
+                    antigen_cols[f].append(None)
+        for col_name, col_vals in frag_cols.items():
+            frame[col_name] = col_vals
+        frame['gene_name'] = gene_name_col
         for name, value in provenance_columns(provenance).items():
             frame[name] = value
-        for field in ('gene_id', 'transcript_ids', 'protein_ids', 'species', 'source_identifier'):
-            frame[field] = frame.prediction_id.map(
-                {key: getattr(antigen, field) for key, antigen in dataset.antigens.items()})
+        for col_name, col_vals in antigen_cols.items():
+            frame[col_name] = col_vals
         source_names = {
             e.prediction_group_source: e.source_name
             for e in dataset.epitopes
             if e.source_name
         }
         if source_names:
-            mapped_sources = frame.prediction_id.map(source_names)
+            mapped_sources = frame['prediction_id'].map(source_names)
             frame['source_sequence_name'] = mapped_sources.where(
                 mapped_sources.notna(), frame['source_sequence_name']
             )
@@ -1478,8 +1671,8 @@ def prepare_direct_report(
         non_cta_matches = {
             e.prediction_group_source: e.occurs_in_non_CTA_reference for e in dataset.epitopes
         }
-        frame['occurs_in_reference'] = frame.prediction_id.map(ref_matches)
-        frame['occurs_in_non_CTA_reference'] = frame.prediction_id.map(non_cta_matches)
+        frame['occurs_in_reference'] = [ref_matches.get(pid) for pid in pred_ids]
+        frame['occurs_in_non_CTA_reference'] = [non_cta_matches.get(pid) for pid in pred_ids]
         frame['input_source'] = provenance.input_id
         frame['input_format'] = 'vcf_bam'
         frame['input_path'] = provenance.path

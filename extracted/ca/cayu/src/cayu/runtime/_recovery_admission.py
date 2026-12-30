@@ -301,6 +301,20 @@ class RecoveryAdmission:
                     ),
                 )
             )
+        elif release_run_fence and invocation_context is not None:
+            # An approval can pause without reentering the session engine.
+            # Its terminal event finalized the binding, but the exit owner
+            # still has to retire it for the published decision to settle.
+            async def release_finalized() -> None:
+                if stream_quiescent and invocation_context is not None:
+                    await self._environment_lifecycle.abort_environment_setup(
+                        session_id=session_id,
+                        original_error=None,
+                        invocation_context=invocation_context,
+                        only_if_finalized=True,
+                    )
+
+            cleanup_steps.append(("finalized environment release", release_finalized))
         if release_run_fence:
 
             async def release_quiescent_fence() -> None:
@@ -412,6 +426,9 @@ class RecoveryAdmission:
     ) -> tuple[Session, Event | None]:
         """Claim a paused session without leaving cancellation outcome-uncertain.
 
+        With ``before_mutation``, ``WorkspaceInUse`` says before anything is stored that
+        another session has the workspace, which each such claim goes on to reconnect.
+
         With ``profile_adoption``, ``execution_profile_snapshot`` is the adopted
         target and the checkpoint still holds the adoption's source profile; the
         claim admits the continued interaction under the target instead of
@@ -464,6 +481,9 @@ class RecoveryAdmission:
             if preflight_events[0].event.interaction_id is None:
                 raise RuntimeError("Interaction lifecycle event has no interaction identity.")
             await before_mutation()
+            await self._environment_lifecycle.workspace_claims.require_free(
+                loaded_session, registered_environment
+            )
         if loaded_session.status in expected_statuses:
             (
                 loaded_session,
@@ -562,6 +582,7 @@ class RecoveryAdmission:
                 statuses=expected_statuses,
                 target_status=SessionStatus.RUNNING,
                 checkpoint_transform=reject_active_incomplete_recovery,
+                leaves=self._recovery_ownership.leaves_ending_runs(session_id),
                 profile_adoption=profile_adoption,
                 own_task=True,
             )

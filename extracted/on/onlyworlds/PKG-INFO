@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: onlyworlds
-Version: 0.200.0
+Version: 0.201.0
 Summary: OnlyWorlds for Python: the world folder format (read, write, push) and a client for the v2 API.
 Project-URL: Homepage, https://docs.onlyworlds.com/docs/development/python
 Project-URL: Source, https://github.com/OnlyWorlds/python-sdk
@@ -87,7 +87,7 @@ from onlyworlds import export_world, read_folder
 
 export_world("moppetopia", api_key="0000000001")
 folder = read_folder("moppetopia")
-assert folder.world is not None  # None when world.json is missing or unreadable; folder.skipped says why
+assert folder.world is not None  # None when world.json is missing or unreadable: see .skipped and .gone
 print(folder.world["name"], len(folder.elements), "elements")
 ```
 
@@ -197,7 +197,7 @@ print(report.render())
 
 Each article becomes its template's type: Character a Character, Species a Species, Geographic Location a Location (and Settlement, Organization, Item, Ethnicity, Myth / Legend, Vehicle, Profession and a few more, by one table, `TEMPLATE_TYPES`); an article of any other template becomes a Narrative (supertype `Article`, the template's name as subtype). The body becomes the description as Markdown. A link to another article becomes its name in the text, with the linked element kept by id in `x_worldanvil_mentions`; a mention World Anvil left unresolved (`@Ada`) stays as you typed it, and the report names it. A template field named like a field (`Height`) fills it; every other (`Gender`, `Eyes`) is kept as `x_worldanvil_<field>`. The article's category is kept as `x_worldanvil_category`, and its creation, last update and publication dates as ISO dates (`x_worldanvil_created`, `_updated`, `_published`; a date the door cannot read exactly is kept as printed and named). The author is named in the report, never written into the world. What World Anvil hides stays hidden: an article that is not public is imported with `hidden: true`, and a Secret block becomes its own hidden Narrative, so nothing is dropped and nothing private turns public. The report names every field, link, mention and hidden article, and anything in the page the door did not read. Ids come from World Anvil's article ids, so a later export of the same world gives the same elements. No AI. Read on two real exports of a small world on a free account (three articles, links, a category); private articles and Secrets (a paid feature) have not been seen in a file yet.
 
-A project kept in [Campfire](https://www.campfirewriting.com/) becomes a folder from Campfire's own export (File, Export Elements, the html format, Select all Elements). It is a document, not data, and the door reads it as one:
+A project kept in [Campfire](https://campfirewriting.com/) becomes a folder from Campfire's own export (File, Export Elements, the html format, Select all Elements). It is a document, not data, and the door reads it as one:
 
 ```bash
 python -m onlyworlds.campfire --file "Campfire Export.html" my-world --plan   # what would become what; writes nothing

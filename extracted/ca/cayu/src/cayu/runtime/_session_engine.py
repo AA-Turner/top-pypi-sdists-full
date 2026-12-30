@@ -67,7 +67,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, TypeVar
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
-from cayu._request_refusals import never_starts
+from cayu._request_refusals import missing_here, never_starts
 from cayu.context.structured_output_checks import StructuredOutputCheckError, StructuredOutputChecks
 from cayu.releases import release_event_fields
 from cayu.resource_access import ResourceAccessPolicy, ResourceSessionStream, restore_session_stream
@@ -79,6 +79,7 @@ from cayu.runtime import (
     _session_operation_state,
     _transcript,
 )
+from cayu.runtime import _tool_call_replay as tool_call_replay
 from cayu.runtime._assistant_model_publication import AssistantModelPublication
 from cayu.runtime._compaction.explicit import SessionCompaction
 from cayu.runtime._durable_tool_round import DeferredInteractionInput, DurableToolRound
@@ -108,9 +109,10 @@ from cayu.runtime._model_completion_contracts import (
 from cayu.runtime._model_completion_recovery import ModelCompletionRecovery, _FutureModelStage
 from cayu.runtime._outcome_decision_settlement import completed_outcome
 from cayu.runtime._owed_copy_back import settled_stop_followed_closed_turn
-from cayu.runtime._peer_content_qualification import require_portable_peer_content
+from cayu.runtime._peer_content_qualification import append_task_qualified_peer_content
 from cayu.runtime._pending_tool_round_recovery import PendingToolRoundRecovery
 from cayu.runtime._policy_wire import decode as decode_policy_evidence
+from cayu.runtime._queued_dispatch_fit import only_cayu_changed
 from cayu.runtime._recovery_ownership import (
     RecoveryOwnership,
 )
@@ -164,7 +166,6 @@ from cayu.runtime._terminal_event_publication import (
 )
 from cayu.runtime._terminal_evidence_finalization import (
     TerminalEvidenceFinalization,
-    _ActiveTerminalWork,
     _TerminalRepairFenced,
 )
 from cayu.runtime._transcript_view import (
@@ -173,9 +174,9 @@ from cayu.runtime._transcript_view import (
     model_transcript_view,
     remap_model_positions_in_checkpoint,
 )
-from cayu.sessions import _pending_approval_reader as pending_approval_reader
 from cayu.sessions import _pending_tool_round as pending_rounds
 from cayu.sessions import _pending_tool_round_reader as pending_round_reader
+from cayu.sessions.recovery import SessionExecutionInProgress
 
 if TYPE_CHECKING:
     from cayu.runtime._producer_completion_replay import _ProducerCompletionReplay
@@ -410,7 +411,6 @@ from cayu.runtime._run_limit_accounting import (
 from cayu.runtime._run_limit_stream import admitted_continuation_deadline_outcome
 from cayu.runtime._run_limits import (
     BudgetStepReservation,
-    LimitEvaluation,
     RunLimitController,
     RunLimitGate,
     SessionUsageTracker,
@@ -427,6 +427,7 @@ from cayu.runtime._session_run.before_tool_round import ToolRoundPolicyRun
 from cayu.runtime._session_run.checkpoint_replacement import (
     _replace_checkpoint_preserving_runtime_state,
 )
+from cayu.runtime._session_run.closed_round_stop import closed_tool_round_stop_stream
 from cayu.runtime._session_run.fork_profile import (
     _FORK_INITIAL_PROFILE_POLICY_ID,
     _fork_initial_profile_actor,
@@ -479,7 +480,6 @@ from cayu.runtime._tool_invocation.admission import ToolApprovalRequired
 from cayu.runtime._tool_round_executor import (
     SessionWakeScheduled,
     ToolRoundExecutor,
-    ToolRoundFinishCutoffRequest,
     UserInputRequired,
 )
 from cayu.runtime._work_attempt_session_mutation import (
@@ -518,7 +518,11 @@ from cayu.runtime.tool_completion import (
 )
 from cayu.sessions._checkpoint_mutations import runtime_publication_checkpoint_mutation
 from cayu.sessions._checkpoint_preservation import _invocation_lifecycle_authority_read_scope
-from cayu.sessions._checkpoint_publication import _initial_transcript_pending_interaction_id
+from cayu.sessions._checkpoint_publication import (
+    _initial_transcript_pending_interaction_id,
+    _publish_staged_setup_input,
+    _stage_setup_failure_input,
+)
 from cayu.sessions._deadline_replacement import ExecutionDeadlineAdmission
 from cayu.sessions._execution_profile_checkpoint import (
     ActiveInvocationExecutionProfile,
@@ -583,6 +587,7 @@ from cayu.sessions.records import (
     Session,
     SessionApprovalCheckpointPending,
     SessionInputCheckpointPending,
+    SessionInterruptionCascadePending,
     SessionRuntimeIdentity,
     SessionStatus,
     SessionStatusConflict,
@@ -1930,9 +1935,54 @@ class SessionEngine(BeforeStopPolicies):
             pre_run_task_started = False
             setup_returned = False
             setup_group_observation = None
-            interaction_started = True
             messages: list[Message] | None = None
             prompt_contribution_manifest: PromptContributionManifest | None = None
+
+            initial_write_failed = False
+
+            async def publish_initial_messages(staging: bool = False) -> tuple[list[Message], int]:
+                targeted_projection_marker = (
+                    targeted_tool_projection_marker_message(
+                        targeted_tool_grants,
+                        interaction_id=interaction_id,
+                        generation_id=targeted_tool_view_generation_id(
+                            session_id=session.id,
+                            root_invocation_id=session.invocation.root_invocation_id,
+                        ),
+                    )
+                    if targeted_tool_grants
+                    and targeted_tool_projection
+                    is TargetedToolProjectionKind.OPENAI_ADDITIONAL_TOOLS
+                    else None
+                )
+                initial_source_messages = list(request.messages)
+                if targeted_projection_marker is not None:
+                    initial_source_messages.append(targeted_projection_marker)
+                messages = transcript_helpers.initial_messages(
+                    system_prompt=rendered_system_prompt,
+                    request_messages=initial_source_messages,
+                )
+                await self.session_store.replace_initial_transcript_messages(
+                    session.id,
+                    request.messages,
+                    messages,
+                    checkpoint_transform=_stage_setup_failure_input if staging else None,
+                    runtime_suffix_count=int(targeted_projection_marker is not None),
+                )
+                return messages, len(messages) - len(initial_source_messages)
+
+            async def publish_interrupted_setup(staging: bool = False) -> None:
+                # Publication can have committed even when its await was cancelled.
+                # Prepared children have deferred input without a bootstrap marker.
+                deferred = await self.session_store.load_deferred_interaction_input(session.id)
+                if deferred is not None and deferred.interaction_id == interaction_id:
+                    await publish_initial_messages(staging)
+                elif deferred is None and not staging:
+                    checkpoint = await self.session_store.load_checkpoint(session.id)
+                    if _initial_transcript_pending_interaction_id(checkpoint) == interaction_id:
+                        await self.session_store.transform_checkpoint(
+                            session.id, _publish_staged_setup_input(interaction_id)
+                        )
 
             async def abandon_cancelled_setup() -> None:
                 # Once the session is terminal, settlement skips the abandonment callback.
@@ -2108,43 +2158,11 @@ class SessionEngine(BeforeStopPolicies):
                         contributions=prompt_contributions,
                         config=self._request_footprint,
                     )
-                targeted_projection_marker = (
-                    targeted_tool_projection_marker_message(
-                        targeted_tool_grants,
-                        interaction_id=interaction_id,
-                        generation_id=targeted_tool_view_generation_id(
-                            session_id=session.id,
-                            root_invocation_id=session.invocation.root_invocation_id,
-                        ),
-                    )
-                    if targeted_tool_grants
-                    and targeted_tool_projection
-                    is TargetedToolProjectionKind.OPENAI_ADDITIONAL_TOOLS
-                    else None
-                )
-                initial_source_messages = [
-                    *request.messages,
-                    *(() if targeted_projection_marker is None else (targeted_projection_marker,)),
-                ]
-                messages = transcript_helpers.initial_messages(
-                    system_prompt=rendered_system_prompt,
-                    request_messages=initial_source_messages,
-                )
-                if targeted_projection_marker is None:
-                    # Preserve the established call shape for stores that do not
-                    # participate in native targeted-tool projection.
-                    await self.session_store.replace_initial_transcript_messages(
-                        session.id,
-                        request.messages,
-                        messages,
-                    )
-                else:
-                    await self.session_store.replace_initial_transcript_messages(
-                        session.id,
-                        request.messages,
-                        messages,
-                        runtime_suffix_count=1,
-                    )
+                try:
+                    messages, message_start_index = await publish_initial_messages()
+                except Exception:
+                    initial_write_failed = True
+                    raise
                 if pause_after_initial_transcript:
                     # Native fixture preparation admits the exact transcript and
                     # closes its interaction before any model-loop/provider work.
@@ -2161,7 +2179,7 @@ class SessionEngine(BeforeStopPolicies):
                             "agent_name": registered_agent.spec.name,
                             SESSION_STARTED_INPUT_CONTRACT_PAYLOAD_KEY: session_input_contract_evidence(
                                 request,
-                                message_start_index=(len(messages) - len(initial_source_messages)),
+                                message_start_index=message_start_index,
                             ),
                             **(
                                 {}
@@ -2220,8 +2238,7 @@ class SessionEngine(BeforeStopPolicies):
                 if await self._recovery_ownership.interrupt_requested_for_exit(
                     cancellation, lambda: self._session_control.interrupt_requested(session.id)
                 ):
-                    if interaction_started:
-                        await self.session_store.materialize_deferred_interaction_input(session.id)
+                    await publish_interrupted_setup()
                     async for event in self._session_finalization.handle_session_interrupted(
                         session=session,
                         registered_agent=registered_agent,
@@ -2262,6 +2279,8 @@ class SessionEngine(BeforeStopPolicies):
                         started=pre_run_task_started,
                     ),
                     active_run=active_factory_run,
+                    initial_input=publish_interrupted_setup,
+                    initial_write_failed=initial_write_failed,
                 )
                 # Failure settlement is complete before these buffered events
                 # become visible. Closing at a terminal event must still retire
@@ -2282,13 +2301,6 @@ class SessionEngine(BeforeStopPolicies):
                     await settle_cancelled_setup(exc)
                     raise
                 if binding_finalize_explicit_cancellation(exc) is not None:
-
-                    async def prepare_interruption() -> None:
-                        if interaction_started:
-                            await self.session_store.materialize_deferred_interaction_input(
-                                session.id
-                            )
-
                     (
                         _interruption_events,
                         propagated_failure,
@@ -2300,7 +2312,7 @@ class SessionEngine(BeforeStopPolicies):
                         environment_name=_environment_name(registered_environment),
                         execution_profile=execution_profile,
                         invocation_context=invocation_context,
-                        prepare_interruption=prepare_interruption,
+                        prepare_interruption=publish_interrupted_setup,
                     )
                     if propagated_failure is exc:
                         raise
@@ -2504,7 +2516,7 @@ class SessionEngine(BeforeStopPolicies):
                     **({} if model_slot_evidence is None else {"model_slot": model_slot_evidence}),
                     SESSION_STARTED_INPUT_CONTRACT_PAYLOAD_KEY: session_input_contract_evidence(
                         request,
-                        message_start_index=(len(messages) - len(initial_source_messages)),
+                        message_start_index=message_start_index,
                     ),
                     **(
                         {}
@@ -2702,6 +2714,7 @@ class SessionEngine(BeforeStopPolicies):
         prepared_context: InvocationContext,
         structured_output_pending: bool,
         cancellation_baseline: int,
+        continued_admission: AdmitInvocationCommand | None = None,
     ) -> None:
         """Settle an admission whose outcome was lost with its acknowledgement.
 
@@ -2723,13 +2736,18 @@ class SessionEngine(BeforeStopPolicies):
                 invocation_context=context,
                 structured_output_pending=structured_output_pending,
                 cancellation_baseline=cancellation_baseline,
-                before_abandonment=self._deferred_input_publication(context),
+                before_abandonment=(
+                    lambda: self._setup_failures.publish_recovery_input(session, context)
+                )
+                if continued_admission
+                else self._deferred_input_publication(context),
             )
 
         await self._run_settlement.settle_lost_admission(
             error,
             target_active_profile=target_active_profile,
             ledger_for=ledger_for,
+            continued_admission=continued_admission,
             cancellation_baseline=cancellation_baseline,
         )
 
@@ -2883,37 +2901,14 @@ class SessionEngine(BeforeStopPolicies):
         Appending historical peer data never starts a model or tool. The
         store's target incarnation/cursor CAS remains the final mutation gate.
         """
-        if type(request) is not PeerContentAppendRequest:
-            raise TypeError("Peer append requires a PeerContentAppendRequest.")
-        if request.append_key.creation_target is None:
-            assert request.append_key.target_session_id is not None
-            await require_ordinary_session_execution(
-                request.append_key.target_session_id,
-                admit_session=False,
-                task_store=self.task_store,
-                redactor=self._secret_redactor,
-            )
-
-        def qualify_target(target: Session) -> None:
-            # Invoked against the exact transaction-owned target, including a
-            # creation which won the race after the facade's initial read.
-            profile = execution_profile_from_session_metadata(target.metadata)
-            targets = [(target.provider_name, target.model)]
-            if profile is not None and profile.model_failover is not None:
-                targets = [
-                    (candidate.provider_name, candidate.model)
-                    for candidate in profile.model_failover.plan.candidates
-                ]
-            for provider_name, model in targets:
-                provider = self._get_registered_provider(provider_name).provider
-                require_portable_peer_content(provider, model, request, text=text)
-
-        return await self.session_store.append_peer_content(
+        return await append_task_qualified_peer_content(
             request,
-            qualify_target=qualify_target,
+            session_store=self.session_store,
+            task_store=self.task_store,
+            redactor=self._secret_redactor,
+            resolve_provider=lambda name: self._get_registered_provider(name).provider,
             pending_transcript_cursor=pending_transcript_cursor,
-            # A store written before this argument existed never sees it.
-            **({} if text is None else {"text": text}),
+            text=text,
         )
 
     async def _deliver_queued_session_messages(
@@ -3810,7 +3805,7 @@ class SessionEngine(BeforeStopPolicies):
                     "Foreground continuation lost its exact retained checkpoint."
                 )
 
-        if preparation.recovery_required:
+        if preparation.recovery_required or preparation.recovered_run_epoch is not None:
             loaded_session = await self.session_store.load(request.session_id)
             if (
                 loaded_session is None
@@ -3868,15 +3863,12 @@ class SessionEngine(BeforeStopPolicies):
         )
         if registered_agent.tool_discovery_mode is not None:
             if not self.session_store.supports_atomic_session_operation_initialization:
-                raise RuntimeError(
-                    "Tool discovery requires atomic session operation initialization."
+                raise missing_here(
+                    RuntimeError("Tool discovery requires atomic session operation initialization.")
                 )
             if tool_capability_ceiling_narrowed:
-                raise never_starts(
-                    ValueError(
-                        "A tool-discovery session cannot change its durable capability ceiling; "
-                        "start a new session or fork with the narrower ceiling."
-                    )
+                await preparation.refuse_discovery_change(
+                    self.session_store, registered_agent, effective_tool_capability_ceiling
                 )
             await _require_tool_discovery_view(
                 self.session_store,
@@ -4036,13 +4028,16 @@ class SessionEngine(BeforeStopPolicies):
             raise preparation.stale_deadline_fence
         if loaded_session.status not in _session_checkpoint_admission._RESUMABLE_SESSION_STATUSES:
             if loaded_session.status in {SessionStatus.RUNNING, SessionStatus.INTERRUPTING}:
-                from cayu.sessions.recovery import SessionExecutionInProgress
-
                 raise SessionExecutionInProgress(loaded_session.id, loaded_session.status)
             raise SessionStatusConflict(
                 "Session status transition not allowed: "
                 f"{loaded_session.status} -> {SessionStatus.RUNNING}"
             )
+        # After a stored decision is repeated, which needs no workspace, and before anything
+        # of the new turn is stored.
+        await self._environment_lifecycle.workspace_claims.require_free(
+            loaded_session, registered_environment
+        )
         previous_tool_exposure_profile_id = await self._latest_tool_exposure_profile_id(
             loaded_session.id
         )
@@ -4228,13 +4223,12 @@ class SessionEngine(BeforeStopPolicies):
                     f"Session has an active durable operation: {active_operation_id}"
                 )
             _prompt_transition._give_up_prepared_prompt_transition_intents(updated_checkpoint)
-            if (
-                pending_approval_reader.pending_approval_from_checkpoint(
-                    updated_checkpoint,
-                    redactor=self._secret_redactor,
-                    consume_on_rejection=True,
-                )
-                is not None
+            if not tool_call_replay.may_resume_pending_approval(
+                updated_checkpoint,
+                session=current_session,
+                redactor=self._secret_redactor,
+                elected_round_id=elected_approval_replay_round_id,
+                target_changed=target_changed,
             ):
                 raise SessionApprovalCheckpointPending(
                     "Session has a pending tool approval. Resolve it with "
@@ -4281,7 +4275,7 @@ class SessionEngine(BeforeStopPolicies):
                 updated_checkpoint is not None
                 and _PENDING_INTERRUPTION_CASCADE_CHECKPOINT_KEY in updated_checkpoint
             ):
-                raise RuntimeError(
+                raise SessionInterruptionCascadePending(
                     "Session has an incomplete background interruption cascade. "
                     "Retry the interruption before resuming with new messages."
                 )
@@ -4297,7 +4291,11 @@ class SessionEngine(BeforeStopPolicies):
         async def read_boundary(op: Awaitable[_OperationResultT]) -> _OperationResultT | Event:
             try:
                 return await op
-            except (_FutureModelStage, _ActiveTerminalWork, _TerminalRepairFenced) as error:
+            except (
+                _FutureModelStage,
+                _TerminalRepairFenced,
+                SessionExecutionInProgress,
+            ) as error:
                 repair_fence = error if isinstance(error, _TerminalRepairFenced) else None
                 if repair_fence is not None and request.profile_adoption is None:
                     raise
@@ -4380,13 +4378,20 @@ class SessionEngine(BeforeStopPolicies):
                 )
         await require_no_incomplete_recovery_claim()
         await settle_expired_session_operation()
-        checkpoint = await self.session_store.load_checkpoint(loaded_session.id)
-        if (replay := await check_resume_owner(checkpoint)) is not None:
+        checkpoint, replay = await _session_checkpoint_admission._load_resume_checkpoint(
+            self, preparation, loaded_session, check_resume_owner
+        )
+        if replay is not None:
             yield replay
             return
         checkpoint = await reconcile_prompts(checkpoint, persist=False)
+        elected_approval_replay_round_id = await tool_call_replay.elected_approval_replay_round_id(
+            self.session_store, loaded_session, checkpoint, redactor=self._secret_redactor
+        )
         validate_resumable_checkpoint(loaded_session, checkpoint)
-        _session_checkpoint_admission._require_released_predecessor(loaded_session, checkpoint)
+        await _session_checkpoint_admission._require_predecessor_let_go(
+            self, loaded_session, checkpoint, expected_run_epoch=request.expected_run_epoch
+        )
         if required_foreground_continuation is None:
             await _session_checkpoint_admission._refuse_message_behind_unknown_effect(
                 self.session_store, loaded_session, checkpoint, registered_agent
@@ -4419,6 +4424,7 @@ class SessionEngine(BeforeStopPolicies):
                 limits=request.limits,
                 retry_policy=self._effective_retry_policy(request.retry_policy),
                 invocation_semantics_available=True,
+                queued_profile=required_execution_profile,
             )
             continuing_execution_profile_snapshot = continuing_profile_resolution.snapshot
             model_failover = continuing_profile_resolution.model_failover
@@ -4506,6 +4512,8 @@ class SessionEngine(BeforeStopPolicies):
                 "A resume with an idempotency key cannot continue pending model or tool work.",
             )
         if continuing_recovery_boundary:
+            if tool_capability_ceiling_narrowed:
+                preparation.require_own_tools(loaded_session, effective_tool_capability_ceiling)
             preparation.refuse_changes_during_recovery(tool_capability_ceiling_narrowed)
         prepared_targeted_tool_grants = self._session_preparation._prepare_targeted_tool_grants(
             request.tool_grants,
@@ -4632,7 +4640,9 @@ class SessionEngine(BeforeStopPolicies):
                     )
             if required_execution_profile is not None:
                 assert source_execution_profile is not None
-                if target_changed and expected_execution_profile != source_execution_profile:
+                if target_changed and not only_cayu_changed(
+                    source_execution_profile, expected_execution_profile
+                ):
                     raise ExecutionProfileMismatchError(
                         session_id=loaded_session.id,
                         expected_profile_fingerprint=(source_execution_profile.fingerprint),
@@ -4644,18 +4654,14 @@ class SessionEngine(BeforeStopPolicies):
                         expected_profile=source_execution_profile,
                         candidate_profile=expected_execution_profile,
                     )
-                if candidate_execution_profile != required_execution_profile:
-                    raise ExecutionProfileMismatchError(
-                        session_id=loaded_session.id,
-                        expected_profile_fingerprint=(required_execution_profile.fingerprint),
-                        candidate_profile_fingerprint=(candidate_execution_profile.fingerprint),
-                        changed_component_classes=changed_execution_profile_components(
-                            required_execution_profile,
-                            candidate_execution_profile,
-                        ),
-                        expected_profile=required_execution_profile,
-                        candidate_profile=candidate_execution_profile,
-                    )
+                preparation.require_sent_profile(
+                    expected=expected_execution_profile,
+                    candidate=candidate_execution_profile,
+                    # The first run of an exact fork is frozen with the fork.
+                    classifier=None if fork_initial_profile else self._profile_classifier,
+                    provider=registered_provider,
+                    target_changed=target_changed,
+                )
             changed_profile_components = changed_execution_profile_components(
                 expected_execution_profile,
                 candidate_execution_profile,
@@ -4803,6 +4809,7 @@ class SessionEngine(BeforeStopPolicies):
                     if continuing_execution_profile_snapshot is None
                     else continuing_execution_profile_snapshot.profile
                 ),
+                queued_profile=required_execution_profile,
             )
             # Recovery continues the resolved invocation, including its recorded
             # finalization policy. Ordinary new turns retain explicit policy semantics.
@@ -4898,7 +4905,7 @@ class SessionEngine(BeforeStopPolicies):
         source_transcript_cursor: int | None = None
         provider_state_parts_dropped = 0
         thinking_parts_dropped = 0
-        recall_anchor_index_map: dict[int, int] = {}
+        position_map: dict[int, int] | None = None
         if target_changed:
             if requested_target is None:
                 raise AssertionError("Changed model target lost its requested identity.")
@@ -4914,7 +4921,7 @@ class SessionEngine(BeforeStopPolicies):
                 portable_projection = model_transcript_view(source_durable, source_durable.cursor)
                 # Checkpoints address the previous model-facing history, which
                 # may already be shorter than the durable source after a switch.
-                recall_anchor_index_map = model_transcript_view(
+                position_map = model_transcript_view(
                     source_durable, loaded_projection_cursor
                 ).position_map_to(portable_projection)
                 provider_state_parts_dropped = portable_projection.provider_state_parts_dropped
@@ -4977,6 +4984,10 @@ class SessionEngine(BeforeStopPolicies):
                 ) from exc
             finally:
                 portable_projection = source_durable = None
+        elif model_failover is not None:
+            position_map = await _session_checkpoint_admission._failover_admission_position_map(
+                self.session_store, loaded_session, expected_failover_progress, model_failover.plan
+            )
         if continuing_recovery_boundary:
             interaction_id = await self._session_finalization.activate_latest_open_interaction(
                 loaded_session.id
@@ -5108,13 +5119,18 @@ class SessionEngine(BeforeStopPolicies):
             and targeted_tool_projection is TargetedToolProjectionKind.OPENAI_ADDITIONAL_TOOLS
             else None
         )
+        effective_request_messages = (
+            []
+            if request._synthetic_takeover_input and elected_approval_replay_round_id is not None
+            else request.messages
+        )
         interaction_source_messages = [
             *(
                 existing_deferred_input.source_messages
                 if existing_deferred_input is not None
                 else []
             ),
-            *request.messages,
+            *effective_request_messages,
             *(() if targeted_projection_marker is None else (targeted_projection_marker,)),
         ]
         invocation_profile = (
@@ -5161,6 +5177,8 @@ class SessionEngine(BeforeStopPolicies):
         try:
             # Reload after egress cutover and check ownership before interpreting approvals.
             checkpoint = await self.session_store.load_checkpoint(loaded_session.id)
+            held_calls = self._tool_round_executor.invocation.held_calls
+            checkpoint = await held_calls.before_turn(loaded_session.id, checkpoint)
             newer = _session_checkpoint_admission._newer_resume_profile(loaded_session, checkpoint)
             if newer is not None:
                 raise SessionRunFenced("A newer run claimed the session during resume.")
@@ -5177,10 +5195,14 @@ class SessionEngine(BeforeStopPolicies):
                     execution_snapshot_registry(checkpoint), registered_environment
                 )
             claimed_checkpoint = claim_resumable_checkpoint(loaded_session, checkpoint)
-            if target_changed:
-                # Publish new model positions atomically with the target change.
+            if position_map is not None:
+                # Publish new model positions atomically with the projection change.
                 claimed_checkpoint = remap_model_positions_in_checkpoint(
-                    claimed_checkpoint, position_map=recall_anchor_index_map
+                    claimed_checkpoint, position_map=position_map
+                )
+            if request.messages and not continuing_recovery_boundary:
+                claimed_checkpoint = await self._tool_round_executor.invocation.held_calls.tell(
+                    loaded_session, claimed_checkpoint, interaction_source_messages
                 )
             if (
                 required_foreground_terminal is not None
@@ -5315,14 +5337,16 @@ class SessionEngine(BeforeStopPolicies):
                         self.session_store, admission_command
                     )
                 except BaseException as admission_failure:
-                    if not continuing_recovery_boundary:
-                        await self._settle_lost_admission(
-                            admission_failure,
-                            target_active_profile=target_active_profile,
-                            prepared_context=prepared_invocation_context,
-                            structured_output_pending=request.structured_output is not None,
-                            cancellation_baseline=admission_baseline,
-                        )
+                    await self._settle_lost_admission(
+                        admission_failure,
+                        target_active_profile=target_active_profile,
+                        prepared_context=prepared_invocation_context,
+                        structured_output_pending=request.structured_output is not None,
+                        cancellation_baseline=admission_baseline,
+                        continued_admission=admission_command
+                        if continuing_recovery_boundary
+                        else None,
+                    )
                     raise
             else:
                 admission_result = await continuation_handoff.admit(
@@ -5359,28 +5383,10 @@ class SessionEngine(BeforeStopPolicies):
             structured_output_pending=request.structured_output is not None,
         )
 
-        async def recovery_input_stays_private() -> bool:
-            # Recovery still owns deferred input while a model stage or tool
-            # round from the recovered boundary remains open.
-            if await self.session_store.load_active_model_completion_stage(session.id) is not None:
-                return True
-            _, open_round = await pending_round_reader.load_pending_tool_round(
-                self.session_store,
-                session.id,
-                redactor=self._secret_redactor,
-                consume_on_rejection=True,
-                runtime_session=session,
-            )
-            return open_round is not None
-
-        async def publish_recovery_input() -> None:
-            if await self._session_control.interrupt_requested(session.id):
-                await self._setup_failures.close_round_of_stop(session, invocation_context)
-            if not await recovery_input_stays_private():
-                await self.session_store.materialize_deferred_interaction_input(session.id)
-
         if continuing_recovery_boundary:
-            ledger.before_abandonment = publish_recovery_input
+            ledger.before_abandonment = lambda: self._setup_failures.publish_recovery_input(
+                session, invocation_context
+            )
         if egress_environment_handoff is not None:
             # Cutover already reopened the parked runner, but this invocation
             # claims it only during environment setup. Until then, any exit
@@ -5675,7 +5681,9 @@ class SessionEngine(BeforeStopPolicies):
                         ),
                         active_run=active_setup_run,
                         input_stays_private=(
-                            recovery_input_stays_private if continuing_recovery_boundary else None
+                            (lambda: self._setup_failures.recovery_input_stays_private(session))
+                            if continuing_recovery_boundary
+                            else None
                         ),
                     )
                 finally:
@@ -5711,7 +5719,7 @@ class SessionEngine(BeforeStopPolicies):
                 messages_to_append=(
                     interaction_source_messages
                     if continuing_recovery_boundary
-                    else request.messages
+                    else effective_request_messages
                 ),
                 max_steps=request.max_steps,
                 limits=request.limits,
@@ -5737,7 +5745,7 @@ class SessionEngine(BeforeStopPolicies):
                 start_event_type=EventType.SESSION_RESUMED,
                 start_event_payload={
                     "agent_name": registered_agent.spec.name,
-                    "appended_messages": len(request.messages),
+                    "appended_messages": len(effective_request_messages),
                     **(
                         {
                             SESSION_STARTED_INPUT_CONTRACT_PAYLOAD_KEY: (
@@ -5826,6 +5834,12 @@ class SessionEngine(BeforeStopPolicies):
         await self._require_participant_execution(request.session, request.participant_context)
         await self._session_tasks.require_continuation_task_authority(
             session_id=request.session.id,
+            final_tool_recovery=(
+                request.session
+                if request.tool_completion_replay is not None
+                and request.invocation_context.recovery_claim_id is not None
+                else None
+            ),
             session_instance_id=(
                 request.session.instance_id if request.task_id is not None else None
             ),
@@ -6619,6 +6633,7 @@ class SessionEngine(BeforeStopPolicies):
                 agent_name=registered_agent.spec.name,
                 causal_budget_id=outcome_state.session.causal_budget_id,
             ),
+            *self._run_limit_controller.ceilings(),
         )
         if any(
             tool.billed_search_ceiling is None for tool in registered_agent.hosted_tools
@@ -6678,19 +6693,12 @@ class SessionEngine(BeforeStopPolicies):
             finally:
                 await close_undecided_outcome(decided_outcome)
 
-        async def park_whole_turn_completion() -> AsyncIterator[Event]:
-            # Successful structured/final-tool outcomes are whole-turn boundaries,
-            # just like before-stop COMPLETE, for an external or a participant wait
-            # alike. Park before terminalizing the writer.
+        async def publish_stop_interruption(
+            decision: BeforeStopDecision,
+        ) -> AsyncGenerator[Event, None]:
             nonlocal decided_outcome
-            assert execution_to_wait is not None
-            await execution_to_wait.park(invocation_context)
             decided_outcome = self._session_outcomes.publish_stop_interruption(
-                outcome_context(),
-                BeforeStopDecision(
-                    action=BeforeStopAction.INTERRUPT,
-                    reason="Explicit continuation wait reached a whole-turn boundary.",
-                ),
+                outcome_context(), decision
             )
             try:
                 async for event in decided_outcome:
@@ -6698,6 +6706,20 @@ class SessionEngine(BeforeStopPolicies):
                 decided_outcome_published()
             finally:
                 await close_undecided_outcome(decided_outcome)
+
+        async def park_whole_turn_completion() -> AsyncIterator[Event]:
+            # Successful structured/final-tool outcomes are whole-turn boundaries,
+            # just like before-stop COMPLETE, for an external or a participant wait
+            # alike. Park before terminalizing the writer.
+            assert execution_to_wait is not None
+            await execution_to_wait.park(invocation_context)
+            decision = BeforeStopDecision(
+                action=BeforeStopAction.INTERRUPT,
+                reason="Explicit continuation wait reached a whole-turn boundary.",
+            )
+            async with contextlib.aclosing(publish_stop_interruption(decision)) as outcome_events:
+                async for event in outcome_events:
+                    yield event
 
         async def finalize_abandoned_run(deadline_expired: bool, **evidence: Any) -> Event | None:
             """Interrupt an abandoned run and, after a deadline, fail its task.
@@ -6918,19 +6940,13 @@ class SessionEngine(BeforeStopPolicies):
                     # The native park already accepted the entire turn, including
                     # stop policies. Finish its interrupted publication/cleanup;
                     # do not reevaluate policies or dispatch another model step.
-                    decided_outcome = self._session_outcomes.publish_stop_interruption(
-                        outcome_context(),
-                        BeforeStopDecision(
-                            action=BeforeStopAction.INTERRUPT,
-                            reason="Explicit continuation wait reached a whole-turn boundary.",
-                        ),
+                    parked = BeforeStopDecision(
+                        action=BeforeStopAction.INTERRUPT,
+                        reason="Explicit continuation wait reached a whole-turn boundary.",
                     )
-                    try:
-                        async for event in decided_outcome:
+                    async with contextlib.aclosing(publish_stop_interruption(parked)) as events:
+                        async for event in events:
                             yield event
-                        decided_outcome_published()
-                    finally:
-                        await close_undecided_outcome(decided_outcome)
                     return
             effective_deadline(
                 current_execution_deadline(), outcome_state.session.execution_deadline
@@ -7005,7 +7021,7 @@ class SessionEngine(BeforeStopPolicies):
                 and invocation_context.recovery_claim_id is not None
                 and isinstance(execution_to_wait, _ExternalExecutionToWait)
             ):
-                recovered_semantics = await execution_to_wait.require_recovered_result(
+                recovered, structured_output_retries = await execution_to_wait.recovered_result(
                     invocation_context, model_boundary
                 )
                 stage = model_boundary.completed_stage
@@ -7021,7 +7037,7 @@ class SessionEngine(BeforeStopPolicies):
                             stage,
                             invocation_context,
                             model_boundary.closed_tool_receipt,
-                            expected_spec=recovered_semantics.structured_output,
+                            expected_spec=recovered.structured_output,
                         )
                     completion_event = model_boundary.completion_event
                     completed_step = (
@@ -7530,120 +7546,109 @@ class SessionEngine(BeforeStopPolicies):
                     run_limit_accounting,
                     budget_limits=budget_limits,
                 )
-            # Recovery may rebind `session` below; the tool-round runner builds its
-            # own gate afterwards, so this one serves only replay admission and is
-            # built only when a replay asks for admission.
             replay_gate_session = outcome_state.session
-            replay_limit_gate: RunLimitGate | None = None
-            replay_limit_evaluations: list[LimitEvaluation] = []
-
-            async def admit_replay(identity: ModelAttemptIdentity) -> bool:
-                # Replay retains the logical call identity already counted by its
-                # start event, but still obeys current run/session and budget limits,
-                # through the same gate as ordinary tool admission.
-                nonlocal replay_limit_gate
-                if replay_limit_gate is None:
-                    replay_limit_gate = RunLimitGate(
-                        self._run_limit_controller,
-                        session=replay_gate_session,
-                        agent_name=registered_agent.spec.name,
-                        environment_name=environment_name,
-                        limits=limits,
-                        budget_limits=budget_limits,
-                        run_started_at=run_started_at,
-                        run_baseline=run_baseline,
-                        budget_baseline_events=baseline_events,
-                        budget_notify_events=request_budget_notify_events,
-                        run_budget_authorities=run_budget_authorities,
-                        pricing_provider_name=(
-                            registered_provider.provider.billing_provider_name
-                            or registered_provider.name
-                        ),
-                        execution_profile_fingerprint=(
-                            None if execution_profile is None else execution_profile.fingerprint
-                        ),
-                    )
-                evaluation = await replay_limit_gate.evaluate_limits(execution_identity=identity)
-                replay_limit_evaluations.append(evaluation)
-                return evaluation.decision is None
-
-            async for event in self._pending_tool_round_recovery.recover_pending_tool_round(
-                session=outcome_state.session,
-                invocation_context=invocation_context,
-                registered_agent=registered_agent,
-                registered_environment=registered_environment,
-                messages=messages,
-                execution_profile=execution_profile,
-                tail_message_count=recovery_tail_message_count,
-                admit_replay=admit_replay,
-                finish_up=finish_decision is not None,
-                expected_transcript_cursor=recovery_expected_transcript_cursor,
-                projection_cursor=model_projection_cursor,
-            ):
-                if event.type in {
-                    EventType.STRUCTURED_OUTPUT_VALIDATED,
-                    EventType.STRUCTURED_OUTPUT_FAILED,
-                }:
-                    recovered_structured_outcome = event
-                elif event.type == EventType.STRUCTURED_OUTPUT_RETRY:
-                    recovered_structured_retry = True
-                yield event
-            if recovered_structured_retry:
-                if (
-                    recovered_structured_outcome is None
-                    or recovered_structured_outcome.type != EventType.STRUCTURED_OUTPUT_FAILED
-                ):
-                    raise RuntimeError("Recovered structured-output retry has no failed outcome.")
-                recovered_attempt = recovered_structured_outcome.payload.get("attempt")
-                if type(recovered_attempt) is not int:
-                    raise RuntimeError("Recovered structured-output retry has no valid attempt.")
-                structured_output_retries = max(
-                    structured_output_retries,
-                    recovered_attempt,
+            admit_replay, replay_limit_evaluations = tool_call_replay.make_replay_admitter(
+                lambda: RunLimitGate(
+                    self._run_limit_controller,
+                    session=replay_gate_session,
+                    agent_name=registered_agent.spec.name,
+                    environment_name=environment_name,
+                    limits=limits,
+                    budget_limits=budget_limits,
+                    run_started_at=run_started_at,
+                    run_baseline=run_baseline,
+                    budget_baseline_events=baseline_events,
+                    budget_notify_events=request_budget_notify_events,
+                    run_budget_authorities=run_budget_authorities,
+                    pricing_provider_name=(
+                        registered_provider.provider.billing_provider_name
+                        or registered_provider.name
+                    ),
+                    execution_profile_fingerprint=(
+                        None if execution_profile is None else execution_profile.fingerprint
+                    ),
                 )
-            elif (
-                recovered_structured_outcome is not None
-                and recovered_structured_outcome.type == EventType.STRUCTURED_OUTPUT_FAILED
-                and finish_decision is None
-            ):
-                recovered_attempt = recovered_structured_outcome.payload.get("attempt")
-                if (
-                    structured_output is not None
-                    and type(recovered_attempt) is int
-                    and recovered_attempt <= structured_output.max_retries
-                ):
-                    # Attempts were left, so the recorded verdict was one a repair can't fix.
-                    raise StructuredOutputCheckError(
-                        recovered_structured_outcome.payload["errors"][0]["message"]
-                    )
-                raise RuntimeError(
-                    f"Structured output validation failed after {recovered_attempt} attempt(s)."
-                )
-            # Typed backstop for a missed entrance: every entry point already
-            # preflights this before touching persisted state. Here the session
-            # is running, so a raise fails it cleanly instead of preventing it.
-            self._structured_output_checks.require(structured_output)
-            _require_native_structured_output_support(
-                structured_output, registered_provider=registered_provider
             )
-            task_start_event = await self._session_outcomes.start_linked_task_if_needed(
-                outcome_context(),
-            )
-            if task_start_event is not None:
-                yield task_start_event
-            if messages_deferred:
-                await materialize_deferred_messages()
-            elif not messages_already_persisted:
-                await self.session_store.append_transcript_messages(
-                    outcome_state.session.id,
-                    messages_to_append,
+
+            approval_pause_exc: ToolApprovalRequired | None = None
+            try:
+                async for event in self._pending_tool_round_recovery.recover_pending_tool_round(
+                    session=outcome_state.session,
+                    invocation_context=invocation_context,
+                    registered_agent=registered_agent,
+                    registered_environment=registered_environment,
+                    messages=messages,
+                    execution_profile=execution_profile,
+                    tail_message_count=recovery_tail_message_count,
+                    admit_replay=admit_replay,
+                    finish_up=finish_decision is not None,
+                    expected_transcript_cursor=recovery_expected_transcript_cursor,
+                    projection_cursor=model_projection_cursor,
+                ):
+                    if event.type in {
+                        EventType.STRUCTURED_OUTPUT_VALIDATED,
+                        EventType.STRUCTURED_OUTPUT_FAILED,
+                    }:
+                        recovered_structured_outcome = event
+                    elif event.type == EventType.STRUCTURED_OUTPUT_RETRY:
+                        recovered_structured_retry = True
+                    yield event
+            except ToolApprovalRequired as exc:
+                approval_pause_exc = exc
+            if approval_pause_exc is None:
+                if recovered_structured_retry:
+                    if (
+                        recovered_structured_outcome is None
+                        or recovered_structured_outcome.type != EventType.STRUCTURED_OUTPUT_FAILED
+                    ):
+                        raise RuntimeError(
+                            "Recovered structured-output retry has no failed outcome."
+                        )
+                    recovered_attempt = recovered_structured_outcome.payload.get("attempt")
+                    if type(recovered_attempt) is not int:
+                        raise RuntimeError(
+                            "Recovered structured-output retry has no valid attempt."
+                        )
+                    structured_output_retries = max(structured_output_retries, recovered_attempt)
+                elif (
+                    recovered_structured_outcome is not None
+                    and recovered_structured_outcome.type == EventType.STRUCTURED_OUTPUT_FAILED
+                    and finish_decision is None
+                ):
+                    recovered_attempt = recovered_structured_outcome.payload.get("attempt")
+                    if (
+                        structured_output is not None
+                        and type(recovered_attempt) is int
+                        and recovered_attempt <= structured_output.max_retries
+                    ):
+                        # Attempts were left, so the recorded verdict was one a repair can't fix.
+                        raise StructuredOutputCheckError(
+                            recovered_structured_outcome.payload["errors"][0]["message"]
+                        )
+                    raise RuntimeError(
+                        f"Structured output validation failed after {recovered_attempt} attempt(s)."
+                    )
+                self._structured_output_checks.require(structured_output)
+                _require_native_structured_output_support(
+                    structured_output, registered_provider=registered_provider
                 )
-            if (
-                active_run is not None
-                and recovered_structured_outcome is not None
-                and recovered_structured_outcome.type is EventType.STRUCTURED_OUTPUT_VALIDATED
-            ):
-                active_run.structured_output_pending = False
+                task_start_event = await self._session_outcomes.start_linked_task_if_needed(
+                    outcome_context()
+                )
+                if task_start_event is not None:
+                    yield task_start_event
+                if messages_deferred:
+                    await materialize_deferred_messages()
+                elif not messages_already_persisted:
+                    await self.session_store.append_transcript_messages(
+                        outcome_state.session.id, messages_to_append
+                    )
+                if (
+                    active_run is not None
+                    and recovered_structured_outcome is not None
+                    and recovered_structured_outcome.type is EventType.STRUCTURED_OUTPUT_VALIDATED
+                ):
+                    active_run.structured_output_pending = False
             for evaluation in replay_limit_evaluations:
                 async for event in self._session_finalization.apply_limit_evaluation(
                     evaluation=evaluation,
@@ -7662,6 +7667,8 @@ class SessionEngine(BeforeStopPolicies):
                     yield event
                 if evaluation.decision is not None:
                     return
+            if approval_pause_exc is not None:
+                raise approval_pause_exc
             tool_completion_result = (
                 await recorded_tool_completion_result(
                     self.session_store,
@@ -7693,6 +7700,23 @@ class SessionEngine(BeforeStopPolicies):
                 async for event in finish_interruption(pending=pending):
                     yield event
                 return
+            if recovered_assistant_step is None and not messages_to_append:
+                closed_stop_stream = await closed_tool_round_stop_stream(
+                    self.session_store,
+                    session=outcome_state.session,
+                    interaction_id=invocation_context.binding.interaction_id,
+                    agent_name=registered_agent.spec.name,
+                    environment_name=environment_name,
+                    boundary=model_boundary,
+                    active_run=active_run,
+                    publish_limit_interruption=publish_limit_interruption,
+                    publish_stop_interruption=publish_stop_interruption,
+                )
+                if closed_stop_stream is not None:
+                    async with contextlib.aclosing(closed_stop_stream) as outcome_events:
+                        async for event in outcome_events:
+                            yield event
+                    return
             skip_model_steps = False
             if (
                 (
@@ -7877,6 +7901,7 @@ class SessionEngine(BeforeStopPolicies):
                 if (
                     not background_provider_operation
                     and tool_completion is None
+                    and not budget_limits
                     and not isinstance(execution_to_wait, _ExternalExecutionToWait)
                     and not retain_completion_controls
                 ):
@@ -8884,6 +8909,8 @@ class SessionEngine(BeforeStopPolicies):
                                     "its structured output",
                                 )
                             )
+                        if not validation.repairable:
+                            raise StructuredOutputCheckError(validation.errors[0].message)
                         if structured_output_retries >= structured_output.max_retries:
                             raise RuntimeError(
                                 "Structured output validation failed after "
@@ -9024,15 +9051,11 @@ class SessionEngine(BeforeStopPolicies):
                             del continuation_transform
                             continue
                         if before_stop_decision.action == BeforeStopAction.INTERRUPT:
-                            decided_outcome = self._session_outcomes.publish_stop_interruption(
-                                outcome_context(), before_stop_decision
-                            )
-                            try:
-                                async for event in decided_outcome:
+                            async with contextlib.aclosing(
+                                publish_stop_interruption(before_stop_decision)
+                            ) as outcome_events:
+                                async for event in outcome_events:
                                     yield event
-                                decided_outcome_published()
-                            finally:
-                                await close_undecided_outcome(decided_outcome)
                             return
                         if before_stop_decision.action == BeforeStopAction.FAIL:
                             raise RuntimeError(
@@ -9107,37 +9130,26 @@ class SessionEngine(BeforeStopPolicies):
                 if tool_round_identity is None:
                     raise RuntimeError("Ordinary tool calls require a tool-round identity.")
                 if tool_round_policies.policies:
-                    async for event in tool_round_policies.before_tool_round(
+                    policy_stream = tool_round_policies.apply_before_tool_round(
                         outcome_state.session,
                         tool_calls,
                         messages,
-                        end=len(messages) - (messages[-1] is assistant_message),
+                        assistant_message=assistant_message,
                         step=step,
                         max_steps=max_steps,
                         identity=tool_round_identity,
                         environment_name=environment_name,
-                    ):
-                        yield event
+                        finalization=self._session_finalization,
+                        registered_agent=registered_agent,
+                        registered_environment=registered_environment,
+                        execution_profile=execution_profile,
+                        projection_cursor=model_projection_cursor,
+                    )
+                    async with contextlib.aclosing(policy_stream) as policy_events:
+                        async for event in policy_events:
+                            yield event
                     policy_closure = tool_round_policies.closure
                     if policy_closure is not None:
-                        # None of the round's calls ran: close them as a limit does.
-                        closing = self._session_finalization.close_tool_round_at_finish_cutoff(
-                            ToolRoundFinishCutoffRequest(
-                                decision=policy_closure,
-                                session=outcome_state.session,
-                                registered_agent=registered_agent,
-                                registered_environment=registered_environment,
-                                messages=messages,
-                                tool_calls=tool_calls,
-                                completed_tool_outcomes=[],
-                                tool_round_identity=tool_round_identity,
-                                execution_profile=execution_profile,
-                                projection_cursor=model_projection_cursor,
-                            )
-                        )
-                        async with contextlib.aclosing(closing) as closing_events:
-                            async for event in closing_events:
-                                yield event
                         close_new_pending_round_on_interrupt = False
                         if tool_round_policies.failure is not None:
                             raise tool_round_policies.failure
@@ -9146,18 +9158,14 @@ class SessionEngine(BeforeStopPolicies):
                                 outcome_state.session
                             )
                             continue
-                        decided_outcome = self._session_outcomes.publish_stop_interruption(
-                            outcome_context(),
-                            BeforeStopDecision.interrupt(
-                                policy_closure.reason, metadata=policy_closure.metadata
-                            ),
+                        decision = BeforeStopDecision.interrupt(
+                            policy_closure.reason, metadata=policy_closure.metadata
                         )
-                        try:
-                            async for event in decided_outcome:
+                        async with contextlib.aclosing(
+                            publish_stop_interruption(decision)
+                        ) as outcome_events:
+                            async for event in outcome_events:
                                 yield event
-                            decided_outcome_published()
-                        finally:
-                            await close_undecided_outcome(decided_outcome)
                         return
                 # The round may yield interruption evidence after cancellation.
                 # Observe its close before session cleanup releases the run fence;

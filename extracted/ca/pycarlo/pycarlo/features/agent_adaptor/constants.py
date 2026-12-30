@@ -11,7 +11,7 @@ Adaptors import the version constants into their manifests (``semconv_version`` 
 SEMCONV_VERSION = "1.37.0"
 
 # Version of the Agent Trace Output Rules the helpers enforce.
-OUTPUT_RULES_VERSION = "7"
+OUTPUT_RULES_VERSION = "8"
 
 # Instrumentation scope for adaptor output. The MC Agent runtime sets it, not the adaptor.
 INSTRUMENTATION_SCOPE_NAME = "montecarlo.agent_adaptor"
@@ -61,6 +61,11 @@ REQUEST_TYPE = "llm.request.type"
 # The source's workflow for the turn (Cortex's export writes "agent"). AO's conversation monitors
 # filter on it and span search facets on it.
 WORKFLOW = "montecarlo.workflow"
+# The turn's user input and final reply as the source recorded them. AO's turn rollup takes the
+# turn's text from these ahead of LLM-span content, for a platform whose last LLM step is not
+# the reply.
+TURN_USER_INPUT = "montecarlo.turn.user_input"
+TURN_REPLY = "montecarlo.turn.reply"
 # Cost inputs. AO's cost reads price a span from these when they are set: input tokens not read
 # from or written to the cache, the cache reads and writes, and the warehouse query the span
 # ran (joined to the account's query cost).

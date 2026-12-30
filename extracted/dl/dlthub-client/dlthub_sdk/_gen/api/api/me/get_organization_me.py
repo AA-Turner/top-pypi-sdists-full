@@ -1,8 +1,10 @@
+# Python internals
 from http import HTTPStatus
 from typing import Any
 from urllib.parse import quote
 from uuid import UUID
 
+# Other libraries
 import httpx
 
 from ... import errors
@@ -15,6 +17,7 @@ from ...types import Response
 def _get_kwargs(
     organization_id: UUID,
 ) -> dict[str, Any]:
+
     _kwargs: dict[str, Any] = {
         "method": "get",
         "url": "/api/v1/organizations/{organization_id}/me".format(
@@ -80,7 +83,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[ErrorResponse | OrganizationMeResponse]:
-    """OrganizationMe
+    """GetOrganizationMe
 
     Gets your context in an organization: the organization, your role and membership id there,
     and the workspaces you can access in it with your role in each.
@@ -113,7 +116,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> ErrorResponse | OrganizationMeResponse | None:
-    """OrganizationMe
+    """GetOrganizationMe
 
     Gets your context in an organization: the organization, your role and membership id there,
     and the workspaces you can access in it with your role in each.
@@ -141,7 +144,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[ErrorResponse | OrganizationMeResponse]:
-    """OrganizationMe
+    """GetOrganizationMe
 
     Gets your context in an organization: the organization, your role and membership id there,
     and the workspaces you can access in it with your role in each.
@@ -172,7 +175,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> ErrorResponse | OrganizationMeResponse | None:
-    """OrganizationMe
+    """GetOrganizationMe
 
     Gets your context in an organization: the organization, your role and membership id there,
     and the workspaces you can access in it with your role in each.

@@ -41,10 +41,11 @@ import contextlib
 import logging
 import secrets
 import weakref
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
+from cayu.environments._copy_back_guard import CopyBackGuard, CopyBackSettled, copy_back_guard
 from cayu.environments._finalization_disposal import finalization_disposal_checkpoint
 from cayu.environments.factory import EnvironmentFactoryOperation, EnvironmentFactoryRequest
 from cayu.environments.shared_allocations import (
@@ -243,10 +244,22 @@ async def release_shared_allocation(
             "releasing it). List the allocations again.",
         )
     async with keeping_disposal_lease(records, held) as hold:
+        post_settlement: list[Callable[[], Awaitable[None]]] = []
         message = await _release_held(
-            registry, allocation_id, records, record_id, hold, factory, mode=mode
+            registry,
+            allocation_id,
+            records,
+            record_id,
+            hold,
+            factory,
+            mode=mode,
+            post_settlement=post_settlement,
         )
         await hold.remove_record(records)
+        for cleanup in post_settlement:
+            with contextlib.suppress(Exception):
+                await cleanup()
+        await registry.forget_workspace_claim(record)
     forced = force and run_state == "running"
     _LOGGER.warning(
         "Released shared allocation %s of workflow run %s by hand (%s%s).",
@@ -267,16 +280,19 @@ async def _release_held(
     factory: EnvironmentFactory,
     *,
     mode: SharedAllocationReleaseMode,
+    post_settlement: list[Callable[[], Awaitable[None]]],
 ) -> str:
     """Copy back or discard the allocation this release holds the lease on."""
 
     environment = hold.record.environment_name
     owner_id = hold.record.owner_session_id
     try:
-        message = await _settle_retained(registry, allocation_id, records, record_id, hold)
+        message = await _settle_retained(
+            registry, allocation_id, records, record_id, hold, post_settlement
+        )
         if mode is SharedAllocationReleaseMode.COPY_BACK and message is None:
             assert record_id is not None
-            message = await _copy_back(registry, records, factory, record_id, hold)
+            message = await _copy_back(registry, records, factory, record_id, hold, post_settlement)
         elif message is None:
             if not await _dispose_recorded(factory, hold.record, records):
                 raise RuntimeError(
@@ -311,6 +327,7 @@ async def _settle_retained(
     records: SharedAllocationRecords,
     record_id: str | None,
     hold: DisposalHold,
+    post_settlement: list[Callable[[], Awaitable[None]]],
 ) -> str | None:
     """Finish an earlier release's finalization that this process still holds.
 
@@ -318,15 +335,19 @@ async def _settle_retained(
     coding, when the copy-back succeeded but container removal didn't) keeps
     its finalization state and its process-local workspace reservations. Only
     finalizing that same bound workspace again settles both, so it is retried
-    here, with the outcome it was finalized with, before anything else.
+    here, with the outcome it was finalized with, before anything else. If a newer
+    attempt replaced the allocation since, only the binding's state is let go of.
     """
 
     retained = _retained(registry).get(allocation_id)
     if retained is None:
         return None
     binding, bound = retained
-    await _finalize(records, record_id, hold, binding, bound)
+    await _finalize(records, record_id, hold, binding, bound, post_settlement)
     _retained(registry).pop(allocation_id, None)
+    if record_id is None:
+        # Nothing was copied back, and the binding may have left the sandbox: discard it.
+        return None
     return (
         f"Finished the copy-back and disposal of the shared allocation of environment "
         f"{hold.record.environment_name!r} that an earlier release in this process left "
@@ -340,15 +361,32 @@ async def _finalize(
     hold: DisposalHold,
     binding: Any,
     bound: Any,
+    post_settlement: list[Callable[[], Awaitable[None]]] | None = None,
 ) -> None:
     async def checkpoint_disposal(state: dict[str, Any]) -> None:
         if record_id is not None:
             hold.record = await records.update(record_id, hold.record, disposal_state=state)
 
+    async def require_current() -> None:
+        if record_id is None:
+            # An orphan: only what an earlier release left to dispose of is finished.
+            raise CopyBackSettled("A newer attempt of the run replaced this allocation.")
+        # The lease only says that nobody else disposes of it. A resumed run doesn't wait for
+        # that: it replaces the allocation and publishes from its own.
+        await records.require_current(record_id, hold.record)
+        hold.check_active()
+
     token = finalization_disposal_checkpoint.set(checkpoint_disposal)
+    guard = copy_back_guard.set(
+        CopyBackGuard(
+            require_current,
+            on_after_settlement=None if post_settlement is None else post_settlement.append,
+        )
+    )
     try:
         await binding.finalize(bound, outcome="completed")
     finally:
+        copy_back_guard.reset(guard)
         finalization_disposal_checkpoint.reset(token)
 
 
@@ -516,6 +554,7 @@ async def _copy_back(
     factory: EnvironmentFactory,
     record_id: str,
     hold: DisposalHold,
+    post_settlement: list[Callable[[], Awaitable[None]]],
 ) -> str:
     """Reconnect, rebuild the binding from its recorded state, and finalize it as completed."""
 
@@ -553,17 +592,21 @@ async def _copy_back(
             f"Environment {environment!r} has no binding that copies work back; the shared "
             "allocation is disposed of."
         )
-    assert fenced.binding_state is not None
-    bound = await binding._recover_completion_finalization(
-        environment_result.workspace,
-        environment_result.runner,
-        session_id=fenced.allocation_session_id,
-        agent_name=fenced.agent_name,
-        environment_name=environment,
-        recovery_state=fenced.binding_state,
+    binding_state = fenced.binding_state
+    assert binding_state is not None
+    bound = await registry.recover_for_copy_back(
+        fenced,
+        lambda: binding._recover_completion_finalization(
+            environment_result.workspace,
+            environment_result.runner,
+            session_id=fenced.allocation_session_id,
+            agent_name=fenced.agent_name,
+            environment_name=environment,
+            recovery_state=binding_state,
+        ),
     )
     try:
-        await _finalize(records, record_id, hold, binding, bound)
+        await _finalize(records, record_id, hold, binding, bound, post_settlement)
     except BaseException:
         # The allocation, and its fenced record, stay for another try. A binding
         # that keeps its finalization state (and its workspace reservations)

@@ -19,7 +19,7 @@ from collections.abc import Callable
 from probe.foundation.service_api import paths
 from probe.foundation.service_api.start import build_module_argv, get_argv_module, get_package_dir
 from probe.foundation.service_api.vocabularies import STUCK_FIELD, BackgroundRefusal, BackgroundState, StallCause
-from probe.foundation.service_api.env import BASE_URL_ENV, CREDENTIAL_ENV, secret_env
+from probe.foundation.service_api.env import BASE_URL_ENV, CA_BUNDLE_ENV, CA_HOSTS_ENV, CREDENTIAL_ENV, secret_env
 from .credentials import HeldCredentials
 from .stalls import StallWatch, run_bounded_look
 from .watchers import WatcherThreads, is_same_report_env
@@ -305,6 +305,10 @@ class BackgroundHost:
         # never the caller's key or address, or one job's key reports another's runs (#4287 review).
         env = {name: value for name, value in strip_caller_env(request["env"]).items()
                if name not in CREDENTIAL_ENV and name != BASE_URL_ENV}
+        if env.get(CA_BUNDLE_ENV):  # its server is not named any more: the hosts it is good for are
+            from probe.foundation.tls.server_ca import get_host  # noqa: PLC0415 -- off the start path
+
+            env[CA_HOSTS_ENV] = get_host(request["env"].get(BASE_URL_ENV))
         return self._start(
             key,
             build_module_argv(self.drain_python, BOX_MODULE, [], _get_package_dir_once()),

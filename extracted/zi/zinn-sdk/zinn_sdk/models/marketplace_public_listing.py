@@ -104,6 +104,8 @@ class MarketplacePublicListing:
             Zinn® took itself), `supplied` (a file the seller uploaded) or `declared` (typed by the seller, unverified).
             Null when the listing has no positive profit or no price, and while the valuation switch is OFF (except a pilot
             organisation's listings).
+        under_offer (bool | Unset): The seller has accepted an offer on this business, so only that buyer can buy it. It
+            is false again when the deal ends or its 30 days run out.
     """
 
     id: UUID
@@ -139,6 +141,7 @@ class MarketplacePublicListing:
     verified_revenue: MarketplaceVerifiedRevenue | Unset = UNSET
     verified_badge: MarketplaceVerifiedBadgeType0 | None | Unset = UNSET
     multiple: MarketplaceListingMultipleType0 | None | Unset = UNSET
+    under_offer: bool | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -274,6 +277,8 @@ class MarketplacePublicListing:
         else:
             multiple = self.multiple
 
+        under_offer = self.under_offer
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -332,6 +337,8 @@ class MarketplacePublicListing:
             field_dict["verified_badge"] = verified_badge
         if multiple is not UNSET:
             field_dict["multiple"] = multiple
+        if under_offer is not UNSET:
+            field_dict["under_offer"] = under_offer
 
         return field_dict
 
@@ -541,6 +548,8 @@ class MarketplacePublicListing:
 
         multiple = _parse_multiple(d.pop("multiple", UNSET))
 
+        under_offer = d.pop("under_offer", UNSET)
+
         marketplace_public_listing = cls(
             id=id,
             slug=slug,
@@ -575,6 +584,7 @@ class MarketplacePublicListing:
             verified_revenue=verified_revenue,
             verified_badge=verified_badge,
             multiple=multiple,
+            under_offer=under_offer,
         )
 
         marketplace_public_listing.additional_properties = d

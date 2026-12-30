@@ -7,9 +7,16 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from fractions import Fraction
 
 import numpy as np
 import supervision as sv
+
+# Up to this corner magnitude ``m``, float32 areas, unions and squared distances stay finite: the largest sum of
+# products is ``2 * (2 * m) ** 2 = 2**127``.
+_FLOAT32_CORNER_LIMIT = 2.0**62
+# Below this width or height the area of a float32 box is subnormal or zero.
+_FLOAT32_EXTENT_FLOOR = 2.0**-62
 
 
 class BaseIoU(ABC):
@@ -208,6 +215,127 @@ class BIoU(BaseIoU):
         return sv.box_iou_batch(boxes_1_b, boxes_2_b)
 
 
+def _promote_boxes(boxes: np.ndarray) -> np.ndarray:
+    """Widen before subtracting corners, multiplying areas or squaring distances."""
+    if boxes.dtype.type is np.float16:
+        return boxes.astype(np.float32)
+    if np.issubdtype(boxes.dtype, np.integer):
+        return boxes.astype(np.float64)
+    return boxes
+
+
+def _needs_exact_coordinates(boxes: np.ndarray) -> bool:
+    """Check whether integer coordinates or twice their centers may round in float64."""
+    limit = 2**52
+    if boxes.dtype.kind == "O":
+        return any(isinstance(value, (int, np.integer)) and abs(int(value)) > limit for value in boxes.flat)
+    return (
+        boxes.dtype.kind in "iu"
+        and boxes.dtype.itemsize >= 8
+        and (int(boxes.min()) < -limit or int(boxes.max()) > limit)
+    )
+
+
+def _exact_coordinates(boxes: np.ndarray) -> np.ndarray:
+    """Keep integer and mixed floating coordinates exact until their differences are known."""
+    objects = boxes.astype(object)
+    if boxes.dtype.kind in "iu":
+        return objects
+    # An object array can hold floats beside integers, so it is converted value by value too.
+    values = map(_exact_value, objects.flat)
+    return np.fromiter(values, dtype=object, count=objects.size).reshape(objects.shape)
+
+
+def _exact_value(value: object) -> object:
+    """Keep NumPy integers and finite floating coordinates exact in object arithmetic."""
+    if isinstance(value, np.integer):
+        return int(value)
+    if isinstance(value, (float, np.floating)) and np.isfinite(value):
+        return Fraction(*value.as_integer_ratio())
+    return value
+
+
+def _round_to_float64(values: np.ndarray) -> np.ndarray:
+    """Round each exact value to float64 and use signed infinity on conversion overflow."""
+    try:
+        return values.astype(np.float64)
+    except OverflowError:
+        # A value slightly above the largest float can still round to it. Only saturate values whose cast raises.
+        rounded = np.empty(values.shape, dtype=np.float64)
+        for index, value in enumerate(values.flat):
+            try:
+                rounded.flat[index] = float(value)
+            except OverflowError:
+                rounded.flat[index] = np.inf if value > 0 else -np.inf
+        return rounded
+
+
+def _float32_safe(boxes: np.ndarray) -> np.ndarray:
+    """Return which boxes have areas that float32 can hold: no huge corner and no tiny positive side."""
+    boxes = boxes.astype(np.float64)
+    sides = np.abs(boxes[:, 2:4] - boxes[:, :2])
+    tiny = (sides > 0) & (sides < _FLOAT32_EXTENT_FLOOR)
+    return (np.abs(boxes).max(axis=1) <= _FLOAT32_CORNER_LIMIT) & ~tiny.any(axis=1)
+
+
+def _prepare_signed_boxes(boxes_1: np.ndarray, boxes_2: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Widen ordinary boxes to one shared type and preserve exact coordinates for large integers."""
+    if _needs_exact_coordinates(boxes_1) or _needs_exact_coordinates(boxes_2):
+        dtype = np.result_type(boxes_1, boxes_2)
+        # Keep a wider floating operand when it can represent every integer corner.
+        if dtype == np.longdouble and np.finfo(dtype).nmant >= 63:
+            return boxes_1.astype(dtype, copy=False), boxes_2.astype(dtype, copy=False)
+        return _exact_coordinates(boxes_1), _exact_coordinates(boxes_2)
+    boxes_1, boxes_2 = _promote_boxes(boxes_1), _promote_boxes(boxes_2)
+    # Areas rounded in a narrower type than the intersection can make the union too small and push IoU above 1.
+    dtype = np.result_type(boxes_1, boxes_2)
+    if dtype.type is np.float32 and any(
+        np.abs(boxes).max(initial=0) > _FLOAT32_CORNER_LIMIT for boxes in (boxes_1, boxes_2)
+    ):
+        dtype = np.dtype(np.float64)
+    return boxes_1.astype(dtype, copy=False), boxes_2.astype(dtype, copy=False)
+
+
+def _coordinate_difference(right: np.ndarray, left: np.ndarray) -> np.ndarray:
+    """Subtract before converting exact coordinates to the working floating type."""
+    difference = right - left
+    return _round_to_float64(difference) if difference.dtype.kind == "O" else difference
+
+
+def _add_with_error(left: np.ndarray, right: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Add floating arrays of one type and return the sum with the rounding error it lost (Knuth's TwoSum)."""
+    total = left + right
+    right_part = total - left
+    left_part = total - right_part
+    return total, (left - left_part) + (right - right_part)
+
+
+def _center_displacement(corners_1: np.ndarray, corners_2: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Measure ``(dx, dy)`` from the centers of ``corners_1`` to the centers of ``corners_2``.
+
+    Both inputs come from :func:`_prepare_signed_boxes`, hold ``x1, y1, x2, y2`` along the first axis and broadcast over
+    the remaining ones.
+    """
+    if corners_1.dtype.kind == "O":
+        difference = corners_2 - corners_1
+        dx, dy = _round_to_float64((difference[:2] + difference[2:]) / 2)
+        return dx, dy
+    # Opposing corner differences of a large size change cancel down to a small center motion, so add back what each
+    # step rounded away. Halve the corners first, so no step overflows unless the displacement itself does.
+    # C order keeps each pairwise matrix contiguous although the coordinate axis comes first.
+    half_1, half_2 = np.divide(corners_1, 2, order="C"), np.divide(corners_2, 2, order="C")
+    difference, error = _add_with_error(half_2, -half_1)
+    total, total_error = _add_with_error(difference[:2], difference[2:])
+    dx, dy = total + (error[:2] + error[2:] + total_error)
+    return dx, dy
+
+
+def _center_distance_squared(boxes_1: np.ndarray, boxes_2: np.ndarray) -> np.ndarray:
+    """Measure squared pairwise center distance while retaining small coordinate differences."""
+    dx, dy = _center_displacement(boxes_1.T[:, :, np.newaxis], boxes_2.T[:, np.newaxis])
+    return dx * dx + dy * dy
+
+
 def _compute_iou_and_enclosing(
     boxes_1: np.ndarray, boxes_2: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
@@ -226,7 +354,9 @@ def _compute_iou_and_enclosing(
     inter_y1 = np.maximum(boxes_1[:, np.newaxis, 1], boxes_2[np.newaxis, :, 1])
     inter_x2 = np.minimum(boxes_1[:, np.newaxis, 2], boxes_2[np.newaxis, :, 2])
     inter_y2 = np.minimum(boxes_1[:, np.newaxis, 3], boxes_2[np.newaxis, :, 3])
-    intersection = np.maximum(inter_x2 - inter_x1, 0) * np.maximum(inter_y2 - inter_y1, 0)
+    inter_w = np.maximum(_coordinate_difference(inter_x2, inter_x1), 0)
+    inter_h = np.maximum(_coordinate_difference(inter_y2, inter_y1), 0)
+    intersection = inter_w * inter_h
 
     # Areas and union. Extents are clamped at zero exactly as the intersection is
     # above. A box inverted on BOTH axes (``x2 < x1`` and ``y2 < y1``) has a negative
@@ -235,10 +365,10 @@ def _compute_iou_and_enclosing(
     # ``(enclosing - union) / enclosing`` penalty into a bonus. A box inverted on one
     # axis instead yields a negative area that deflates the union. Clamping removes
     # both, and is a no-op for well-formed boxes.
-    width_1 = np.maximum(boxes_1[:, 2] - boxes_1[:, 0], 0)
-    height_1 = np.maximum(boxes_1[:, 3] - boxes_1[:, 1], 0)
-    width_2 = np.maximum(boxes_2[:, 2] - boxes_2[:, 0], 0)
-    height_2 = np.maximum(boxes_2[:, 3] - boxes_2[:, 1], 0)
+    width_1 = np.maximum(_coordinate_difference(boxes_1[:, 2], boxes_1[:, 0]), 0)
+    height_1 = np.maximum(_coordinate_difference(boxes_1[:, 3], boxes_1[:, 1]), 0)
+    width_2 = np.maximum(_coordinate_difference(boxes_2[:, 2], boxes_2[:, 0]), 0)
+    height_2 = np.maximum(_coordinate_difference(boxes_2[:, 3], boxes_2[:, 1]), 0)
     area_1 = width_1 * height_1
     area_2 = width_2 * height_2
     union = area_1[:, np.newaxis] + area_2[np.newaxis, :] - intersection
@@ -256,8 +386,8 @@ def _compute_iou_and_enclosing(
     enc_x2 = np.maximum(boxes_1[:, np.newaxis, 2], boxes_2[np.newaxis, :, 2])
     enc_y2 = np.maximum(boxes_1[:, np.newaxis, 3], boxes_2[np.newaxis, :, 3])
 
-    enc_w = enc_x2 - enc_x1
-    enc_h = enc_y2 - enc_y1
+    enc_w = _coordinate_difference(enc_x2, enc_x1)
+    enc_h = _coordinate_difference(enc_y2, enc_y1)
     enclosing_area = enc_w * enc_h
     enclosing_diagonal_sq = enc_w**2 + enc_h**2
 
@@ -286,7 +416,36 @@ def _shift_signed_to_unit_range(similarity_matrix: np.ndarray) -> np.ndarray:
     return np.clip((similarity_matrix + 1.0) / 2.0, 0.0, 1.0)
 
 
-class GIoU(BaseIoU):
+class _SignedIoU(BaseIoU):
+    """Shared base of the signed variants, which computes the score of a pair from its own two boxes only."""
+
+    def _compute(self, boxes_1: np.ndarray, boxes_2: np.ndarray) -> np.ndarray:
+        if all(boxes.dtype.type in (np.float16, np.float32) for boxes in (boxes_1, boxes_2)):
+            safe_1, safe_2 = _float32_safe(boxes_1), _float32_safe(boxes_2)
+            if not (safe_1.all() and safe_2.all()):
+                # A pair with a box that float32 cannot measure is scored in float64. Every other pair keeps float32,
+                # so no score depends on which other boxes are in the batch.
+                scores = self._score(*_prepare_signed_boxes(boxes_1.astype(np.float64), boxes_2.astype(np.float64)))
+                if safe_1.any() and safe_2.any():
+                    safe_pairs = np.ix_(safe_1, safe_2)
+                    scores[safe_pairs] = self._score(*_prepare_signed_boxes(boxes_1[safe_1], boxes_2[safe_2]))
+                return scores
+        return self._score(*_prepare_signed_boxes(boxes_1, boxes_2))
+
+    @abstractmethod
+    def _score(self, boxes_1: np.ndarray, boxes_2: np.ndarray) -> np.ndarray:
+        """Subclass hook — score boxes that :func:`_prepare_signed_boxes` returned.
+
+        Args:
+            boxes_1: ``(N, 4)`` array of boxes in ``[x1, y1, x2, y2]`` format.
+            boxes_2: ``(M, 4)`` array of boxes in ``[x1, y1, x2, y2]`` format.
+
+        Returns:
+            ``(N, M)`` similarity matrix.
+        """
+
+
+class GIoU(_SignedIoU):
     """Generalized Intersection over Union (Rezatofighi et al., 2019).
 
     Extends standard IoU by penalizing the empty area within the smallest
@@ -311,7 +470,7 @@ class GIoU(BaseIoU):
             True
     """
 
-    def _compute(self, boxes_1: np.ndarray, boxes_2: np.ndarray) -> np.ndarray:
+    def _score(self, boxes_1: np.ndarray, boxes_2: np.ndarray) -> np.ndarray:
         iou, _, union, enclosing_area, _ = _compute_iou_and_enclosing(boxes_1, boxes_2)
 
         penalty = np.divide(
@@ -328,7 +487,7 @@ class GIoU(BaseIoU):
         return _shift_signed_to_unit_range(similarity_matrix)
 
 
-class DIoU(BaseIoU):
+class DIoU(_SignedIoU):
     """Distance Intersection over Union (Zheng et al., 2019).
 
     Extends IoU by penalizing the normalized Euclidean distance between
@@ -361,17 +520,10 @@ class DIoU(BaseIoU):
 
     _EPS = 1e-7
 
-    def _compute(self, boxes_1: np.ndarray, boxes_2: np.ndarray) -> np.ndarray:
+    def _score(self, boxes_1: np.ndarray, boxes_2: np.ndarray) -> np.ndarray:
         iou, _, _, _, enclosing_diagonal_sq = _compute_iou_and_enclosing(boxes_1, boxes_2)
 
-        cx1 = (boxes_1[:, 0] + boxes_1[:, 2]) / 2
-        cy1 = (boxes_1[:, 1] + boxes_1[:, 3]) / 2
-        cx2 = (boxes_2[:, 0] + boxes_2[:, 2]) / 2
-        cy2 = (boxes_2[:, 1] + boxes_2[:, 3]) / 2
-
-        dx = cx1[:, np.newaxis] - cx2[np.newaxis, :]
-        dy = cy1[:, np.newaxis] - cy2[np.newaxis, :]
-        center_dist_sq = dx * dx + dy * dy
+        center_dist_sq = _center_distance_squared(boxes_1, boxes_2)
 
         denom = enclosing_diagonal_sq + self._EPS
         return iou - center_dist_sq / denom
@@ -381,7 +533,7 @@ class DIoU(BaseIoU):
         return _shift_signed_to_unit_range(similarity_matrix)
 
 
-class CIoU(BaseIoU):
+class CIoU(_SignedIoU):
     """Complete Intersection over Union (Zheng et al., 2019).
 
     Builds on **DIoU** by adding a penalty for mismatched aspect ratio between
@@ -418,25 +570,18 @@ class CIoU(BaseIoU):
 
     _EPS = 1e-7
 
-    def _compute(self, boxes_1: np.ndarray, boxes_2: np.ndarray) -> np.ndarray:
+    def _score(self, boxes_1: np.ndarray, boxes_2: np.ndarray) -> np.ndarray:
         iou, _, _, _, enclosing_diagonal_sq = _compute_iou_and_enclosing(boxes_1, boxes_2)
 
-        cx1 = (boxes_1[:, 0] + boxes_1[:, 2]) / 2
-        cy1 = (boxes_1[:, 1] + boxes_1[:, 3]) / 2
-        cx2 = (boxes_2[:, 0] + boxes_2[:, 2]) / 2
-        cy2 = (boxes_2[:, 1] + boxes_2[:, 3]) / 2
-
-        dx = cx1[:, np.newaxis] - cx2[np.newaxis, :]
-        dy = cy1[:, np.newaxis] - cy2[np.newaxis, :]
-        center_dist_sq = dx * dx + dy * dy
+        center_dist_sq = _center_distance_squared(boxes_1, boxes_2)
 
         denom = enclosing_diagonal_sq + self._EPS
         diou = iou - center_dist_sq / denom
 
-        w1 = boxes_1[:, 2] - boxes_1[:, 0]
-        h1 = boxes_1[:, 3] - boxes_1[:, 1]
-        w2 = boxes_2[:, 2] - boxes_2[:, 0]
-        h2 = boxes_2[:, 3] - boxes_2[:, 1]
+        w1 = _coordinate_difference(boxes_1[:, 2], boxes_1[:, 0])
+        h1 = _coordinate_difference(boxes_1[:, 3], boxes_1[:, 1])
+        w2 = _coordinate_difference(boxes_2[:, 2], boxes_2[:, 0])
+        h2 = _coordinate_difference(boxes_2[:, 3], boxes_2[:, 1])
 
         w_pred = w1[:, np.newaxis]
         h_pred = h1[:, np.newaxis]

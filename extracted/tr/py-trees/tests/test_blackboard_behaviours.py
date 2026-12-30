@@ -9,6 +9,7 @@
 ##############################################################################
 
 import operator
+import types
 import typing
 
 import pytest
@@ -176,6 +177,18 @@ def test_unset_blackboard_variable() -> None:
     assert "/foo" not in Blackboard.storage.keys()
 
 
+@pytest.mark.parametrize(
+    "key, message",
+    [("foo", "'foo' found and removed"), ("missing", "'missing' not found, nothing to remove")],
+)
+def test_unset_blackboard_variable_feedback_message(key: str, message: str) -> None:
+    console.banner("Unset Blackboard Variable Feedback Message")
+    create_blackboard()
+    clear = py_trees.behaviours.UnsetBlackboardVariable(name="Clear", key=key)
+    clear.tick_once()
+    assert clear.feedback_message == message
+
+
 def test_set_blackboard_variable() -> None:
     console.banner("Set Blackboard Variable")
     blackboard = create_blackboard()
@@ -264,6 +277,26 @@ def test_set_blackboard_variable() -> None:
     set_blackboard_variable_from_generator.tick_once()
     py_trees.tests.print_assert_details(text="Generated Foo", expected=2, result=blackboard.foo)
     assert blackboard.foo == 2
+
+
+def test_set_blackboard_variable_deeply_nested() -> None:
+    console.banner("Set Blackboard Variable (Deeply Nested)")
+    blackboard = create_blackboard()
+    inner = types.SimpleNamespace(foo="bar")
+    blackboard.nested = types.SimpleNamespace(inner=types.SimpleNamespace(leaf=inner))
+    set_nested = py_trees.behaviours.SetBlackboardVariable(
+        name="Deeply Nested Set",
+        variable_name="nested.inner.leaf.foo",
+        variable_value="dude",
+        overwrite=True,
+    )
+    set_nested.tick_once()
+    assert set_nested.status == Status.SUCCESS
+    py_trees.tests.print_assert_details(
+        text="Deeply nested set (value)", expected="dude", result=blackboard.get("nested.inner.leaf.foo")
+    )
+    assert blackboard.get("nested.inner.leaf.foo") == "dude"
+    assert not [name for name in vars(inner) if "." in name]
 
 
 def test_check_variable_value() -> None:

@@ -8,6 +8,7 @@ from folium.plugins.dual_map import DualMap
 from folium.plugins.encoded import PolygonFromEncoded, PolyLineFromEncoded
 from folium.plugins.fast_marker_cluster import FastMarkerCluster
 from folium.plugins.feature_group_sub_group import FeatureGroupSubGroup
+from folium.plugins.float_html import FloatHtml
 from folium.plugins.float_image import FloatImage
 from folium.plugins.fullscreen import Fullscreen
 from folium.plugins.geocoder import Geocoder
@@ -32,6 +33,7 @@ from folium.plugins.semicircle import SemiCircle
 from folium.plugins.side_by_side import SideBySideLayers
 from folium.plugins.tag_filter_button import TagFilterButton
 from folium.plugins.terminator import Terminator
+from folium.plugins.tile_layer_color_filter import TileLayerColorFilter
 from folium.plugins.time_slider_choropleth import TimeSliderChoropleth
 from folium.plugins.timeline import Timeline, TimelineSlider
 from folium.plugins.timestamped_geo_json import TimestampedGeoJson
@@ -54,6 +56,7 @@ __all__ = [
     "DualMap",
     "FastMarkerCluster",
     "FeatureGroupSubGroup",
+    "FloatHtml",
     "FloatImage",
     "Fullscreen",
     "Geocoder",
@@ -80,6 +83,7 @@ __all__ = [
     "StripePattern",
     "TagFilterButton",
     "Terminator",
+    "TileLayerColorFilter",
     "TimeSliderChoropleth",
     "Timeline",
     "TimelineSlider",

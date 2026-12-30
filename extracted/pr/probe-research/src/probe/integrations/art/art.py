@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import urlsplit
 
+from probe.generated.samples import TokenCount
 from probe.sdk import errors
 
 from .. import _rl_owner
@@ -385,7 +386,8 @@ class ArtTracker:
             context_limit=_get_context_limit(model),
         )
         self.live.open(self._samples, self._reward_max)
-        plan: dict[str, Any] = {"producers": [PRODUCER], "training": _losses.make_training_plan(self._loss_reason)}
+        plan: dict[str, Any] = {"producers": [PRODUCER], "token_count": TokenCount.GENERATED,
+                                "training": _losses.make_training_plan(self._loss_reason)}
         if self._reward_max is not None:
             plan["reward_max"] = self._reward_max
         if self._max_staleness is not None:

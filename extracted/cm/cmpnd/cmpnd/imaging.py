@@ -59,25 +59,31 @@ _MAX_IMAGE_PIXELS = 24_000_000
 # (an SVG is markup, not pixels to resample).
 _RASTER_MIMES = ("png", "jpeg", "jpg", "gif", "webp", "bmp")
 
-# Finds the first embedded raster image data URI and captures its base64 body
-# (up to the first non-base64 char — e.g. the closing quote in JSON). The URI may
-# be bare, or nested inside a wrapper: a captured field is rarely a bare data URI.
-# DSPy serializes a dspy.Image inside custom-type markers as a JSON image_url
-# block — `<<CUSTOM-TYPE-START-IDENTIFIER>>[{"type":"image_url","image_url":
-# {"url":"data:image/…"}}]<<CUSTOM-TYPE-END-IDENTIFIER>>` — so the data URI sits
-# inside an `image_url.url`. Searching handles that, a plain JSON blob, and the
-# bare case alike.
-_DATA_IMAGE_RE = re.compile(r"data:image/(?:" + "|".join(_RASTER_MIMES) + r");base64,([A-Za-z0-9+/]+=*)")
+# Finds the first embedded raster image and captures its base64 body (up to the
+# first non-base64 char, such as the closing quote in JSON). A captured field is
+# rarely a bare image, so the search accepts the image nested in a wrapper. DSPy
+# serializes a dspy.Image inside custom-type markers, and the block inside them
+# depends on the DSPy version:
+# - DSPy 3.4 writes `{"type": "image_url", "image_url": {"url": "data:image/…"}}`,
+#   so the base64 body follows a data URI header.
+# - DSPy 3.5 writes `{"type": "image", "media_type": "image/png", "data": "…"}`,
+#   so the base64 body is the `data` value that follows a raster `media_type`.
+#   A remote image has a `url` in place of `data` and holds no bytes.
+_RASTER_MIME_RE = "image/(?:" + "|".join(_RASTER_MIMES) + ")"
+_BASE64_RE = r"([A-Za-z0-9+/]+=*)"
+_DSPY34_DATA_URI_RE = "data:" + _RASTER_MIME_RE + ";base64," + _BASE64_RE
+_DSPY35_IMAGE_PART_RE = r'"media_type":\s*"' + _RASTER_MIME_RE + r'",\s*"data":\s*"' + _BASE64_RE + '"'
+_DATA_IMAGE_RE = re.compile(_DSPY34_DATA_URI_RE + "|" + _DSPY35_IMAGE_PART_RE)
 
 
 def _extract_image_bytes(value: str) -> bytes | None:
-    """Return the decoded bytes of the first embedded raster-image data URI in
-    ``value``, or None if there is none or it exceeds the size bound.
+    """Return the decoded bytes of the first embedded raster image in ``value``,
+    or None if there is none or it exceeds the size bound.
     """
     match = _DATA_IMAGE_RE.search(value)
     if match is None:
         return None
-    b64 = match.group(1)
+    b64 = match.group(1) or match.group(2)
     # Cheap size gate on the encoded text before decoding (base64 is ~4/3 the
     # raw size); the decoded check below is the exact one.
     if len(b64) > (_MAX_DECODE_BYTES // 3) * 4 + 4:
@@ -107,7 +113,7 @@ def image_thumbnail(value: str, budget: int = _DEFAULT_FIELD_BUDGET) -> str | No
     and re-encodes until it fits — so an already-small image is returned at full
     resolution and a large one is scaled down just enough. Returns a
     `data:image/jpeg;base64,…` string on success, or None when the value contains
-    no raster image data URI, Pillow is unavailable, no size fits the budget, or
+    no raster image, Pillow is unavailable, no size fits the budget, or
     anything fails. Never raises.
     """
     raw = _extract_image_bytes(value)

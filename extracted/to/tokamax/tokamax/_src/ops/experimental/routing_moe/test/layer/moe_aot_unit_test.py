@@ -15,6 +15,7 @@
 """CPU-only AOT compilation tests for routing MoE layer helpers."""
 
 import dataclasses
+import functools
 import re
 
 from absl.testing import absltest
@@ -26,6 +27,7 @@ from jax.experimental import topologies
 import jax.numpy as jnp
 from tokamax._src import config as config_lib
 from tokamax._src.ops.experimental.routing_moe.adaptor import pallas_mosaic_tpu
+from tokamax._src.ops.experimental.routing_moe.collective import plan as collective_plan_lib
 from tokamax._src.ops.experimental.routing_moe.combine import plan as combine_plan_lib
 from tokamax._src.ops.experimental.routing_moe.common import spec
 from tokamax._src.ops.experimental.routing_moe.gmm import plan as gmm_plan_lib
@@ -41,6 +43,22 @@ from tokamax._src.ops.experimental.routing_moe.test.layer import moe_test_lib
 jax.config.parse_flags_with_absl()
 
 _BASIC_SHARED = dataclasses.replace(helper_shapes.BASIC, has_shared_expert=True)
+_BASIC_FP8 = dataclasses.replace(
+    helper_shapes.BASIC,
+    name="basic_fp8",
+    w_dtype=jnp.dtype(jnp.float8_e4m3fn),
+)
+
+_HLO_AG_START = r"%all-gather(?:\S*call-update|-start\b)"
+_HLO_AG_DONE = r"%all-gather(?:\S*call-done|-done\b)"
+# Match call-update rather than the hoisted 0-operand call-start stub.
+_HLO_A2A_PUSH = r"%sc_all2all_\S+_push\.call-update\b"
+_HLO_A2A_WAIT_RECV = r"%sc_all2all_\S+_wait_recv\b"
+_HLO_TOPK_PUSH = r"%tc_all_gather_\S+_push\b"
+_HLO_TOPK_WAIT = r"%tc_all_gather_\S+_wait\b"
+_HLO_SHARED_EXPERT = r"=\s*\S+\s+(fusion|dot|convolution)\(.*shared_expert/"
+_HLO_GMM_METADATA = r"%routing_gmm_metadata-"
+_HLO_ROUTING_GMM = r"%routing_gmm-"
 
 
 def _compile_moe_entry_lines(
@@ -56,13 +74,31 @@ def _compile_moe_entry_lines(
   moe_case = moe_test_lib.MoECase.make_abstract(
       case, layout, devices=topo.devices
   )
-  hlo_text = (
-      moe_case.lower("modular", reduce_output=reduce_output, plan=plan)
-      .compile()
-      .as_text()
+  return helper_hlo.entry_lines(
+      moe_case.lower(
+          "modular", reduce_output=reduce_output, plan=plan
+      ).compile()
   )
-  assert hlo_text is not None
-  return hlo_text[hlo_text.rfind("ENTRY ") :].splitlines()
+
+
+def _compile_ep8_sp_entry_lines(
+    shape: helper_shapes.MoEShape,
+    num_tokens: int,
+    *,
+    remote_scatter: bool,
+) -> list[str]:
+  """AOT-compiles an EP=8 SP modular MoE case and returns ENTRY HLO lines."""
+  ep_sharding = helper_cases.MoESharding(ep=8)
+  case = helper_cases.Case(
+      f"{shape.name}_{num_tokens}_ep8", shape, num_tokens, ep_sharding
+  )
+  layout = moe_test_lib.WeightLayout(ep_sharding, use_sp=True)
+  return _compile_moe_entry_lines(
+      case,
+      layout,
+      reduce_output=remote_scatter,
+      plan=moe_plan_lib.RoutingMoEPlan(remote_scatter=remote_scatter),
+  )
 
 
 class MoEAotUnitTest(parameterized.TestCase):
@@ -146,12 +182,21 @@ class MoEAotUnitTest(parameterized.TestCase):
   @parameterized.named_parameters(
       dict(
           testcase_name="prefill_auto_fp8_gather",
+          topology_name="tpu7x=2x2x1",
           local_num_tokens=256,
           hidden=1024,
           expected_hlo_dtype="f8e4m3fn",
       ),
       dict(
+          testcase_name="large_ep_auto_fp8_gather",
+          topology_name="tpu7x=2x2x4",
+          local_num_tokens=32,
+          hidden=1024,
+          expected_hlo_dtype="f8e4m3fn",
+      ),
+      dict(
           testcase_name="decode_stays_bf16_gather",
+          topology_name="tpu7x=2x2x1",
           local_num_tokens=64,
           hidden=1024,
           expected_hlo_dtype="bf16",
@@ -160,6 +205,7 @@ class MoEAotUnitTest(parameterized.TestCase):
   def test_routing_moe_auto_fp8_gather_aot(
       self,
       *,
+      topology_name: str,
       local_num_tokens: int,
       hidden: int,
       expected_hlo_dtype: str,
@@ -175,7 +221,7 @@ class MoEAotUnitTest(parameterized.TestCase):
         w1_scale,
         w2_scale,
     ) = self._make_ep_aot_inputs(
-        topology_name="tpu7x=2x2x1",
+        topology_name=topology_name,
         local_num_tokens=local_num_tokens,
         hidden=hidden,
     )
@@ -197,12 +243,17 @@ class MoEAotUnitTest(parameterized.TestCase):
         use_sp=True,
     )
     hlo_text = lowered.as_text("hlo")
-    all_gather_lines = [
-        line for line in hlo_text.splitlines() if "all-gather(" in line
+    # Activation collective may lower to either XLA all-gather or SC all2all
+    # depending on topology and topk; verify the sent activation
+    # carries expected_hlo_dtype.
+    collective_lines = [
+        line
+        for line in hlo_text.splitlines()
+        if "all-gather(" in line or "sc_all2all_" in line
     ]
     self.assertTrue(
-        any(f"{expected_hlo_dtype}[" in line for line in all_gather_lines),
-        msg="\n".join(all_gather_lines) or hlo_text,
+        any(f"{expected_hlo_dtype}[" in line for line in collective_lines),
+        msg="\n".join(collective_lines) or hlo_text,
     )
 
   def test_mosaic_tpu_fp8_rejects_v6e_mesh_aot(self):
@@ -246,16 +297,6 @@ class MoEAotUnitTest(parameterized.TestCase):
           w2_scale,
       )
 
-  def _find_hlo_line(self, entry_lines: list[str], pattern: str) -> int:
-    matches = [
-        i for i, line in enumerate(entry_lines) if re.search(pattern, line)
-    ]
-    summary = "\n".join(f"{i}: {l[:160]}" for i, l in enumerate(entry_lines))
-    self.assertNotEmpty(
-        matches, msg=f"Missing {pattern} in ENTRY HLO:\n{summary}"
-    )
-    return matches[0]
-
   @parameterized.named_parameters(
       dict(
           testcase_name="bf16_decode_remote_scatter",
@@ -289,37 +330,69 @@ class MoEAotUnitTest(parameterized.TestCase):
       num_tokens: int,
       remote_scatter: bool,
   ):
-    ep_sharding = helper_cases.MoESharding(ep=8)
-    case = helper_cases.Case(
-        f"{shape.name}_{num_tokens}_ep8", shape, num_tokens, ep_sharding
+    entry_lines = _compile_ep8_sp_entry_lines(
+        shape, num_tokens, remote_scatter=remote_scatter
     )
-    layout = moe_test_lib.WeightLayout(ep_sharding, use_sp=True)
-    entry_lines = _compile_moe_entry_lines(
-        case,
-        layout,
-        reduce_output=remote_scatter,
-        plan=moe_plan_lib.RoutingMoEPlan(remote_scatter=remote_scatter),
+    helper_hlo.assert_order(
+        entry_lines,
+        (
+            _HLO_AG_START,
+            _HLO_TOPK_PUSH,
+            _HLO_SHARED_EXPERT,
+            _HLO_TOPK_WAIT,
+            _HLO_GMM_METADATA,
+            _HLO_AG_DONE,
+            _HLO_ROUTING_GMM,
+        ),
     )
 
-    ag_start = self._find_hlo_line(
-        entry_lines, r"%all-gather\S*(call-update|all-gather-start)"
+  @parameterized.named_parameters(
+      dict(
+          testcase_name="bf16_decode_remote_scatter",
+          shape=helper_shapes.BASIC,
+          num_tokens=8,
+          remote_scatter=True,
+      ),
+      dict(
+          testcase_name="bf16_decode_local_scatter",
+          shape=helper_shapes.BASIC,
+          num_tokens=8,
+          remote_scatter=False,
+      ),
+      dict(
+          testcase_name="bf16_prefill_remote_scatter",
+          shape=helper_shapes.BASIC,
+          num_tokens=8192,
+          remote_scatter=True,
+      ),
+      dict(
+          testcase_name="fp8_prefill_remote_scatter",
+          shape=_BASIC_FP8,
+          num_tokens=2048,
+          remote_scatter=True,
+      ),
+  )
+  def test_routing_moe_overlaps_gmm_metadata_with_activation_all_gather_aot(
+      self,
+      *,
+      shape: helper_shapes.MoEShape,
+      num_tokens: int,
+      remote_scatter: bool,
+  ):
+    """Verifies GMM metadata runs before activation all-gather completes."""
+    entry_lines = _compile_ep8_sp_entry_lines(
+        shape, num_tokens, remote_scatter=remote_scatter
     )
-    topk_send = self._find_hlo_line(entry_lines, r"%topk_all_gather_\S+_send\b")
-    shared_expert = self._find_hlo_line(
-        entry_lines, r"=\s*\S+\s+(fusion|dot|convolution)\(.*shared_expert/"
+    helper_hlo.assert_order(
+        entry_lines,
+        (
+            _HLO_AG_START,
+            _HLO_TOPK_WAIT,
+            _HLO_GMM_METADATA,
+            _HLO_AG_DONE,
+            _HLO_ROUTING_GMM,
+        ),
     )
-    topk_recv = self._find_hlo_line(entry_lines, r"%topk_all_gather_\S+_recv\b")
-    ag_done = self._find_hlo_line(
-        entry_lines, r"%all-gather\S*(call-done|all-gather-done)"
-    )
-    routing_gmm = self._find_hlo_line(entry_lines, r"%routing_gmm-")
-
-    summary = "\n".join(f"{i}: {l[:160]}" for i, l in enumerate(entry_lines))
-    self.assertLess(ag_start, topk_send, msg=summary)
-    self.assertLess(topk_send, shared_expert, msg=summary)
-    self.assertLess(shared_expert, topk_recv, msg=summary)
-    self.assertLess(topk_recv, ag_done, msg=summary)
-    self.assertLess(ag_done, routing_gmm, msg=summary)
 
   @parameterized.named_parameters(
       dict(
@@ -336,7 +409,7 @@ class MoEAotUnitTest(parameterized.TestCase):
           intermediate=4096,
           remote_scatter=True,
           gmm_plan=gmm_plan_lib.RoutingGmmPlan(
-              tile_m=256, vmem_limit_bytes=16 * 1024 * 1024
+              tile_m=256, vmem_limit_bytes=18 * 1024 * 1024
           ),
           min_scale_blocks=2,
       ),
@@ -734,6 +807,291 @@ class MoEAotUnitTest(parameterized.TestCase):
           plan=plan,
       )
     self.assertIn("tpu_custom_call", lowered.as_text("hlo"))
+
+  @parameterized.product(
+      mode=["modular", "monolithic"],
+      fuse_up_and_down=[True, False],
+  )
+  def test_routing_moe_weight_bitcast_aot(
+      self, mode: str, fuse_up_and_down: bool
+  ):
+    """Verifies logical_weight_dtype bitcasts carrier weights without a copy."""
+    (
+        mesh,
+        ep_sharding,
+        hidden_states,
+        topk_weights,
+        topk_indices,
+        w1_fp8,
+        w2_fp8,
+        w1_scale,
+        w2_scale,
+    ) = self._make_ep_aot_inputs(
+        topology_name="tpu7x=2x2x1",
+        local_num_tokens=64,
+        hidden=512,
+    )
+    w1_fp4 = jax.ShapeDtypeStruct(
+        w1_fp8.shape, jnp.float4_e2m1fn, sharding=w1_fp8.sharding
+    )
+    w2_fp4 = jax.ShapeDtypeStruct(
+        w2_fp8.shape, jnp.float4_e2m1fn, sharding=w2_fp8.sharding
+    )
+    w1_packed_int8 = jax.ShapeDtypeStruct(
+        (w1_fp8.shape[0], w1_fp8.shape[1] // 2, w1_fp8.shape[2]),
+        jnp.int8,
+        sharding=w1_fp8.sharding,
+    )
+    w2_packed_int8 = jax.ShapeDtypeStruct(
+        (w2_fp8.shape[0], w2_fp8.shape[1] // 2, w2_fp8.shape[2]),
+        jnp.int8,
+        sharding=w2_fp8.sharding,
+    )
+    gating_output = jax.ShapeDtypeStruct(
+        (hidden_states.shape[0], w1_fp4.shape[0]),
+        jnp.bfloat16,
+        sharding=ep_sharding,
+    )
+    plan = moe_plan_lib.RoutingMoEPlan(
+        gmm_plan=gmm_plan_lib.RoutingGmmPlan(
+            fuse_up_and_down=fuse_up_and_down,
+        )
+    )
+
+    def _lower(w1, w2, logical_weight_dtype):
+      if mode == "modular":
+        return modular.routing_moe.lower(
+            hidden_states,
+            topk_weights,
+            topk_indices,
+            w1,
+            w2,
+            w1_scale,
+            w2_scale,
+            None,
+            None,
+            mesh=mesh,
+            activation="silu",
+            tp_axis=None,
+            ep_axis="ep",
+            use_sp=True,
+            plan=plan,
+            logical_weight_dtype=logical_weight_dtype,
+        )
+      return monolithic.gated_routing_moe.lower(
+          hidden_states,
+          gating_output,
+          w1,
+          w2,
+          w1_scale,
+          w2_scale,
+          None,
+          None,
+          topk=topk_indices.shape[-1],
+          renormalize=True,
+          mesh=mesh,
+          activation="silu",
+          scoring_fn="softmax",
+          tp_axis=None,
+          ep_axis="ep",
+          use_sp=True,
+          plan=plan,
+          logical_weight_dtype=logical_weight_dtype,
+      )
+
+    w1_int4 = jax.ShapeDtypeStruct(
+        w1_fp8.shape, jnp.int4, sharding=w1_fp8.sharding
+    )
+    w2_int4 = jax.ShapeDtypeStruct(
+        w2_fp8.shape, jnp.int4, sharding=w2_fp8.sharding
+    )
+    for w1_native, w2_native, native_dtype, forbidden in (
+        (w1_fp8, w2_fp8, jnp.float8_e4m3fn, "int4"),
+        (w1_fp4, w2_fp4, jnp.float4_e2m1fn, "int4"),
+        (w1_int4, w2_int4, jnp.int4, "f4e2m1fn"),
+    ):
+      baseline_hlo = _lower(w1_native, w2_native, None).as_text("hlo")
+      same_dtype_hlo = _lower(w1_native, w2_native, native_dtype).as_text("hlo")
+      self.assertEqual(same_dtype_hlo, baseline_hlo)
+      self.assertNotIn(forbidden, baseline_hlo)
+
+    for w1_carrier, w2_carrier, hlo_carrier in (
+        (w1_fp4, w2_fp4, "f4e2m1fn["),
+        (w1_packed_int8, w2_packed_int8, "s8["),
+    ):
+      hlo_text = _lower(w1_carrier, w2_carrier, jnp.int4).as_text("hlo")
+      self.assertIn("tpu_custom_call", hlo_text)
+      self.assertIn(hlo_carrier, hlo_text)
+      self.assertIn("int4", hlo_text)
+      bitcast_lines = [
+          line
+          for line in hlo_text.splitlines()
+          if "bitcast-convert(" in line
+          and ("f4e2m1fn" in line or "s4[" in line or "s8[" in line)
+      ]
+      self.assertEmpty(bitcast_lines, msg="\n".join(bitcast_lines))
+
+    with self.assertRaisesRegex(ValueError, "not validated"):
+      _lower(w1_fp4, w2_fp4, jnp.int8)
+
+  @parameterized.product(
+      remote_scatter=[False, True],
+      case=[
+          (1, None, False),
+          (2, None, False),
+          (2, collective_plan_lib.InputCollectiveMode.ALL2ALL, True),
+          (4, collective_plan_lib.InputCollectiveMode.SC_ALL2ALL, True),
+      ],
+  )
+  def test_routing_moe_sp_ep_input_collective_modes(
+      self,
+      remote_scatter: bool,
+      case: tuple[
+          int,
+          collective_plan_lib.InputCollectiveMode | None,
+          bool,
+      ],
+  ):
+    topk, collective_mode, expect_all2all = case
+    topo = topologies.get_topology_desc("tpu7x=2x2x1", platform="tpu")
+    ep = len(topo.devices)
+    mesh = sharding.Mesh(
+        mesh_utils.create_device_mesh((ep,), topo.devices),
+        ("ep",),
+        (sharding.AxisType.Auto,),
+    )
+    tokens, hidden, inter, experts = 64, 512, 256, 64
+    act_sharding = sharding.NamedSharding(mesh, sharding.PartitionSpec("ep"))
+    w_sharding = sharding.NamedSharding(mesh, sharding.PartitionSpec("ep"))
+
+    hidden_states = jax.ShapeDtypeStruct(
+        (tokens, hidden), jnp.bfloat16, sharding=act_sharding
+    )
+    topk_weights = jax.ShapeDtypeStruct(
+        (tokens, topk), jnp.float32, sharding=act_sharding
+    )
+    topk_indices = jax.ShapeDtypeStruct(
+        (tokens, topk), jnp.int32, sharding=act_sharding
+    )
+    w1 = jax.ShapeDtypeStruct(
+        (experts, hidden, 2 * inter), jnp.bfloat16, sharding=w_sharding
+    )
+    w2 = jax.ShapeDtypeStruct(
+        (experts, inter, hidden), jnp.bfloat16, sharding=w_sharding
+    )
+    plan = moe_plan_lib.RoutingMoEPlan(
+        remote_scatter=remote_scatter,
+        collective_plan=collective_plan_lib.InputCollectivePlan(
+            mode=collective_mode
+        ),
+    )
+
+    compiled = (
+        jax.jit(
+            functools.partial(
+                modular.routing_moe,
+                w1_scale=None,
+                w2_scale=None,
+                w1_bias=None,
+                w2_bias=None,
+                mesh=mesh,
+                activation="silu",
+                tp_axis=None,
+                ep_axis="ep",
+                use_sp=True,
+                plan=plan,
+            )
+        )
+        .lower(hidden_states, topk_weights, topk_indices, w1, w2)
+        .compile()
+    )
+    modules = helper_hlo.hlo_modules(compiled)
+    hlo_text = compiled.as_text()
+    assert hlo_text is not None
+
+    entries = helper_hlo.instructions(modules)
+    all_gather_shapes = [
+        str(inst.shape)
+        for inst, _ in entries
+        if inst.opcode.name in ("kAllGather", "kAllGatherStart")
+    ]
+    self.assertIn("tc_all_gather_", hlo_text)
+    if expect_all2all:
+      self.assertEmpty(all_gather_shapes, msg=hlo_text)
+      self.assertIn("sc_all2all_", hlo_text)
+      self.assertIn("_push", hlo_text)
+      self.assertIn("_wait", hlo_text)
+      helper_hlo.assert_order(
+          helper_hlo.entry_lines(compiled),
+          (
+              _HLO_TOPK_PUSH,
+              _HLO_A2A_PUSH,
+              _HLO_TOPK_WAIT,
+              _HLO_GMM_METADATA,
+              _HLO_A2A_WAIT_RECV,
+              _HLO_ROUTING_GMM,
+          ),
+      )
+    else:
+      self.assertLen(all_gather_shapes, 1, msg=hlo_text)
+      self.assertNotIn("sc_all2all_", hlo_text)
+
+  def test_routing_moe_sp_ep_sc_all2all_prefetches_small_batch(self):
+    topo = topologies.get_topology_desc("tpu7x=2x2x1", platform="tpu")
+    ep = len(topo.devices)
+    mesh = sharding.Mesh(
+        mesh_utils.create_device_mesh((ep,), topo.devices),
+        ("ep",),
+        (sharding.AxisType.Auto,),
+    )
+    tokens, hidden, inter, experts, topk = 8, 512, 256, 64, 2
+    act_sharding = sharding.NamedSharding(mesh, sharding.PartitionSpec("ep"))
+    w_sharding = sharding.NamedSharding(mesh, sharding.PartitionSpec("ep"))
+    plan = moe_plan_lib.RoutingMoEPlan(
+        remote_scatter=True,
+        collective_plan=collective_plan_lib.InputCollectivePlan(
+            mode=collective_plan_lib.InputCollectiveMode.SC_ALL2ALL
+        ),
+        gmm_plan=gmm_plan_lib.RoutingGmmPlan(prefetched_x=True),
+    )
+    compiled = (
+        jax.jit(
+            functools.partial(
+                modular.routing_moe,
+                w1_scale=None,
+                w2_scale=None,
+                w1_bias=None,
+                w2_bias=None,
+                mesh=mesh,
+                activation="silu",
+                tp_axis=None,
+                ep_axis="ep",
+                use_sp=True,
+                plan=plan,
+            )
+        )
+        .lower(
+            jax.ShapeDtypeStruct(
+                (tokens, hidden), jnp.bfloat16, sharding=act_sharding
+            ),
+            jax.ShapeDtypeStruct(
+                (tokens, topk), jnp.float32, sharding=act_sharding
+            ),
+            jax.ShapeDtypeStruct(
+                (tokens, topk), jnp.int32, sharding=act_sharding
+            ),
+            jax.ShapeDtypeStruct(
+                (experts, hidden, 2 * inter), jnp.bfloat16, sharding=w_sharding
+            ),
+            jax.ShapeDtypeStruct(
+                (experts, inter, hidden), jnp.bfloat16, sharding=w_sharding
+            ),
+        )
+        .compile()
+    )
+    hlo_text = compiled.as_text() or ""
+    self.assertIn("_wait_recv", hlo_text)
+    self.assertRegex(hlo_text, r"bf16\[8,2,2,128\]\{[^}]*S\(1\)\}\s+copy-done")
 
 
 if __name__ == "__main__":

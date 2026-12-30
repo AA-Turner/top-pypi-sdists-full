@@ -7,6 +7,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from ..probe_contracts import Contracts
+from .python import STR_ENUM_MODULE
 
 RECORDS_DIR = Path(__file__).resolve().parents[1] / "records"
 SOURCE_DIR = RECORDS_DIR / "samples"
@@ -16,15 +17,17 @@ DESTINATION = "agent/src/probe/generated/samples"
 REWRITES = {
     0: {
         "from ..records import Record\n": "from .record import Record\n",
+        "from ..field_facts import ": "from probe.generated.field_facts import ",
         "from ...compat import StrEnum\n": "from probe.foundation.compat.compat import StrEnum\n",
         "from ..command import CommandKind\n": "from probe.generated.records import CommandKind\n",
-        "from ..artifact import Artifact\n": "from probe.generated.records import Artifact\n",
+        "from ..file.wire import Artifact\n": "from probe.generated.records import Artifact\n",
         "from ...text import keep_text_end, measure_text_bytes, to_valid_text\n":
             "from probe.generated.text import keep_text_end, measure_text_bytes, to_valid_text\n",
         "from ...text import keep_text_end\n": "from probe.generated.text import keep_text_end\n",
     },
     1: {
         "from ...records import Record\n": "from ..record import Record\n",
+        "from ...field_facts import ": "from probe.generated.field_facts import ",
         "from ....compat import StrEnum\n": "from probe.foundation.compat.compat import StrEnum\n",
         "from ...command import CommandKind\n": "from probe.generated.records import CommandKind\n",
         "from ....text import keep_text_end\n": "from probe.generated.text import keep_text_end\n",
@@ -62,5 +65,12 @@ def make_sample_copy_render(name: str) -> Callable[[Contracts], str]:
 
 
 def render_record_copy(_contracts: Contracts) -> str:
-    """The `Record` base the copy's records extend (records/records.py, pydantic only)."""
-    return HEADER.format(source="records.py") + (RECORDS_DIR / "records.py").read_text(encoding="utf-8")
+    """The `Record` base the copy's records extend (records/records.py)."""
+    text = (RECORDS_DIR / "records.py").read_text(encoding="utf-8")
+    return HEADER.format(source="records.py") + text.replace("from .field_facts import", "from probe.generated.field_facts import")
+
+
+def render_field_facts_copy(_contracts: Contracts) -> str:
+    """What a field says about itself (records/field_facts.py), standard library only."""
+    text = (RECORDS_DIR / "field_facts.py").read_text(encoding="utf-8")
+    return HEADER.format(source="field_facts.py") + text.replace("from ..compat import", f"from {STR_ENUM_MODULE} import")

@@ -4,15 +4,17 @@
 //! come from the target build that also selects installed content.
 
 pub(crate) mod file_hooks;
+mod install_dir;
+mod leftover;
 pub(crate) mod render;
 use crate::layout::Layout;
 use crate::sync::target::SelectedHook;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
 
 use crate::compiler::mcp::{ParsedMcpItem, lower_transport};
+use crate::conflict_saves::ConflictSaves;
 use crate::diagnostic::DiagnosticCollector;
-use crate::lock::ConfigEntryRecord;
+use crate::lock::{ConfigEntryRecord, CreatedFiles};
 use crate::surface_ownership::retention::{RemovalOperation, RemovalReport};
 use crate::sync::AppliedState;
 use crate::sync::package_dir::PackageDir;
@@ -23,6 +25,8 @@ use crate::target::{HOOK_KEY_PREFIX, HookEntry, McpDirs, McpServerEntry};
 use crate::target_sync::removal::Removal;
 use crate::types::MarsContext;
 use file_hooks::{file_hook_output_preserve_paths, kept_file_outputs, write_file_hook_outputs};
+use install_dir::InstallDirs;
+use leftover::Notes;
 use mars_schema::hooks::HookOutput;
 use render::{RenderedHooks, lower_keyed_output, lower_merge_outputs};
 
@@ -37,6 +41,8 @@ pub(crate) struct ConfigEntryCompilation {
     pub removed_outputs: Vec<(String, String)>,
     /// Those of them this run deleted.
     pub deleted_outputs: Vec<(String, String)>,
+    /// The config files of the managed targets that are Mars's after this run.
+    pub created_files: CreatedFiles,
 }
 
 /// The caller owns eligibility checks, including whether an installed MCP
@@ -57,9 +63,10 @@ pub(crate) fn lower_mcp_servers(mcp: &[(McpDirs, &ParsedMcpItem)]) -> Vec<McpSer
 pub(crate) fn compile_config_entries(
     ctx: &MarsContext,
     applied: &AppliedState,
-    ownership_lock: &mut crate::lock::LockFile,
+    ownership_lock: &mut crate::lock::InstalledRecords,
     target_outcomes: &[crate::target_sync::TargetSyncOutcome],
     rendered_hooks: &RenderedHooks,
+    saves: &ConflictSaves,
     dry_run: bool,
     force: bool,
     preview_warnings: bool,
@@ -70,7 +77,13 @@ pub(crate) fn compile_config_entries(
     let effective = &applied.planned.targeted.resolved.loaded.effective;
     let target_roots: Vec<String> =
         crate::config::targets::managed_targets(&effective.project.settings);
-    let old_lock = &applied.planned.targeted.resolved.loaded.old_lock;
+    let old_lock = &applied.planned.targeted.resolved.loaded.old_lock.installed;
+    let dirs = InstallDirs::new(
+        &ctx.layout,
+        &applied.planned.targeted.resolved.loaded.config,
+    );
+    let mut notes = Notes::default();
+    let mut elsewhere = leftover::Records::new();
 
     // Env ref preflight (non-strict by default). A server selected for several
     // targets is one server to check.
@@ -81,7 +94,7 @@ pub(crate) fn compile_config_entries(
         .target
         .selected_mcp()
         .map(|(_, item)| item)
-        .filter(|item| checked_mcp.insert((&item.source_name, &item.source_path, &item.name)))
+        .filter(|item| checked_mcp.insert((&item.source_name, &item.source_path)))
         .cloned()
         .collect::<Vec<_>>();
     if let Err(e) = check_env_refs(&selected_mcp, false, diag) {
@@ -124,24 +137,40 @@ pub(crate) fn compile_config_entries(
                 !item.uses_dir_token() || emits_installed_copy(dir, target_outcomes)
             })
             .collect::<Vec<_>>();
-        let mcp_entries = selected_mcp
+        let mcp_servers = selected_mcp
             .iter()
-            .map(|(dir, item)| {
-                (
-                    spec.mcp_dirs(&dir.native(), &installed_token(ctx, dir)),
-                    *item,
-                )
-            })
+            .map(|(dir, item)| dirs.server(spec, target_root, &dir.native(), item))
             .collect::<Vec<_>>();
-        let mcp_servers = lower_mcp_servers(&mcp_entries);
+        let servers_elsewhere = selected_mcp
+            .iter()
+            .filter_map(|(dir, item)| dirs.server_elsewhere(spec, target_root, &dir.native(), item))
+            .collect::<Vec<_>>();
 
         let mut merge_outputs = Vec::new();
+        let mut outputs_elsewhere = Vec::new();
         let mut keyed_hooks = Vec::new();
         let mut file_writes = Vec::new();
         for hook in &installed_hooks {
             let SelectedHook { dir, item, .. } = hook;
-            let output = rendered_hooks.get(dir);
-            match output {
+            let placed = rendered_hooks.get(dir);
+            for machine_path in &placed.machine_paths {
+                notes.add(
+                    target_root,
+                    &format!("machine-path:{}", item.def.name),
+                    &serde_json::json!(placed.machine_paths),
+                    "hook-machine-path",
+                    format!(
+                        "hook `{}`{}: the files Mars writes in `{target_root}` still name a folder of this machine, so a committed copy fails elsewhere: {machine_path}",
+                        item.def.name,
+                        render::from_source(item),
+                    ),
+                    diag,
+                );
+            }
+            if let Some(HookOutput::Merge(output)) = &placed.elsewhere {
+                outputs_elsewhere.push((*hook, output));
+            }
+            match &placed.output {
                 HookOutput::Merge(output) => merge_outputs.push((*hook, output)),
                 HookOutput::Keyed(output) => {
                     keyed_hooks.push(lower_keyed_output(item, output));
@@ -235,7 +264,22 @@ pub(crate) fn compile_config_entries(
             .map(|file| mcp_file::render_all(&file, target_root, &mcp_servers, diag))
             .unwrap_or_default();
         let mut rendered = rendered;
-        if applied.planned.targeted.target.mcp_scan_failed() {
+        if let Some(file) = spec.mcp {
+            let mut muted = DiagnosticCollector::new();
+            let servers = mcp_file::render_all(&file, target_root, &servers_elsewhere, &mut muted);
+            let hooks = lower_merge_outputs(&outputs_elsewhere, Vec::new());
+            elsewhere.insert(
+                target_root.clone(),
+                servers
+                    .iter()
+                    .map(|server| (server.key(&MCP_KIND), server.record()))
+                    .chain(hooks.iter().map(|hook| (hook.key(), hook.record())))
+                    .collect(),
+            );
+        }
+        if let Some(file) = spec.mcp
+            && applied.planned.targeted.target.mcp_scan_failed()
+        {
             // Which source a recorded server came from is not recorded, so every server the
             // last sync installed and this one did not select stays.
             for (key, record) in old_lock
@@ -247,7 +291,9 @@ pub(crate) fn compile_config_entries(
                 let Some(name) = key.strip_prefix(MCP_KIND.key_prefix) else {
                     continue;
                 };
-                if rendered.iter().all(|server| server.key(&MCP_KIND) != *key)
+                if rendered
+                    .iter()
+                    .all(|server| server.name != file.server_name(name))
                     && let Ok(value) = serde_json::from_str(&record.emitted_json)
                 {
                     rendered.push(keyed_entries::Rendered {
@@ -271,10 +317,7 @@ pub(crate) fn compile_config_entries(
                 let record = kept_records
                     .get(&key)
                     .cloned()
-                    .unwrap_or_else(|| ConfigEntryRecord {
-                        emitted_json: serde_json::to_string(&hook.entries)
-                            .expect("JSON values serialize"),
-                    });
+                    .unwrap_or_else(|| hook.record());
                 (key, record)
             }))
             .collect();
@@ -292,24 +335,38 @@ pub(crate) fn compile_config_entries(
         }
     }
 
-    let previous_records = &applied
-        .planned
-        .targeted
-        .resolved
-        .loaded
-        .old_lock
-        .config_entries;
-
     // What follows is about the files in the targets. Only `--diff` and a real sync report on
     // those; another dry run (`mars validate`) goes through the same steps without a word.
     let mut muted = DiagnosticCollector::new();
     let muted_run = dry_run && !preview_warnings;
     let files_diag = if muted_run { &mut muted } else { &mut *diag };
 
+    let mut previous_records = old_lock.config_entries.clone();
+    if dirs.is_portable() {
+        leftover::settle(
+            &ctx.layout,
+            &target_roots,
+            leftover::Plan {
+                previous: &mut previous_records,
+                desired: &mut desired_records,
+                hooks: &mut pending_hooks,
+                keyed: &mut desired_keyed,
+                elsewhere: &elsewhere,
+            },
+            force,
+            saves,
+            &mut notes,
+            files_diag,
+        );
+    }
+    let previous_records = &previous_records;
+
     // Codex skips a hook it has not been told to trust, keyed on its position in the file;
     // `hooks.json` before this sync is what the user last reviewed.
     let trust_before = trust_snapshots(ctx, &target_roots);
 
+    let created_before = &old_lock.created_files;
+    let mut created_files = CreatedFiles::new();
     let retention =
         crate::surface_ownership::retention::RemovalPlan::build(previous_records, &desired_records)
             .execute(
@@ -319,7 +376,14 @@ pub(crate) fn compile_config_entries(
                     if pending_hooks.contains_key(operation.target_root()) {
                         return RemovalReport::confirmed();
                     }
-                    remove_hooks(operation, &ctx.layout, dry_run, &mut merged, diag)
+                    remove_hooks(
+                        operation,
+                        &ctx.layout,
+                        (created_before, &mut created_files),
+                        dry_run,
+                        &mut merged,
+                        diag,
+                    )
                 },
                 files_diag,
             );
@@ -361,14 +425,17 @@ pub(crate) fn compile_config_entries(
         records: keyed_records,
         removed: keyed_removed,
         files_changed: config_files_changed,
+        created: keyed_created,
     } = reconcile_all_keyed(
         &ctx.layout,
         previous_records,
         &desired_keyed,
-        force,
+        created_before,
+        force.then_some(saves),
         dry_run,
         files_diag,
     );
+    created_files.extend(keyed_created);
     let (mut compiled, removed_hooks) = apply_replacement_writes(
         ctx,
         old_lock,
@@ -384,12 +451,14 @@ pub(crate) fn compile_config_entries(
         emitted_outputs,
         removed_outputs,
         &mut merged,
+        (created_before, &mut created_files),
     );
     warn_untrusted(&trust_before, &merged, files_diag);
     compiled.config_files_changed = config_files_changed;
     compiled.deleted_outputs = deleted_outputs;
+    compiled.created_files = created_files;
     report_removed(&removed_hooks, &keyed_removed, dry_run, diag);
-    for (target_root, records) in keyed_records {
+    for (target_root, records) in keyed_records.into_iter().chain(notes.into_records()) {
         compiled
             .records
             .entry(target_root)
@@ -446,33 +515,51 @@ fn warn_untrusted(before: &MergedHooks, merged: &MergedHooks, diag: &mut Diagnos
     }
 }
 
+/// `(target, file)` of `target_root`'s hook file in [`CreatedFiles`].
+fn hook_file_key(target_root: &str, file: &str) -> (String, String) {
+    (target_root.to_owned(), format!("{target_root}/{file}"))
+}
+
 /// Remove one target's recorded hook entries from the file they merge into, adding it to `merged`
-/// when it changes.
+/// when it changes. `created` is the files Mars created before, and the ones it has after.
 pub(crate) fn remove_hooks(
     operation: RemovalOperation<'_>,
     layout: &Layout,
+    created: (&CreatedFiles, &mut CreatedFiles),
     dry_run: bool,
     merged: &mut MergedHooks,
     diag: &mut DiagnosticCollector,
 ) -> RemovalReport {
     let target_root = operation.target_root().to_owned();
     let (target_dir, removal) = operation.into_parts(layout);
+    let (before, after) = created;
     let report = match hook_file(&target_root) {
-        Some((file, ignored)) => crate::target::hook_file::remove_recorded(
-            &target_dir.join(file),
-            &removal.prior_records,
-            &target_root,
-            ignored,
-            dry_run,
-            diag,
-        )
-        .map_or_else(
-            |error| RemovalReport::failed(error, removal.prior_records.clone()),
-            |positions| {
-                merged.extend(positions.map(|positions| (target_root.clone(), positions)));
-                RemovalReport::confirmed()
-            },
-        ),
+        Some(file) => {
+            let key = hook_file_key(&target_root, file);
+            let was = before.contains(&key);
+            let removed = crate::target::hook_file::remove_recorded(
+                &target_dir.join(file),
+                &removal.prior_records,
+                &target_root,
+                was,
+                dry_run,
+                diag,
+            );
+            if removed.as_ref().map_or(was, |removed| removed.created) {
+                after.insert(key);
+            }
+            removed.map_or_else(
+                |error| RemovalReport::failed(error, removal.prior_records.clone()),
+                |removed| {
+                    merged.extend(
+                        removed
+                            .positions
+                            .map(|positions| (target_root.clone(), positions)),
+                    );
+                    RemovalReport::confirmed()
+                },
+            )
+        }
         None => RemovalReport::confirmed(),
     };
     report.context(format!("hooks in `{target_root}` were not removed"))
@@ -514,15 +601,38 @@ pub(crate) struct KeyedReconciliation {
     /// `(target_root, file path, what the file holds)` of each file written or deleted (or, in
     /// a dry run, to be).
     pub files_changed: Vec<(String, String, crate::target::KeyedKind)>,
+    /// The files Mars created, of those it reconciled, that are still its own.
+    pub created: CreatedFiles,
+}
+
+fn save_config(
+    saves: &ConflictSaves,
+    target: &str,
+    file: &str,
+    path: &std::path::Path,
+    diag: &mut DiagnosticCollector,
+) -> bool {
+    match crate::target::config_destination(path) {
+        Ok(destination) => saves.save_or_keep(target, file, &destination, diag),
+        Err(error) => {
+            diag.error(
+                "conflict-save-failed",
+                format!("could not save `{file}`: {error}"),
+            );
+            false
+        }
+    }
 }
 
 /// Reconcile every keyed section each target's adapter declares: a target no longer managed
-/// still gets its recorded entries removed.
+/// still gets its recorded entries removed. `force` also takes over an entry that is not Mars's or
+/// was edited, once the file is in its save folder. `created_before` is the files Mars created.
 pub(crate) fn reconcile_all_keyed(
     layout: &Layout,
     previous_records: &BTreeMap<String, BTreeMap<String, ConfigEntryRecord>>,
     desired: &DesiredKeyed,
-    force: bool,
+    created_before: &CreatedFiles,
+    force: Option<&ConflictSaves>,
     dry_run: bool,
     diag: &mut DiagnosticCollector,
 ) -> KeyedReconciliation {
@@ -530,6 +640,7 @@ pub(crate) fn reconcile_all_keyed(
         records: BTreeMap::new(),
         removed: BTreeMap::new(),
         files_changed: Vec::new(),
+        created: CreatedFiles::new(),
     };
     let no_records = BTreeMap::new();
     for target_root in previous_records
@@ -546,6 +657,18 @@ pub(crate) fn reconcile_all_keyed(
                 .filter(|(wanted_kind, _)| *wanted_kind == kind)
                 .map(|(_, entry)| entry.clone())
                 .collect();
+            let force = force.is_some_and(|saves| {
+                let inside = section.path.strip_prefix(&format!("{target_root}/"));
+                !keyed_entries::takes_over(&kind, &section, layout, previous, &wanted)
+                    || save_config(
+                        saves,
+                        target_root,
+                        inside.unwrap_or(section.path),
+                        &layout.file(section.path),
+                        diag,
+                    )
+            });
+            let file = (target_root.clone(), section.path.to_owned());
             let reconciled = keyed_entries::reconcile(
                 &kind,
                 &section,
@@ -554,9 +677,13 @@ pub(crate) fn reconcile_all_keyed(
                 previous,
                 &wanted,
                 force,
+                created_before.contains(&file),
                 dry_run,
                 diag,
             );
+            if reconciled.created {
+                out.created.insert(file);
+            }
             if !reconciled.records.is_empty() {
                 out.records
                     .entry(target_root.clone())
@@ -579,8 +706,8 @@ pub(crate) fn reconcile_all_keyed(
 #[allow(clippy::too_many_arguments)]
 fn apply_replacement_writes(
     ctx: &MarsContext,
-    old_lock: &crate::lock::LockFile,
-    ownership_lock: &mut crate::lock::LockFile,
+    old_lock: &crate::lock::InstalledRecords,
+    ownership_lock: &mut crate::lock::InstalledRecords,
     retention: crate::surface_ownership::retention::RetentionPlan,
     pending_hooks: BTreeMap<String, Vec<HookEntry>>,
     prior_records: &BTreeMap<String, BTreeMap<String, ConfigEntryRecord>>,
@@ -592,7 +719,9 @@ fn apply_replacement_writes(
     mut emitted_outputs: Vec<crate::lock::CompiledNativeOutput>,
     removed_outputs: Vec<(String, String)>,
     merged: &mut MergedHooks,
+    created: (&CreatedFiles, &mut CreatedFiles),
 ) -> (ConfigEntryCompilation, BTreeMap<String, Vec<String>>) {
+    let (created_before, created_after) = created;
     // A target's recorded and desired hooks are reconciled in `hook_file::replace`,
     // after keyed-entry reconcile, so the file is loaded after every other writer of it is done. A failed
     // write leaves the file as it was, so the target keeps its prior records.
@@ -613,16 +742,22 @@ fn apply_replacement_writes(
         };
         let (target_dir, hooks) = write.into_parts(&ctx.layout);
         let prior = prior_records.get(&target_root);
+        let file = hook_file_key(&target_root, merge.file);
+        let was = created_before.contains(&file);
         let written = crate::target::hook_file::replace(
             &target_dir.join(merge.file),
             prior.unwrap_or(&BTreeMap::new()),
             &target_root,
             &hooks,
+            was,
             dry_run,
             diag,
         );
+        if written.as_ref().map_or(was, |written| written.created) {
+            created_after.insert(file);
+        }
         let positions = match written {
-            Ok(positions) => positions,
+            Ok(written) => written.positions,
             Err(error) => {
                 diag.error(
                     "config-entry-write",
@@ -658,7 +793,7 @@ fn apply_replacement_writes(
 
     let mut rewritten_outputs: Vec<(String, String)> = merged
         .keys()
-        .filter_map(|root| Some((root.clone(), hook_file(root)?.0.to_string())))
+        .filter_map(|root| Some((root.clone(), hook_file(root)?.to_string())))
         .collect();
     for (target_root, files) in pending_file_writes {
         let Some(permit) = retention.write_permit(&target_root) else {
@@ -699,6 +834,7 @@ fn apply_replacement_writes(
         config_files_changed: Vec::new(),
         removed_outputs,
         deleted_outputs: Vec::new(),
+        created_files: CreatedFiles::new(),
     };
     (compiled, removed_hooks)
 }
@@ -719,26 +855,13 @@ fn emits_installed_copy(
 }
 
 /// The file `target_root`'s hook entries merge into, for a target Mars writes or one it
-/// retired, and the keys Mars wrote there beside `hooks`.
-pub(crate) fn hook_file(target_root: &str) -> Option<(&'static str, &'static [&'static str])> {
-    merge_file(target_root)
-        .map(|merge| (merge.file, &[][..]))
-        .or_else(|| {
-            mars_schema::retired::retired_target(target_root)
-                .map(|retired| (retired.hook_file, retired.hook_file_keys))
-        })
+/// retired.
+pub(crate) fn hook_file(target_root: &str) -> Option<&'static str> {
+    merge_file(target_root).map(|merge| merge.file).or_else(|| {
+        mars_schema::retired::retired_target(target_root).map(|retired| retired.hook_file)
+    })
 }
 
 fn merge_file(target_root: &str) -> Option<&'static mars_schema::hooks::targets::MergeFile> {
     mars_schema::hooks::targets::target(target_root)?.merge_file()
-}
-
-fn installed_path(ctx: &MarsContext, dir: &PackageDir) -> PathBuf {
-    ctx.layout.in_target(dir.target(), dir.native())
-}
-
-fn installed_token(ctx: &MarsContext, dir: &PackageDir) -> String {
-    installed_path(ctx, dir)
-        .to_string_lossy()
-        .replace('\\', "/")
 }

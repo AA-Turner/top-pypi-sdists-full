@@ -7,7 +7,10 @@ from typing import TYPE_CHECKING, Any, TypeVar, cast
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..types import UNSET, Unset
+
 if TYPE_CHECKING:
+    from ..models.container_usage_meter import ContainerUsageMeter
     from ..models.container_usage_meters import ContainerUsageMeters
 
 
@@ -25,6 +28,8 @@ class ContainerUsage:
             meter is the larger of this and bytes_out).
         throttled (bool): True when a free app near its bandwidth allowance runs with its outbound speed limited.
         meters (ContainerUsageMeters):
+        memory (ContainerUsageMeter | None | Unset): Memory the app needed over the last two days, of what its plan
+            includes (of 1 GB for a free app allowed to use that much); null while not known (awake for less than a day).
     """
 
     period: datetime.date
@@ -33,9 +38,12 @@ class ContainerUsage:
     egress_bytes: int
     throttled: bool
     meters: ContainerUsageMeters
+    memory: ContainerUsageMeter | None | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.container_usage_meter import ContainerUsageMeter  # noqa: PLC0415
+
         period = self.period.isoformat()
 
         sampled_at: None | str
@@ -52,6 +60,14 @@ class ContainerUsage:
 
         meters = self.meters.to_dict()
 
+        memory: dict[str, Any] | None | Unset
+        if isinstance(self.memory, Unset):
+            memory = UNSET
+        elif isinstance(self.memory, ContainerUsageMeter):
+            memory = self.memory.to_dict()
+        else:
+            memory = self.memory
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -64,11 +80,14 @@ class ContainerUsage:
                 "meters": meters,
             }
         )
+        if memory is not UNSET:
+            field_dict["memory"] = memory
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.container_usage_meter import ContainerUsageMeter  # noqa: PLC0415
         from ..models.container_usage_meters import ContainerUsageMeters  # noqa: PLC0415
 
         d = dict(src_dict)
@@ -97,6 +116,23 @@ class ContainerUsage:
 
         meters = ContainerUsageMeters.from_dict(d.pop("meters"))
 
+        def _parse_memory(data: object) -> ContainerUsageMeter | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                memory_type_0 = ContainerUsageMeter.from_dict(data)
+
+                return memory_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(ContainerUsageMeter | None | Unset, data)
+
+        memory = _parse_memory(d.pop("memory", UNSET))
+
         container_usage = cls(
             period=period,
             sampled_at=sampled_at,
@@ -104,6 +140,7 @@ class ContainerUsage:
             egress_bytes=egress_bytes,
             throttled=throttled,
             meters=meters,
+            memory=memory,
         )
 
         container_usage.additional_properties = d

@@ -194,6 +194,47 @@ def test_truncate_field_image_envelope_from_dspy_wrapper():
     assert result["_size_chars"] == len(wrapped)
 
 
+def _dspy35_image_block(media_type: str, **source) -> str:
+    # Mirrors how DSPy 3.5 serializes a dspy.Image: an lm15 image part with the
+    # media type and the base64 body in separate fields, so the captured leaf
+    # holds no data URI.
+    body = json.dumps([{"type": "image", "media_type": media_type, **source}])
+    return f"<<CUSTOM-TYPE-START-IDENTIFIER>>{body}<<CUSTOM-TYPE-END-IDENTIFIER>>"
+
+
+def _dspy35_image_wrapper(data_uri: str) -> str:
+    header, b64 = data_uri.split(",", 1)
+    return _dspy35_image_block(header[len("data:") : -len(";base64")], data=b64)
+
+
+def test_thumbnail_extracts_from_dspy35_image_part():
+    wrapped = _dspy35_image_wrapper(_oversized_png_uri())
+    thumb = imaging.image_thumbnail(wrapped)
+    assert thumb is not None
+    assert thumb.startswith("data:image/jpeg;base64,")
+
+
+def test_truncate_field_image_envelope_from_dspy35_image_part():
+    wrapped = _dspy35_image_wrapper(_oversized_png_uri())
+    assert len(wrapped) > _MAX_FIELD_JSON_SIZE
+    result = truncate_field(wrapped)
+    assert result["_type"] == "image"
+    assert result["_preview"].startswith("data:image/jpeg;base64,")
+    assert result["_size_chars"] == len(wrapped)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        _dspy35_image_block("image/png", url="https://example.com/a.png"),
+        _dspy35_image_block("image/svg+xml", data=base64.b64encode(b"<svg/>" * 20).decode()),
+        _dspy35_image_block("image/png", data="!!!not-base64!!!"),
+    ],
+)
+def test_thumbnail_returns_none_for_dspy35_part_without_raster_bytes(value):
+    assert imaging.image_thumbnail(value) is None
+
+
 def test_image_envelope_truncated_again_stays_one_layer():
     # A second pass over an image envelope re-thumbnails its _preview in
     # place and keeps the original _size_chars, instead of wrapping the envelope.

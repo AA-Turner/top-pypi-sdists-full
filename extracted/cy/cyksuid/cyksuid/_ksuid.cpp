@@ -7,18 +7,6 @@
             "cyksuid/cbase62.h",
             "cyksuid/ksuidlite.h"
         ],
-        "extra_compile_args": [
-            "-Wno-write-strings",
-            "-Wno-invalid-offsetof",
-            "-Wno-sign-compare",
-            "-Wno-unused-variable",
-            "-Wno-shorten-64-to-32",
-            "-std=c++17",
-            "-O3",
-            "-fno-math-errno",
-            "-fno-trapping-math",
-            "-flto"
-        ],
         "include_dirs": [
             "cyksuid"
         ],
@@ -1317,7 +1305,7 @@ static int __Pyx_init_tpflags_variables(void) {
 #include "stdexcept"
 #include "typeinfo"
 #include "ksuidlite.h"
-#include <string.h>
+#include <stddef.h>
 #include "cbase62.h"
 #ifdef _OPENMP
 #include <omp.h>
@@ -1718,6 +1706,7 @@ struct __pyx_obj_7cyksuid_6_ksuid__KsuidMixin;
 struct __pyx_obj_7cyksuid_6_ksuid_Ksuid;
 struct __pyx_obj_7cyksuid_6_ksuid_Ksuid40;
 struct __pyx_obj_7cyksuid_6_ksuid_Ksuid48;
+struct __pyx_obj_7cyksuid_6_ksuid_FastGenerator;
 struct __pyx_defaults;
 
 /* "cyksuid/fast_base62.pxd":4
@@ -1794,7 +1783,22 @@ struct __pyx_obj_7cyksuid_6_ksuid_Ksuid48 {
 };
 
 
-/* "cyksuid/_ksuid.pyx":179
+/* "cyksuid/_ksuid.pyx":200
+ * 
+ * 
+ * @cython.final             # <<<<<<<<<<<<<<
+ * cdef class FastGenerator:
+ *     """Generate standard KSUIDs using a private batch of random payloads.
+*/
+struct __pyx_obj_7cyksuid_6_ksuid_FastGenerator {
+  PyObject_HEAD
+  PyObject *_pool;
+  PY_LONG_LONG _pid;
+  Py_ssize_t _available;
+};
+
+
+/* "cyksuid/_ksuid.pyx":243
  * 
  * 
  * def ksuid(time_func=None, rand_func=None, ksuid_cls=Ksuid):             # <<<<<<<<<<<<<<
@@ -2393,6 +2397,16 @@ static void __Pyx_RejectKeywords(const char* function_name, PyObject *kwds);
 /* PyTypeError_Check.proto */
 #define __Pyx_PyExc_TypeError_Check(obj)  __Pyx_TypeCheck(obj, PyExc_TypeError)
 
+/* RaiseErrorWithObjectTypes.proto (used by ExtTypeTest) */
+#define __Pyx_RaiseErrorWithObjectTypes1(exc_type, message, arg, obj1, obj2) __Pyx_RaiseErrorWithTypes1(exc_type, message, arg, Py_TYPE(obj1), Py_TYPE(obj2))
+#define __Pyx_RaiseTypeErrorWithObjectTypes(message, obj1, obj2) __Pyx_RaiseTypeErrorWithTypes(message, Py_TYPE(obj1), Py_TYPE(obj2))
+#define __Pyx_RaiseTypeErrorWithTypes(message, type_obj1, type_obj2) __Pyx_RaiseErrorWithTypes1(PyExc_TypeError, "%.1s" message, "", type_obj1, type_obj2)
+CYTHON_UNUSED
+static void __Pyx_RaiseErrorWithTypes1(PyObject* exc_type, const char *message, const char *arg, PyTypeObject *type_obj1, PyTypeObject *type_obj2);
+
+/* ExtTypeTest.proto */
+static CYTHON_INLINE int __Pyx_TypeTest(PyObject *obj, PyTypeObject *type);
+
 /* AllocateExtensionType.proto */
 static PyObject *__Pyx_AllocateExtensionType(PyTypeObject *t, int is_final);
 
@@ -2764,6 +2778,9 @@ static CYTHON_INLINE PyObject* __Pyx_PyLong_From_long(long value);
 static CYTHON_INLINE PyObject* __Pyx_PyLong_From_int64_t(int64_t value);
 
 /* CIntFromPy.proto */
+static CYTHON_INLINE PY_LONG_LONG __Pyx_PyLong_As_PY_LONG_LONG(PyObject *);
+
+/* CIntFromPy.proto */
 static CYTHON_INLINE long __Pyx_PyLong_As_long(PyObject *);
 
 /* GetRuntimeVersion.proto */
@@ -2859,14 +2876,22 @@ static int __Pyx_State_RemoveModule(void*);
 
 /* Module declarations from "libc.stdint" */
 
-/* Module declarations from "libc.string" */
+/* Module declarations from "cython" */
+
+/* Module declarations from "libc.stddef" */
+
+/* Module declarations from "cpython.unicode" */
 
 /* Module declarations from "cyksuid.fast_base62" */
+static int (*__pyx_f_7cyksuid_11fast_base62__fast_b62encode_into)(char *, uint8_t const *, size_t); /*proto*/
 static PyObject *(*__pyx_f_7cyksuid_11fast_base62__fast_b62encode)(uint8_t const *, size_t); /*proto*/
-static PyObject *(*__pyx_f_7cyksuid_11fast_base62__fast_b62decode)(char const *, size_t); /*proto*/
+static int (*__pyx_f_7cyksuid_11fast_base62__fast_b62decode_into)(uint8_t *, char const *, size_t); /*proto*/
 
 /* Module declarations from "cyksuid._ksuid" */
 static PyObject *__pyx_v_7cyksuid_6_ksuid__urandom = 0;
+static PyObject *__pyx_v_7cyksuid_6_ksuid__getpid = 0;
+static int __pyx_v_7cyksuid_6_ksuid__gil_enabled;
+static CYTHON_INLINE int __pyx_f_7cyksuid_6_ksuid__uses_builtin_encoding(PyObject *); /*proto*/
 /* #### Code section: typeinfo ### */
 /* #### Code section: before_global_var ### */
 #define __Pyx_MODULE_NAME "cyksuid._ksuid"
@@ -2912,6 +2937,8 @@ static int __pyx_pf_7cyksuid_6_ksuid_7Ksuid48___cinit__(struct __pyx_obj_7cyksui
 static void __pyx_pf_7cyksuid_6_ksuid_7Ksuid48_2__dealloc__(struct __pyx_obj_7cyksuid_6_ksuid_Ksuid48 *__pyx_v_self); /* proto */
 static PyObject *__pyx_pf_7cyksuid_6_ksuid_7Ksuid48_4__reduce_cython__(CYTHON_UNUSED struct __pyx_obj_7cyksuid_6_ksuid_Ksuid48 *__pyx_v_self); /* proto */
 static PyObject *__pyx_pf_7cyksuid_6_ksuid_7Ksuid48_6__setstate_cython__(CYTHON_UNUSED struct __pyx_obj_7cyksuid_6_ksuid_Ksuid48 *__pyx_v_self, CYTHON_UNUSED PyObject *__pyx_v___pyx_state); /* proto */
+static PyObject *__pyx_pf_7cyksuid_6_ksuid_13FastGenerator___reduce__(CYTHON_UNUSED struct __pyx_obj_7cyksuid_6_ksuid_FastGenerator *__pyx_v_self); /* proto */
+static PyObject *__pyx_pf_7cyksuid_6_ksuid_13FastGenerator_2__call__(struct __pyx_obj_7cyksuid_6_ksuid_FastGenerator *__pyx_v_self); /* proto */
 static PyObject *__pyx_pf_7cyksuid_6_ksuid_4__defaults__(CYTHON_UNUSED PyObject *__pyx_self); /* proto */
 static PyObject *__pyx_pf_7cyksuid_6_ksuid_ksuid(CYTHON_UNUSED PyObject *__pyx_self, PyObject *__pyx_v_time_func, PyObject *__pyx_v_rand_func, PyObject *__pyx_v_ksuid_cls); /* proto */
 static PyObject *__pyx_pf_7cyksuid_6_ksuid_2parse(CYTHON_UNUSED PyObject *__pyx_self, PyObject *__pyx_v_s, PyObject *__pyx_v_ksuid_cls); /* proto */
@@ -2923,6 +2950,29 @@ static PyObject *__pyx_tp_new__initialisation_7cyksuid_6_ksuid_Ksuid40(PyObject 
 static PyObject *__pyx_tp_new_7cyksuid_6_ksuid_Ksuid40(PyTypeObject *t, PyObject *a, PyObject *k); /*proto*/
 static PyObject *__pyx_tp_new__initialisation_7cyksuid_6_ksuid_Ksuid48(PyObject *o, PyObject *a, PyObject *k); /*proto*/
 static PyObject *__pyx_tp_new_7cyksuid_6_ksuid_Ksuid48(PyTypeObject *t, PyObject *a, PyObject *k); /*proto*/
+static PyObject *__pyx_tp_new__initialisation_7cyksuid_6_ksuid_FastGenerator(PyObject *o, 
+#if CYTHON_VECTORCALL_TPNEW
+    PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames
+#else
+    PyObject *a, PyObject *k
+#endif
+); /*proto*/
+static PyObject *__pyx_tp_new_vectorcall_7cyksuid_6_ksuid_FastGenerator(PyTypeObject *t, 
+#if CYTHON_VECTORCALL_TPNEW
+    PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames
+#else
+    PyObject *a, PyObject *k
+#endif
+); /*proto*/
+#if CYTHON_VECTORCALL_TPNEW
+static PyObject *__pyx_tp_new_7cyksuid_6_ksuid_FastGenerator(PyTypeObject *t, PyObject *a, PyObject *k); /*proto*/
+#endif
+#if !CYTHON_VECTORCALL_TPNEW
+#define __pyx_tp_new_7cyksuid_6_ksuid_FastGenerator __pyx_tp_new_vectorcall_7cyksuid_6_ksuid_FastGenerator
+#endif
+#if CYTHON_VECTORCALL_TPNEW
+static PyObject *__pyx_tp_vectorcall_7cyksuid_6_ksuid_FastGenerator(PyObject *t, PyObject *const *args, size_t nargsf, PyObject *kwnames); /*proto*/
+#endif
 static PyObject *__pyx_tp_new__initialisation_7cyksuid_6_ksuid___pyx_defaults(PyObject *o, 
 #if CYTHON_VECTORCALL_TPNEW
     PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames
@@ -2973,19 +3023,21 @@ namespace {
     PyObject *__pyx_type_7cyksuid_6_ksuid_Ksuid;
     PyObject *__pyx_type_7cyksuid_6_ksuid_Ksuid40;
     PyObject *__pyx_type_7cyksuid_6_ksuid_Ksuid48;
+    PyObject *__pyx_type_7cyksuid_6_ksuid_FastGenerator;
     PyObject *__pyx_type_7cyksuid_6_ksuid___pyx_defaults;
     PyTypeObject *__pyx_ptype_7cyksuid_6_ksuid__KsuidMixin;
     PyTypeObject *__pyx_ptype_7cyksuid_6_ksuid_Ksuid;
     PyTypeObject *__pyx_ptype_7cyksuid_6_ksuid_Ksuid40;
     PyTypeObject *__pyx_ptype_7cyksuid_6_ksuid_Ksuid48;
+    PyTypeObject *__pyx_ptype_7cyksuid_6_ksuid_FastGenerator;
     PyTypeObject *__pyx_ptype_7cyksuid_6_ksuid___pyx_defaults;
     __Pyx_CachedCFunction __pyx_umethod_PyDict_Type_items;
     __Pyx_CachedCFunction __pyx_umethod_PyDict_Type_pop;
     __Pyx_CachedCFunction __pyx_umethod_PyDict_Type_values;
     PyObject *__pyx_tuple[3];
-    PyObject *__pyx_codeobj_tab[15];
-    PyObject *__pyx_string_tab[108];
-    PyObject *__pyx_number_tab[6];
+    PyObject *__pyx_codeobj_tab[16];
+    PyObject *__pyx_string_tab[118];
+    PyObject *__pyx_number_tab[7];
 /* #### Code section: module_state_contents ### */
 /* PyFrozenDict.module_state_decls */
 #if CYTHON_COMPILING_IN_LIMITED_API
@@ -3038,116 +3090,127 @@ static __pyx_mstatetype * const __pyx_mstate_global = &__pyx_mstate_global_stati
 #define __pyx_kp_u__2 __pyx_string_tab[1]
 #define __pyx_kp_u_ __pyx_string_tab[2]
 #define __pyx_kp_u_Expect_str_or_bytes_got_r __pyx_string_tab[3]
-#define __pyx_kp_u_KSUID_r __pyx_string_tab[4]
-#define __pyx_kp_u_Ksuid_objects_are_immutable __pyx_string_tab[5]
-#define __pyx_kp_u_cyksuid__ksuid_pyx __pyx_string_tab[6]
-#define __pyx_kp_u_disable __pyx_string_tab[7]
-#define __pyx_kp_u_enable __pyx_string_tab[8]
-#define __pyx_kp_u_gc __pyx_string_tab[9]
-#define __pyx_kp_u_invalid_encoded_KSUID_string __pyx_string_tab[10]
-#define __pyx_kp_u_invalid_number_of_arguments __pyx_string_tab[11]
-#define __pyx_kp_u_isenabled __pyx_string_tab[12]
-#define __pyx_kp_u_no_default___reduce___due_to_non __pyx_string_tab[13]
-#define __pyx_kp_u_self_uid__cannot_be_converted_to __pyx_string_tab[14]
-#define __pyx_n_u_BASE62_LENGTH __pyx_string_tab[15]
-#define __pyx_n_u_BYTE_LENGTH __pyx_string_tab[16]
-#define __pyx_n_u_EMPTY_BYTES __pyx_string_tab[17]
-#define __pyx_n_u_Empty __pyx_string_tab[18]
-#define __pyx_n_u_Ksuid __pyx_string_tab[19]
-#define __pyx_n_u_Ksuid___reduce_cython __pyx_string_tab[20]
-#define __pyx_n_u_Ksuid___setstate_cython __pyx_string_tab[21]
-#define __pyx_n_u_Ksuid40 __pyx_string_tab[22]
-#define __pyx_n_u_Ksuid40___reduce_cython __pyx_string_tab[23]
-#define __pyx_n_u_Ksuid40___setstate_cython __pyx_string_tab[24]
-#define __pyx_n_u_Ksuid48 __pyx_string_tab[25]
-#define __pyx_n_u_Ksuid48___reduce_cython __pyx_string_tab[26]
-#define __pyx_n_u_Ksuid48___setstate_cython __pyx_string_tab[27]
-#define __pyx_n_u_MAX_ENCODED __pyx_string_tab[28]
-#define __pyx_n_u_NotImplemented __pyx_string_tab[29]
-#define __pyx_n_u_PAYLOAD_LENGTH_IN_BYTES __pyx_string_tab[30]
-#define __pyx_n_u_STRING_ENCODED_LENGTH __pyx_string_tab[31]
-#define __pyx_n_u_TIMESTAMP_LENGTH_IN_BYTES __pyx_string_tab[32]
-#define __pyx_n_u_KsuidMixin __pyx_string_tab[33]
-#define __pyx_n_u_KsuidMixin___bytes __pyx_string_tab[34]
-#define __pyx_n_u_KsuidMixin___reduce_cython __pyx_string_tab[35]
-#define __pyx_n_u_KsuidMixin___setstate_cython __pyx_string_tab[36]
-#define __pyx_n_u_KsuidMixin_from_bytes __pyx_string_tab[37]
-#define __pyx_n_u_KsuidMixin_from_payload __pyx_string_tab[38]
-#define __pyx_n_u_KsuidMixin_from_timestamp __pyx_string_tab[39]
-#define __pyx_n_u_KsuidMixin_from_timestamp_and_p __pyx_string_tab[40]
-#define __pyx_n_u_Pyx_PyDict_NextRef __pyx_string_tab[41]
-#define __pyx_n_u_annotate __pyx_string_tab[42]
-#define __pyx_n_u_bytes_2 __pyx_string_tab[43]
-#define __pyx_n_u_dict __pyx_string_tab[44]
-#define __pyx_n_u_func __pyx_string_tab[45]
-#define __pyx_n_u_getstate __pyx_string_tab[46]
-#define __pyx_n_u_main __pyx_string_tab[47]
-#define __pyx_n_u_module __pyx_string_tab[48]
-#define __pyx_n_u_name __pyx_string_tab[49]
-#define __pyx_n_u_pyx_state __pyx_string_tab[50]
-#define __pyx_n_u_qualname __pyx_string_tab[51]
-#define __pyx_n_u_reduce __pyx_string_tab[52]
-#define __pyx_n_u_reduce_cython __pyx_string_tab[53]
-#define __pyx_n_u_reduce_ex __pyx_string_tab[54]
-#define __pyx_n_u_set_name __pyx_string_tab[55]
-#define __pyx_n_u_setstate __pyx_string_tab[56]
-#define __pyx_n_u_setstate_cython __pyx_string_tab[57]
-#define __pyx_n_u_test __pyx_string_tab[58]
-#define __pyx_n_u_is_coroutine __pyx_string_tab[59]
-#define __pyx_n_u_ascii __pyx_string_tab[60]
-#define __pyx_n_u_asyncio_coroutines __pyx_string_tab[61]
-#define __pyx_n_u_buf __pyx_string_tab[62]
-#define __pyx_n_u_buf_size __pyx_string_tab[63]
-#define __pyx_n_u_bytes __pyx_string_tab[64]
-#define __pyx_n_u_cline_in_traceback __pyx_string_tab[65]
-#define __pyx_n_u_cls __pyx_string_tab[66]
-#define __pyx_n_u_cyksuid__ksuid __pyx_string_tab[67]
-#define __pyx_n_u_datetime __pyx_string_tab[68]
-#define __pyx_n_u_decode __pyx_string_tab[69]
-#define __pyx_n_u_encoded __pyx_string_tab[70]
-#define __pyx_n_u_from_bytes __pyx_string_tab[71]
-#define __pyx_n_u_from_payload __pyx_string_tab[72]
-#define __pyx_n_u_from_timestamp __pyx_string_tab[73]
-#define __pyx_n_u_from_timestamp_and_payload __pyx_string_tab[74]
-#define __pyx_n_u_fromtimestamp __pyx_string_tab[75]
-#define __pyx_n_u_hex __pyx_string_tab[76]
-#define __pyx_n_u_items __pyx_string_tab[77]
-#define __pyx_n_u_ksuid __pyx_string_tab[78]
-#define __pyx_n_u_ksuid_cls __pyx_string_tab[79]
-#define __pyx_n_u_os __pyx_string_tab[80]
-#define __pyx_n_u_parse __pyx_string_tab[81]
-#define __pyx_n_u_payload __pyx_string_tab[82]
-#define __pyx_n_u_pop __pyx_string_tab[83]
-#define __pyx_n_u_rand_func __pyx_string_tab[84]
-#define __pyx_n_u_raw __pyx_string_tab[85]
-#define __pyx_n_u_s __pyx_string_tab[86]
-#define __pyx_n_u_self __pyx_string_tab[87]
-#define __pyx_n_u_setdefault __pyx_string_tab[88]
-#define __pyx_n_u_time_func __pyx_string_tab[89]
-#define __pyx_n_u_timestamp __pyx_string_tab[90]
-#define __pyx_n_u_timezone __pyx_string_tab[91]
-#define __pyx_n_u_ts __pyx_string_tab[92]
-#define __pyx_n_u_tz __pyx_string_tab[93]
-#define __pyx_n_u_urandom __pyx_string_tab[94]
-#define __pyx_n_u_utc __pyx_string_tab[95]
-#define __pyx_n_u_values __pyx_string_tab[96]
-#define __pyx_kp_b__3 __pyx_string_tab[97]
-#define __pyx_kp_b_PyObject_char_const_size_t_PyObj __pyx_string_tab[98]
-#define __pyx_n_b_aWgEPTl1tmebfsQzFP4bxwgy80V __pyx_string_tab[99]
-#define __pyx_kp_b_iso88591_Q __pyx_string_tab[100]
-#define __pyx_kp_b_iso88591_4A_z_E_Zs_y_z_A_A_9A_z_A_y_Ya_9 __pyx_string_tab[101]
-#define __pyx_kp_b_iso88591_A_t1 __pyx_string_tab[102]
-#define __pyx_kp_b_iso88591_A_s_1 __pyx_string_tab[103]
-#define __pyx_kp_b_iso88591_A_s_81 __pyx_string_tab[104]
-#define __pyx_kp_b_iso88591_A_s_a __pyx_string_tab[105]
-#define __pyx_kp_b_iso88591_A_XQc_s_a __pyx_string_tab[106]
-#define __pyx_kp_b_iso88591_A_z_Q_uBgQa_1Cq_gQ_iq_6b_AQ_s_1 __pyx_string_tab[107]
+#define __pyx_kp_u_FastGenerator_cannot_be_copied_o __pyx_string_tab[4]
+#define __pyx_kp_u_KSUID_r __pyx_string_tab[5]
+#define __pyx_kp_u_Ksuid_objects_are_immutable __pyx_string_tab[6]
+#define __pyx_kp_u_cyksuid__ksuid_pyx __pyx_string_tab[7]
+#define __pyx_kp_u_disable __pyx_string_tab[8]
+#define __pyx_kp_u_enable __pyx_string_tab[9]
+#define __pyx_kp_u_expected_256_random_bytes __pyx_string_tab[10]
+#define __pyx_kp_u_gc __pyx_string_tab[11]
+#define __pyx_kp_u_invalid_encoded_KSUID_string __pyx_string_tab[12]
+#define __pyx_kp_u_invalid_number_of_arguments __pyx_string_tab[13]
+#define __pyx_kp_u_isenabled __pyx_string_tab[14]
+#define __pyx_kp_u_no_default___reduce___due_to_non __pyx_string_tab[15]
+#define __pyx_kp_u_self_uid__cannot_be_converted_to __pyx_string_tab[16]
+#define __pyx_n_u_BASE62_LENGTH __pyx_string_tab[17]
+#define __pyx_n_u_BYTE_LENGTH __pyx_string_tab[18]
+#define __pyx_n_u_EMPTY_BYTES __pyx_string_tab[19]
+#define __pyx_n_u_Empty __pyx_string_tab[20]
+#define __pyx_n_u_FastGenerator __pyx_string_tab[21]
+#define __pyx_n_u_FastGenerator___reduce __pyx_string_tab[22]
+#define __pyx_n_u_Ksuid __pyx_string_tab[23]
+#define __pyx_n_u_Ksuid___reduce_cython __pyx_string_tab[24]
+#define __pyx_n_u_Ksuid___setstate_cython __pyx_string_tab[25]
+#define __pyx_n_u_Ksuid40 __pyx_string_tab[26]
+#define __pyx_n_u_Ksuid40___reduce_cython __pyx_string_tab[27]
+#define __pyx_n_u_Ksuid40___setstate_cython __pyx_string_tab[28]
+#define __pyx_n_u_Ksuid48 __pyx_string_tab[29]
+#define __pyx_n_u_Ksuid48___reduce_cython __pyx_string_tab[30]
+#define __pyx_n_u_Ksuid48___setstate_cython __pyx_string_tab[31]
+#define __pyx_n_u_MAX_ENCODED __pyx_string_tab[32]
+#define __pyx_n_u_NotImplemented __pyx_string_tab[33]
+#define __pyx_n_u_PAYLOAD_LENGTH_IN_BYTES __pyx_string_tab[34]
+#define __pyx_n_u_STRING_ENCODED_LENGTH __pyx_string_tab[35]
+#define __pyx_n_u_TIMESTAMP_LENGTH_IN_BYTES __pyx_string_tab[36]
+#define __pyx_n_u_KsuidMixin __pyx_string_tab[37]
+#define __pyx_n_u_KsuidMixin___bytes __pyx_string_tab[38]
+#define __pyx_n_u_KsuidMixin___reduce_cython __pyx_string_tab[39]
+#define __pyx_n_u_KsuidMixin___setstate_cython __pyx_string_tab[40]
+#define __pyx_n_u_KsuidMixin_from_bytes __pyx_string_tab[41]
+#define __pyx_n_u_KsuidMixin_from_payload __pyx_string_tab[42]
+#define __pyx_n_u_KsuidMixin_from_timestamp __pyx_string_tab[43]
+#define __pyx_n_u_KsuidMixin_from_timestamp_and_p __pyx_string_tab[44]
+#define __pyx_n_u_Pyx_PyDict_NextRef __pyx_string_tab[45]
+#define __pyx_n_u_annotate __pyx_string_tab[46]
+#define __pyx_n_u_bytes_2 __pyx_string_tab[47]
+#define __pyx_n_u_dict __pyx_string_tab[48]
+#define __pyx_n_u_func __pyx_string_tab[49]
+#define __pyx_n_u_getstate __pyx_string_tab[50]
+#define __pyx_n_u_main __pyx_string_tab[51]
+#define __pyx_n_u_module __pyx_string_tab[52]
+#define __pyx_n_u_name __pyx_string_tab[53]
+#define __pyx_n_u_pyx_state __pyx_string_tab[54]
+#define __pyx_n_u_qualname __pyx_string_tab[55]
+#define __pyx_n_u_reduce __pyx_string_tab[56]
+#define __pyx_n_u_reduce_cython __pyx_string_tab[57]
+#define __pyx_n_u_reduce_ex __pyx_string_tab[58]
+#define __pyx_n_u_set_name __pyx_string_tab[59]
+#define __pyx_n_u_setstate __pyx_string_tab[60]
+#define __pyx_n_u_setstate_cython __pyx_string_tab[61]
+#define __pyx_n_u_test __pyx_string_tab[62]
+#define __pyx_n_u_is_coroutine __pyx_string_tab[63]
+#define __pyx_n_u_is_gil_enabled __pyx_string_tab[64]
+#define __pyx_n_u_sys_2 __pyx_string_tab[65]
+#define __pyx_n_u_ascii __pyx_string_tab[66]
+#define __pyx_n_u_asyncio_coroutines __pyx_string_tab[67]
+#define __pyx_n_u_buf __pyx_string_tab[68]
+#define __pyx_n_u_buf_size __pyx_string_tab[69]
+#define __pyx_n_u_bytes __pyx_string_tab[70]
+#define __pyx_n_u_cline_in_traceback __pyx_string_tab[71]
+#define __pyx_n_u_cls __pyx_string_tab[72]
+#define __pyx_n_u_cyksuid__ksuid __pyx_string_tab[73]
+#define __pyx_n_u_datetime __pyx_string_tab[74]
+#define __pyx_n_u_decode __pyx_string_tab[75]
+#define __pyx_n_u_encoded __pyx_string_tab[76]
+#define __pyx_n_u_from_bytes __pyx_string_tab[77]
+#define __pyx_n_u_from_payload __pyx_string_tab[78]
+#define __pyx_n_u_from_timestamp __pyx_string_tab[79]
+#define __pyx_n_u_from_timestamp_and_payload __pyx_string_tab[80]
+#define __pyx_n_u_fromtimestamp __pyx_string_tab[81]
+#define __pyx_n_u_getpid __pyx_string_tab[82]
+#define __pyx_n_u_hex __pyx_string_tab[83]
+#define __pyx_n_u_items __pyx_string_tab[84]
+#define __pyx_n_u_ksuid __pyx_string_tab[85]
+#define __pyx_n_u_ksuid_cls __pyx_string_tab[86]
+#define __pyx_n_u_os __pyx_string_tab[87]
+#define __pyx_n_u_parse __pyx_string_tab[88]
+#define __pyx_n_u_payload __pyx_string_tab[89]
+#define __pyx_n_u_pop __pyx_string_tab[90]
+#define __pyx_n_u_rand_func __pyx_string_tab[91]
+#define __pyx_n_u_raw __pyx_string_tab[92]
+#define __pyx_n_u_s __pyx_string_tab[93]
+#define __pyx_n_u_self __pyx_string_tab[94]
+#define __pyx_n_u_setdefault __pyx_string_tab[95]
+#define __pyx_n_u_sys __pyx_string_tab[96]
+#define __pyx_n_u_time_func __pyx_string_tab[97]
+#define __pyx_n_u_timestamp __pyx_string_tab[98]
+#define __pyx_n_u_timezone __pyx_string_tab[99]
+#define __pyx_n_u_ts __pyx_string_tab[100]
+#define __pyx_n_u_tz __pyx_string_tab[101]
+#define __pyx_n_u_uid __pyx_string_tab[102]
+#define __pyx_n_u_urandom __pyx_string_tab[103]
+#define __pyx_n_u_utc __pyx_string_tab[104]
+#define __pyx_n_u_values __pyx_string_tab[105]
+#define __pyx_kp_b__3 __pyx_string_tab[106]
+#define __pyx_kp_b_PyObject_uint8_t_const_size_t_in __pyx_string_tab[107]
+#define __pyx_n_b_aWgEPTl1tmebfsQzFP4bxwgy80V __pyx_string_tab[108]
+#define __pyx_kp_b_iso88591_Q __pyx_string_tab[109]
+#define __pyx_kp_b_iso88591_4A_z_E_Zs_y_z_A_A_9A_z_A_y_Ya_9 __pyx_string_tab[110]
+#define __pyx_kp_b_iso88591_A_t1 __pyx_string_tab[111]
+#define __pyx_kp_b_iso88591_A_iq __pyx_string_tab[112]
+#define __pyx_kp_b_iso88591_A_s_1 __pyx_string_tab[113]
+#define __pyx_kp_b_iso88591_A_s_81 __pyx_string_tab[114]
+#define __pyx_kp_b_iso88591_A_s_a __pyx_string_tab[115]
+#define __pyx_kp_b_iso88591_A_XQc_s_a __pyx_string_tab[116]
+#define __pyx_kp_b_iso88591_A_z_Q_Qc_1Cq_gQ_3awa_iq_6b_AQ_y __pyx_string_tab[117]
 #define __pyx_int_4 __pyx_number_tab[0]
 #define __pyx_int_5 __pyx_number_tab[1]
 #define __pyx_int_6 __pyx_number_tab[2]
 #define __pyx_int_14 __pyx_number_tab[3]
 #define __pyx_int_15 __pyx_number_tab[4]
 #define __pyx_int_16 __pyx_number_tab[5]
+#define __pyx_int_256 __pyx_number_tab[6]
 /* #### Code section: module_state_clear ### */
 #if CYTHON_USE_MODULE_STATE
 static CYTHON_SMALL_CODE int __pyx_m_clear(PyObject *m) {
@@ -3170,15 +3233,17 @@ static CYTHON_SMALL_CODE int __pyx_m_clear(PyObject *m) {
   Py_CLEAR(clear_module_state->__pyx_type_7cyksuid_6_ksuid_Ksuid40);
   Py_CLEAR(clear_module_state->__pyx_ptype_7cyksuid_6_ksuid_Ksuid48);
   Py_CLEAR(clear_module_state->__pyx_type_7cyksuid_6_ksuid_Ksuid48);
+  Py_CLEAR(clear_module_state->__pyx_ptype_7cyksuid_6_ksuid_FastGenerator);
+  Py_CLEAR(clear_module_state->__pyx_type_7cyksuid_6_ksuid_FastGenerator);
   Py_CLEAR(clear_module_state->__pyx_ptype_7cyksuid_6_ksuid___pyx_defaults);
   Py_CLEAR(clear_module_state->__pyx_type_7cyksuid_6_ksuid___pyx_defaults);
   Py_CLEAR(clear_module_state->__pyx_umethod_PyDict_Type_items.method);
   Py_CLEAR(clear_module_state->__pyx_umethod_PyDict_Type_pop.method);
   Py_CLEAR(clear_module_state->__pyx_umethod_PyDict_Type_values.method);
   for (int i=0; i<3; ++i) { Py_CLEAR(clear_module_state->__pyx_tuple[i]); }
-  for (int i=0; i<15; ++i) { Py_CLEAR(clear_module_state->__pyx_codeobj_tab[i]); }
-  for (int i=0; i<108; ++i) { Py_CLEAR(clear_module_state->__pyx_string_tab[i]); }
-  for (int i=0; i<6; ++i) { Py_CLEAR(clear_module_state->__pyx_number_tab[i]); }
+  for (int i=0; i<16; ++i) { Py_CLEAR(clear_module_state->__pyx_codeobj_tab[i]); }
+  for (int i=0; i<118; ++i) { Py_CLEAR(clear_module_state->__pyx_string_tab[i]); }
+  for (int i=0; i<7; ++i) { Py_CLEAR(clear_module_state->__pyx_number_tab[i]); }
 /* #### Code section: module_state_clear_contents ### */
 /* CommonTypesMetaclass.module_state_clear */
 Py_CLEAR(clear_module_state->__pyx_CommonTypesMetaclassType);
@@ -3209,15 +3274,17 @@ static CYTHON_SMALL_CODE int __pyx_m_traverse(PyObject *m, visitproc visit, void
   Py_VISIT(traverse_module_state->__pyx_type_7cyksuid_6_ksuid_Ksuid40);
   Py_VISIT(traverse_module_state->__pyx_ptype_7cyksuid_6_ksuid_Ksuid48);
   Py_VISIT(traverse_module_state->__pyx_type_7cyksuid_6_ksuid_Ksuid48);
+  Py_VISIT(traverse_module_state->__pyx_ptype_7cyksuid_6_ksuid_FastGenerator);
+  Py_VISIT(traverse_module_state->__pyx_type_7cyksuid_6_ksuid_FastGenerator);
   Py_VISIT(traverse_module_state->__pyx_ptype_7cyksuid_6_ksuid___pyx_defaults);
   Py_VISIT(traverse_module_state->__pyx_type_7cyksuid_6_ksuid___pyx_defaults);
   Py_VISIT(traverse_module_state->__pyx_umethod_PyDict_Type_items.method);
   Py_VISIT(traverse_module_state->__pyx_umethod_PyDict_Type_pop.method);
   Py_VISIT(traverse_module_state->__pyx_umethod_PyDict_Type_values.method);
   for (int i=0; i<3; ++i) { __Pyx_VISIT_CONST(traverse_module_state->__pyx_tuple[i]); }
-  for (int i=0; i<15; ++i) { __Pyx_VISIT_CONST(traverse_module_state->__pyx_codeobj_tab[i]); }
-  for (int i=0; i<108; ++i) { __Pyx_VISIT_CONST(traverse_module_state->__pyx_string_tab[i]); }
-  for (int i=0; i<6; ++i) { __Pyx_VISIT_CONST(traverse_module_state->__pyx_number_tab[i]); }
+  for (int i=0; i<16; ++i) { __Pyx_VISIT_CONST(traverse_module_state->__pyx_codeobj_tab[i]); }
+  for (int i=0; i<118; ++i) { __Pyx_VISIT_CONST(traverse_module_state->__pyx_string_tab[i]); }
+  for (int i=0; i<7; ++i) { __Pyx_VISIT_CONST(traverse_module_state->__pyx_number_tab[i]); }
 /* #### Code section: module_state_traverse_contents ### */
 /* CommonTypesMetaclass.module_state_traverse */
 Py_VISIT(traverse_module_state->__pyx_CommonTypesMetaclassType);
@@ -3231,7 +3298,69 @@ return 0;
 #endif
 /* #### Code section: module_code ### */
 
-/* "cyksuid/_ksuid.pyx":22
+/* "cyksuid/_ksuid.pyx":25
+ * 
+ * 
+ * cdef inline bint _uses_builtin_encoding(object uid) noexcept:             # <<<<<<<<<<<<<<
+ *     # Subclasses can override either bytes or encoded.
+ *     return type(uid) is Ksuid or type(uid) is Ksuid40 or type(uid) is Ksuid48
+*/
+
+static CYTHON_INLINE int __pyx_f_7cyksuid_6_ksuid__uses_builtin_encoding(PyObject *__pyx_v_uid) {
+  int __pyx_r;
+  int __pyx_t_1;
+  int __pyx_t_2;
+
+  /* "cyksuid/_ksuid.pyx":27
+ * cdef inline bint _uses_builtin_encoding(object uid) noexcept:
+ *     # Subclasses can override either bytes or encoded.
+ *     return type(uid) is Ksuid or type(uid) is Ksuid40 or type(uid) is Ksuid48             # <<<<<<<<<<<<<<
+ * 
+ * 
+*/
+  __pyx_t_2 = (((PyObject *)Py_TYPE(__pyx_v_uid)) == ((PyObject *)__pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid_Ksuid));
+  if (!__pyx_t_2) {
+
+  } else {
+
+    __pyx_t_1 = __pyx_t_2;
+
+    goto __pyx_L3_bool_binop_done;
+  }
+  __pyx_t_2 = (((PyObject *)Py_TYPE(__pyx_v_uid)) == ((PyObject *)__pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid_Ksuid40));
+  if (!__pyx_t_2) {
+
+  } else {
+
+    __pyx_t_1 = __pyx_t_2;
+
+    goto __pyx_L3_bool_binop_done;
+  }
+  __pyx_t_2 = (((PyObject *)Py_TYPE(__pyx_v_uid)) == ((PyObject *)__pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid_Ksuid48));
+
+  __pyx_t_1 = __pyx_t_2;
+
+  __pyx_L3_bool_binop_done:;
+  {
+    __pyx_r = __pyx_t_1;
+  }
+  goto __pyx_L0;
+
+  /* "cyksuid/_ksuid.pyx":25
+ * 
+ * 
+ * cdef inline bint _uses_builtin_encoding(object uid) noexcept:             # <<<<<<<<<<<<<<
+ *     # Subclasses can override either bytes or encoded.
+ *     return type(uid) is Ksuid or type(uid) is Ksuid40 or type(uid) is Ksuid48
+*/
+
+  /* function exit code */
+  __pyx_L0:;
+
+  return __pyx_r;
+}
+
+/* "cyksuid/_ksuid.pyx":33
  *     BASE62_LENGTH = BASE62_ENCODED_LENGTH
  * 
  *     def __init__(self, *args, **kwargs):             # <<<<<<<<<<<<<<
@@ -3300,35 +3429,35 @@ static int __pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin___init__(struct __pyx_obj_7cy
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("__init__", 0);
 
-  /* "cyksuid/_ksuid.pyx":27
+  /* "cyksuid/_ksuid.pyx":38
  *         cdef int64_t ts_ms
  * 
  *         if len(args) == 0:             # <<<<<<<<<<<<<<
  *             if len(kwargs) == 0:
  *                 # No param given, generate a random payload
 */
-  __pyx_t_1 = __Pyx_PyTuple_GET_SIZE(__pyx_v_args); if (unlikely(__pyx_t_1 == ((Py_ssize_t)-1))) __PYX_ERR(0, 27, __pyx_L1_error)
+  __pyx_t_1 = __Pyx_PyTuple_GET_SIZE(__pyx_v_args); if (unlikely(__pyx_t_1 == ((Py_ssize_t)-1))) __PYX_ERR(0, 38, __pyx_L1_error)
   __pyx_t_2 = (__pyx_t_1 == 0);
 
 
   if (__pyx_t_2) {
 
 
-    /* "cyksuid/_ksuid.pyx":28
+    /* "cyksuid/_ksuid.pyx":39
  * 
  *         if len(args) == 0:
  *             if len(kwargs) == 0:             # <<<<<<<<<<<<<<
  *                 # No param given, generate a random payload
  *                 data = _urandom(self.PAYLOAD_LENGTH_IN_BYTES)
 */
-    __pyx_t_1 = PyDict_Size(__pyx_v_kwargs); if (unlikely(__pyx_t_1 == ((Py_ssize_t)-1))) __PYX_ERR(0, 28, __pyx_L1_error)
+    __pyx_t_1 = PyDict_Size(__pyx_v_kwargs); if (unlikely(__pyx_t_1 == ((Py_ssize_t)-1))) __PYX_ERR(0, 39, __pyx_L1_error)
     __pyx_t_2 = (__pyx_t_1 == 0);
 
 
     if (__pyx_t_2) {
 
 
-      /* "cyksuid/_ksuid.pyx":30
+      /* "cyksuid/_ksuid.pyx":41
  *             if len(kwargs) == 0:
  *                 # No param given, generate a random payload
  *                 data = _urandom(self.PAYLOAD_LENGTH_IN_BYTES)             # <<<<<<<<<<<<<<
@@ -3338,7 +3467,7 @@ static int __pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin___init__(struct __pyx_obj_7cy
       __pyx_t_4 = NULL;
       __Pyx_INCREF(__pyx_v_7cyksuid_6_ksuid__urandom);
       __pyx_t_5 = __pyx_v_7cyksuid_6_ksuid__urandom; 
-      __pyx_t_6 = __Pyx_PyObject_GetAttrStr(((PyObject *)__pyx_v_self), __pyx_mstate_global->__pyx_n_u_PAYLOAD_LENGTH_IN_BYTES); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 30, __pyx_L1_error)
+      __pyx_t_6 = __Pyx_PyObject_GetAttrStr(((PyObject *)__pyx_v_self), __pyx_mstate_global->__pyx_n_u_PAYLOAD_LENGTH_IN_BYTES); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 41, __pyx_L1_error)
       __Pyx_GOTREF(__pyx_t_6);
       __pyx_t_7 = 1;
       #if CYTHON_UNPACK_METHODS
@@ -3358,14 +3487,14 @@ static int __pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin___init__(struct __pyx_obj_7cy
         __Pyx_XDECREF(__pyx_t_4); __pyx_t_4 = 0;
         __Pyx_DECREF(__pyx_t_6); __pyx_t_6 = 0;
         __Pyx_DECREF(__pyx_t_5); __pyx_t_5 = 0;
-        if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 30, __pyx_L1_error)
+        if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 41, __pyx_L1_error)
         __Pyx_GOTREF(__pyx_t_3);
       }
-      if (!(likely(PyBytes_CheckExact(__pyx_t_3))||((__pyx_t_3) == Py_None) || __Pyx_RaiseUnexpectedTypeError("bytes", __pyx_t_3))) __PYX_ERR(0, 30, __pyx_L1_error)
+      if (!(likely(PyBytes_CheckExact(__pyx_t_3))||((__pyx_t_3) == Py_None) || __Pyx_RaiseUnexpectedTypeError("bytes", __pyx_t_3))) __PYX_ERR(0, 41, __pyx_L1_error)
       __pyx_v_data = ((PyObject*)__pyx_t_3);
       __pyx_t_3 = 0;
 
-      /* "cyksuid/_ksuid.pyx":28
+      /* "cyksuid/_ksuid.pyx":39
  * 
  *         if len(args) == 0:
  *             if len(kwargs) == 0:             # <<<<<<<<<<<<<<
@@ -3375,7 +3504,7 @@ static int __pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin___init__(struct __pyx_obj_7cy
       goto __pyx_L4;
     }
 
-    /* "cyksuid/_ksuid.pyx":32
+    /* "cyksuid/_ksuid.pyx":43
  *                 data = _urandom(self.PAYLOAD_LENGTH_IN_BYTES)
  *             else:
  *                 data = kwargs["payload"]             # <<<<<<<<<<<<<<
@@ -3383,15 +3512,15 @@ static int __pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin___init__(struct __pyx_obj_7cy
  *             self.uid_.assign_from_payload(data, len(data))
 */
     /*else*/ {
-      __pyx_t_3 = __Pyx_PyDict_GetItem(__pyx_v_kwargs, __pyx_mstate_global->__pyx_n_u_payload); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 32, __pyx_L1_error)
+      __pyx_t_3 = __Pyx_PyDict_GetItem(__pyx_v_kwargs, __pyx_mstate_global->__pyx_n_u_payload); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 43, __pyx_L1_error)
       __Pyx_GOTREF(__pyx_t_3);
-      if (!(likely(PyBytes_CheckExact(__pyx_t_3))||((__pyx_t_3) == Py_None) || __Pyx_RaiseUnexpectedTypeError("bytes", __pyx_t_3))) __PYX_ERR(0, 32, __pyx_L1_error)
+      if (!(likely(PyBytes_CheckExact(__pyx_t_3))||((__pyx_t_3) == Py_None) || __Pyx_RaiseUnexpectedTypeError("bytes", __pyx_t_3))) __PYX_ERR(0, 43, __pyx_L1_error)
       __pyx_v_data = ((PyObject*)__pyx_t_3);
       __pyx_t_3 = 0;
     }
     __pyx_L4:;
 
-    /* "cyksuid/_ksuid.pyx":34
+    /* "cyksuid/_ksuid.pyx":45
  *                 data = kwargs["payload"]
  * 
  *             self.uid_.assign_from_payload(data, len(data))             # <<<<<<<<<<<<<<
@@ -3400,24 +3529,24 @@ static int __pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin___init__(struct __pyx_obj_7cy
 */
     if (unlikely(__pyx_v_data == Py_None)) {
       PyErr_SetString(PyExc_TypeError, "expected bytes, NoneType found");
-      __PYX_ERR(0, 34, __pyx_L1_error)
+      __PYX_ERR(0, 45, __pyx_L1_error)
     }
-    __pyx_t_8 = __Pyx_PyBytes_AsUString(__pyx_v_data); if (unlikely((!__pyx_t_8) && PyErr_Occurred())) __PYX_ERR(0, 34, __pyx_L1_error)
+    __pyx_t_8 = __Pyx_PyBytes_AsUString(__pyx_v_data); if (unlikely((!__pyx_t_8) && PyErr_Occurred())) __PYX_ERR(0, 45, __pyx_L1_error)
     if (unlikely(__pyx_v_data == Py_None)) {
       PyErr_SetString(PyExc_TypeError, "object of type \047NoneType\047 has no len()");
-      __PYX_ERR(0, 34, __pyx_L1_error)
+      __PYX_ERR(0, 45, __pyx_L1_error)
     }
-    __pyx_t_1 = __Pyx_PyBytes_GET_SIZE(__pyx_v_data); if (unlikely(__pyx_t_1 == ((Py_ssize_t)-1))) __PYX_ERR(0, 34, __pyx_L1_error)
+    __pyx_t_1 = __Pyx_PyBytes_GET_SIZE(__pyx_v_data); if (unlikely(__pyx_t_1 == ((Py_ssize_t)-1))) __PYX_ERR(0, 45, __pyx_L1_error)
     try {
       __pyx_v_self->uid_->assign_from_payload(__pyx_t_8, __pyx_t_1);
     } catch(...) {
       __Pyx_CppExn2PyErr();
-      __PYX_ERR(0, 34, __pyx_L1_error)
+      __PYX_ERR(0, 45, __pyx_L1_error)
     }
 
 
 
-    /* "cyksuid/_ksuid.pyx":35
+    /* "cyksuid/_ksuid.pyx":46
  * 
  *             self.uid_.assign_from_payload(data, len(data))
  *             return             # <<<<<<<<<<<<<<
@@ -3429,7 +3558,7 @@ static int __pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin___init__(struct __pyx_obj_7cy
     }
     goto __pyx_L0;
 
-    /* "cyksuid/_ksuid.pyx":27
+    /* "cyksuid/_ksuid.pyx":38
  *         cdef int64_t ts_ms
  * 
  *         if len(args) == 0:             # <<<<<<<<<<<<<<
@@ -3438,34 +3567,34 @@ static int __pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin___init__(struct __pyx_obj_7cy
 */
   }
 
-  /* "cyksuid/_ksuid.pyx":36
+  /* "cyksuid/_ksuid.pyx":47
  *             self.uid_.assign_from_payload(data, len(data))
  *             return
  *         elif len(args) == 1:             # <<<<<<<<<<<<<<
  *             # only 1 param, assign it from raw
  *             data = args[0]
 */
-  __pyx_t_1 = __Pyx_PyTuple_GET_SIZE(__pyx_v_args); if (unlikely(__pyx_t_1 == ((Py_ssize_t)-1))) __PYX_ERR(0, 36, __pyx_L1_error)
+  __pyx_t_1 = __Pyx_PyTuple_GET_SIZE(__pyx_v_args); if (unlikely(__pyx_t_1 == ((Py_ssize_t)-1))) __PYX_ERR(0, 47, __pyx_L1_error)
   __pyx_t_2 = (__pyx_t_1 == 1);
 
 
   if (__pyx_t_2) {
 
 
-    /* "cyksuid/_ksuid.pyx":38
+    /* "cyksuid/_ksuid.pyx":49
  *         elif len(args) == 1:
  *             # only 1 param, assign it from raw
  *             data = args[0]             # <<<<<<<<<<<<<<
  *             self.uid_.assign(data, len(data))
  *             return
 */
-    __pyx_t_3 = __Pyx_GetItemInt_Tuple(__pyx_v_args, 0, long, 1, __Pyx_PyLong_From_long, 0, 1, 1, __Pyx_ReferenceSharing_FunctionArgument); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 38, __pyx_L1_error)
+    __pyx_t_3 = __Pyx_GetItemInt_Tuple(__pyx_v_args, 0, long, 1, __Pyx_PyLong_From_long, 0, 1, 1, __Pyx_ReferenceSharing_FunctionArgument); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 49, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_3);
-    if (!(likely(PyBytes_CheckExact(__pyx_t_3))||((__pyx_t_3) == Py_None) || __Pyx_RaiseUnexpectedTypeError("bytes", __pyx_t_3))) __PYX_ERR(0, 38, __pyx_L1_error)
+    if (!(likely(PyBytes_CheckExact(__pyx_t_3))||((__pyx_t_3) == Py_None) || __Pyx_RaiseUnexpectedTypeError("bytes", __pyx_t_3))) __PYX_ERR(0, 49, __pyx_L1_error)
     __pyx_v_data = ((PyObject*)__pyx_t_3);
     __pyx_t_3 = 0;
 
-    /* "cyksuid/_ksuid.pyx":39
+    /* "cyksuid/_ksuid.pyx":50
  *             # only 1 param, assign it from raw
  *             data = args[0]
  *             self.uid_.assign(data, len(data))             # <<<<<<<<<<<<<<
@@ -3474,24 +3603,24 @@ static int __pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin___init__(struct __pyx_obj_7cy
 */
     if (unlikely(__pyx_v_data == Py_None)) {
       PyErr_SetString(PyExc_TypeError, "expected bytes, NoneType found");
-      __PYX_ERR(0, 39, __pyx_L1_error)
+      __PYX_ERR(0, 50, __pyx_L1_error)
     }
-    __pyx_t_9 = __Pyx_PyBytes_AsUString(__pyx_v_data); if (unlikely((!__pyx_t_9) && PyErr_Occurred())) __PYX_ERR(0, 39, __pyx_L1_error)
+    __pyx_t_9 = __Pyx_PyBytes_AsUString(__pyx_v_data); if (unlikely((!__pyx_t_9) && PyErr_Occurred())) __PYX_ERR(0, 50, __pyx_L1_error)
     if (unlikely(__pyx_v_data == Py_None)) {
       PyErr_SetString(PyExc_TypeError, "object of type \047NoneType\047 has no len()");
-      __PYX_ERR(0, 39, __pyx_L1_error)
+      __PYX_ERR(0, 50, __pyx_L1_error)
     }
-    __pyx_t_1 = __Pyx_PyBytes_GET_SIZE(__pyx_v_data); if (unlikely(__pyx_t_1 == ((Py_ssize_t)-1))) __PYX_ERR(0, 39, __pyx_L1_error)
+    __pyx_t_1 = __Pyx_PyBytes_GET_SIZE(__pyx_v_data); if (unlikely(__pyx_t_1 == ((Py_ssize_t)-1))) __PYX_ERR(0, 50, __pyx_L1_error)
     try {
       __pyx_v_self->uid_->assign(__pyx_t_9, __pyx_t_1);
     } catch(...) {
       __Pyx_CppExn2PyErr();
-      __PYX_ERR(0, 39, __pyx_L1_error)
+      __PYX_ERR(0, 50, __pyx_L1_error)
     }
 
 
 
-    /* "cyksuid/_ksuid.pyx":40
+    /* "cyksuid/_ksuid.pyx":51
  *             data = args[0]
  *             self.uid_.assign(data, len(data))
  *             return             # <<<<<<<<<<<<<<
@@ -3503,7 +3632,7 @@ static int __pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin___init__(struct __pyx_obj_7cy
     }
     goto __pyx_L0;
 
-    /* "cyksuid/_ksuid.pyx":36
+    /* "cyksuid/_ksuid.pyx":47
  *             self.uid_.assign_from_payload(data, len(data))
  *             return
  *         elif len(args) == 1:             # <<<<<<<<<<<<<<
@@ -3512,34 +3641,34 @@ static int __pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin___init__(struct __pyx_obj_7cy
 */
   }
 
-  /* "cyksuid/_ksuid.pyx":41
+  /* "cyksuid/_ksuid.pyx":52
  *             self.uid_.assign(data, len(data))
  *             return
  *         elif len(args) == 2:             # <<<<<<<<<<<<<<
  *             # 2 params, assign it from timestamp and payload
  *             ts = args[0]
 */
-  __pyx_t_1 = __Pyx_PyTuple_GET_SIZE(__pyx_v_args); if (unlikely(__pyx_t_1 == ((Py_ssize_t)-1))) __PYX_ERR(0, 41, __pyx_L1_error)
+  __pyx_t_1 = __Pyx_PyTuple_GET_SIZE(__pyx_v_args); if (unlikely(__pyx_t_1 == ((Py_ssize_t)-1))) __PYX_ERR(0, 52, __pyx_L1_error)
   __pyx_t_2 = (__pyx_t_1 == 2);
 
 
   if (__pyx_t_2) {
 
 
-    /* "cyksuid/_ksuid.pyx":43
+    /* "cyksuid/_ksuid.pyx":54
  *         elif len(args) == 2:
  *             # 2 params, assign it from timestamp and payload
  *             ts = args[0]             # <<<<<<<<<<<<<<
  *             ts_ms = <int64_t>(ts * 1000)
  *             data = args[1]
 */
-    __pyx_t_3 = __Pyx_GetItemInt_Tuple(__pyx_v_args, 0, long, 1, __Pyx_PyLong_From_long, 0, 1, 1, __Pyx_ReferenceSharing_FunctionArgument); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 43, __pyx_L1_error)
+    __pyx_t_3 = __Pyx_GetItemInt_Tuple(__pyx_v_args, 0, long, 1, __Pyx_PyLong_From_long, 0, 1, 1, __Pyx_ReferenceSharing_FunctionArgument); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 54, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_3);
-    __pyx_t_10 = __Pyx_PyFloat_AsDouble(__pyx_t_3); if (unlikely((__pyx_t_10 == (double)-1) && PyErr_Occurred())) __PYX_ERR(0, 43, __pyx_L1_error)
+    __pyx_t_10 = __Pyx_PyFloat_AsDouble(__pyx_t_3); if (unlikely((__pyx_t_10 == (double)-1) && PyErr_Occurred())) __PYX_ERR(0, 54, __pyx_L1_error)
     __Pyx_DECREF(__pyx_t_3); __pyx_t_3 = 0;
     __pyx_v_ts = __pyx_t_10;
 
-    /* "cyksuid/_ksuid.pyx":44
+    /* "cyksuid/_ksuid.pyx":55
  *             # 2 params, assign it from timestamp and payload
  *             ts = args[0]
  *             ts_ms = <int64_t>(ts * 1000)             # <<<<<<<<<<<<<<
@@ -3548,20 +3677,20 @@ static int __pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin___init__(struct __pyx_obj_7cy
 */
     __pyx_v_ts_ms = ((int64_t)(__pyx_v_ts * 1000.0));
 
-    /* "cyksuid/_ksuid.pyx":45
+    /* "cyksuid/_ksuid.pyx":56
  *             ts = args[0]
  *             ts_ms = <int64_t>(ts * 1000)
  *             data = args[1]             # <<<<<<<<<<<<<<
  *             self.uid_.assign(ts_ms, data, len(data))
  *             return
 */
-    __pyx_t_3 = __Pyx_GetItemInt_Tuple(__pyx_v_args, 1, long, 1, __Pyx_PyLong_From_long, 0, 1, 1, __Pyx_ReferenceSharing_FunctionArgument); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 45, __pyx_L1_error)
+    __pyx_t_3 = __Pyx_GetItemInt_Tuple(__pyx_v_args, 1, long, 1, __Pyx_PyLong_From_long, 0, 1, 1, __Pyx_ReferenceSharing_FunctionArgument); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 56, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_3);
-    if (!(likely(PyBytes_CheckExact(__pyx_t_3))||((__pyx_t_3) == Py_None) || __Pyx_RaiseUnexpectedTypeError("bytes", __pyx_t_3))) __PYX_ERR(0, 45, __pyx_L1_error)
+    if (!(likely(PyBytes_CheckExact(__pyx_t_3))||((__pyx_t_3) == Py_None) || __Pyx_RaiseUnexpectedTypeError("bytes", __pyx_t_3))) __PYX_ERR(0, 56, __pyx_L1_error)
     __pyx_v_data = ((PyObject*)__pyx_t_3);
     __pyx_t_3 = 0;
 
-    /* "cyksuid/_ksuid.pyx":46
+    /* "cyksuid/_ksuid.pyx":57
  *             ts_ms = <int64_t>(ts * 1000)
  *             data = args[1]
  *             self.uid_.assign(ts_ms, data, len(data))             # <<<<<<<<<<<<<<
@@ -3570,24 +3699,24 @@ static int __pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin___init__(struct __pyx_obj_7cy
 */
     if (unlikely(__pyx_v_data == Py_None)) {
       PyErr_SetString(PyExc_TypeError, "expected bytes, NoneType found");
-      __PYX_ERR(0, 46, __pyx_L1_error)
+      __PYX_ERR(0, 57, __pyx_L1_error)
     }
-    __pyx_t_11 = __Pyx_PyBytes_AsUString(__pyx_v_data); if (unlikely((!__pyx_t_11) && PyErr_Occurred())) __PYX_ERR(0, 46, __pyx_L1_error)
+    __pyx_t_11 = __Pyx_PyBytes_AsUString(__pyx_v_data); if (unlikely((!__pyx_t_11) && PyErr_Occurred())) __PYX_ERR(0, 57, __pyx_L1_error)
     if (unlikely(__pyx_v_data == Py_None)) {
       PyErr_SetString(PyExc_TypeError, "object of type \047NoneType\047 has no len()");
-      __PYX_ERR(0, 46, __pyx_L1_error)
+      __PYX_ERR(0, 57, __pyx_L1_error)
     }
-    __pyx_t_1 = __Pyx_PyBytes_GET_SIZE(__pyx_v_data); if (unlikely(__pyx_t_1 == ((Py_ssize_t)-1))) __PYX_ERR(0, 46, __pyx_L1_error)
+    __pyx_t_1 = __Pyx_PyBytes_GET_SIZE(__pyx_v_data); if (unlikely(__pyx_t_1 == ((Py_ssize_t)-1))) __PYX_ERR(0, 57, __pyx_L1_error)
     try {
       __pyx_v_self->uid_->assign(__pyx_v_ts_ms, __pyx_t_11, __pyx_t_1);
     } catch(...) {
       __Pyx_CppExn2PyErr();
-      __PYX_ERR(0, 46, __pyx_L1_error)
+      __PYX_ERR(0, 57, __pyx_L1_error)
     }
 
 
 
-    /* "cyksuid/_ksuid.pyx":47
+    /* "cyksuid/_ksuid.pyx":58
  *             data = args[1]
  *             self.uid_.assign(ts_ms, data, len(data))
  *             return             # <<<<<<<<<<<<<<
@@ -3599,7 +3728,7 @@ static int __pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin___init__(struct __pyx_obj_7cy
     }
     goto __pyx_L0;
 
-    /* "cyksuid/_ksuid.pyx":41
+    /* "cyksuid/_ksuid.pyx":52
  *             self.uid_.assign(data, len(data))
  *             return
  *         elif len(args) == 2:             # <<<<<<<<<<<<<<
@@ -3608,7 +3737,7 @@ static int __pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin___init__(struct __pyx_obj_7cy
 */
   }
 
-  /* "cyksuid/_ksuid.pyx":49
+  /* "cyksuid/_ksuid.pyx":60
  *             return
  * 
  *         raise ValueError("invalid number of arguments")  # pragma: no cover             # <<<<<<<<<<<<<<
@@ -3621,14 +3750,14 @@ static int __pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin___init__(struct __pyx_obj_7cy
     PyObject *__pyx_callargs[2] = {__pyx_t_5, __pyx_mstate_global->__pyx_kp_u_invalid_number_of_arguments};
     __pyx_t_3 = __Pyx_PyObject_FastCall((PyObject*)(((PyTypeObject*)PyExc_ValueError)), __pyx_callargs+__pyx_t_7, (2-__pyx_t_7) | (__pyx_t_7*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
     __Pyx_XDECREF(__pyx_t_5); __pyx_t_5 = 0;
-    if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 49, __pyx_L1_error)
+    if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 60, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_3);
   }
   __Pyx_Raise(__pyx_t_3, 0, 0, 0);
   __Pyx_DECREF(__pyx_t_3); __pyx_t_3 = 0;
-  __PYX_ERR(0, 49, __pyx_L1_error)
+  __PYX_ERR(0, 60, __pyx_L1_error)
 
-  /* "cyksuid/_ksuid.pyx":22
+  /* "cyksuid/_ksuid.pyx":33
  *     BASE62_LENGTH = BASE62_ENCODED_LENGTH
  * 
  *     def __init__(self, *args, **kwargs):             # <<<<<<<<<<<<<<
@@ -3653,7 +3782,7 @@ static int __pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin___init__(struct __pyx_obj_7cy
   return __pyx_r;
 }
 
-/* "cyksuid/_ksuid.pyx":51
+/* "cyksuid/_ksuid.pyx":62
  *         raise ValueError("invalid number of arguments")  # pragma: no cover
  * 
  *     @classmethod             # <<<<<<<<<<<<<<
@@ -3701,32 +3830,32 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   {
     PyObject ** const __pyx_pyargnames[] = {&__pyx_mstate_global->__pyx_n_u_timestamp,0};
     const Py_ssize_t __pyx_kwds_len = (__pyx_kwds) ? __Pyx_NumKwargs_FASTCALL(__pyx_kwds) : 0;
-    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 51, __pyx_L3_error)
+    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 62, __pyx_L3_error)
     if (__pyx_kwds_len > 0) {
       switch (__pyx_nargs) {
         case  1:
         values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 51, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 62, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  0: break;
         default: goto __pyx_L5_argtuple_error;
       }
       const Py_ssize_t kwd_pos_args = __pyx_nargs;
-      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "from_timestamp", 0) < (0)) __PYX_ERR(0, 51, __pyx_L3_error)
+      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "from_timestamp", 0) < (0)) __PYX_ERR(0, 62, __pyx_L3_error)
       for (Py_ssize_t i = __pyx_nargs; i < 1; i++) {
-        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("from_timestamp", 1, 1, 1, i); __PYX_ERR(0, 51, __pyx_L3_error) }
+        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("from_timestamp", 1, 1, 1, i); __PYX_ERR(0, 62, __pyx_L3_error) }
       }
     } else if (unlikely(__pyx_nargs != 1)) {
       goto __pyx_L5_argtuple_error;
     } else {
       values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 51, __pyx_L3_error)
+      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 62, __pyx_L3_error)
     }
     __pyx_v_timestamp = values[0];
   }
   goto __pyx_L6_skip;
   __pyx_L5_argtuple_error:;
-  __Pyx_RaiseArgtupleInvalid("from_timestamp", 1, 1, 1, __pyx_nargs); __PYX_ERR(0, 51, __pyx_L3_error)
+  __Pyx_RaiseArgtupleInvalid("from_timestamp", 1, 1, 1, __pyx_nargs); __PYX_ERR(0, 62, __pyx_L3_error)
   __pyx_L6_skip:;
   goto __pyx_L4_argument_unpacking_done;
   __pyx_L3_error:;
@@ -3761,7 +3890,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_2from_timestamp(PyTypeO
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("from_timestamp", 0);
 
-  /* "cyksuid/_ksuid.pyx":53
+  /* "cyksuid/_ksuid.pyx":64
  *     @classmethod
  *     def from_timestamp(cls, timestamp):
  *         cdef bytes payload = _urandom(cls.PAYLOAD_LENGTH_IN_BYTES)             # <<<<<<<<<<<<<<
@@ -3771,7 +3900,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_2from_timestamp(PyTypeO
   __pyx_t_2 = NULL;
   __Pyx_INCREF(__pyx_v_7cyksuid_6_ksuid__urandom);
   __pyx_t_3 = __pyx_v_7cyksuid_6_ksuid__urandom; 
-  __pyx_t_4 = __Pyx_PyObject_GetAttrStr(((PyObject *)__pyx_v_cls), __pyx_mstate_global->__pyx_n_u_PAYLOAD_LENGTH_IN_BYTES); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 53, __pyx_L1_error)
+  __pyx_t_4 = __Pyx_PyObject_GetAttrStr(((PyObject *)__pyx_v_cls), __pyx_mstate_global->__pyx_n_u_PAYLOAD_LENGTH_IN_BYTES); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 64, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_4);
   __pyx_t_5 = 1;
   #if CYTHON_UNPACK_METHODS
@@ -3791,14 +3920,14 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_2from_timestamp(PyTypeO
     __Pyx_XDECREF(__pyx_t_2); __pyx_t_2 = 0;
     __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
     __Pyx_DECREF(__pyx_t_3); __pyx_t_3 = 0;
-    if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 53, __pyx_L1_error)
+    if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 64, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_1);
   }
-  if (!(likely(PyBytes_CheckExact(__pyx_t_1))||((__pyx_t_1) == Py_None) || __Pyx_RaiseUnexpectedTypeError("bytes", __pyx_t_1))) __PYX_ERR(0, 53, __pyx_L1_error)
+  if (!(likely(PyBytes_CheckExact(__pyx_t_1))||((__pyx_t_1) == Py_None) || __Pyx_RaiseUnexpectedTypeError("bytes", __pyx_t_1))) __PYX_ERR(0, 64, __pyx_L1_error)
   __pyx_v_payload = ((PyObject*)__pyx_t_1);
   __pyx_t_1 = 0;
 
-  /* "cyksuid/_ksuid.pyx":54
+  /* "cyksuid/_ksuid.pyx":65
  *     def from_timestamp(cls, timestamp):
  *         cdef bytes payload = _urandom(cls.PAYLOAD_LENGTH_IN_BYTES)
  *         return cls(timestamp, payload)             # <<<<<<<<<<<<<<
@@ -3811,7 +3940,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_2from_timestamp(PyTypeO
     PyObject *__pyx_callargs[3] = {__pyx_t_3, __pyx_v_timestamp, __pyx_v_payload};
     __pyx_t_1 = __Pyx_PyObject_FastCall((PyObject*)__pyx_v_cls, __pyx_callargs+__pyx_t_5, (3-__pyx_t_5) | (__pyx_t_5*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
     __Pyx_XDECREF(__pyx_t_3); __pyx_t_3 = 0;
-    if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 54, __pyx_L1_error)
+    if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 65, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_1);
   }
   {
@@ -3825,7 +3954,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_2from_timestamp(PyTypeO
   __pyx_t_1 = 0;
   goto __pyx_L0;
 
-  /* "cyksuid/_ksuid.pyx":51
+  /* "cyksuid/_ksuid.pyx":62
  *         raise ValueError("invalid number of arguments")  # pragma: no cover
  * 
  *     @classmethod             # <<<<<<<<<<<<<<
@@ -3848,7 +3977,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_2from_timestamp(PyTypeO
   return __pyx_r;
 }
 
-/* "cyksuid/_ksuid.pyx":56
+/* "cyksuid/_ksuid.pyx":67
  *         return cls(timestamp, payload)
  * 
  *     @classmethod             # <<<<<<<<<<<<<<
@@ -3896,32 +4025,32 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   {
     PyObject ** const __pyx_pyargnames[] = {&__pyx_mstate_global->__pyx_n_u_payload,0};
     const Py_ssize_t __pyx_kwds_len = (__pyx_kwds) ? __Pyx_NumKwargs_FASTCALL(__pyx_kwds) : 0;
-    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 56, __pyx_L3_error)
+    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 67, __pyx_L3_error)
     if (__pyx_kwds_len > 0) {
       switch (__pyx_nargs) {
         case  1:
         values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 56, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 67, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  0: break;
         default: goto __pyx_L5_argtuple_error;
       }
       const Py_ssize_t kwd_pos_args = __pyx_nargs;
-      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "from_payload", 0) < (0)) __PYX_ERR(0, 56, __pyx_L3_error)
+      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "from_payload", 0) < (0)) __PYX_ERR(0, 67, __pyx_L3_error)
       for (Py_ssize_t i = __pyx_nargs; i < 1; i++) {
-        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("from_payload", 1, 1, 1, i); __PYX_ERR(0, 56, __pyx_L3_error) }
+        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("from_payload", 1, 1, 1, i); __PYX_ERR(0, 67, __pyx_L3_error) }
       }
     } else if (unlikely(__pyx_nargs != 1)) {
       goto __pyx_L5_argtuple_error;
     } else {
       values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 56, __pyx_L3_error)
+      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 67, __pyx_L3_error)
     }
     __pyx_v_payload = values[0];
   }
   goto __pyx_L6_skip;
   __pyx_L5_argtuple_error:;
-  __Pyx_RaiseArgtupleInvalid("from_payload", 1, 1, 1, __pyx_nargs); __PYX_ERR(0, 56, __pyx_L3_error)
+  __Pyx_RaiseArgtupleInvalid("from_payload", 1, 1, 1, __pyx_nargs); __PYX_ERR(0, 67, __pyx_L3_error)
   __pyx_L6_skip:;
   goto __pyx_L4_argument_unpacking_done;
   __pyx_L3_error:;
@@ -3954,7 +4083,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_4from_payload(PyTypeObj
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("from_payload", 0);
 
-  /* "cyksuid/_ksuid.pyx":58
+  /* "cyksuid/_ksuid.pyx":69
  *     @classmethod
  *     def from_payload(cls, payload):
  *         return cls(payload=payload)             # <<<<<<<<<<<<<<
@@ -3969,13 +4098,13 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_4from_payload(PyTypeObj
     PyObject *__pyx_callargs[2] = {__pyx_t_2, __pyx_v_payload};
     #if CYTHON_VECTORCALL
     __pyx_t_4 = __pyx_mstate_global->__pyx_tuple[0];
-    if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 58, __pyx_L1_error)
+    if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 69, __pyx_L1_error)
     __Pyx_INCREF(__pyx_t_4);
     #else
     {
       PyObject *__pyx_temp[1] = {__pyx_mstate_global->__pyx_n_u_payload};
       __pyx_t_4 = __Pyx_MakeKwargDict(__pyx_temp, __pyx_callargs+1, 1);
-      if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 58, __pyx_L1_error)
+      if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 69, __pyx_L1_error)
       __Pyx_GOTREF(__pyx_t_4);
     }
     #endif
@@ -3984,7 +4113,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_4from_payload(PyTypeObj
     #if CYTHON_VECTORCALL
     #endif
     __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
-    if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 58, __pyx_L1_error)
+    if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 69, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_1);
   }
   {
@@ -3998,7 +4127,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_4from_payload(PyTypeObj
   __pyx_t_1 = 0;
   goto __pyx_L0;
 
-  /* "cyksuid/_ksuid.pyx":56
+  /* "cyksuid/_ksuid.pyx":67
  *         return cls(timestamp, payload)
  * 
  *     @classmethod             # <<<<<<<<<<<<<<
@@ -4019,7 +4148,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_4from_payload(PyTypeObj
   return __pyx_r;
 }
 
-/* "cyksuid/_ksuid.pyx":60
+/* "cyksuid/_ksuid.pyx":71
  *         return cls(payload=payload)
  * 
  *     @classmethod             # <<<<<<<<<<<<<<
@@ -4068,39 +4197,39 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   {
     PyObject ** const __pyx_pyargnames[] = {&__pyx_mstate_global->__pyx_n_u_timestamp,&__pyx_mstate_global->__pyx_n_u_payload,0};
     const Py_ssize_t __pyx_kwds_len = (__pyx_kwds) ? __Pyx_NumKwargs_FASTCALL(__pyx_kwds) : 0;
-    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 60, __pyx_L3_error)
+    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 71, __pyx_L3_error)
     if (__pyx_kwds_len > 0) {
       switch (__pyx_nargs) {
         case  2:
         values[1] = __Pyx_ArgRef_FASTCALL(__pyx_args, 1);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 60, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 71, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  1:
         values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 60, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 71, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  0: break;
         default: goto __pyx_L5_argtuple_error;
       }
       const Py_ssize_t kwd_pos_args = __pyx_nargs;
-      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "from_timestamp_and_payload", 0) < (0)) __PYX_ERR(0, 60, __pyx_L3_error)
+      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "from_timestamp_and_payload", 0) < (0)) __PYX_ERR(0, 71, __pyx_L3_error)
       for (Py_ssize_t i = __pyx_nargs; i < 2; i++) {
-        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("from_timestamp_and_payload", 1, 2, 2, i); __PYX_ERR(0, 60, __pyx_L3_error) }
+        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("from_timestamp_and_payload", 1, 2, 2, i); __PYX_ERR(0, 71, __pyx_L3_error) }
       }
     } else if (unlikely(__pyx_nargs != 2)) {
       goto __pyx_L5_argtuple_error;
     } else {
       values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 60, __pyx_L3_error)
+      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 71, __pyx_L3_error)
       values[1] = __Pyx_ArgRef_FASTCALL(__pyx_args, 1);
-      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 60, __pyx_L3_error)
+      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 71, __pyx_L3_error)
     }
     __pyx_v_timestamp = values[0];
     __pyx_v_payload = values[1];
   }
   goto __pyx_L6_skip;
   __pyx_L5_argtuple_error:;
-  __Pyx_RaiseArgtupleInvalid("from_timestamp_and_payload", 1, 2, 2, __pyx_nargs); __PYX_ERR(0, 60, __pyx_L3_error)
+  __Pyx_RaiseArgtupleInvalid("from_timestamp_and_payload", 1, 2, 2, __pyx_nargs); __PYX_ERR(0, 71, __pyx_L3_error)
   __pyx_L6_skip:;
   goto __pyx_L4_argument_unpacking_done;
   __pyx_L3_error:;
@@ -4132,7 +4261,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_6from_timestamp_and_pay
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("from_timestamp_and_payload", 0);
 
-  /* "cyksuid/_ksuid.pyx":62
+  /* "cyksuid/_ksuid.pyx":73
  *     @classmethod
  *     def from_timestamp_and_payload(cls, timestamp, payload):
  *         return cls(timestamp, payload)             # <<<<<<<<<<<<<<
@@ -4145,7 +4274,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_6from_timestamp_and_pay
     PyObject *__pyx_callargs[3] = {__pyx_t_2, __pyx_v_timestamp, __pyx_v_payload};
     __pyx_t_1 = __Pyx_PyObject_FastCall((PyObject*)__pyx_v_cls, __pyx_callargs+__pyx_t_3, (3-__pyx_t_3) | (__pyx_t_3*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
     __Pyx_XDECREF(__pyx_t_2); __pyx_t_2 = 0;
-    if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 62, __pyx_L1_error)
+    if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 73, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_1);
   }
   {
@@ -4159,7 +4288,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_6from_timestamp_and_pay
   __pyx_t_1 = 0;
   goto __pyx_L0;
 
-  /* "cyksuid/_ksuid.pyx":60
+  /* "cyksuid/_ksuid.pyx":71
  *         return cls(payload=payload)
  * 
  *     @classmethod             # <<<<<<<<<<<<<<
@@ -4179,7 +4308,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_6from_timestamp_and_pay
   return __pyx_r;
 }
 
-/* "cyksuid/_ksuid.pyx":64
+/* "cyksuid/_ksuid.pyx":75
  *         return cls(timestamp, payload)
  * 
  *     @classmethod             # <<<<<<<<<<<<<<
@@ -4227,32 +4356,32 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   {
     PyObject ** const __pyx_pyargnames[] = {&__pyx_mstate_global->__pyx_n_u_raw,0};
     const Py_ssize_t __pyx_kwds_len = (__pyx_kwds) ? __Pyx_NumKwargs_FASTCALL(__pyx_kwds) : 0;
-    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 64, __pyx_L3_error)
+    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 75, __pyx_L3_error)
     if (__pyx_kwds_len > 0) {
       switch (__pyx_nargs) {
         case  1:
         values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 64, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 75, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  0: break;
         default: goto __pyx_L5_argtuple_error;
       }
       const Py_ssize_t kwd_pos_args = __pyx_nargs;
-      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "from_bytes", 0) < (0)) __PYX_ERR(0, 64, __pyx_L3_error)
+      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "from_bytes", 0) < (0)) __PYX_ERR(0, 75, __pyx_L3_error)
       for (Py_ssize_t i = __pyx_nargs; i < 1; i++) {
-        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("from_bytes", 1, 1, 1, i); __PYX_ERR(0, 64, __pyx_L3_error) }
+        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("from_bytes", 1, 1, 1, i); __PYX_ERR(0, 75, __pyx_L3_error) }
       }
     } else if (unlikely(__pyx_nargs != 1)) {
       goto __pyx_L5_argtuple_error;
     } else {
       values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 64, __pyx_L3_error)
+      if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 75, __pyx_L3_error)
     }
     __pyx_v_raw = values[0];
   }
   goto __pyx_L6_skip;
   __pyx_L5_argtuple_error:;
-  __Pyx_RaiseArgtupleInvalid("from_bytes", 1, 1, 1, __pyx_nargs); __PYX_ERR(0, 64, __pyx_L3_error)
+  __Pyx_RaiseArgtupleInvalid("from_bytes", 1, 1, 1, __pyx_nargs); __PYX_ERR(0, 75, __pyx_L3_error)
   __pyx_L6_skip:;
   goto __pyx_L4_argument_unpacking_done;
   __pyx_L3_error:;
@@ -4284,7 +4413,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_8from_bytes(PyTypeObjec
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("from_bytes", 0);
 
-  /* "cyksuid/_ksuid.pyx":66
+  /* "cyksuid/_ksuid.pyx":77
  *     @classmethod
  *     def from_bytes(cls, raw):
  *         return cls(raw)             # <<<<<<<<<<<<<<
@@ -4297,7 +4426,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_8from_bytes(PyTypeObjec
     PyObject *__pyx_callargs[2] = {__pyx_t_2, __pyx_v_raw};
     __pyx_t_1 = __Pyx_PyObject_FastCall((PyObject*)__pyx_v_cls, __pyx_callargs+__pyx_t_3, (2-__pyx_t_3) | (__pyx_t_3*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
     __Pyx_XDECREF(__pyx_t_2); __pyx_t_2 = 0;
-    if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 66, __pyx_L1_error)
+    if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 77, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_1);
   }
   {
@@ -4311,7 +4440,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_8from_bytes(PyTypeObjec
   __pyx_t_1 = 0;
   goto __pyx_L0;
 
-  /* "cyksuid/_ksuid.pyx":64
+  /* "cyksuid/_ksuid.pyx":75
  *         return cls(timestamp, payload)
  * 
  *     @classmethod             # <<<<<<<<<<<<<<
@@ -4331,7 +4460,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_8from_bytes(PyTypeObjec
   return __pyx_r;
 }
 
-/* "cyksuid/_ksuid.pyx":68
+/* "cyksuid/_ksuid.pyx":79
  *         return cls(raw)
  * 
  *     @property             # <<<<<<<<<<<<<<
@@ -4369,7 +4498,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_8datetime___get__(struc
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("__get__", 0);
 
-  /* "cyksuid/_ksuid.pyx":71
+  /* "cyksuid/_ksuid.pyx":82
  *     def datetime(self):
  *         """Timestamp portion of the ID as a datetime.datetime object."""
  *         return datetime.fromtimestamp(self.timestamp, tz=timezone.utc)             # <<<<<<<<<<<<<<
@@ -4377,16 +4506,16 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_8datetime___get__(struc
  *     @property
 */
   __pyx_t_2 = NULL;
-  __Pyx_GetModuleGlobalName(__pyx_t_3, __pyx_mstate_global->__pyx_n_u_datetime); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 71, __pyx_L1_error)
+  __Pyx_GetModuleGlobalName(__pyx_t_3, __pyx_mstate_global->__pyx_n_u_datetime); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 82, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_3);
-  __pyx_t_4 = __Pyx_PyObject_GetAttrStr(__pyx_t_3, __pyx_mstate_global->__pyx_n_u_fromtimestamp); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 71, __pyx_L1_error)
+  __pyx_t_4 = __Pyx_PyObject_GetAttrStr(__pyx_t_3, __pyx_mstate_global->__pyx_n_u_fromtimestamp); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 82, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_4);
   __Pyx_DECREF(__pyx_t_3); __pyx_t_3 = 0;
-  __pyx_t_3 = __Pyx_PyObject_GetAttrStr(((PyObject *)__pyx_v_self), __pyx_mstate_global->__pyx_n_u_timestamp); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 71, __pyx_L1_error)
+  __pyx_t_3 = __Pyx_PyObject_GetAttrStr(((PyObject *)__pyx_v_self), __pyx_mstate_global->__pyx_n_u_timestamp); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 82, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_3);
-  __Pyx_GetModuleGlobalName(__pyx_t_5, __pyx_mstate_global->__pyx_n_u_timezone); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 71, __pyx_L1_error)
+  __Pyx_GetModuleGlobalName(__pyx_t_5, __pyx_mstate_global->__pyx_n_u_timezone); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 82, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_5);
-  __pyx_t_6 = __Pyx_PyObject_GetAttrStr(__pyx_t_5, __pyx_mstate_global->__pyx_n_u_utc); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 71, __pyx_L1_error)
+  __pyx_t_6 = __Pyx_PyObject_GetAttrStr(__pyx_t_5, __pyx_mstate_global->__pyx_n_u_utc); if (unlikely(!__pyx_t_6)) __PYX_ERR(0, 82, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_6);
   __Pyx_DECREF(__pyx_t_5); __pyx_t_5 = 0;
   #if CYTHON_VECTORCALL
@@ -4407,13 +4536,13 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_8datetime___get__(struc
     PyObject *__pyx_callargs[3] = {__pyx_t_2, __pyx_t_3, __pyx_t_6};
     #if CYTHON_VECTORCALL
     __pyx_t_5 = __pyx_mstate_global->__pyx_tuple[1];
-    if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 71, __pyx_L1_error)
+    if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 82, __pyx_L1_error)
     __Pyx_INCREF(__pyx_t_5);
     #else
     {
       PyObject *__pyx_temp[1] = {__pyx_mstate_global->__pyx_n_u_tz};
       __pyx_t_5 = __Pyx_MakeKwargDict(__pyx_temp, __pyx_callargs+2, 1);
-      if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 71, __pyx_L1_error)
+      if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 82, __pyx_L1_error)
       __Pyx_GOTREF(__pyx_t_5);
     }
     #endif
@@ -4425,7 +4554,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_8datetime___get__(struc
     __Pyx_DECREF(__pyx_t_6); __pyx_t_6 = 0;
     __Pyx_DECREF(__pyx_t_5); __pyx_t_5 = 0;
     __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
-    if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 71, __pyx_L1_error)
+    if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 82, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_1);
   }
   {
@@ -4439,7 +4568,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_8datetime___get__(struc
   __pyx_t_1 = 0;
   goto __pyx_L0;
 
-  /* "cyksuid/_ksuid.pyx":68
+  /* "cyksuid/_ksuid.pyx":79
  *         return cls(raw)
  * 
  *     @property             # <<<<<<<<<<<<<<
@@ -4463,7 +4592,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_8datetime___get__(struc
   return __pyx_r;
 }
 
-/* "cyksuid/_ksuid.pyx":73
+/* "cyksuid/_ksuid.pyx":84
  *         return datetime.fromtimestamp(self.timestamp, tz=timezone.utc)
  * 
  *     @property             # <<<<<<<<<<<<<<
@@ -4495,14 +4624,14 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_16timestamp_millis___ge
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("__get__", 0);
 
-  /* "cyksuid/_ksuid.pyx":76
+  /* "cyksuid/_ksuid.pyx":87
  *     def timestamp_millis(self):
  *         """Timestamp portion of the ID in milliseconds."""
  *         return self.uid_.timestamp_millis()             # <<<<<<<<<<<<<<
  * 
  *     @property
 */
-  __pyx_t_1 = __Pyx_PyLong_From_int64_t(__pyx_v_self->uid_->timestamp_millis()); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 76, __pyx_L1_error)
+  __pyx_t_1 = __Pyx_PyLong_From_int64_t(__pyx_v_self->uid_->timestamp_millis()); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 87, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_1);
   {
     PyObject *__pyx_temp;
@@ -4515,7 +4644,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_16timestamp_millis___ge
   __pyx_t_1 = 0;
   goto __pyx_L0;
 
-  /* "cyksuid/_ksuid.pyx":73
+  /* "cyksuid/_ksuid.pyx":84
  *         return datetime.fromtimestamp(self.timestamp, tz=timezone.utc)
  * 
  *     @property             # <<<<<<<<<<<<<<
@@ -4534,7 +4663,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_16timestamp_millis___ge
   return __pyx_r;
 }
 
-/* "cyksuid/_ksuid.pyx":78
+/* "cyksuid/_ksuid.pyx":89
  *         return self.uid_.timestamp_millis()
  * 
  *     @property             # <<<<<<<<<<<<<<
@@ -4566,14 +4695,14 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_9timestamp___get__(stru
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("__get__", 0);
 
-  /* "cyksuid/_ksuid.pyx":81
+  /* "cyksuid/_ksuid.pyx":92
  *     def timestamp(self):
  *         """Timestamp portion of the ID in seconds."""
  *         return self.uid_.timestamp_millis() / 1000.0             # <<<<<<<<<<<<<<
  * 
  *     @property
 */
-  __pyx_t_1 = PyFloat_FromDouble((((double)__pyx_v_self->uid_->timestamp_millis()) / 1000.0)); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 81, __pyx_L1_error)
+  __pyx_t_1 = PyFloat_FromDouble((((double)__pyx_v_self->uid_->timestamp_millis()) / 1000.0)); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 92, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_1);
   {
     PyObject *__pyx_temp;
@@ -4586,7 +4715,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_9timestamp___get__(stru
   __pyx_t_1 = 0;
   goto __pyx_L0;
 
-  /* "cyksuid/_ksuid.pyx":78
+  /* "cyksuid/_ksuid.pyx":89
  *         return self.uid_.timestamp_millis()
  * 
  *     @property             # <<<<<<<<<<<<<<
@@ -4605,7 +4734,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_9timestamp___get__(stru
   return __pyx_r;
 }
 
-/* "cyksuid/_ksuid.pyx":83
+/* "cyksuid/_ksuid.pyx":94
  *         return self.uid_.timestamp_millis() / 1000.0
  * 
  *     @property             # <<<<<<<<<<<<<<
@@ -4638,7 +4767,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_7payload___get__(struct
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("__get__", 0);
 
-  /* "cyksuid/_ksuid.pyx":86
+  /* "cyksuid/_ksuid.pyx":97
  *     def payload(self):
  *         """Payload portion of the ID."""
  *         cdef MemoryView pv = self.uid_.payload()             # <<<<<<<<<<<<<<
@@ -4647,14 +4776,14 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_7payload___get__(struct
 */
   __pyx_v_pv = __pyx_v_self->uid_->payload();
 
-  /* "cyksuid/_ksuid.pyx":87
+  /* "cyksuid/_ksuid.pyx":98
  *         """Payload portion of the ID."""
  *         cdef MemoryView pv = self.uid_.payload()
  *         return pv.data[:pv.size]             # <<<<<<<<<<<<<<
  * 
  *     @property
 */
-  __pyx_t_1 = __Pyx_PyBytes_FromStringAndSize(((char const *)__pyx_v_pv.data) + 0, __pyx_v_pv.size - 0); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 87, __pyx_L1_error)
+  __pyx_t_1 = __Pyx_PyBytes_FromStringAndSize(((char const *)__pyx_v_pv.data) + 0, __pyx_v_pv.size - 0); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 98, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_1);
   {
     PyObject *__pyx_temp;
@@ -4667,7 +4796,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_7payload___get__(struct
   __pyx_t_1 = 0;
   goto __pyx_L0;
 
-  /* "cyksuid/_ksuid.pyx":83
+  /* "cyksuid/_ksuid.pyx":94
  *         return self.uid_.timestamp_millis() / 1000.0
  * 
  *     @property             # <<<<<<<<<<<<<<
@@ -4687,7 +4816,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_7payload___get__(struct
   return __pyx_r;
 }
 
-/* "cyksuid/_ksuid.pyx":89
+/* "cyksuid/_ksuid.pyx":100
  *         return pv.data[:pv.size]
  * 
  *     @property             # <<<<<<<<<<<<<<
@@ -4720,7 +4849,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_5bytes___get__(struct _
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("__get__", 0);
 
-  /* "cyksuid/_ksuid.pyx":92
+  /* "cyksuid/_ksuid.pyx":103
  *     def bytes(self):
  *         """Raw bytes representation of the ID."""
  *         cdef MemoryView pv = self.uid_.raw()             # <<<<<<<<<<<<<<
@@ -4729,14 +4858,14 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_5bytes___get__(struct _
 */
   __pyx_v_pv = __pyx_v_self->uid_->raw();
 
-  /* "cyksuid/_ksuid.pyx":93
+  /* "cyksuid/_ksuid.pyx":104
  *         """Raw bytes representation of the ID."""
  *         cdef MemoryView pv = self.uid_.raw()
  *         return pv.data[:pv.size]             # <<<<<<<<<<<<<<
  * 
  *     @property
 */
-  __pyx_t_1 = __Pyx_PyBytes_FromStringAndSize(((char const *)__pyx_v_pv.data) + 0, __pyx_v_pv.size - 0); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 93, __pyx_L1_error)
+  __pyx_t_1 = __Pyx_PyBytes_FromStringAndSize(((char const *)__pyx_v_pv.data) + 0, __pyx_v_pv.size - 0); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 104, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_1);
   {
     PyObject *__pyx_temp;
@@ -4749,7 +4878,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_5bytes___get__(struct _
   __pyx_t_1 = 0;
   goto __pyx_L0;
 
-  /* "cyksuid/_ksuid.pyx":89
+  /* "cyksuid/_ksuid.pyx":100
  *         return pv.data[:pv.size]
  * 
  *     @property             # <<<<<<<<<<<<<<
@@ -4769,7 +4898,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_5bytes___get__(struct _
   return __pyx_r;
 }
 
-/* "cyksuid/_ksuid.pyx":95
+/* "cyksuid/_ksuid.pyx":106
  *         return pv.data[:pv.size]
  * 
  *     @property             # <<<<<<<<<<<<<<
@@ -4804,14 +4933,14 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_3hex___get__(struct __p
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("__get__", 0);
 
-  /* "cyksuid/_ksuid.pyx":98
+  /* "cyksuid/_ksuid.pyx":109
  *     def hex(self):
  *         """Hex encoded representation of the ID."""
  *         return self.bytes.hex()             # <<<<<<<<<<<<<<
  * 
  *     @property
 */
-  __pyx_t_3 = __Pyx_PyObject_GetAttrStr(((PyObject *)__pyx_v_self), __pyx_mstate_global->__pyx_n_u_bytes); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 98, __pyx_L1_error)
+  __pyx_t_3 = __Pyx_PyObject_GetAttrStr(((PyObject *)__pyx_v_self), __pyx_mstate_global->__pyx_n_u_bytes); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 109, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_3);
   __pyx_t_2 = __pyx_t_3;
   __Pyx_INCREF(__pyx_t_2);
@@ -4821,7 +4950,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_3hex___get__(struct __p
     __pyx_t_1 = __Pyx_PyObject_FastCallMethod((PyObject*)__pyx_mstate_global->__pyx_n_u_hex, __pyx_callargs+__pyx_t_4, (1-__pyx_t_4) | (1*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
     __Pyx_XDECREF(__pyx_t_2); __pyx_t_2 = 0;
     __Pyx_DECREF(__pyx_t_3); __pyx_t_3 = 0;
-    if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 98, __pyx_L1_error)
+    if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 109, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_1);
   }
   {
@@ -4835,7 +4964,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_3hex___get__(struct __p
   __pyx_t_1 = 0;
   goto __pyx_L0;
 
-  /* "cyksuid/_ksuid.pyx":95
+  /* "cyksuid/_ksuid.pyx":106
  *         return pv.data[:pv.size]
  * 
  *     @property             # <<<<<<<<<<<<<<
@@ -4856,7 +4985,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_3hex___get__(struct __p
   return __pyx_r;
 }
 
-/* "cyksuid/_ksuid.pyx":100
+/* "cyksuid/_ksuid.pyx":111
  *         return self.bytes.hex()
  * 
  *     @property             # <<<<<<<<<<<<<<
@@ -4880,32 +5009,84 @@ static PyObject *__pyx_pw_7cyksuid_6_ksuid_11_KsuidMixin_7encoded_1__get__(PyObj
 }
 
 static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_7encoded___get__(struct __pyx_obj_7cyksuid_6_ksuid__KsuidMixin *__pyx_v_self) {
+  MemoryView __pyx_v_raw;
   PyObject *__pyx_v_b = 0;
   PyObject *__pyx_r = NULL;
   __Pyx_RefNannyDeclarations
-  PyObject *__pyx_t_1 = NULL;
-  uint8_t const *__pyx_t_2;
-  Py_ssize_t __pyx_t_3;
+  int __pyx_t_1;
+  PyObject *__pyx_t_2 = NULL;
+  uint8_t const *__pyx_t_3;
+  Py_ssize_t __pyx_t_4;
   int __pyx_lineno = 0;
   const char *__pyx_filename = NULL;
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("__get__", 0);
 
-  /* "cyksuid/_ksuid.pyx":103
- *     def encoded(self):
+  /* "cyksuid/_ksuid.pyx":115
  *         """Base62 encoded representation of the ID."""
+ *         cdef MemoryView raw
+ *         if _uses_builtin_encoding(self):             # <<<<<<<<<<<<<<
+ *             raw = self.uid_.raw()
+ *             return _fast_b62encode(raw.data, raw.size)
+*/
+  __pyx_t_1 = __pyx_f_7cyksuid_6_ksuid__uses_builtin_encoding(((PyObject *)__pyx_v_self));
+
+  if (__pyx_t_1) {
+
+
+    /* "cyksuid/_ksuid.pyx":116
+ *         cdef MemoryView raw
+ *         if _uses_builtin_encoding(self):
+ *             raw = self.uid_.raw()             # <<<<<<<<<<<<<<
+ *             return _fast_b62encode(raw.data, raw.size)
+ *         cdef bytes b = self.bytes
+*/
+    __pyx_v_raw = __pyx_v_self->uid_->raw();
+
+    /* "cyksuid/_ksuid.pyx":117
+ *         if _uses_builtin_encoding(self):
+ *             raw = self.uid_.raw()
+ *             return _fast_b62encode(raw.data, raw.size)             # <<<<<<<<<<<<<<
+ *         cdef bytes b = self.bytes
+ *         return _fast_b62encode(b, len(b))
+*/
+    __pyx_t_2 = __pyx_f_7cyksuid_11fast_base62__fast_b62encode(__pyx_v_raw.data, __pyx_v_raw.size); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 117, __pyx_L1_error)
+    __Pyx_GOTREF(__pyx_t_2);
+    {
+      PyObject *__pyx_temp;
+      {
+        __pyx_temp = __pyx_r;
+        __pyx_r = __pyx_t_2;
+      }
+      __Pyx_XDECREF(__pyx_temp);
+    }
+    __pyx_t_2 = 0;
+    goto __pyx_L0;
+
+    /* "cyksuid/_ksuid.pyx":115
+ *         """Base62 encoded representation of the ID."""
+ *         cdef MemoryView raw
+ *         if _uses_builtin_encoding(self):             # <<<<<<<<<<<<<<
+ *             raw = self.uid_.raw()
+ *             return _fast_b62encode(raw.data, raw.size)
+*/
+  }
+
+  /* "cyksuid/_ksuid.pyx":118
+ *             raw = self.uid_.raw()
+ *             return _fast_b62encode(raw.data, raw.size)
  *         cdef bytes b = self.bytes             # <<<<<<<<<<<<<<
  *         return _fast_b62encode(b, len(b))
  * 
 */
-  __pyx_t_1 = __Pyx_PyObject_GetAttrStr(((PyObject *)__pyx_v_self), __pyx_mstate_global->__pyx_n_u_bytes); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 103, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_1);
-  if (!(likely(PyBytes_CheckExact(__pyx_t_1))||((__pyx_t_1) == Py_None) || __Pyx_RaiseUnexpectedTypeError("bytes", __pyx_t_1))) __PYX_ERR(0, 103, __pyx_L1_error)
-  __pyx_v_b = ((PyObject*)__pyx_t_1);
-  __pyx_t_1 = 0;
+  __pyx_t_2 = __Pyx_PyObject_GetAttrStr(((PyObject *)__pyx_v_self), __pyx_mstate_global->__pyx_n_u_bytes); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 118, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_2);
+  if (!(likely(PyBytes_CheckExact(__pyx_t_2))||((__pyx_t_2) == Py_None) || __Pyx_RaiseUnexpectedTypeError("bytes", __pyx_t_2))) __PYX_ERR(0, 118, __pyx_L1_error)
+  __pyx_v_b = ((PyObject*)__pyx_t_2);
+  __pyx_t_2 = 0;
 
-  /* "cyksuid/_ksuid.pyx":104
- *         """Base62 encoded representation of the ID."""
+  /* "cyksuid/_ksuid.pyx":119
+ *             return _fast_b62encode(raw.data, raw.size)
  *         cdef bytes b = self.bytes
  *         return _fast_b62encode(b, len(b))             # <<<<<<<<<<<<<<
  * 
@@ -4913,30 +5094,30 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_7encoded___get__(struct
 */
   if (unlikely(__pyx_v_b == Py_None)) {
     PyErr_SetString(PyExc_TypeError, "expected bytes, NoneType found");
-    __PYX_ERR(0, 104, __pyx_L1_error)
+    __PYX_ERR(0, 119, __pyx_L1_error)
   }
-  __pyx_t_2 = __Pyx_PyBytes_AsUString(__pyx_v_b); if (unlikely((!__pyx_t_2) && PyErr_Occurred())) __PYX_ERR(0, 104, __pyx_L1_error)
+  __pyx_t_3 = __Pyx_PyBytes_AsUString(__pyx_v_b); if (unlikely((!__pyx_t_3) && PyErr_Occurred())) __PYX_ERR(0, 119, __pyx_L1_error)
   if (unlikely(__pyx_v_b == Py_None)) {
     PyErr_SetString(PyExc_TypeError, "object of type \047NoneType\047 has no len()");
-    __PYX_ERR(0, 104, __pyx_L1_error)
+    __PYX_ERR(0, 119, __pyx_L1_error)
   }
-  __pyx_t_3 = __Pyx_PyBytes_GET_SIZE(__pyx_v_b); if (unlikely(__pyx_t_3 == ((Py_ssize_t)-1))) __PYX_ERR(0, 104, __pyx_L1_error)
-  __pyx_t_1 = __pyx_f_7cyksuid_11fast_base62__fast_b62encode(__pyx_t_2, __pyx_t_3); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 104, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_1);
+  __pyx_t_4 = __Pyx_PyBytes_GET_SIZE(__pyx_v_b); if (unlikely(__pyx_t_4 == ((Py_ssize_t)-1))) __PYX_ERR(0, 119, __pyx_L1_error)
+  __pyx_t_2 = __pyx_f_7cyksuid_11fast_base62__fast_b62encode(__pyx_t_3, __pyx_t_4); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 119, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_2);
 
 
   {
     PyObject *__pyx_temp;
     {
       __pyx_temp = __pyx_r;
-      __pyx_r = __pyx_t_1;
+      __pyx_r = __pyx_t_2;
     }
     __Pyx_XDECREF(__pyx_temp);
   }
-  __pyx_t_1 = 0;
+  __pyx_t_2 = 0;
   goto __pyx_L0;
 
-  /* "cyksuid/_ksuid.pyx":100
+  /* "cyksuid/_ksuid.pyx":111
  *         return self.bytes.hex()
  * 
  *     @property             # <<<<<<<<<<<<<<
@@ -4946,17 +5127,18 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_7encoded___get__(struct
 
   /* function exit code */
   __pyx_L1_error:;
-  __Pyx_XDECREF(__pyx_t_1);
+  __Pyx_XDECREF(__pyx_t_2);
   __Pyx_AddTraceback("cyksuid._ksuid._KsuidMixin.encoded.__get__", __pyx_clineno, __pyx_lineno, __pyx_filename);
   __pyx_r = NULL;
   __pyx_L0:;
+
   __Pyx_XDECREF(__pyx_v_b);
   __Pyx_XGIVEREF(__pyx_r);
   __Pyx_RefNannyFinishContext();
   return __pyx_r;
 }
 
-/* "cyksuid/_ksuid.pyx":106
+/* "cyksuid/_ksuid.pyx":121
  *         return _fast_b62encode(b, len(b))
  * 
  *     def __hash__(self):             # <<<<<<<<<<<<<<
@@ -4989,23 +5171,23 @@ static Py_hash_t __pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_10__hash__(struct __pyx
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("__hash__", 0);
 
-  /* "cyksuid/_ksuid.pyx":107
+  /* "cyksuid/_ksuid.pyx":122
  * 
  *     def __hash__(self):
  *         return hash(self.bytes)             # <<<<<<<<<<<<<<
  * 
  *     def __bytes__(self):
 */
-  __pyx_t_1 = __Pyx_PyObject_GetAttrStr(((PyObject *)__pyx_v_self), __pyx_mstate_global->__pyx_n_u_bytes); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 107, __pyx_L1_error)
+  __pyx_t_1 = __Pyx_PyObject_GetAttrStr(((PyObject *)__pyx_v_self), __pyx_mstate_global->__pyx_n_u_bytes); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 122, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_1);
-  __pyx_t_2 = PyObject_Hash(__pyx_t_1); if (unlikely(__pyx_t_2 == ((Py_hash_t)-1))) __PYX_ERR(0, 107, __pyx_L1_error)
+  __pyx_t_2 = PyObject_Hash(__pyx_t_1); if (unlikely(__pyx_t_2 == ((Py_hash_t)-1))) __PYX_ERR(0, 122, __pyx_L1_error)
   __Pyx_DECREF(__pyx_t_1); __pyx_t_1 = 0;
   {
     __pyx_r = __pyx_t_2;
   }
   goto __pyx_L0;
 
-  /* "cyksuid/_ksuid.pyx":106
+  /* "cyksuid/_ksuid.pyx":121
  *         return _fast_b62encode(b, len(b))
  * 
  *     def __hash__(self):             # <<<<<<<<<<<<<<
@@ -5025,7 +5207,7 @@ static Py_hash_t __pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_10__hash__(struct __pyx
   return __pyx_r;
 }
 
-/* "cyksuid/_ksuid.pyx":109
+/* "cyksuid/_ksuid.pyx":124
  *         return hash(self.bytes)
  * 
  *     def __bytes__(self):             # <<<<<<<<<<<<<<
@@ -5085,14 +5267,14 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_12__bytes__(struct __py
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("__bytes__", 0);
 
-  /* "cyksuid/_ksuid.pyx":110
+  /* "cyksuid/_ksuid.pyx":125
  * 
  *     def __bytes__(self):
  *         return self.bytes             # <<<<<<<<<<<<<<
  * 
  *     def __repr__(self):
 */
-  __pyx_t_1 = __Pyx_PyObject_GetAttrStr(((PyObject *)__pyx_v_self), __pyx_mstate_global->__pyx_n_u_bytes); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 110, __pyx_L1_error)
+  __pyx_t_1 = __Pyx_PyObject_GetAttrStr(((PyObject *)__pyx_v_self), __pyx_mstate_global->__pyx_n_u_bytes); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 125, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_1);
   {
     PyObject *__pyx_temp;
@@ -5105,7 +5287,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_12__bytes__(struct __py
   __pyx_t_1 = 0;
   goto __pyx_L0;
 
-  /* "cyksuid/_ksuid.pyx":109
+  /* "cyksuid/_ksuid.pyx":124
  *         return hash(self.bytes)
  * 
  *     def __bytes__(self):             # <<<<<<<<<<<<<<
@@ -5124,7 +5306,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_12__bytes__(struct __py
   return __pyx_r;
 }
 
-/* "cyksuid/_ksuid.pyx":112
+/* "cyksuid/_ksuid.pyx":127
  *         return self.bytes
  * 
  *     def __repr__(self):             # <<<<<<<<<<<<<<
@@ -5157,16 +5339,16 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_14__repr__(struct __pyx
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("__repr__", 0);
 
-  /* "cyksuid/_ksuid.pyx":113
+  /* "cyksuid/_ksuid.pyx":128
  * 
  *     def __repr__(self):
  *         return 'KSUID(%r)' % str(self)             # <<<<<<<<<<<<<<
  * 
  *     def __str__(self):
 */
-  __pyx_t_1 = __Pyx_PyObject_Unicode(((PyObject *)__pyx_v_self)); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 113, __pyx_L1_error)
+  __pyx_t_1 = __Pyx_PyObject_Unicode(((PyObject *)__pyx_v_self)); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 128, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_1);
-  __pyx_t_2 = PyUnicode_Format(__pyx_mstate_global->__pyx_kp_u_KSUID_r, __pyx_t_1); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 113, __pyx_L1_error)
+  __pyx_t_2 = PyUnicode_Format(__pyx_mstate_global->__pyx_kp_u_KSUID_r, __pyx_t_1); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 128, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_2);
   __Pyx_DECREF(__pyx_t_1); __pyx_t_1 = 0;
   {
@@ -5180,7 +5362,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_14__repr__(struct __pyx
   __pyx_t_2 = 0;
   goto __pyx_L0;
 
-  /* "cyksuid/_ksuid.pyx":112
+  /* "cyksuid/_ksuid.pyx":127
  *         return self.bytes
  * 
  *     def __repr__(self):             # <<<<<<<<<<<<<<
@@ -5200,12 +5382,12 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_14__repr__(struct __pyx
   return __pyx_r;
 }
 
-/* "cyksuid/_ksuid.pyx":115
+/* "cyksuid/_ksuid.pyx":130
  *         return 'KSUID(%r)' % str(self)
  * 
  *     def __str__(self):             # <<<<<<<<<<<<<<
- *         return self.encoded.decode('ascii')
- * 
+ *         cdef char text[BASE62_ENCODED_LENGTH]
+ *         cdef MemoryView raw
 */
 
 /* Python wrapper */
@@ -5224,71 +5406,137 @@ static PyObject *__pyx_pw_7cyksuid_6_ksuid_11_KsuidMixin_17__str__(PyObject *__p
 }
 
 static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_16__str__(struct __pyx_obj_7cyksuid_6_ksuid__KsuidMixin *__pyx_v_self) {
+  char __pyx_v_text[__pyx_e_7cyksuid_11fast_base62_BASE62_ENCODED_LENGTH];
+  MemoryView __pyx_v_raw;
   PyObject *__pyx_r = NULL;
   __Pyx_RefNannyDeclarations
-  PyObject *__pyx_t_1 = NULL;
+  int __pyx_t_1;
   PyObject *__pyx_t_2 = NULL;
   PyObject *__pyx_t_3 = NULL;
-  size_t __pyx_t_4;
+  PyObject *__pyx_t_4 = NULL;
+  size_t __pyx_t_5;
+  int __pyx_t_6;
   int __pyx_lineno = 0;
   const char *__pyx_filename = NULL;
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("__str__", 0);
 
-  /* "cyksuid/_ksuid.pyx":116
+  /* "cyksuid/_ksuid.pyx":133
+ *         cdef char text[BASE62_ENCODED_LENGTH]
+ *         cdef MemoryView raw
+ *         if not _uses_builtin_encoding(self):             # <<<<<<<<<<<<<<
+ *             return self.encoded.decode('ascii')
+ *         raw = self.uid_.raw()
+*/
+  __pyx_t_1 = (!__pyx_f_7cyksuid_6_ksuid__uses_builtin_encoding(((PyObject *)__pyx_v_self)));
+
+  if (__pyx_t_1) {
+
+
+    /* "cyksuid/_ksuid.pyx":134
+ *         cdef MemoryView raw
+ *         if not _uses_builtin_encoding(self):
+ *             return self.encoded.decode('ascii')             # <<<<<<<<<<<<<<
+ *         raw = self.uid_.raw()
+ *         _fast_b62encode_into(text, raw.data, raw.size)
+*/
+    __pyx_t_4 = __Pyx_PyObject_GetAttrStr(((PyObject *)__pyx_v_self), __pyx_mstate_global->__pyx_n_u_encoded); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 134, __pyx_L1_error)
+    __Pyx_GOTREF(__pyx_t_4);
+    __pyx_t_3 = __pyx_t_4;
+    __Pyx_INCREF(__pyx_t_3);
+    __pyx_t_5 = 0;
+    {
+      PyObject *__pyx_callargs[2] = {__pyx_t_3, __pyx_mstate_global->__pyx_n_u_ascii};
+      __pyx_t_2 = __Pyx_PyObject_FastCallMethod((PyObject*)__pyx_mstate_global->__pyx_n_u_decode, __pyx_callargs+__pyx_t_5, (2-__pyx_t_5) | (1*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
+      __Pyx_XDECREF(__pyx_t_3); __pyx_t_3 = 0;
+      __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
+      if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 134, __pyx_L1_error)
+      __Pyx_GOTREF(__pyx_t_2);
+    }
+    {
+      PyObject *__pyx_temp;
+      {
+        __pyx_temp = __pyx_r;
+        __pyx_r = __pyx_t_2;
+      }
+      __Pyx_XDECREF(__pyx_temp);
+    }
+    __pyx_t_2 = 0;
+    goto __pyx_L0;
+
+    /* "cyksuid/_ksuid.pyx":133
+ *         cdef char text[BASE62_ENCODED_LENGTH]
+ *         cdef MemoryView raw
+ *         if not _uses_builtin_encoding(self):             # <<<<<<<<<<<<<<
+ *             return self.encoded.decode('ascii')
+ *         raw = self.uid_.raw()
+*/
+  }
+
+  /* "cyksuid/_ksuid.pyx":135
+ *         if not _uses_builtin_encoding(self):
+ *             return self.encoded.decode('ascii')
+ *         raw = self.uid_.raw()             # <<<<<<<<<<<<<<
+ *         _fast_b62encode_into(text, raw.data, raw.size)
+ *         return PyUnicode_DecodeASCII(text, BASE62_ENCODED_LENGTH, NULL)
+*/
+  __pyx_v_raw = __pyx_v_self->uid_->raw();
+
+  /* "cyksuid/_ksuid.pyx":136
+ *             return self.encoded.decode('ascii')
+ *         raw = self.uid_.raw()
+ *         _fast_b62encode_into(text, raw.data, raw.size)             # <<<<<<<<<<<<<<
+ *         return PyUnicode_DecodeASCII(text, BASE62_ENCODED_LENGTH, NULL)
  * 
- *     def __str__(self):
- *         return self.encoded.decode('ascii')             # <<<<<<<<<<<<<<
+*/
+  __pyx_t_6 = __pyx_f_7cyksuid_11fast_base62__fast_b62encode_into(__pyx_v_text, __pyx_v_raw.data, __pyx_v_raw.size); if (unlikely(__pyx_t_6 == ((int)-1))) __PYX_ERR(0, 136, __pyx_L1_error)
+
+
+  /* "cyksuid/_ksuid.pyx":137
+ *         raw = self.uid_.raw()
+ *         _fast_b62encode_into(text, raw.data, raw.size)
+ *         return PyUnicode_DecodeASCII(text, BASE62_ENCODED_LENGTH, NULL)             # <<<<<<<<<<<<<<
  * 
  *     def __bool__(self):
 */
-  __pyx_t_3 = __Pyx_PyObject_GetAttrStr(((PyObject *)__pyx_v_self), __pyx_mstate_global->__pyx_n_u_encoded); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 116, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_3);
-  __pyx_t_2 = __pyx_t_3;
-  __Pyx_INCREF(__pyx_t_2);
-  __pyx_t_4 = 0;
-  {
-    PyObject *__pyx_callargs[2] = {__pyx_t_2, __pyx_mstate_global->__pyx_n_u_ascii};
-    __pyx_t_1 = __Pyx_PyObject_FastCallMethod((PyObject*)__pyx_mstate_global->__pyx_n_u_decode, __pyx_callargs+__pyx_t_4, (2-__pyx_t_4) | (1*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
-    __Pyx_XDECREF(__pyx_t_2); __pyx_t_2 = 0;
-    __Pyx_DECREF(__pyx_t_3); __pyx_t_3 = 0;
-    if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 116, __pyx_L1_error)
-    __Pyx_GOTREF(__pyx_t_1);
-  }
+  __pyx_t_2 = PyUnicode_DecodeASCII(__pyx_v_text, __pyx_e_7cyksuid_11fast_base62_BASE62_ENCODED_LENGTH, NULL); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 137, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_2);
   {
     PyObject *__pyx_temp;
     {
       __pyx_temp = __pyx_r;
-      __pyx_r = __pyx_t_1;
+      __pyx_r = __pyx_t_2;
     }
     __Pyx_XDECREF(__pyx_temp);
   }
-  __pyx_t_1 = 0;
+  __pyx_t_2 = 0;
   goto __pyx_L0;
 
-  /* "cyksuid/_ksuid.pyx":115
+  /* "cyksuid/_ksuid.pyx":130
  *         return 'KSUID(%r)' % str(self)
  * 
  *     def __str__(self):             # <<<<<<<<<<<<<<
- *         return self.encoded.decode('ascii')
- * 
+ *         cdef char text[BASE62_ENCODED_LENGTH]
+ *         cdef MemoryView raw
 */
 
   /* function exit code */
   __pyx_L1_error:;
-  __Pyx_XDECREF(__pyx_t_1);
   __Pyx_XDECREF(__pyx_t_2);
   __Pyx_XDECREF(__pyx_t_3);
+  __Pyx_XDECREF(__pyx_t_4);
   __Pyx_AddTraceback("cyksuid._ksuid._KsuidMixin.__str__", __pyx_clineno, __pyx_lineno, __pyx_filename);
   __pyx_r = NULL;
   __pyx_L0:;
+
+
   __Pyx_XGIVEREF(__pyx_r);
   __Pyx_RefNannyFinishContext();
   return __pyx_r;
 }
 
-/* "cyksuid/_ksuid.pyx":118
- *         return self.encoded.decode('ascii')
+/* "cyksuid/_ksuid.pyx":139
+ *         return PyUnicode_DecodeASCII(text, BASE62_ENCODED_LENGTH, NULL)
  * 
  *     def __bool__(self):             # <<<<<<<<<<<<<<
  *         return not self.uid_.empty()
@@ -5313,7 +5561,7 @@ static int __pyx_pw_7cyksuid_6_ksuid_11_KsuidMixin_19__bool__(PyObject *__pyx_v_
 static int __pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_18__bool__(struct __pyx_obj_7cyksuid_6_ksuid__KsuidMixin *__pyx_v_self) {
   int __pyx_r;
 
-  /* "cyksuid/_ksuid.pyx":119
+  /* "cyksuid/_ksuid.pyx":140
  * 
  *     def __bool__(self):
  *         return not self.uid_.empty()             # <<<<<<<<<<<<<<
@@ -5326,8 +5574,8 @@ static int __pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_18__bool__(struct __pyx_obj_7
   }
   goto __pyx_L0;
 
-  /* "cyksuid/_ksuid.pyx":118
- *         return self.encoded.decode('ascii')
+  /* "cyksuid/_ksuid.pyx":139
+ *         return PyUnicode_DecodeASCII(text, BASE62_ENCODED_LENGTH, NULL)
  * 
  *     def __bool__(self):             # <<<<<<<<<<<<<<
  *         return not self.uid_.empty()
@@ -5340,7 +5588,7 @@ static int __pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_18__bool__(struct __pyx_obj_7
   return __pyx_r;
 }
 
-/* "cyksuid/_ksuid.pyx":121
+/* "cyksuid/_ksuid.pyx":142
  *         return not self.uid_.empty()
  * 
  *     def __richcmp__(self, object other, int op):             # <<<<<<<<<<<<<<
@@ -5376,7 +5624,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_20__richcmp__(struct __
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("__richcmp__", 0);
 
-  /* "cyksuid/_ksuid.pyx":122
+  /* "cyksuid/_ksuid.pyx":143
  * 
  *     def __richcmp__(self, object other, int op):
  *         if not isinstance(other, _KsuidMixin):             # <<<<<<<<<<<<<<
@@ -5390,7 +5638,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_20__richcmp__(struct __
   if (__pyx_t_2) {
 
 
-    /* "cyksuid/_ksuid.pyx":123
+    /* "cyksuid/_ksuid.pyx":144
  *     def __richcmp__(self, object other, int op):
  *         if not isinstance(other, _KsuidMixin):
  *             return NotImplemented             # <<<<<<<<<<<<<<
@@ -5408,7 +5656,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_20__richcmp__(struct __
     }
     goto __pyx_L0;
 
-    /* "cyksuid/_ksuid.pyx":122
+    /* "cyksuid/_ksuid.pyx":143
  * 
  *     def __richcmp__(self, object other, int op):
  *         if not isinstance(other, _KsuidMixin):             # <<<<<<<<<<<<<<
@@ -5417,7 +5665,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_20__richcmp__(struct __
 */
   }
 
-  /* "cyksuid/_ksuid.pyx":125
+  /* "cyksuid/_ksuid.pyx":146
  *             return NotImplemented
  * 
  *         cdef _KsuidMixin that = <_KsuidMixin>other             # <<<<<<<<<<<<<<
@@ -5429,7 +5677,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_20__richcmp__(struct __
   __pyx_v_that = ((struct __pyx_obj_7cyksuid_6_ksuid__KsuidMixin *)__pyx_t_3);
   __pyx_t_3 = 0;
 
-  /* "cyksuid/_ksuid.pyx":126
+  /* "cyksuid/_ksuid.pyx":147
  * 
  *         cdef _KsuidMixin that = <_KsuidMixin>other
  *         if op == 0:  # <             # <<<<<<<<<<<<<<
@@ -5439,14 +5687,14 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_20__richcmp__(struct __
   switch (__pyx_v_op) {
     case 0:
 
-    /* "cyksuid/_ksuid.pyx":127
+    /* "cyksuid/_ksuid.pyx":148
  *         cdef _KsuidMixin that = <_KsuidMixin>other
  *         if op == 0:  # <
  *             return dereference(self.uid_) < dereference(that.uid_)             # <<<<<<<<<<<<<<
  *         elif op == 2:  # ==
  *             return dereference(self.uid_) == dereference(that.uid_)
 */
-    __pyx_t_3 = __Pyx_PyBool_FromLong(((*__pyx_v_self->uid_) < (*__pyx_v_that->uid_))); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 127, __pyx_L1_error)
+    __pyx_t_3 = __Pyx_PyBool_FromLong(((*__pyx_v_self->uid_) < (*__pyx_v_that->uid_))); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 148, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_3);
     {
       PyObject *__pyx_temp;
@@ -5459,7 +5707,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_20__richcmp__(struct __
     __pyx_t_3 = 0;
     goto __pyx_L0;
 
-    /* "cyksuid/_ksuid.pyx":126
+    /* "cyksuid/_ksuid.pyx":147
  * 
  *         cdef _KsuidMixin that = <_KsuidMixin>other
  *         if op == 0:  # <             # <<<<<<<<<<<<<<
@@ -5469,14 +5717,14 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_20__richcmp__(struct __
     break;
     case 2:
 
-    /* "cyksuid/_ksuid.pyx":129
+    /* "cyksuid/_ksuid.pyx":150
  *             return dereference(self.uid_) < dereference(that.uid_)
  *         elif op == 2:  # ==
  *             return dereference(self.uid_) == dereference(that.uid_)             # <<<<<<<<<<<<<<
  *         elif op == 4:  # >
  *             return dereference(that.uid_) < dereference(self.uid_)
 */
-    __pyx_t_3 = __Pyx_PyBool_FromLong(((*__pyx_v_self->uid_) == (*__pyx_v_that->uid_))); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 129, __pyx_L1_error)
+    __pyx_t_3 = __Pyx_PyBool_FromLong(((*__pyx_v_self->uid_) == (*__pyx_v_that->uid_))); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 150, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_3);
     {
       PyObject *__pyx_temp;
@@ -5489,7 +5737,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_20__richcmp__(struct __
     __pyx_t_3 = 0;
     goto __pyx_L0;
 
-    /* "cyksuid/_ksuid.pyx":128
+    /* "cyksuid/_ksuid.pyx":149
  *         if op == 0:  # <
  *             return dereference(self.uid_) < dereference(that.uid_)
  *         elif op == 2:  # ==             # <<<<<<<<<<<<<<
@@ -5499,14 +5747,14 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_20__richcmp__(struct __
     break;
     case 4:
 
-    /* "cyksuid/_ksuid.pyx":131
+    /* "cyksuid/_ksuid.pyx":152
  *             return dereference(self.uid_) == dereference(that.uid_)
  *         elif op == 4:  # >
  *             return dereference(that.uid_) < dereference(self.uid_)             # <<<<<<<<<<<<<<
  *         elif op == 1:  # <=
  *             return dereference(self.uid_) <= dereference(that.uid_)
 */
-    __pyx_t_3 = __Pyx_PyBool_FromLong(((*__pyx_v_that->uid_) < (*__pyx_v_self->uid_))); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 131, __pyx_L1_error)
+    __pyx_t_3 = __Pyx_PyBool_FromLong(((*__pyx_v_that->uid_) < (*__pyx_v_self->uid_))); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 152, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_3);
     {
       PyObject *__pyx_temp;
@@ -5519,7 +5767,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_20__richcmp__(struct __
     __pyx_t_3 = 0;
     goto __pyx_L0;
 
-    /* "cyksuid/_ksuid.pyx":130
+    /* "cyksuid/_ksuid.pyx":151
  *         elif op == 2:  # ==
  *             return dereference(self.uid_) == dereference(that.uid_)
  *         elif op == 4:  # >             # <<<<<<<<<<<<<<
@@ -5529,14 +5777,14 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_20__richcmp__(struct __
     break;
     case 1:
 
-    /* "cyksuid/_ksuid.pyx":133
+    /* "cyksuid/_ksuid.pyx":154
  *             return dereference(that.uid_) < dereference(self.uid_)
  *         elif op == 1:  # <=
  *             return dereference(self.uid_) <= dereference(that.uid_)             # <<<<<<<<<<<<<<
  *         elif op == 3:  # !=
  *             return dereference(self.uid_) != dereference(that.uid_)
 */
-    __pyx_t_3 = __Pyx_PyBool_FromLong(((*__pyx_v_self->uid_) <= (*__pyx_v_that->uid_))); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 133, __pyx_L1_error)
+    __pyx_t_3 = __Pyx_PyBool_FromLong(((*__pyx_v_self->uid_) <= (*__pyx_v_that->uid_))); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 154, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_3);
     {
       PyObject *__pyx_temp;
@@ -5549,7 +5797,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_20__richcmp__(struct __
     __pyx_t_3 = 0;
     goto __pyx_L0;
 
-    /* "cyksuid/_ksuid.pyx":132
+    /* "cyksuid/_ksuid.pyx":153
  *         elif op == 4:  # >
  *             return dereference(that.uid_) < dereference(self.uid_)
  *         elif op == 1:  # <=             # <<<<<<<<<<<<<<
@@ -5559,14 +5807,14 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_20__richcmp__(struct __
     break;
     case 3:
 
-    /* "cyksuid/_ksuid.pyx":135
+    /* "cyksuid/_ksuid.pyx":156
  *             return dereference(self.uid_) <= dereference(that.uid_)
  *         elif op == 3:  # !=
  *             return dereference(self.uid_) != dereference(that.uid_)             # <<<<<<<<<<<<<<
  *         elif op == 5:  # >=
  *             return dereference(that.uid_) <= dereference(self.uid_)
 */
-    __pyx_t_3 = __Pyx_PyBool_FromLong(((*__pyx_v_self->uid_) != (*__pyx_v_that->uid_))); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 135, __pyx_L1_error)
+    __pyx_t_3 = __Pyx_PyBool_FromLong(((*__pyx_v_self->uid_) != (*__pyx_v_that->uid_))); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 156, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_3);
     {
       PyObject *__pyx_temp;
@@ -5579,7 +5827,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_20__richcmp__(struct __
     __pyx_t_3 = 0;
     goto __pyx_L0;
 
-    /* "cyksuid/_ksuid.pyx":134
+    /* "cyksuid/_ksuid.pyx":155
  *         elif op == 1:  # <=
  *             return dereference(self.uid_) <= dereference(that.uid_)
  *         elif op == 3:  # !=             # <<<<<<<<<<<<<<
@@ -5589,14 +5837,14 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_20__richcmp__(struct __
     break;
     case 5:
 
-    /* "cyksuid/_ksuid.pyx":137
+    /* "cyksuid/_ksuid.pyx":158
  *             return dereference(self.uid_) != dereference(that.uid_)
  *         elif op == 5:  # >=
  *             return dereference(that.uid_) <= dereference(self.uid_)             # <<<<<<<<<<<<<<
  * 
  *     def __setattr__(self, name, value):
 */
-    __pyx_t_3 = __Pyx_PyBool_FromLong(((*__pyx_v_that->uid_) <= (*__pyx_v_self->uid_))); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 137, __pyx_L1_error)
+    __pyx_t_3 = __Pyx_PyBool_FromLong(((*__pyx_v_that->uid_) <= (*__pyx_v_self->uid_))); if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 158, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_3);
     {
       PyObject *__pyx_temp;
@@ -5609,7 +5857,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_20__richcmp__(struct __
     __pyx_t_3 = 0;
     goto __pyx_L0;
 
-    /* "cyksuid/_ksuid.pyx":136
+    /* "cyksuid/_ksuid.pyx":157
  *         elif op == 3:  # !=
  *             return dereference(self.uid_) != dereference(that.uid_)
  *         elif op == 5:  # >=             # <<<<<<<<<<<<<<
@@ -5620,7 +5868,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_20__richcmp__(struct __
     default: break;
   }
 
-  /* "cyksuid/_ksuid.pyx":121
+  /* "cyksuid/_ksuid.pyx":142
  *         return not self.uid_.empty()
  * 
  *     def __richcmp__(self, object other, int op):             # <<<<<<<<<<<<<<
@@ -5642,7 +5890,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_20__richcmp__(struct __
   return __pyx_r;
 }
 
-/* "cyksuid/_ksuid.pyx":139
+/* "cyksuid/_ksuid.pyx":160
  *             return dereference(that.uid_) <= dereference(self.uid_)
  * 
  *     def __setattr__(self, name, value):             # <<<<<<<<<<<<<<
@@ -5676,7 +5924,7 @@ static int __pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_22__setattr__(CYTHON_UNUSED s
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("__setattr__", 0);
 
-  /* "cyksuid/_ksuid.pyx":140
+  /* "cyksuid/_ksuid.pyx":161
  * 
  *     def __setattr__(self, name, value):
  *         raise TypeError('Ksuid objects are immutable')             # <<<<<<<<<<<<<<
@@ -5689,14 +5937,14 @@ static int __pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_22__setattr__(CYTHON_UNUSED s
     PyObject *__pyx_callargs[2] = {__pyx_t_2, __pyx_mstate_global->__pyx_kp_u_Ksuid_objects_are_immutable};
     __pyx_t_1 = __Pyx_PyObject_FastCall((PyObject*)(((PyTypeObject*)PyExc_TypeError)), __pyx_callargs+__pyx_t_3, (2-__pyx_t_3) | (__pyx_t_3*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
     __Pyx_XDECREF(__pyx_t_2); __pyx_t_2 = 0;
-    if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 140, __pyx_L1_error)
+    if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 161, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_1);
   }
   __Pyx_Raise(__pyx_t_1, 0, 0, 0);
   __Pyx_DECREF(__pyx_t_1); __pyx_t_1 = 0;
-  __PYX_ERR(0, 140, __pyx_L1_error)
+  __PYX_ERR(0, 161, __pyx_L1_error)
 
-  /* "cyksuid/_ksuid.pyx":139
+  /* "cyksuid/_ksuid.pyx":160
  *             return dereference(that.uid_) <= dereference(self.uid_)
  * 
  *     def __setattr__(self, name, value):             # <<<<<<<<<<<<<<
@@ -5715,7 +5963,7 @@ static int __pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_22__setattr__(CYTHON_UNUSED s
   return __pyx_r;
 }
 
-/* "cyksuid/_ksuid.pyx":142
+/* "cyksuid/_ksuid.pyx":163
  *         raise TypeError('Ksuid objects are immutable')
  * 
  *     def __delattr__(self, name):             # <<<<<<<<<<<<<<
@@ -5749,7 +5997,7 @@ static int __pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_24__delattr__(CYTHON_UNUSED s
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("__delattr__", 0);
 
-  /* "cyksuid/_ksuid.pyx":143
+  /* "cyksuid/_ksuid.pyx":164
  * 
  *     def __delattr__(self, name):
  *         raise TypeError('Ksuid objects are immutable')             # <<<<<<<<<<<<<<
@@ -5762,14 +6010,14 @@ static int __pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_24__delattr__(CYTHON_UNUSED s
     PyObject *__pyx_callargs[2] = {__pyx_t_2, __pyx_mstate_global->__pyx_kp_u_Ksuid_objects_are_immutable};
     __pyx_t_1 = __Pyx_PyObject_FastCall((PyObject*)(((PyTypeObject*)PyExc_TypeError)), __pyx_callargs+__pyx_t_3, (2-__pyx_t_3) | (__pyx_t_3*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
     __Pyx_XDECREF(__pyx_t_2); __pyx_t_2 = 0;
-    if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 143, __pyx_L1_error)
+    if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 164, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_1);
   }
   __Pyx_Raise(__pyx_t_1, 0, 0, 0);
   __Pyx_DECREF(__pyx_t_1); __pyx_t_1 = 0;
-  __PYX_ERR(0, 143, __pyx_L1_error)
+  __PYX_ERR(0, 164, __pyx_L1_error)
 
-  /* "cyksuid/_ksuid.pyx":142
+  /* "cyksuid/_ksuid.pyx":163
  *         raise TypeError('Ksuid objects are immutable')
  * 
  *     def __delattr__(self, name):             # <<<<<<<<<<<<<<
@@ -5994,7 +6242,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_11_KsuidMixin_28__setstate_cython__(C
   return __pyx_r;
 }
 
-/* "cyksuid/_ksuid.pyx":150
+/* "cyksuid/_ksuid.pyx":171
  *     TIMESTAMP_LENGTH_IN_BYTES = 4
  * 
  *     def __cinit__(self):             # <<<<<<<<<<<<<<
@@ -6034,7 +6282,7 @@ static int __pyx_pf_7cyksuid_6_ksuid_5Ksuid___cinit__(struct __pyx_obj_7cyksuid_
   const char *__pyx_filename = NULL;
   int __pyx_clineno = 0;
 
-  /* "cyksuid/_ksuid.pyx":151
+  /* "cyksuid/_ksuid.pyx":172
  * 
  *     def __cinit__(self):
  *         self.uid_ = new _Ksuid()             # <<<<<<<<<<<<<<
@@ -6045,11 +6293,11 @@ static int __pyx_pf_7cyksuid_6_ksuid_5Ksuid___cinit__(struct __pyx_obj_7cyksuid_
     __pyx_t_1 = new Ksuid();
   } catch(...) {
     __Pyx_CppExn2PyErr();
-    __PYX_ERR(0, 151, __pyx_L1_error)
+    __PYX_ERR(0, 172, __pyx_L1_error)
   }
   __pyx_v_self->__pyx_base.uid_ = __pyx_t_1;
 
-  /* "cyksuid/_ksuid.pyx":150
+  /* "cyksuid/_ksuid.pyx":171
  *     TIMESTAMP_LENGTH_IN_BYTES = 4
  * 
  *     def __cinit__(self):             # <<<<<<<<<<<<<<
@@ -6068,7 +6316,7 @@ static int __pyx_pf_7cyksuid_6_ksuid_5Ksuid___cinit__(struct __pyx_obj_7cyksuid_
   return __pyx_r;
 }
 
-/* "cyksuid/_ksuid.pyx":153
+/* "cyksuid/_ksuid.pyx":174
  *         self.uid_ = new _Ksuid()
  * 
  *     def __dealloc__(self):             # <<<<<<<<<<<<<<
@@ -6091,7 +6339,7 @@ static void __pyx_pw_7cyksuid_6_ksuid_5Ksuid_3__dealloc__(PyObject *__pyx_v_self
 
 static void __pyx_pf_7cyksuid_6_ksuid_5Ksuid_2__dealloc__(struct __pyx_obj_7cyksuid_6_ksuid_Ksuid *__pyx_v_self) {
 
-  /* "cyksuid/_ksuid.pyx":154
+  /* "cyksuid/_ksuid.pyx":175
  * 
  *     def __dealloc__(self):
  *         del self.uid_             # <<<<<<<<<<<<<<
@@ -6100,7 +6348,7 @@ static void __pyx_pf_7cyksuid_6_ksuid_5Ksuid_2__dealloc__(struct __pyx_obj_7cyks
 */
   delete __pyx_v_self->__pyx_base.uid_;
 
-  /* "cyksuid/_ksuid.pyx":153
+  /* "cyksuid/_ksuid.pyx":174
  *         self.uid_ = new _Ksuid()
  * 
  *     def __dealloc__(self):             # <<<<<<<<<<<<<<
@@ -6318,7 +6566,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_5Ksuid_6__setstate_cython__(CYTHON_UN
   return __pyx_r;
 }
 
-/* "cyksuid/_ksuid.pyx":161
+/* "cyksuid/_ksuid.pyx":182
  *     TIMESTAMP_LENGTH_IN_BYTES = 5
  * 
  *     def __cinit__(self):             # <<<<<<<<<<<<<<
@@ -6358,7 +6606,7 @@ static int __pyx_pf_7cyksuid_6_ksuid_7Ksuid40___cinit__(struct __pyx_obj_7cyksui
   const char *__pyx_filename = NULL;
   int __pyx_clineno = 0;
 
-  /* "cyksuid/_ksuid.pyx":162
+  /* "cyksuid/_ksuid.pyx":183
  * 
  *     def __cinit__(self):
  *         self.uid_ = new _Ksuid40()             # <<<<<<<<<<<<<<
@@ -6369,11 +6617,11 @@ static int __pyx_pf_7cyksuid_6_ksuid_7Ksuid40___cinit__(struct __pyx_obj_7cyksui
     __pyx_t_1 = new Ksuid40();
   } catch(...) {
     __Pyx_CppExn2PyErr();
-    __PYX_ERR(0, 162, __pyx_L1_error)
+    __PYX_ERR(0, 183, __pyx_L1_error)
   }
   __pyx_v_self->__pyx_base.uid_ = __pyx_t_1;
 
-  /* "cyksuid/_ksuid.pyx":161
+  /* "cyksuid/_ksuid.pyx":182
  *     TIMESTAMP_LENGTH_IN_BYTES = 5
  * 
  *     def __cinit__(self):             # <<<<<<<<<<<<<<
@@ -6392,7 +6640,7 @@ static int __pyx_pf_7cyksuid_6_ksuid_7Ksuid40___cinit__(struct __pyx_obj_7cyksui
   return __pyx_r;
 }
 
-/* "cyksuid/_ksuid.pyx":164
+/* "cyksuid/_ksuid.pyx":185
  *         self.uid_ = new _Ksuid40()
  * 
  *     def __dealloc__(self):             # <<<<<<<<<<<<<<
@@ -6415,7 +6663,7 @@ static void __pyx_pw_7cyksuid_6_ksuid_7Ksuid40_3__dealloc__(PyObject *__pyx_v_se
 
 static void __pyx_pf_7cyksuid_6_ksuid_7Ksuid40_2__dealloc__(struct __pyx_obj_7cyksuid_6_ksuid_Ksuid40 *__pyx_v_self) {
 
-  /* "cyksuid/_ksuid.pyx":165
+  /* "cyksuid/_ksuid.pyx":186
  * 
  *     def __dealloc__(self):
  *         del self.uid_             # <<<<<<<<<<<<<<
@@ -6424,7 +6672,7 @@ static void __pyx_pf_7cyksuid_6_ksuid_7Ksuid40_2__dealloc__(struct __pyx_obj_7cy
 */
   delete __pyx_v_self->__pyx_base.uid_;
 
-  /* "cyksuid/_ksuid.pyx":164
+  /* "cyksuid/_ksuid.pyx":185
  *         self.uid_ = new _Ksuid40()
  * 
  *     def __dealloc__(self):             # <<<<<<<<<<<<<<
@@ -6642,7 +6890,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_7Ksuid40_6__setstate_cython__(CYTHON_
   return __pyx_r;
 }
 
-/* "cyksuid/_ksuid.pyx":172
+/* "cyksuid/_ksuid.pyx":193
  *     TIMESTAMP_LENGTH_IN_BYTES = 6
  * 
  *     def __cinit__(self):             # <<<<<<<<<<<<<<
@@ -6682,7 +6930,7 @@ static int __pyx_pf_7cyksuid_6_ksuid_7Ksuid48___cinit__(struct __pyx_obj_7cyksui
   const char *__pyx_filename = NULL;
   int __pyx_clineno = 0;
 
-  /* "cyksuid/_ksuid.pyx":173
+  /* "cyksuid/_ksuid.pyx":194
  * 
  *     def __cinit__(self):
  *         self.uid_ = new _Ksuid48()             # <<<<<<<<<<<<<<
@@ -6693,11 +6941,11 @@ static int __pyx_pf_7cyksuid_6_ksuid_7Ksuid48___cinit__(struct __pyx_obj_7cyksui
     __pyx_t_1 = new Ksuid48();
   } catch(...) {
     __Pyx_CppExn2PyErr();
-    __PYX_ERR(0, 173, __pyx_L1_error)
+    __PYX_ERR(0, 194, __pyx_L1_error)
   }
   __pyx_v_self->__pyx_base.uid_ = __pyx_t_1;
 
-  /* "cyksuid/_ksuid.pyx":172
+  /* "cyksuid/_ksuid.pyx":193
  *     TIMESTAMP_LENGTH_IN_BYTES = 6
  * 
  *     def __cinit__(self):             # <<<<<<<<<<<<<<
@@ -6716,7 +6964,7 @@ static int __pyx_pf_7cyksuid_6_ksuid_7Ksuid48___cinit__(struct __pyx_obj_7cyksui
   return __pyx_r;
 }
 
-/* "cyksuid/_ksuid.pyx":175
+/* "cyksuid/_ksuid.pyx":196
  *         self.uid_ = new _Ksuid48()
  * 
  *     def __dealloc__(self):             # <<<<<<<<<<<<<<
@@ -6739,7 +6987,7 @@ static void __pyx_pw_7cyksuid_6_ksuid_7Ksuid48_3__dealloc__(PyObject *__pyx_v_se
 
 static void __pyx_pf_7cyksuid_6_ksuid_7Ksuid48_2__dealloc__(struct __pyx_obj_7cyksuid_6_ksuid_Ksuid48 *__pyx_v_self) {
 
-  /* "cyksuid/_ksuid.pyx":176
+  /* "cyksuid/_ksuid.pyx":197
  * 
  *     def __dealloc__(self):
  *         del self.uid_             # <<<<<<<<<<<<<<
@@ -6748,7 +6996,7 @@ static void __pyx_pf_7cyksuid_6_ksuid_7Ksuid48_2__dealloc__(struct __pyx_obj_7cy
 */
   delete __pyx_v_self->__pyx_base.uid_;
 
-  /* "cyksuid/_ksuid.pyx":175
+  /* "cyksuid/_ksuid.pyx":196
  *         self.uid_ = new _Ksuid48()
  * 
  *     def __dealloc__(self):             # <<<<<<<<<<<<<<
@@ -6966,7 +7214,507 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_7Ksuid48_6__setstate_cython__(CYTHON_
   return __pyx_r;
 }
 
-/* "cyksuid/_ksuid.pyx":179
+/* "cyksuid/_ksuid.pyx":211
+ *     cdef Py_ssize_t _available
+ * 
+ *     def __reduce__(self):             # <<<<<<<<<<<<<<
+ *         # A copy would issue the same unused payloads as the original generator.
+ *         raise TypeError("FastGenerator cannot be copied or pickled")
+*/
+
+/* Python wrapper */
+static PyObject *__pyx_pw_7cyksuid_6_ksuid_13FastGenerator_1__reduce__(PyObject *__pyx_v_self, 
+#if CYTHON_VECTORCALL
+PyObject *const *__pyx_args, Py_ssize_t __pyx_nargs, PyObject *__pyx_kwds
+#else
+PyObject *__pyx_args, PyObject *__pyx_kwds
+#endif
+); /*proto*/
+PyDoc_STRVAR(__pyx_doc_7cyksuid_6_ksuid_13FastGenerator___reduce__, "FastGenerator.__reduce__(self)");
+static PyMethodDef __pyx_mdef_7cyksuid_6_ksuid_13FastGenerator_1__reduce__ = {"__reduce__", (PyCFunction)(void(*)(void))(__Pyx_PyCFunction_FastCallWithKeywords)__pyx_pw_7cyksuid_6_ksuid_13FastGenerator_1__reduce__, __Pyx_METH_FASTCALL|METH_KEYWORDS, __pyx_doc_7cyksuid_6_ksuid_13FastGenerator___reduce__};
+static PyObject *__pyx_pw_7cyksuid_6_ksuid_13FastGenerator_1__reduce__(PyObject *__pyx_v_self, 
+#if CYTHON_VECTORCALL
+PyObject *const *__pyx_args, Py_ssize_t __pyx_nargs, PyObject *__pyx_kwds
+#else
+PyObject *__pyx_args, PyObject *__pyx_kwds
+#endif
+) {
+  #if !CYTHON_VECTORCALL
+  CYTHON_UNUSED Py_ssize_t __pyx_nargs;
+  #endif
+  CYTHON_UNUSED PyObject *const *__pyx_kwvalues;
+  PyObject *__pyx_r = 0;
+  __Pyx_RefNannyDeclarations
+  __Pyx_RefNannySetupContext("__reduce__ (wrapper)", 0);
+  #if !CYTHON_VECTORCALL
+  #if CYTHON_ASSUME_SAFE_SIZE
+  __pyx_nargs = PyTuple_GET_SIZE(__pyx_args);
+  #else
+  __pyx_nargs = PyTuple_Size(__pyx_args); if (unlikely(__pyx_nargs < 0)) return NULL;
+  #endif
+  #endif
+  __pyx_kwvalues = __Pyx_KwValues_FASTCALL(__pyx_args, __pyx_nargs);
+  if (unlikely(__pyx_nargs > 0)) { __Pyx_RaiseArgtupleInvalid("__reduce__", 1, 0, 0, __pyx_nargs); return NULL; }
+  const Py_ssize_t __pyx_kwds_len = unlikely(__pyx_kwds) ? __Pyx_NumKwargs_FASTCALL(__pyx_kwds) : 0;
+  if (unlikely(__pyx_kwds_len < 0)) return NULL;
+  if (unlikely(__pyx_kwds_len > 0)) {__Pyx_RejectKeywords("__reduce__", __pyx_kwds); return NULL;}
+  __pyx_r = __pyx_pf_7cyksuid_6_ksuid_13FastGenerator___reduce__(((struct __pyx_obj_7cyksuid_6_ksuid_FastGenerator *)__pyx_v_self));
+
+  /* function exit code */
+  __Pyx_RefNannyFinishContext();
+  return __pyx_r;
+}
+
+static PyObject *__pyx_pf_7cyksuid_6_ksuid_13FastGenerator___reduce__(CYTHON_UNUSED struct __pyx_obj_7cyksuid_6_ksuid_FastGenerator *__pyx_v_self) {
+  PyObject *__pyx_r = NULL;
+  __Pyx_RefNannyDeclarations
+  PyObject *__pyx_t_1 = NULL;
+  PyObject *__pyx_t_2 = NULL;
+  size_t __pyx_t_3;
+  int __pyx_lineno = 0;
+  const char *__pyx_filename = NULL;
+  int __pyx_clineno = 0;
+  __Pyx_RefNannySetupContext("__reduce__", 0);
+
+  /* "cyksuid/_ksuid.pyx":213
+ *     def __reduce__(self):
+ *         # A copy would issue the same unused payloads as the original generator.
+ *         raise TypeError("FastGenerator cannot be copied or pickled")             # <<<<<<<<<<<<<<
+ * 
+ *     # Tracing must not run Python between reserving and reading a slice.
+*/
+  __pyx_t_2 = NULL;
+  __pyx_t_3 = 1;
+  {
+    PyObject *__pyx_callargs[2] = {__pyx_t_2, __pyx_mstate_global->__pyx_kp_u_FastGenerator_cannot_be_copied_o};
+    __pyx_t_1 = __Pyx_PyObject_FastCall((PyObject*)(((PyTypeObject*)PyExc_TypeError)), __pyx_callargs+__pyx_t_3, (2-__pyx_t_3) | (__pyx_t_3*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
+    __Pyx_XDECREF(__pyx_t_2); __pyx_t_2 = 0;
+    if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 213, __pyx_L1_error)
+    __Pyx_GOTREF(__pyx_t_1);
+  }
+  __Pyx_Raise(__pyx_t_1, 0, 0, 0);
+  __Pyx_DECREF(__pyx_t_1); __pyx_t_1 = 0;
+  __PYX_ERR(0, 213, __pyx_L1_error)
+
+  /* "cyksuid/_ksuid.pyx":211
+ *     cdef Py_ssize_t _available
+ * 
+ *     def __reduce__(self):             # <<<<<<<<<<<<<<
+ *         # A copy would issue the same unused payloads as the original generator.
+ *         raise TypeError("FastGenerator cannot be copied or pickled")
+*/
+
+  /* function exit code */
+  __pyx_L1_error:;
+  __Pyx_XDECREF(__pyx_t_1);
+  __Pyx_XDECREF(__pyx_t_2);
+  __Pyx_AddTraceback("cyksuid._ksuid.FastGenerator.__reduce__", __pyx_clineno, __pyx_lineno, __pyx_filename);
+  __pyx_r = NULL;
+  __Pyx_XGIVEREF(__pyx_r);
+  __Pyx_RefNannyFinishContext();
+  return __pyx_r;
+}
+
+/* "cyksuid/_ksuid.pyx":216
+ * 
+ *     # Tracing must not run Python between reserving and reading a slice.
+ *     @cython.linetrace(False)             # <<<<<<<<<<<<<<
+ *     def __call__(self):
+ *         if not _gil_enabled:
+*/
+
+/* Python wrapper */
+static PyObject *__pyx_pw_7cyksuid_6_ksuid_13FastGenerator_3__call__(PyObject *__pyx_v_self, PyObject *__pyx_args, PyObject *__pyx_kwds); /*proto*/
+static PyObject *__pyx_pw_7cyksuid_6_ksuid_13FastGenerator_3__call__(PyObject *__pyx_v_self, PyObject *__pyx_args, PyObject *__pyx_kwds) {
+  CYTHON_UNUSED Py_ssize_t __pyx_nargs;
+  CYTHON_UNUSED PyObject *const *__pyx_kwvalues;
+  PyObject *__pyx_r = 0;
+  __Pyx_RefNannyDeclarations
+  __Pyx_RefNannySetupContext("__call__ (wrapper)", 0);
+  #if CYTHON_ASSUME_SAFE_SIZE
+  __pyx_nargs = PyTuple_GET_SIZE(__pyx_args);
+  #else
+  __pyx_nargs = PyTuple_Size(__pyx_args); if (unlikely(__pyx_nargs < 0)) return NULL;
+  #endif
+  __pyx_kwvalues = __Pyx_KwValues_VARARGS(__pyx_args, __pyx_nargs);
+  if (unlikely(__pyx_nargs > 0)) { __Pyx_RaiseArgtupleInvalid("__call__", 1, 0, 0, __pyx_nargs); return NULL; }
+  const Py_ssize_t __pyx_kwds_len = unlikely(__pyx_kwds) ? __Pyx_NumKwargs_VARARGS(__pyx_kwds) : 0;
+  if (unlikely(__pyx_kwds_len < 0)) return NULL;
+  if (unlikely(__pyx_kwds_len > 0)) {__Pyx_RejectKeywords("__call__", __pyx_kwds); return NULL;}
+  __pyx_r = __pyx_pf_7cyksuid_6_ksuid_13FastGenerator_2__call__(((struct __pyx_obj_7cyksuid_6_ksuid_FastGenerator *)__pyx_v_self));
+
+  /* function exit code */
+  __Pyx_RefNannyFinishContext();
+  return __pyx_r;
+}
+
+static PyObject *__pyx_pf_7cyksuid_6_ksuid_13FastGenerator_2__call__(struct __pyx_obj_7cyksuid_6_ksuid_FastGenerator *__pyx_v_self) {
+  PY_LONG_LONG __pyx_v_pid;
+  PyObject *__pyx_v_batch = 0;
+  Py_ssize_t __pyx_v_offset;
+  struct __pyx_obj_7cyksuid_6_ksuid_Ksuid *__pyx_v_uid = 0;
+  uint8_t const *__pyx_v_data;
+  PyObject *__pyx_r = NULL;
+  __Pyx_RefNannyDeclarations
+  int __pyx_t_1;
+  PyObject *__pyx_t_2 = NULL;
+  PyObject *__pyx_t_3 = NULL;
+  size_t __pyx_t_4;
+  PyObject *__pyx_t_5 = NULL;
+  PY_LONG_LONG __pyx_t_6;
+  int __pyx_t_7;
+  Py_ssize_t __pyx_t_8;
+  uint8_t const *__pyx_t_9;
+  int __pyx_lineno = 0;
+  const char *__pyx_filename = NULL;
+  int __pyx_clineno = 0;
+  __Pyx_RefNannySetupContext("__call__", 0);
+
+  /* "cyksuid/_ksuid.pyx":218
+ *     @cython.linetrace(False)
+ *     def __call__(self):
+ *         if not _gil_enabled:             # <<<<<<<<<<<<<<
+ *             return Ksuid()
+ * 
+*/
+  __pyx_t_1 = (!__pyx_v_7cyksuid_6_ksuid__gil_enabled);
+
+  if (__pyx_t_1) {
+
+
+    /* "cyksuid/_ksuid.pyx":219
+ *     def __call__(self):
+ *         if not _gil_enabled:
+ *             return Ksuid()             # <<<<<<<<<<<<<<
+ * 
+ *         cdef long long pid = _getpid()
+*/
+    __pyx_t_3 = NULL;
+    __pyx_t_4 = 1;
+    {
+      PyObject *__pyx_callargs[2] = {__pyx_t_3, NULL};
+      __pyx_t_2 = __Pyx_PyObject_FastCall((PyObject*)__pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid_Ksuid, __pyx_callargs+__pyx_t_4, (1-__pyx_t_4) | (__pyx_t_4*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
+      __Pyx_XDECREF(__pyx_t_3); __pyx_t_3 = 0;
+      if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 219, __pyx_L1_error)
+      __Pyx_GOTREF((PyObject *)__pyx_t_2);
+    }
+    {
+      PyObject *__pyx_temp;
+      {
+        __pyx_temp = __pyx_r;
+        __pyx_r = ((PyObject *)__pyx_t_2);
+      }
+      __Pyx_XDECREF(__pyx_temp);
+    }
+    __pyx_t_2 = 0;
+    goto __pyx_L0;
+
+    /* "cyksuid/_ksuid.pyx":218
+ *     @cython.linetrace(False)
+ *     def __call__(self):
+ *         if not _gil_enabled:             # <<<<<<<<<<<<<<
+ *             return Ksuid()
+ * 
+*/
+  }
+
+  /* "cyksuid/_ksuid.pyx":221
+ *             return Ksuid()
+ * 
+ *         cdef long long pid = _getpid()             # <<<<<<<<<<<<<<
+ *         cdef bytes batch
+ *         # A fork copies unused bytes. A concurrent refill may discard a batch
+*/
+  __pyx_t_3 = NULL;
+  __Pyx_INCREF(__pyx_v_7cyksuid_6_ksuid__getpid);
+  __pyx_t_5 = __pyx_v_7cyksuid_6_ksuid__getpid; 
+  __pyx_t_4 = 1;
+  #if CYTHON_UNPACK_METHODS
+  if (unlikely(PyMethod_Check(__pyx_t_5))) {
+    __pyx_t_3 = PyMethod_GET_SELF(__pyx_t_5);
+    assert(__pyx_t_3);
+    PyObject* __pyx__function = PyMethod_GET_FUNCTION(__pyx_t_5);
+    __Pyx_INCREF(__pyx_t_3);
+    __Pyx_INCREF(__pyx__function);
+    __Pyx_DECREF_SET(__pyx_t_5, __pyx__function);
+    __pyx_t_4 = 0;
+  }
+  #endif
+  {
+    PyObject *__pyx_callargs[2] = {__pyx_t_3, NULL};
+    __pyx_t_2 = __Pyx_PyObject_FastCall((PyObject*)__pyx_t_5, __pyx_callargs+__pyx_t_4, (1-__pyx_t_4) | (__pyx_t_4*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
+    __Pyx_XDECREF(__pyx_t_3); __pyx_t_3 = 0;
+    __Pyx_DECREF(__pyx_t_5); __pyx_t_5 = 0;
+    if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 221, __pyx_L1_error)
+    __Pyx_GOTREF(__pyx_t_2);
+  }
+  __pyx_t_6 = __Pyx_PyLong_As_PY_LONG_LONG(__pyx_t_2); if (unlikely((__pyx_t_6 == (PY_LONG_LONG)-1) && PyErr_Occurred())) __PYX_ERR(0, 221, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
+  __pyx_v_pid = __pyx_t_6;
+
+  /* "cyksuid/_ksuid.pyx":225
+ *         # A fork copies unused bytes. A concurrent refill may discard a batch
+ *         # while urandom releases the GIL, but cannot consume a slice twice.
+ *         if self._pid != pid or self._available == 0:             # <<<<<<<<<<<<<<
+ *             batch = _urandom(256)
+ *             if len(batch) != 256:
+*/
+  __pyx_t_7 = (__pyx_v_self->_pid != __pyx_v_pid);
+
+  if (!__pyx_t_7) {
+
+  } else {
+
+    __pyx_t_1 = __pyx_t_7;
+
+    goto __pyx_L5_bool_binop_done;
+  }
+  __pyx_t_7 = (__pyx_v_self->_available == 0);
+
+
+  __pyx_t_1 = __pyx_t_7;
+
+  __pyx_L5_bool_binop_done:;
+  if (__pyx_t_1) {
+
+
+    /* "cyksuid/_ksuid.pyx":226
+ *         # while urandom releases the GIL, but cannot consume a slice twice.
+ *         if self._pid != pid or self._available == 0:
+ *             batch = _urandom(256)             # <<<<<<<<<<<<<<
+ *             if len(batch) != 256:
+ *                 raise ValueError("expected 256 random bytes")
+*/
+    __pyx_t_5 = NULL;
+    __Pyx_INCREF(__pyx_v_7cyksuid_6_ksuid__urandom);
+    __pyx_t_3 = __pyx_v_7cyksuid_6_ksuid__urandom; 
+    __pyx_t_4 = 1;
+    #if CYTHON_UNPACK_METHODS
+    if (unlikely(PyMethod_Check(__pyx_t_3))) {
+      __pyx_t_5 = PyMethod_GET_SELF(__pyx_t_3);
+      assert(__pyx_t_5);
+      PyObject* __pyx__function = PyMethod_GET_FUNCTION(__pyx_t_3);
+      __Pyx_INCREF(__pyx_t_5);
+      __Pyx_INCREF(__pyx__function);
+      __Pyx_DECREF_SET(__pyx_t_3, __pyx__function);
+      __pyx_t_4 = 0;
+    }
+    #endif
+    {
+      PyObject *__pyx_callargs[2] = {__pyx_t_5, __pyx_mstate_global->__pyx_int_256};
+      __pyx_t_2 = __Pyx_PyObject_FastCall((PyObject*)__pyx_t_3, __pyx_callargs+__pyx_t_4, (2-__pyx_t_4) | (__pyx_t_4*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
+      __Pyx_XDECREF(__pyx_t_5); __pyx_t_5 = 0;
+      __Pyx_DECREF(__pyx_t_3); __pyx_t_3 = 0;
+      if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 226, __pyx_L1_error)
+      __Pyx_GOTREF(__pyx_t_2);
+    }
+    if (!(likely(PyBytes_CheckExact(__pyx_t_2))||((__pyx_t_2) == Py_None) || __Pyx_RaiseUnexpectedTypeError("bytes", __pyx_t_2))) __PYX_ERR(0, 226, __pyx_L1_error)
+    __pyx_v_batch = ((PyObject*)__pyx_t_2);
+    __pyx_t_2 = 0;
+
+    /* "cyksuid/_ksuid.pyx":227
+ *         if self._pid != pid or self._available == 0:
+ *             batch = _urandom(256)
+ *             if len(batch) != 256:             # <<<<<<<<<<<<<<
+ *                 raise ValueError("expected 256 random bytes")
+ *             self._pool = batch
+*/
+    if (unlikely(__pyx_v_batch == Py_None)) {
+      PyErr_SetString(PyExc_TypeError, "object of type \047NoneType\047 has no len()");
+      __PYX_ERR(0, 227, __pyx_L1_error)
+    }
+    __pyx_t_8 = __Pyx_PyBytes_GET_SIZE(__pyx_v_batch); if (unlikely(__pyx_t_8 == ((Py_ssize_t)-1))) __PYX_ERR(0, 227, __pyx_L1_error)
+    __pyx_t_1 = (__pyx_t_8 != 0x100);
+
+
+    if (unlikely(__pyx_t_1)) {
+
+
+      /* "cyksuid/_ksuid.pyx":228
+ *             batch = _urandom(256)
+ *             if len(batch) != 256:
+ *                 raise ValueError("expected 256 random bytes")             # <<<<<<<<<<<<<<
+ *             self._pool = batch
+ *             self._pid = pid
+*/
+      __pyx_t_3 = NULL;
+      __pyx_t_4 = 1;
+      {
+        PyObject *__pyx_callargs[2] = {__pyx_t_3, __pyx_mstate_global->__pyx_kp_u_expected_256_random_bytes};
+        __pyx_t_2 = __Pyx_PyObject_FastCall((PyObject*)(((PyTypeObject*)PyExc_ValueError)), __pyx_callargs+__pyx_t_4, (2-__pyx_t_4) | (__pyx_t_4*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
+        __Pyx_XDECREF(__pyx_t_3); __pyx_t_3 = 0;
+        if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 228, __pyx_L1_error)
+        __Pyx_GOTREF(__pyx_t_2);
+      }
+      __Pyx_Raise(__pyx_t_2, 0, 0, 0);
+      __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
+      __PYX_ERR(0, 228, __pyx_L1_error)
+
+      /* "cyksuid/_ksuid.pyx":227
+ *         if self._pid != pid or self._available == 0:
+ *             batch = _urandom(256)
+ *             if len(batch) != 256:             # <<<<<<<<<<<<<<
+ *                 raise ValueError("expected 256 random bytes")
+ *             self._pool = batch
+*/
+    }
+
+    /* "cyksuid/_ksuid.pyx":229
+ *             if len(batch) != 256:
+ *                 raise ValueError("expected 256 random bytes")
+ *             self._pool = batch             # <<<<<<<<<<<<<<
+ *             self._pid = pid
+ *             self._available = 256
+*/
+    __Pyx_INCREF(__pyx_v_batch);
+    __Pyx_GIVEREF(__pyx_v_batch);
+    __Pyx_GOTREF(__pyx_v_self->_pool);
+    __Pyx_DECREF_SET(__pyx_v_self->_pool, __pyx_v_batch);
+
+    /* "cyksuid/_ksuid.pyx":230
+ *                 raise ValueError("expected 256 random bytes")
+ *             self._pool = batch
+ *             self._pid = pid             # <<<<<<<<<<<<<<
+ *             self._available = 256
+ * 
+*/
+    __pyx_v_self->_pid = __pyx_v_pid;
+
+    /* "cyksuid/_ksuid.pyx":231
+ *             self._pool = batch
+ *             self._pid = pid
+ *             self._available = 256             # <<<<<<<<<<<<<<
+ * 
+ *         # Keep this batch alive even if allocating the ID triggers another refill.
+*/
+    __pyx_v_self->_available = 0x100;
+
+    /* "cyksuid/_ksuid.pyx":225
+ *         # A fork copies unused bytes. A concurrent refill may discard a batch
+ *         # while urandom releases the GIL, but cannot consume a slice twice.
+ *         if self._pid != pid or self._available == 0:             # <<<<<<<<<<<<<<
+ *             batch = _urandom(256)
+ *             if len(batch) != 256:
+*/
+  }
+
+  /* "cyksuid/_ksuid.pyx":234
+ * 
+ *         # Keep this batch alive even if allocating the ID triggers another refill.
+ *         batch = self._pool             # <<<<<<<<<<<<<<
+ *         self._available -= 16
+ *         cdef Py_ssize_t offset = self._available
+*/
+  __pyx_t_2 = __pyx_v_self->_pool;
+  __Pyx_INCREF(__pyx_t_2);
+  __Pyx_XDECREF_SET(__pyx_v_batch, ((PyObject*)__pyx_t_2));
+  __pyx_t_2 = 0;
+
+  /* "cyksuid/_ksuid.pyx":235
+ *         # Keep this batch alive even if allocating the ID triggers another refill.
+ *         batch = self._pool
+ *         self._available -= 16             # <<<<<<<<<<<<<<
+ *         cdef Py_ssize_t offset = self._available
+ *         cdef Ksuid uid = Ksuid.__new__(Ksuid)
+*/
+  __pyx_v_self->_available = (__pyx_v_self->_available - 16);
+
+  /* "cyksuid/_ksuid.pyx":236
+ *         batch = self._pool
+ *         self._available -= 16
+ *         cdef Py_ssize_t offset = self._available             # <<<<<<<<<<<<<<
+ *         cdef Ksuid uid = Ksuid.__new__(Ksuid)
+ *         cdef const uint8_t* data = batch
+*/
+  __pyx_t_8 = __pyx_v_self->_available;
+
+  __pyx_v_offset = __pyx_t_8;
+
+  /* "cyksuid/_ksuid.pyx":237
+ *         self._available -= 16
+ *         cdef Py_ssize_t offset = self._available
+ *         cdef Ksuid uid = Ksuid.__new__(Ksuid)             # <<<<<<<<<<<<<<
+ *         cdef const uint8_t* data = batch
+ *         uid.uid_.assign_from_payload(data + offset, 16)
+*/
+  __pyx_t_2 = ((PyObject *)__pyx_tp_new_7cyksuid_6_ksuid_Ksuid(((PyTypeObject *)__pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid_Ksuid), __pyx_mstate_global->__pyx_empty_tuple, NULL)); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 237, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_2);
+  __pyx_v_uid = ((struct __pyx_obj_7cyksuid_6_ksuid_Ksuid *)__pyx_t_2);
+  __pyx_t_2 = 0;
+
+  /* "cyksuid/_ksuid.pyx":238
+ *         cdef Py_ssize_t offset = self._available
+ *         cdef Ksuid uid = Ksuid.__new__(Ksuid)
+ *         cdef const uint8_t* data = batch             # <<<<<<<<<<<<<<
+ *         uid.uid_.assign_from_payload(data + offset, 16)
+ *         return uid
+*/
+  if (unlikely(__pyx_v_batch == Py_None)) {
+    PyErr_SetString(PyExc_TypeError, "expected bytes, NoneType found");
+    __PYX_ERR(0, 238, __pyx_L1_error)
+  }
+  __pyx_t_9 = __Pyx_PyBytes_AsUString(__pyx_v_batch); if (unlikely((!__pyx_t_9) && PyErr_Occurred())) __PYX_ERR(0, 238, __pyx_L1_error)
+  __pyx_v_data = __pyx_t_9;
+
+  /* "cyksuid/_ksuid.pyx":239
+ *         cdef Ksuid uid = Ksuid.__new__(Ksuid)
+ *         cdef const uint8_t* data = batch
+ *         uid.uid_.assign_from_payload(data + offset, 16)             # <<<<<<<<<<<<<<
+ *         return uid
+ * 
+*/
+  try {
+    __pyx_v_uid->__pyx_base.uid_->assign_from_payload((__pyx_v_data + __pyx_v_offset), 16);
+  } catch(...) {
+    __Pyx_CppExn2PyErr();
+    __PYX_ERR(0, 239, __pyx_L1_error)
+  }
+
+  /* "cyksuid/_ksuid.pyx":240
+ *         cdef const uint8_t* data = batch
+ *         uid.uid_.assign_from_payload(data + offset, 16)
+ *         return uid             # <<<<<<<<<<<<<<
+ * 
+ * 
+*/
+  {
+    PyObject *__pyx_temp;
+    {
+      __pyx_temp = __pyx_r;
+      __Pyx_INCREF((PyObject *)__pyx_v_uid);
+      __pyx_r = ((PyObject *)__pyx_v_uid);
+    }
+    __Pyx_XDECREF(__pyx_temp);
+  }
+  goto __pyx_L0;
+
+  /* "cyksuid/_ksuid.pyx":216
+ * 
+ *     # Tracing must not run Python between reserving and reading a slice.
+ *     @cython.linetrace(False)             # <<<<<<<<<<<<<<
+ *     def __call__(self):
+ *         if not _gil_enabled:
+*/
+
+  /* function exit code */
+  __pyx_L1_error:;
+  __Pyx_XDECREF(__pyx_t_2);
+  __Pyx_XDECREF(__pyx_t_3);
+  __Pyx_XDECREF(__pyx_t_5);
+  __Pyx_AddTraceback("cyksuid._ksuid.FastGenerator.__call__", __pyx_clineno, __pyx_lineno, __pyx_filename);
+  __pyx_r = NULL;
+  __pyx_L0:;
+
+  __Pyx_XDECREF(__pyx_v_batch);
+
+  __Pyx_XDECREF((PyObject *)__pyx_v_uid);
+
+  __Pyx_XGIVEREF(__pyx_r);
+  __Pyx_RefNannyFinishContext();
+  return __pyx_r;
+}
+
+/* "cyksuid/_ksuid.pyx":243
  * 
  * 
  * def ksuid(time_func=None, rand_func=None, ksuid_cls=Ksuid):             # <<<<<<<<<<<<<<
@@ -6983,24 +7731,24 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_4__defaults__(CYTHON_UNUSED PyObject 
   const char *__pyx_filename = NULL;
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("__defaults__", 0);
-  __pyx_t_1 = PyTuple_New(3); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 179, __pyx_L1_error)
+  __pyx_t_1 = PyTuple_New(3); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 243, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_1);
   __Pyx_INCREF(Py_None);
   __Pyx_GIVEREF(Py_None);
-  if (__Pyx_PyTuple_SET_ITEM(__pyx_t_1, 0, Py_None) != (0)) __PYX_ERR(0, 179, __pyx_L1_error);
+  if (__Pyx_PyTuple_SET_ITEM(__pyx_t_1, 0, Py_None) != (0)) __PYX_ERR(0, 243, __pyx_L1_error);
   __Pyx_INCREF(Py_None);
   __Pyx_GIVEREF(Py_None);
-  if (__Pyx_PyTuple_SET_ITEM(__pyx_t_1, 1, Py_None) != (0)) __PYX_ERR(0, 179, __pyx_L1_error);
+  if (__Pyx_PyTuple_SET_ITEM(__pyx_t_1, 1, Py_None) != (0)) __PYX_ERR(0, 243, __pyx_L1_error);
   __Pyx_INCREF(__Pyx_CyFunction_Defaults(struct __pyx_defaults, __pyx_self)->arg0);
   __Pyx_GIVEREF(__Pyx_CyFunction_Defaults(struct __pyx_defaults, __pyx_self)->arg0);
-  if (__Pyx_PyTuple_SET_ITEM(__pyx_t_1, 2, __Pyx_CyFunction_Defaults(struct __pyx_defaults, __pyx_self)->arg0) != (0)) __PYX_ERR(0, 179, __pyx_L1_error);
-  __pyx_t_2 = PyTuple_New(2); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 179, __pyx_L1_error)
+  if (__Pyx_PyTuple_SET_ITEM(__pyx_t_1, 2, __Pyx_CyFunction_Defaults(struct __pyx_defaults, __pyx_self)->arg0) != (0)) __PYX_ERR(0, 243, __pyx_L1_error);
+  __pyx_t_2 = PyTuple_New(2); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 243, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_2);
   __Pyx_GIVEREF(__pyx_t_1);
-  if (__Pyx_PyTuple_SET_ITEM(__pyx_t_2, 0, __pyx_t_1) != (0)) __PYX_ERR(0, 179, __pyx_L1_error);
+  if (__Pyx_PyTuple_SET_ITEM(__pyx_t_2, 0, __pyx_t_1) != (0)) __PYX_ERR(0, 243, __pyx_L1_error);
   __Pyx_INCREF(Py_None);
   __Pyx_GIVEREF(Py_None);
-  if (__Pyx_PyTuple_SET_ITEM(__pyx_t_2, 1, Py_None) != (0)) __PYX_ERR(0, 179, __pyx_L1_error);
+  if (__Pyx_PyTuple_SET_ITEM(__pyx_t_2, 1, Py_None) != (0)) __PYX_ERR(0, 243, __pyx_L1_error);
   __pyx_t_1 = 0;
   {
     PyObject *__pyx_temp;
@@ -7068,26 +7816,26 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
     PyObject ** const __pyx_pyargnames[] = {&__pyx_mstate_global->__pyx_n_u_time_func,&__pyx_mstate_global->__pyx_n_u_rand_func,&__pyx_mstate_global->__pyx_n_u_ksuid_cls,0};
     struct __pyx_defaults *__pyx_dynamic_args = __Pyx_CyFunction_Defaults(struct __pyx_defaults, __pyx_self);
     const Py_ssize_t __pyx_kwds_len = (__pyx_kwds) ? __Pyx_NumKwargs_FASTCALL(__pyx_kwds) : 0;
-    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 179, __pyx_L3_error)
+    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 243, __pyx_L3_error)
     if (__pyx_kwds_len > 0) {
       switch (__pyx_nargs) {
         case  3:
         values[2] = __Pyx_ArgRef_FASTCALL(__pyx_args, 2);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[2])) __PYX_ERR(0, 179, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[2])) __PYX_ERR(0, 243, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  2:
         values[1] = __Pyx_ArgRef_FASTCALL(__pyx_args, 1);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 179, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 243, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  1:
         values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 179, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 243, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  0: break;
         default: goto __pyx_L5_argtuple_error;
       }
       const Py_ssize_t kwd_pos_args = __pyx_nargs;
-      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "ksuid", 0) < (0)) __PYX_ERR(0, 179, __pyx_L3_error)
+      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "ksuid", 0) < (0)) __PYX_ERR(0, 243, __pyx_L3_error)
       if (!values[0]) values[0] = __Pyx_NewRef(((PyObject *)Py_None));
       if (!values[1]) values[1] = __Pyx_NewRef(((PyObject *)Py_None));
       if (!values[2]) values[2] = __Pyx_NewRef(__pyx_dynamic_args->arg0);
@@ -7095,15 +7843,15 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
       switch (__pyx_nargs) {
         case  3:
         values[2] = __Pyx_ArgRef_FASTCALL(__pyx_args, 2);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[2])) __PYX_ERR(0, 179, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[2])) __PYX_ERR(0, 243, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  2:
         values[1] = __Pyx_ArgRef_FASTCALL(__pyx_args, 1);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 179, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 243, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  1:
         values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 179, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 243, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  0: break;
         default: goto __pyx_L5_argtuple_error;
@@ -7118,7 +7866,7 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   }
   goto __pyx_L6_skip;
   __pyx_L5_argtuple_error:;
-  __Pyx_RaiseArgtupleInvalid("ksuid", 0, 0, 3, __pyx_nargs); __PYX_ERR(0, 179, __pyx_L3_error)
+  __Pyx_RaiseArgtupleInvalid("ksuid", 0, 0, 3, __pyx_nargs); __PYX_ERR(0, 243, __pyx_L3_error)
   __pyx_L6_skip:;
   goto __pyx_L4_argument_unpacking_done;
   __pyx_L3_error:;
@@ -7158,7 +7906,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_ksuid(CYTHON_UNUSED PyObject *__pyx_s
   __Pyx_RefNannySetupContext("ksuid", 0);
   __Pyx_INCREF(__pyx_v_rand_func);
 
-  /* "cyksuid/_ksuid.pyx":187
+  /* "cyksuid/_ksuid.pyx":251
  *     """
  * 
  *     if time_func is None and rand_func is None:             # <<<<<<<<<<<<<<
@@ -7182,7 +7930,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_ksuid(CYTHON_UNUSED PyObject *__pyx_s
   if (__pyx_t_1) {
 
 
-    /* "cyksuid/_ksuid.pyx":188
+    /* "cyksuid/_ksuid.pyx":252
  * 
  *     if time_func is None and rand_func is None:
  *         return ksuid_cls()             # <<<<<<<<<<<<<<
@@ -7209,7 +7957,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_ksuid(CYTHON_UNUSED PyObject *__pyx_s
       __pyx_t_3 = __Pyx_PyObject_FastCall((PyObject*)__pyx_t_5, __pyx_callargs+__pyx_t_6, (1-__pyx_t_6) | (__pyx_t_6*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
       __Pyx_XDECREF(__pyx_t_4); __pyx_t_4 = 0;
       __Pyx_DECREF(__pyx_t_5); __pyx_t_5 = 0;
-      if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 188, __pyx_L1_error)
+      if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 252, __pyx_L1_error)
       __Pyx_GOTREF(__pyx_t_3);
     }
     {
@@ -7223,7 +7971,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_ksuid(CYTHON_UNUSED PyObject *__pyx_s
     __pyx_t_3 = 0;
     goto __pyx_L0;
 
-    /* "cyksuid/_ksuid.pyx":187
+    /* "cyksuid/_ksuid.pyx":251
  *     """
  * 
  *     if time_func is None and rand_func is None:             # <<<<<<<<<<<<<<
@@ -7232,7 +7980,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_ksuid(CYTHON_UNUSED PyObject *__pyx_s
 */
   }
 
-  /* "cyksuid/_ksuid.pyx":190
+  /* "cyksuid/_ksuid.pyx":254
  *         return ksuid_cls()
  * 
  *     if rand_func is None:             # <<<<<<<<<<<<<<
@@ -7243,7 +7991,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_ksuid(CYTHON_UNUSED PyObject *__pyx_s
   if (__pyx_t_1) {
 
 
-    /* "cyksuid/_ksuid.pyx":191
+    /* "cyksuid/_ksuid.pyx":255
  * 
  *     if rand_func is None:
  *         rand_func = _urandom             # <<<<<<<<<<<<<<
@@ -7253,7 +8001,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_ksuid(CYTHON_UNUSED PyObject *__pyx_s
     __Pyx_INCREF(__pyx_v_7cyksuid_6_ksuid__urandom);
     __Pyx_DECREF_SET(__pyx_v_rand_func, __pyx_v_7cyksuid_6_ksuid__urandom);
 
-    /* "cyksuid/_ksuid.pyx":190
+    /* "cyksuid/_ksuid.pyx":254
  *         return ksuid_cls()
  * 
  *     if rand_func is None:             # <<<<<<<<<<<<<<
@@ -7262,7 +8010,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_ksuid(CYTHON_UNUSED PyObject *__pyx_s
 */
   }
 
-  /* "cyksuid/_ksuid.pyx":193
+  /* "cyksuid/_ksuid.pyx":257
  *         rand_func = _urandom
  * 
  *     cdef bytes payload = rand_func(ksuid_cls.PAYLOAD_LENGTH_IN_BYTES)             # <<<<<<<<<<<<<<
@@ -7272,7 +8020,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_ksuid(CYTHON_UNUSED PyObject *__pyx_s
   __pyx_t_5 = NULL;
   __Pyx_INCREF(__pyx_v_rand_func);
   __pyx_t_4 = __pyx_v_rand_func; 
-  __pyx_t_7 = __Pyx_PyObject_GetAttrStr(__pyx_v_ksuid_cls, __pyx_mstate_global->__pyx_n_u_PAYLOAD_LENGTH_IN_BYTES); if (unlikely(!__pyx_t_7)) __PYX_ERR(0, 193, __pyx_L1_error)
+  __pyx_t_7 = __Pyx_PyObject_GetAttrStr(__pyx_v_ksuid_cls, __pyx_mstate_global->__pyx_n_u_PAYLOAD_LENGTH_IN_BYTES); if (unlikely(!__pyx_t_7)) __PYX_ERR(0, 257, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_7);
   __pyx_t_6 = 1;
   #if CYTHON_UNPACK_METHODS
@@ -7292,14 +8040,14 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_ksuid(CYTHON_UNUSED PyObject *__pyx_s
     __Pyx_XDECREF(__pyx_t_5); __pyx_t_5 = 0;
     __Pyx_DECREF(__pyx_t_7); __pyx_t_7 = 0;
     __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
-    if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 193, __pyx_L1_error)
+    if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 257, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_3);
   }
-  if (!(likely(PyBytes_CheckExact(__pyx_t_3))||((__pyx_t_3) == Py_None) || __Pyx_RaiseUnexpectedTypeError("bytes", __pyx_t_3))) __PYX_ERR(0, 193, __pyx_L1_error)
+  if (!(likely(PyBytes_CheckExact(__pyx_t_3))||((__pyx_t_3) == Py_None) || __Pyx_RaiseUnexpectedTypeError("bytes", __pyx_t_3))) __PYX_ERR(0, 257, __pyx_L1_error)
   __pyx_v_payload = ((PyObject*)__pyx_t_3);
   __pyx_t_3 = 0;
 
-  /* "cyksuid/_ksuid.pyx":194
+  /* "cyksuid/_ksuid.pyx":258
  * 
  *     cdef bytes payload = rand_func(ksuid_cls.PAYLOAD_LENGTH_IN_BYTES)
  *     if time_func is None:             # <<<<<<<<<<<<<<
@@ -7310,7 +8058,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_ksuid(CYTHON_UNUSED PyObject *__pyx_s
   if (__pyx_t_1) {
 
 
-    /* "cyksuid/_ksuid.pyx":195
+    /* "cyksuid/_ksuid.pyx":259
  *     cdef bytes payload = rand_func(ksuid_cls.PAYLOAD_LENGTH_IN_BYTES)
  *     if time_func is None:
  *         return ksuid_cls(payload=payload)             # <<<<<<<<<<<<<<
@@ -7338,13 +8086,13 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_ksuid(CYTHON_UNUSED PyObject *__pyx_s
       PyObject *__pyx_callargs[2] = {__pyx_t_4, __pyx_v_payload};
       #if CYTHON_VECTORCALL
       __pyx_t_5 = __pyx_mstate_global->__pyx_tuple[0];
-      if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 195, __pyx_L1_error)
+      if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 259, __pyx_L1_error)
       __Pyx_INCREF(__pyx_t_5);
       #else
       {
         PyObject *__pyx_temp[1] = {__pyx_mstate_global->__pyx_n_u_payload};
         __pyx_t_5 = __Pyx_MakeKwargDict(__pyx_temp, __pyx_callargs+1, 1);
-        if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 195, __pyx_L1_error)
+        if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 259, __pyx_L1_error)
         __Pyx_GOTREF(__pyx_t_5);
       }
       #endif
@@ -7354,7 +8102,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_ksuid(CYTHON_UNUSED PyObject *__pyx_s
       #endif
       __Pyx_DECREF(__pyx_t_5); __pyx_t_5 = 0;
       __Pyx_DECREF(__pyx_t_7); __pyx_t_7 = 0;
-      if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 195, __pyx_L1_error)
+      if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 259, __pyx_L1_error)
       __Pyx_GOTREF(__pyx_t_3);
     }
     {
@@ -7368,7 +8116,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_ksuid(CYTHON_UNUSED PyObject *__pyx_s
     __pyx_t_3 = 0;
     goto __pyx_L0;
 
-    /* "cyksuid/_ksuid.pyx":194
+    /* "cyksuid/_ksuid.pyx":258
  * 
  *     cdef bytes payload = rand_func(ksuid_cls.PAYLOAD_LENGTH_IN_BYTES)
  *     if time_func is None:             # <<<<<<<<<<<<<<
@@ -7377,7 +8125,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_ksuid(CYTHON_UNUSED PyObject *__pyx_s
 */
   }
 
-  /* "cyksuid/_ksuid.pyx":197
+  /* "cyksuid/_ksuid.pyx":261
  *         return ksuid_cls(payload=payload)
  * 
  *     cdef double ts = time_func()             # <<<<<<<<<<<<<<
@@ -7404,14 +8152,14 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_ksuid(CYTHON_UNUSED PyObject *__pyx_s
     __pyx_t_3 = __Pyx_PyObject_FastCall((PyObject*)__pyx_t_5, __pyx_callargs+__pyx_t_6, (1-__pyx_t_6) | (__pyx_t_6*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
     __Pyx_XDECREF(__pyx_t_7); __pyx_t_7 = 0;
     __Pyx_DECREF(__pyx_t_5); __pyx_t_5 = 0;
-    if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 197, __pyx_L1_error)
+    if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 261, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_3);
   }
-  __pyx_t_8 = __Pyx_PyFloat_AsDouble(__pyx_t_3); if (unlikely((__pyx_t_8 == (double)-1) && PyErr_Occurred())) __PYX_ERR(0, 197, __pyx_L1_error)
+  __pyx_t_8 = __Pyx_PyFloat_AsDouble(__pyx_t_3); if (unlikely((__pyx_t_8 == (double)-1) && PyErr_Occurred())) __PYX_ERR(0, 261, __pyx_L1_error)
   __Pyx_DECREF(__pyx_t_3); __pyx_t_3 = 0;
   __pyx_v_ts = __pyx_t_8;
 
-  /* "cyksuid/_ksuid.pyx":198
+  /* "cyksuid/_ksuid.pyx":262
  * 
  *     cdef double ts = time_func()
  *     return ksuid_cls(ts, payload)             # <<<<<<<<<<<<<<
@@ -7421,7 +8169,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_ksuid(CYTHON_UNUSED PyObject *__pyx_s
   __pyx_t_5 = NULL;
   __Pyx_INCREF(__pyx_v_ksuid_cls);
   __pyx_t_7 = __pyx_v_ksuid_cls; 
-  __pyx_t_4 = PyFloat_FromDouble(__pyx_v_ts); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 198, __pyx_L1_error)
+  __pyx_t_4 = PyFloat_FromDouble(__pyx_v_ts); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 262, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_4);
   __pyx_t_6 = 1;
   #if CYTHON_UNPACK_METHODS
@@ -7441,7 +8189,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_ksuid(CYTHON_UNUSED PyObject *__pyx_s
     __Pyx_XDECREF(__pyx_t_5); __pyx_t_5 = 0;
     __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
     __Pyx_DECREF(__pyx_t_7); __pyx_t_7 = 0;
-    if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 198, __pyx_L1_error)
+    if (unlikely(!__pyx_t_3)) __PYX_ERR(0, 262, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_3);
   }
   {
@@ -7455,7 +8203,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_ksuid(CYTHON_UNUSED PyObject *__pyx_s
   __pyx_t_3 = 0;
   goto __pyx_L0;
 
-  /* "cyksuid/_ksuid.pyx":179
+  /* "cyksuid/_ksuid.pyx":243
  * 
  * 
  * def ksuid(time_func=None, rand_func=None, ksuid_cls=Ksuid):             # <<<<<<<<<<<<<<
@@ -7480,7 +8228,7 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_ksuid(CYTHON_UNUSED PyObject *__pyx_s
   return __pyx_r;
 }
 
-/* "cyksuid/_ksuid.pyx":201
+/* "cyksuid/_ksuid.pyx":265
  * 
  * 
  * def parse(object s, object ksuid_cls=None):             # <<<<<<<<<<<<<<
@@ -7529,35 +8277,35 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   {
     PyObject ** const __pyx_pyargnames[] = {&__pyx_mstate_global->__pyx_n_u_s,&__pyx_mstate_global->__pyx_n_u_ksuid_cls,0};
     const Py_ssize_t __pyx_kwds_len = (__pyx_kwds) ? __Pyx_NumKwargs_FASTCALL(__pyx_kwds) : 0;
-    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 201, __pyx_L3_error)
+    if (unlikely(__pyx_kwds_len < 0)) __PYX_ERR(0, 265, __pyx_L3_error)
     if (__pyx_kwds_len > 0) {
       switch (__pyx_nargs) {
         case  2:
         values[1] = __Pyx_ArgRef_FASTCALL(__pyx_args, 1);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 201, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 265, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  1:
         values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 201, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 265, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  0: break;
         default: goto __pyx_L5_argtuple_error;
       }
       const Py_ssize_t kwd_pos_args = __pyx_nargs;
-      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "parse", 0) < (0)) __PYX_ERR(0, 201, __pyx_L3_error)
+      if (__Pyx_ParseKeywords(__pyx_kwds, __pyx_kwvalues, __pyx_pyargnames, 0, values, kwd_pos_args, __pyx_kwds_len, "parse", 0) < (0)) __PYX_ERR(0, 265, __pyx_L3_error)
       if (!values[1]) values[1] = __Pyx_NewRef(((PyObject *)Py_None));
       for (Py_ssize_t i = __pyx_nargs; i < 1; i++) {
-        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("parse", 0, 1, 2, i); __PYX_ERR(0, 201, __pyx_L3_error) }
+        if (unlikely(!values[i])) { __Pyx_RaiseArgtupleInvalid("parse", 0, 1, 2, i); __PYX_ERR(0, 265, __pyx_L3_error) }
       }
     } else {
       switch (__pyx_nargs) {
         case  2:
         values[1] = __Pyx_ArgRef_FASTCALL(__pyx_args, 1);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 201, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[1])) __PYX_ERR(0, 265, __pyx_L3_error)
         CYTHON_FALLTHROUGH;
         case  1:
         values[0] = __Pyx_ArgRef_FASTCALL(__pyx_args, 0);
-        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 201, __pyx_L3_error)
+        if (!CYTHON_ASSUME_SAFE_MACROS && unlikely(!values[0])) __PYX_ERR(0, 265, __pyx_L3_error)
         break;
         default: goto __pyx_L5_argtuple_error;
       }
@@ -7568,7 +8316,7 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
   }
   goto __pyx_L6_skip;
   __pyx_L5_argtuple_error:;
-  __Pyx_RaiseArgtupleInvalid("parse", 0, 1, 2, __pyx_nargs); __PYX_ERR(0, 201, __pyx_L3_error)
+  __Pyx_RaiseArgtupleInvalid("parse", 0, 1, 2, __pyx_nargs); __PYX_ERR(0, 265, __pyx_L3_error)
   __pyx_L6_skip:;
   goto __pyx_L4_argument_unpacking_done;
   __pyx_L3_error:;
@@ -7590,138 +8338,138 @@ PyObject *__pyx_args, PyObject *__pyx_kwds
 }
 
 static PyObject *__pyx_pf_7cyksuid_6_ksuid_2parse(CYTHON_UNUSED PyObject *__pyx_self, PyObject *__pyx_v_s, PyObject *__pyx_v_ksuid_cls) {
-  PyObject *__pyx_v_buf = 0;
+  char const *__pyx_v_buf;
   Py_ssize_t __pyx_v_buf_size;
+  uint8_t __pyx_v_raw[__pyx_e_7cyksuid_11fast_base62_BASE62_BYTE_LENGTH];
+  struct __pyx_obj_7cyksuid_6_ksuid__KsuidMixin *__pyx_v_uid = 0;
   PyObject *__pyx_r = NULL;
   __Pyx_RefNannyDeclarations
   int __pyx_t_1;
-  PyObject *__pyx_t_2 = NULL;
-  PyObject *__pyx_t_3 = NULL;
-  PyObject *__pyx_t_4 = NULL;
-  size_t __pyx_t_5;
-  Py_ssize_t __pyx_t_6;
-  int __pyx_t_7;
-  char const *__pyx_t_8;
-  PyObject *__pyx_t_9 = NULL;
+  char const *__pyx_t_2;
+  char const *__pyx_t_3;
+  Py_ssize_t __pyx_t_4;
+  PyObject *__pyx_t_5 = NULL;
+  PyObject *__pyx_t_6 = NULL;
+  PyObject *__pyx_t_7 = NULL;
+  size_t __pyx_t_8;
+  int __pyx_t_9;
+  int __pyx_t_10;
+  PyObject *__pyx_t_11 = NULL;
   int __pyx_lineno = 0;
   const char *__pyx_filename = NULL;
   int __pyx_clineno = 0;
   __Pyx_RefNannySetupContext("parse", 0);
   __Pyx_INCREF(__pyx_v_ksuid_cls);
 
-  /* "cyksuid/_ksuid.pyx":205
- * 
- *     cdef bytes buf
+  /* "cyksuid/_ksuid.pyx":272
+ *     cdef uint8_t raw[BASE62_BYTE_LENGTH]
+ *     cdef _KsuidMixin uid
  *     if isinstance(s, str):             # <<<<<<<<<<<<<<
- *         buf = (<str>s).encode('utf-8')
+ *         buf = PyUnicode_AsUTF8AndSize(s, &buf_size)
  *     elif isinstance(s, bytes):
 */
   __pyx_t_1 = PyUnicode_Check(__pyx_v_s); 
   if (__pyx_t_1) {
 
 
-    /* "cyksuid/_ksuid.pyx":206
- *     cdef bytes buf
+    /* "cyksuid/_ksuid.pyx":273
+ *     cdef _KsuidMixin uid
  *     if isinstance(s, str):
- *         buf = (<str>s).encode('utf-8')             # <<<<<<<<<<<<<<
+ *         buf = PyUnicode_AsUTF8AndSize(s, &buf_size)             # <<<<<<<<<<<<<<
  *     elif isinstance(s, bytes):
  *         buf = <bytes>s
 */
-    if (unlikely(__pyx_v_s == Py_None)) {
-      PyErr_Format(PyExc_AttributeError, "\047NoneType\047 object has no attribute \047%.30s\047", "encode");
-      __PYX_ERR(0, 206, __pyx_L1_error)
-    }
-    __pyx_t_2 = PyUnicode_AsUTF8String(((PyObject*)__pyx_v_s)); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 206, __pyx_L1_error)
-    __Pyx_GOTREF(__pyx_t_2);
-    __pyx_v_buf = ((PyObject*)__pyx_t_2);
-    __pyx_t_2 = 0;
+    __pyx_t_2 = PyUnicode_AsUTF8AndSize(__pyx_v_s, (&__pyx_v_buf_size)); if (unlikely(__pyx_t_2 == ((void *)NULL))) __PYX_ERR(0, 273, __pyx_L1_error)
+    __pyx_v_buf = __pyx_t_2;
 
-    /* "cyksuid/_ksuid.pyx":205
- * 
- *     cdef bytes buf
+    /* "cyksuid/_ksuid.pyx":272
+ *     cdef uint8_t raw[BASE62_BYTE_LENGTH]
+ *     cdef _KsuidMixin uid
  *     if isinstance(s, str):             # <<<<<<<<<<<<<<
- *         buf = (<str>s).encode('utf-8')
+ *         buf = PyUnicode_AsUTF8AndSize(s, &buf_size)
  *     elif isinstance(s, bytes):
 */
     goto __pyx_L3;
   }
 
-  /* "cyksuid/_ksuid.pyx":207
+  /* "cyksuid/_ksuid.pyx":274
  *     if isinstance(s, str):
- *         buf = (<str>s).encode('utf-8')
+ *         buf = PyUnicode_AsUTF8AndSize(s, &buf_size)
  *     elif isinstance(s, bytes):             # <<<<<<<<<<<<<<
  *         buf = <bytes>s
- *     else:
+ *         buf_size = len(<bytes>s)
 */
   __pyx_t_1 = PyBytes_Check(__pyx_v_s); 
   if (likely(__pyx_t_1)) {
 
 
-    /* "cyksuid/_ksuid.pyx":208
- *         buf = (<str>s).encode('utf-8')
+    /* "cyksuid/_ksuid.pyx":275
+ *         buf = PyUnicode_AsUTF8AndSize(s, &buf_size)
  *     elif isinstance(s, bytes):
  *         buf = <bytes>s             # <<<<<<<<<<<<<<
+ *         buf_size = len(<bytes>s)
+ *     else:
+*/
+    if (unlikely(__pyx_v_s == Py_None)) {
+      PyErr_SetString(PyExc_TypeError, "expected bytes, NoneType found");
+      __PYX_ERR(0, 275, __pyx_L1_error)
+    }
+    __pyx_t_3 = __Pyx_PyBytes_AsString(__pyx_v_s); if (unlikely((!__pyx_t_3) && PyErr_Occurred())) __PYX_ERR(0, 275, __pyx_L1_error)
+    __pyx_v_buf = __pyx_t_3;
+
+    /* "cyksuid/_ksuid.pyx":276
+ *     elif isinstance(s, bytes):
+ *         buf = <bytes>s
+ *         buf_size = len(<bytes>s)             # <<<<<<<<<<<<<<
  *     else:
  *         raise TypeError("Expect str or bytes, got %r" % type(s))
 */
-    __pyx_t_2 = __pyx_v_s;
-    __Pyx_INCREF(__pyx_t_2);
-    __pyx_v_buf = ((PyObject*)__pyx_t_2);
-    __pyx_t_2 = 0;
+    if (unlikely(__pyx_v_s == Py_None)) {
+      PyErr_SetString(PyExc_TypeError, "object of type \047NoneType\047 has no len()");
+      __PYX_ERR(0, 276, __pyx_L1_error)
+    }
+    __pyx_t_4 = __Pyx_PyBytes_GET_SIZE(((PyObject*)__pyx_v_s)); if (unlikely(__pyx_t_4 == ((Py_ssize_t)-1))) __PYX_ERR(0, 276, __pyx_L1_error)
+    __pyx_v_buf_size = __pyx_t_4;
 
-    /* "cyksuid/_ksuid.pyx":207
+    /* "cyksuid/_ksuid.pyx":274
  *     if isinstance(s, str):
- *         buf = (<str>s).encode('utf-8')
+ *         buf = PyUnicode_AsUTF8AndSize(s, &buf_size)
  *     elif isinstance(s, bytes):             # <<<<<<<<<<<<<<
  *         buf = <bytes>s
- *     else:
+ *         buf_size = len(<bytes>s)
 */
     goto __pyx_L3;
   }
 
-  /* "cyksuid/_ksuid.pyx":210
- *         buf = <bytes>s
+  /* "cyksuid/_ksuid.pyx":278
+ *         buf_size = len(<bytes>s)
  *     else:
  *         raise TypeError("Expect str or bytes, got %r" % type(s))             # <<<<<<<<<<<<<<
  * 
- *     buf_size = len(buf)
+ *     if buf_size != BASE62_ENCODED_LENGTH:
 */
   /*else*/ {
-    __pyx_t_3 = NULL;
-    __pyx_t_4 = __Pyx_PyUnicode_FormatSafe(__pyx_mstate_global->__pyx_kp_u_Expect_str_or_bytes_got_r, ((PyObject *)Py_TYPE(__pyx_v_s))); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 210, __pyx_L1_error)
-    __Pyx_GOTREF(__pyx_t_4);
-    __pyx_t_5 = 1;
+    __pyx_t_6 = NULL;
+    __pyx_t_7 = __Pyx_PyUnicode_FormatSafe(__pyx_mstate_global->__pyx_kp_u_Expect_str_or_bytes_got_r, ((PyObject *)Py_TYPE(__pyx_v_s))); if (unlikely(!__pyx_t_7)) __PYX_ERR(0, 278, __pyx_L1_error)
+    __Pyx_GOTREF(__pyx_t_7);
+    __pyx_t_8 = 1;
     {
-      PyObject *__pyx_callargs[2] = {__pyx_t_3, __pyx_t_4};
-      __pyx_t_2 = __Pyx_PyObject_FastCall((PyObject*)(((PyTypeObject*)PyExc_TypeError)), __pyx_callargs+__pyx_t_5, (2-__pyx_t_5) | (__pyx_t_5*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
-      __Pyx_XDECREF(__pyx_t_3); __pyx_t_3 = 0;
-      __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
-      if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 210, __pyx_L1_error)
-      __Pyx_GOTREF(__pyx_t_2);
+      PyObject *__pyx_callargs[2] = {__pyx_t_6, __pyx_t_7};
+      __pyx_t_5 = __Pyx_PyObject_FastCall((PyObject*)(((PyTypeObject*)PyExc_TypeError)), __pyx_callargs+__pyx_t_8, (2-__pyx_t_8) | (__pyx_t_8*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
+      __Pyx_XDECREF(__pyx_t_6); __pyx_t_6 = 0;
+      __Pyx_DECREF(__pyx_t_7); __pyx_t_7 = 0;
+      if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 278, __pyx_L1_error)
+      __Pyx_GOTREF(__pyx_t_5);
     }
-    __Pyx_Raise(__pyx_t_2, 0, 0, 0);
-    __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
-    __PYX_ERR(0, 210, __pyx_L1_error)
+    __Pyx_Raise(__pyx_t_5, 0, 0, 0);
+    __Pyx_DECREF(__pyx_t_5); __pyx_t_5 = 0;
+    __PYX_ERR(0, 278, __pyx_L1_error)
   }
   __pyx_L3:;
 
-  /* "cyksuid/_ksuid.pyx":212
+  /* "cyksuid/_ksuid.pyx":280
  *         raise TypeError("Expect str or bytes, got %r" % type(s))
  * 
- *     buf_size = len(buf)             # <<<<<<<<<<<<<<
- *     if buf_size != BASE62_ENCODED_LENGTH:
- *         raise TypeError("invalid encoded KSUID string")
-*/
-  if (unlikely(__pyx_v_buf == Py_None)) {
-    PyErr_SetString(PyExc_TypeError, "object of type \047NoneType\047 has no len()");
-    __PYX_ERR(0, 212, __pyx_L1_error)
-  }
-  __pyx_t_6 = __Pyx_PyBytes_GET_SIZE(__pyx_v_buf); if (unlikely(__pyx_t_6 == ((Py_ssize_t)-1))) __PYX_ERR(0, 212, __pyx_L1_error)
-  __pyx_v_buf_size = __pyx_t_6;
-
-  /* "cyksuid/_ksuid.pyx":213
- * 
- *     buf_size = len(buf)
  *     if buf_size != BASE62_ENCODED_LENGTH:             # <<<<<<<<<<<<<<
  *         raise TypeError("invalid encoded KSUID string")
  * 
@@ -7731,119 +8479,260 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_2parse(CYTHON_UNUSED PyObject *__pyx_
   if (unlikely(__pyx_t_1)) {
 
 
-    /* "cyksuid/_ksuid.pyx":214
- *     buf_size = len(buf)
+    /* "cyksuid/_ksuid.pyx":281
+ * 
  *     if buf_size != BASE62_ENCODED_LENGTH:
  *         raise TypeError("invalid encoded KSUID string")             # <<<<<<<<<<<<<<
  * 
  *     if not ksuid_cls:
 */
-    __pyx_t_4 = NULL;
-    __pyx_t_5 = 1;
+    __pyx_t_7 = NULL;
+    __pyx_t_8 = 1;
     {
-      PyObject *__pyx_callargs[2] = {__pyx_t_4, __pyx_mstate_global->__pyx_kp_u_invalid_encoded_KSUID_string};
-      __pyx_t_2 = __Pyx_PyObject_FastCall((PyObject*)(((PyTypeObject*)PyExc_TypeError)), __pyx_callargs+__pyx_t_5, (2-__pyx_t_5) | (__pyx_t_5*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
-      __Pyx_XDECREF(__pyx_t_4); __pyx_t_4 = 0;
-      if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 214, __pyx_L1_error)
-      __Pyx_GOTREF(__pyx_t_2);
+      PyObject *__pyx_callargs[2] = {__pyx_t_7, __pyx_mstate_global->__pyx_kp_u_invalid_encoded_KSUID_string};
+      __pyx_t_5 = __Pyx_PyObject_FastCall((PyObject*)(((PyTypeObject*)PyExc_TypeError)), __pyx_callargs+__pyx_t_8, (2-__pyx_t_8) | (__pyx_t_8*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
+      __Pyx_XDECREF(__pyx_t_7); __pyx_t_7 = 0;
+      if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 281, __pyx_L1_error)
+      __Pyx_GOTREF(__pyx_t_5);
     }
-    __Pyx_Raise(__pyx_t_2, 0, 0, 0);
-    __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
-    __PYX_ERR(0, 214, __pyx_L1_error)
+    __Pyx_Raise(__pyx_t_5, 0, 0, 0);
+    __Pyx_DECREF(__pyx_t_5); __pyx_t_5 = 0;
+    __PYX_ERR(0, 281, __pyx_L1_error)
 
-    /* "cyksuid/_ksuid.pyx":213
+    /* "cyksuid/_ksuid.pyx":280
+ *         raise TypeError("Expect str or bytes, got %r" % type(s))
  * 
- *     buf_size = len(buf)
  *     if buf_size != BASE62_ENCODED_LENGTH:             # <<<<<<<<<<<<<<
  *         raise TypeError("invalid encoded KSUID string")
  * 
 */
   }
 
-  /* "cyksuid/_ksuid.pyx":216
+  /* "cyksuid/_ksuid.pyx":283
  *         raise TypeError("invalid encoded KSUID string")
  * 
  *     if not ksuid_cls:             # <<<<<<<<<<<<<<
  *         ksuid_cls = Ksuid
- *     return ksuid_cls(_fast_b62decode(buf, buf_size))
+ *     _fast_b62decode_into(raw, buf, buf_size)
 */
-  __pyx_t_1 = __Pyx_PyObject_IsTrue(__pyx_v_ksuid_cls); if (unlikely((__pyx_t_1 < 0))) __PYX_ERR(0, 216, __pyx_L1_error)
-  __pyx_t_7 = (!__pyx_t_1);
+  __pyx_t_1 = __Pyx_PyObject_IsTrue(__pyx_v_ksuid_cls); if (unlikely((__pyx_t_1 < 0))) __PYX_ERR(0, 283, __pyx_L1_error)
+  __pyx_t_9 = (!__pyx_t_1);
 
 
-  if (__pyx_t_7) {
+  if (__pyx_t_9) {
 
 
-    /* "cyksuid/_ksuid.pyx":217
+    /* "cyksuid/_ksuid.pyx":284
  * 
  *     if not ksuid_cls:
  *         ksuid_cls = Ksuid             # <<<<<<<<<<<<<<
- *     return ksuid_cls(_fast_b62decode(buf, buf_size))
- * 
+ *     _fast_b62decode_into(raw, buf, buf_size)
+ *     # Only the built-in constructors are known to do a plain raw assignment.
 */
     __Pyx_INCREF((PyObject *)__pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid_Ksuid);
     __Pyx_DECREF_SET(__pyx_v_ksuid_cls, ((PyObject *)__pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid_Ksuid));
 
-    /* "cyksuid/_ksuid.pyx":216
+    /* "cyksuid/_ksuid.pyx":283
  *         raise TypeError("invalid encoded KSUID string")
  * 
  *     if not ksuid_cls:             # <<<<<<<<<<<<<<
  *         ksuid_cls = Ksuid
- *     return ksuid_cls(_fast_b62decode(buf, buf_size))
+ *     _fast_b62decode_into(raw, buf, buf_size)
 */
   }
 
-  /* "cyksuid/_ksuid.pyx":218
+  /* "cyksuid/_ksuid.pyx":285
  *     if not ksuid_cls:
  *         ksuid_cls = Ksuid
- *     return ksuid_cls(_fast_b62decode(buf, buf_size))             # <<<<<<<<<<<<<<
+ *     _fast_b62decode_into(raw, buf, buf_size)             # <<<<<<<<<<<<<<
+ *     # Only the built-in constructors are known to do a plain raw assignment.
+ *     if ksuid_cls is Ksuid:
+*/
+  __pyx_t_10 = __pyx_f_7cyksuid_11fast_base62__fast_b62decode_into(__pyx_v_raw, __pyx_v_buf, __pyx_v_buf_size); if (unlikely(__pyx_t_10 == ((int)-1))) __PYX_ERR(0, 285, __pyx_L1_error)
+
+
+  /* "cyksuid/_ksuid.pyx":287
+ *     _fast_b62decode_into(raw, buf, buf_size)
+ *     # Only the built-in constructors are known to do a plain raw assignment.
+ *     if ksuid_cls is Ksuid:             # <<<<<<<<<<<<<<
+ *         uid = Ksuid.__new__(Ksuid)
+ *     elif ksuid_cls is Ksuid40:
+*/
+  __pyx_t_9 = (__pyx_v_ksuid_cls == ((PyObject *)__pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid_Ksuid));
+  if (__pyx_t_9) {
+
+
+    /* "cyksuid/_ksuid.pyx":288
+ *     # Only the built-in constructors are known to do a plain raw assignment.
+ *     if ksuid_cls is Ksuid:
+ *         uid = Ksuid.__new__(Ksuid)             # <<<<<<<<<<<<<<
+ *     elif ksuid_cls is Ksuid40:
+ *         uid = Ksuid40.__new__(Ksuid40)
+*/
+    __pyx_t_5 = ((PyObject *)__pyx_tp_new_7cyksuid_6_ksuid_Ksuid(((PyTypeObject *)__pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid_Ksuid), __pyx_mstate_global->__pyx_empty_tuple, NULL)); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 288, __pyx_L1_error)
+    __Pyx_GOTREF(__pyx_t_5);
+    if (!(likely(__Pyx_TypeTest(((PyObject *)__pyx_t_5), __pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid__KsuidMixin)))) __PYX_ERR(0, 288, __pyx_L1_error)
+    __pyx_v_uid = ((struct __pyx_obj_7cyksuid_6_ksuid__KsuidMixin *)__pyx_t_5);
+    __pyx_t_5 = 0;
+
+    /* "cyksuid/_ksuid.pyx":287
+ *     _fast_b62decode_into(raw, buf, buf_size)
+ *     # Only the built-in constructors are known to do a plain raw assignment.
+ *     if ksuid_cls is Ksuid:             # <<<<<<<<<<<<<<
+ *         uid = Ksuid.__new__(Ksuid)
+ *     elif ksuid_cls is Ksuid40:
+*/
+    goto __pyx_L6;
+  }
+
+  /* "cyksuid/_ksuid.pyx":289
+ *     if ksuid_cls is Ksuid:
+ *         uid = Ksuid.__new__(Ksuid)
+ *     elif ksuid_cls is Ksuid40:             # <<<<<<<<<<<<<<
+ *         uid = Ksuid40.__new__(Ksuid40)
+ *     elif ksuid_cls is Ksuid48:
+*/
+  __pyx_t_9 = (__pyx_v_ksuid_cls == ((PyObject *)__pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid_Ksuid40));
+  if (__pyx_t_9) {
+
+
+    /* "cyksuid/_ksuid.pyx":290
+ *         uid = Ksuid.__new__(Ksuid)
+ *     elif ksuid_cls is Ksuid40:
+ *         uid = Ksuid40.__new__(Ksuid40)             # <<<<<<<<<<<<<<
+ *     elif ksuid_cls is Ksuid48:
+ *         uid = Ksuid48.__new__(Ksuid48)
+*/
+    __pyx_t_5 = ((PyObject *)__pyx_tp_new_7cyksuid_6_ksuid_Ksuid40(((PyTypeObject *)__pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid_Ksuid40), __pyx_mstate_global->__pyx_empty_tuple, NULL)); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 290, __pyx_L1_error)
+    __Pyx_GOTREF(__pyx_t_5);
+    if (!(likely(__Pyx_TypeTest(((PyObject *)__pyx_t_5), __pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid__KsuidMixin)))) __PYX_ERR(0, 290, __pyx_L1_error)
+    __pyx_v_uid = ((struct __pyx_obj_7cyksuid_6_ksuid__KsuidMixin *)__pyx_t_5);
+    __pyx_t_5 = 0;
+
+    /* "cyksuid/_ksuid.pyx":289
+ *     if ksuid_cls is Ksuid:
+ *         uid = Ksuid.__new__(Ksuid)
+ *     elif ksuid_cls is Ksuid40:             # <<<<<<<<<<<<<<
+ *         uid = Ksuid40.__new__(Ksuid40)
+ *     elif ksuid_cls is Ksuid48:
+*/
+    goto __pyx_L6;
+  }
+
+  /* "cyksuid/_ksuid.pyx":291
+ *     elif ksuid_cls is Ksuid40:
+ *         uid = Ksuid40.__new__(Ksuid40)
+ *     elif ksuid_cls is Ksuid48:             # <<<<<<<<<<<<<<
+ *         uid = Ksuid48.__new__(Ksuid48)
+ *     else:
+*/
+  __pyx_t_9 = (__pyx_v_ksuid_cls == ((PyObject *)__pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid_Ksuid48));
+  if (__pyx_t_9) {
+
+
+    /* "cyksuid/_ksuid.pyx":292
+ *         uid = Ksuid40.__new__(Ksuid40)
+ *     elif ksuid_cls is Ksuid48:
+ *         uid = Ksuid48.__new__(Ksuid48)             # <<<<<<<<<<<<<<
+ *     else:
+ *         return ksuid_cls(raw[:BASE62_BYTE_LENGTH])
+*/
+    __pyx_t_5 = ((PyObject *)__pyx_tp_new_7cyksuid_6_ksuid_Ksuid48(((PyTypeObject *)__pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid_Ksuid48), __pyx_mstate_global->__pyx_empty_tuple, NULL)); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 292, __pyx_L1_error)
+    __Pyx_GOTREF(__pyx_t_5);
+    if (!(likely(__Pyx_TypeTest(((PyObject *)__pyx_t_5), __pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid__KsuidMixin)))) __PYX_ERR(0, 292, __pyx_L1_error)
+    __pyx_v_uid = ((struct __pyx_obj_7cyksuid_6_ksuid__KsuidMixin *)__pyx_t_5);
+    __pyx_t_5 = 0;
+
+    /* "cyksuid/_ksuid.pyx":291
+ *     elif ksuid_cls is Ksuid40:
+ *         uid = Ksuid40.__new__(Ksuid40)
+ *     elif ksuid_cls is Ksuid48:             # <<<<<<<<<<<<<<
+ *         uid = Ksuid48.__new__(Ksuid48)
+ *     else:
+*/
+    goto __pyx_L6;
+  }
+
+  /* "cyksuid/_ksuid.pyx":294
+ *         uid = Ksuid48.__new__(Ksuid48)
+ *     else:
+ *         return ksuid_cls(raw[:BASE62_BYTE_LENGTH])             # <<<<<<<<<<<<<<
+ *     uid.uid_.assign(raw, BASE62_BYTE_LENGTH)
+ *     return uid
+*/
+  /*else*/ {
+    __pyx_t_7 = NULL;
+    __Pyx_INCREF(__pyx_v_ksuid_cls);
+    __pyx_t_6 = __pyx_v_ksuid_cls; 
+    __pyx_t_11 = __Pyx_PyBytes_FromStringAndSize(((char const *)__pyx_v_raw) + 0, __pyx_e_7cyksuid_11fast_base62_BASE62_BYTE_LENGTH - 0); if (unlikely(!__pyx_t_11)) __PYX_ERR(0, 294, __pyx_L1_error)
+    __Pyx_GOTREF(__pyx_t_11);
+    __pyx_t_8 = 1;
+    #if CYTHON_UNPACK_METHODS
+    if (unlikely(PyMethod_Check(__pyx_t_6))) {
+      __pyx_t_7 = PyMethod_GET_SELF(__pyx_t_6);
+      assert(__pyx_t_7);
+      PyObject* __pyx__function = PyMethod_GET_FUNCTION(__pyx_t_6);
+      __Pyx_INCREF(__pyx_t_7);
+      __Pyx_INCREF(__pyx__function);
+      __Pyx_DECREF_SET(__pyx_t_6, __pyx__function);
+      __pyx_t_8 = 0;
+    }
+    #endif
+    {
+      PyObject *__pyx_callargs[2] = {__pyx_t_7, __pyx_t_11};
+      __pyx_t_5 = __Pyx_PyObject_FastCall((PyObject*)__pyx_t_6, __pyx_callargs+__pyx_t_8, (2-__pyx_t_8) | (__pyx_t_8*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
+      __Pyx_XDECREF(__pyx_t_7); __pyx_t_7 = 0;
+      __Pyx_DECREF(__pyx_t_11); __pyx_t_11 = 0;
+      __Pyx_DECREF(__pyx_t_6); __pyx_t_6 = 0;
+      if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 294, __pyx_L1_error)
+      __Pyx_GOTREF(__pyx_t_5);
+    }
+    {
+      PyObject *__pyx_temp;
+      {
+        __pyx_temp = __pyx_r;
+        __pyx_r = __pyx_t_5;
+      }
+      __Pyx_XDECREF(__pyx_temp);
+    }
+    __pyx_t_5 = 0;
+    goto __pyx_L0;
+  }
+  __pyx_L6:;
+
+  /* "cyksuid/_ksuid.pyx":295
+ *     else:
+ *         return ksuid_cls(raw[:BASE62_BYTE_LENGTH])
+ *     uid.uid_.assign(raw, BASE62_BYTE_LENGTH)             # <<<<<<<<<<<<<<
+ *     return uid
+ * 
+*/
+  try {
+    __pyx_v_uid->uid_->assign(__pyx_v_raw, __pyx_e_7cyksuid_11fast_base62_BASE62_BYTE_LENGTH);
+  } catch(...) {
+    __Pyx_CppExn2PyErr();
+    __PYX_ERR(0, 295, __pyx_L1_error)
+  }
+
+  /* "cyksuid/_ksuid.pyx":296
+ *         return ksuid_cls(raw[:BASE62_BYTE_LENGTH])
+ *     uid.uid_.assign(raw, BASE62_BYTE_LENGTH)
+ *     return uid             # <<<<<<<<<<<<<<
  * 
  * 
 */
-  __pyx_t_4 = NULL;
-  __Pyx_INCREF(__pyx_v_ksuid_cls);
-  __pyx_t_3 = __pyx_v_ksuid_cls; 
-  if (unlikely(__pyx_v_buf == Py_None)) {
-    PyErr_SetString(PyExc_TypeError, "expected bytes, NoneType found");
-    __PYX_ERR(0, 218, __pyx_L1_error)
-  }
-  __pyx_t_8 = __Pyx_PyBytes_AsString(__pyx_v_buf); if (unlikely((!__pyx_t_8) && PyErr_Occurred())) __PYX_ERR(0, 218, __pyx_L1_error)
-  __pyx_t_9 = __pyx_f_7cyksuid_11fast_base62__fast_b62decode(__pyx_t_8, __pyx_v_buf_size); if (unlikely(!__pyx_t_9)) __PYX_ERR(0, 218, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_9);
-
-  __pyx_t_5 = 1;
-  #if CYTHON_UNPACK_METHODS
-  if (unlikely(PyMethod_Check(__pyx_t_3))) {
-    __pyx_t_4 = PyMethod_GET_SELF(__pyx_t_3);
-    assert(__pyx_t_4);
-    PyObject* __pyx__function = PyMethod_GET_FUNCTION(__pyx_t_3);
-    __Pyx_INCREF(__pyx_t_4);
-    __Pyx_INCREF(__pyx__function);
-    __Pyx_DECREF_SET(__pyx_t_3, __pyx__function);
-    __pyx_t_5 = 0;
-  }
-  #endif
-  {
-    PyObject *__pyx_callargs[2] = {__pyx_t_4, __pyx_t_9};
-    __pyx_t_2 = __Pyx_PyObject_FastCall((PyObject*)__pyx_t_3, __pyx_callargs+__pyx_t_5, (2-__pyx_t_5) | (__pyx_t_5*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
-    __Pyx_XDECREF(__pyx_t_4); __pyx_t_4 = 0;
-    __Pyx_DECREF(__pyx_t_9); __pyx_t_9 = 0;
-    __Pyx_DECREF(__pyx_t_3); __pyx_t_3 = 0;
-    if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 218, __pyx_L1_error)
-    __Pyx_GOTREF(__pyx_t_2);
-  }
   {
     PyObject *__pyx_temp;
     {
       __pyx_temp = __pyx_r;
-      __pyx_r = __pyx_t_2;
+      __Pyx_INCREF((PyObject *)__pyx_v_uid);
+      __pyx_r = ((PyObject *)__pyx_v_uid);
     }
     __Pyx_XDECREF(__pyx_temp);
   }
-  __pyx_t_2 = 0;
   goto __pyx_L0;
 
-  /* "cyksuid/_ksuid.pyx":201
+  /* "cyksuid/_ksuid.pyx":265
  * 
  * 
  * def parse(object s, object ksuid_cls=None):             # <<<<<<<<<<<<<<
@@ -7853,15 +8742,17 @@ static PyObject *__pyx_pf_7cyksuid_6_ksuid_2parse(CYTHON_UNUSED PyObject *__pyx_
 
   /* function exit code */
   __pyx_L1_error:;
-  __Pyx_XDECREF(__pyx_t_2);
-  __Pyx_XDECREF(__pyx_t_3);
-  __Pyx_XDECREF(__pyx_t_4);
-  __Pyx_XDECREF(__pyx_t_9);
+  __Pyx_XDECREF(__pyx_t_5);
+  __Pyx_XDECREF(__pyx_t_6);
+  __Pyx_XDECREF(__pyx_t_7);
+  __Pyx_XDECREF(__pyx_t_11);
   __Pyx_AddTraceback("cyksuid._ksuid.parse", __pyx_clineno, __pyx_lineno, __pyx_filename);
   __pyx_r = NULL;
   __pyx_L0:;
-  __Pyx_XDECREF(__pyx_v_buf);
 
+
+
+  __Pyx_XDECREF((PyObject *)__pyx_v_uid);
   __Pyx_XDECREF(__pyx_v_ksuid_cls);
   __Pyx_XGIVEREF(__pyx_r);
   __Pyx_RefNannyFinishContext();
@@ -8545,6 +9436,175 @@ static PyTypeObject __pyx_type_7cyksuid_6_ksuid_Ksuid48 = {
 };
 #endif
 
+static PyObject *__pyx_tp_new__initialisation_7cyksuid_6_ksuid_FastGenerator(PyObject *o, 
+#if CYTHON_VECTORCALL_TPNEW
+    CYTHON_UNUSED PyObject *const *args, CYTHON_UNUSED Py_ssize_t nargs, CYTHON_UNUSED PyObject *kwnames
+#else
+    CYTHON_UNUSED PyObject *a, CYTHON_UNUSED PyObject *k
+#endif
+) {
+  struct __pyx_obj_7cyksuid_6_ksuid_FastGenerator *p = ((struct __pyx_obj_7cyksuid_6_ksuid_FastGenerator *)o);
+  p->_pool = ((PyObject*)Py_None); Py_INCREF(Py_None);
+  return o;
+}
+
+static PyObject *__pyx_tp_new_vectorcall_7cyksuid_6_ksuid_FastGenerator(PyTypeObject *t, 
+#if CYTHON_VECTORCALL_TPNEW
+    PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames
+#else
+    PyObject *a, PyObject *k
+#endif
+) {
+  PyObject *o;
+  o = __Pyx_AllocateExtensionType(t, 1);
+  if (unlikely(!o)) return 0;
+  return __pyx_tp_new__initialisation_7cyksuid_6_ksuid_FastGenerator(o, 
+#if CYTHON_VECTORCALL_TPNEW
+    args, nargs, kwnames
+#else
+    a, k
+#endif
+);
+}
+
+#if CYTHON_VECTORCALL_TPNEW
+static PyObject *__pyx_tp_new_7cyksuid_6_ksuid_FastGenerator(PyTypeObject *t, PyObject *a, PyObject *k) {
+  return __Pyx_CallTpnewAsVectorcall(__pyx_tp_new_vectorcall_7cyksuid_6_ksuid_FastGenerator, t, a, k);
+}
+#endif
+
+#if CYTHON_VECTORCALL_TPNEW
+static PyObject *__pyx_tp_vectorcall_7cyksuid_6_ksuid_FastGenerator(PyObject *t, PyObject *const *args, size_t nargsf, PyObject *kwnames) {
+  if (unlikely((PyTypeObject*)t != __pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid_FastGenerator || __Pyx_PyType_HasFeature((PyTypeObject*)t, Py_TPFLAGS_IS_ABSTRACT))) {
+    return __Pyx_CallNewInitFromVectorcall((PyTypeObject*)t, args, nargsf, kwnames);
+  }
+  Py_ssize_t nargs = PyVectorcall_NARGS(nargsf);
+  PyObject *o = __pyx_tp_new_vectorcall_7cyksuid_6_ksuid_FastGenerator((PyTypeObject*)t, args, nargs, kwnames);
+  return o;
+}
+#endif
+
+static void __pyx_tp_dealloc_7cyksuid_6_ksuid_FastGenerator(PyObject *o) {
+  struct __pyx_obj_7cyksuid_6_ksuid_FastGenerator *p = (struct __pyx_obj_7cyksuid_6_ksuid_FastGenerator *)o;
+  Py_CLEAR(p->_pool);
+  PyTypeObject *tp = Py_TYPE(o);
+  #if CYTHON_USE_TYPE_SLOTS
+  (*tp->tp_free)(o);
+  #else
+  {
+    freefunc tp_free = (freefunc)PyType_GetSlot(tp, Py_tp_free);
+    if (tp_free) tp_free(o);
+  }
+  #endif
+  #if CYTHON_USE_TYPE_SPECS
+  Py_DECREF(tp);
+  #endif
+}
+
+static PyMethodDef __pyx_methods_7cyksuid_6_ksuid_FastGenerator[] = {
+  {"__reduce__", (PyCFunction)(void(*)(void))(__Pyx_PyCFunction_FastCallWithKeywords)__pyx_pw_7cyksuid_6_ksuid_13FastGenerator_1__reduce__, __Pyx_METH_FASTCALL|METH_KEYWORDS, __pyx_doc_7cyksuid_6_ksuid_13FastGenerator___reduce__},
+  {0, 0, 0, 0}
+};
+#if CYTHON_USE_TYPE_SPECS
+static PyType_Slot __pyx_type_7cyksuid_6_ksuid_FastGenerator_slots[] = {
+  {Py_tp_dealloc, (void *)__pyx_tp_dealloc_7cyksuid_6_ksuid_FastGenerator},
+  {Py_tp_call, (void *)__pyx_pw_7cyksuid_6_ksuid_13FastGenerator_3__call__},
+  {Py_tp_doc, (void *)PyDoc_STR("Generate standard KSUIDs using a private batch of random payloads.\n\n    Reuse the instance across calls. Create a new instance after restoring\n    a process snapshot, since the process ID may not change.\n    ")},
+  {Py_tp_methods, (void *)__pyx_methods_7cyksuid_6_ksuid_FastGenerator},
+  {Py_tp_new, (void *)__pyx_tp_new_7cyksuid_6_ksuid_FastGenerator},
+  #if (!CYTHON_COMPILING_IN_PYPY || PYPY_VERSION_NUM >= 0x07030800) && (!CYTHON_COMPILING_IN_LIMITED_API || __PYX_LIMITED_VERSION_HEX >= 0x030E0000)
+  #if CYTHON_VECTORCALL_TPNEW
+  {Py_tp_vectorcall, (void *)__pyx_tp_vectorcall_7cyksuid_6_ksuid_FastGenerator},
+  #endif
+  #endif
+  {0, 0},
+};
+static PyType_Spec __pyx_type_7cyksuid_6_ksuid_FastGenerator_spec = {
+  "cyksuid._ksuid.FastGenerator",
+  sizeof(struct __pyx_obj_7cyksuid_6_ksuid_FastGenerator),
+  0,
+  Py_TPFLAGS_DEFAULT|Py_TPFLAGS_HAVE_VERSION_TAG,
+  __pyx_type_7cyksuid_6_ksuid_FastGenerator_slots,
+};
+#else
+
+static PyTypeObject __pyx_type_7cyksuid_6_ksuid_FastGenerator = {
+  PyVarObject_HEAD_INIT(0, 0)
+  "cyksuid._ksuid.""FastGenerator", /*tp_name*/
+  sizeof(struct __pyx_obj_7cyksuid_6_ksuid_FastGenerator), /*tp_basicsize*/
+  0, /*tp_itemsize*/
+  __pyx_tp_dealloc_7cyksuid_6_ksuid_FastGenerator, /*tp_dealloc*/
+  0, /*tp_vectorcall_offset*/
+  0, /*tp_getattr*/
+  0, /*tp_setattr*/
+  0, /*tp_as_async*/
+  0, /*tp_repr*/
+  0, /*tp_as_number*/
+  0, /*tp_as_sequence*/
+  0, /*tp_as_mapping*/
+  0, /*tp_hash*/
+  __pyx_pw_7cyksuid_6_ksuid_13FastGenerator_3__call__, /*tp_call*/
+  0, /*tp_str*/
+  0, /*tp_getattro*/
+  0, /*tp_setattro*/
+  0, /*tp_as_buffer*/
+  Py_TPFLAGS_DEFAULT|Py_TPFLAGS_HAVE_VERSION_TAG, /*tp_flags*/
+  PyDoc_STR("Generate standard KSUIDs using a private batch of random payloads.\n\n    Reuse the instance across calls. Create a new instance after restoring\n    a process snapshot, since the process ID may not change.\n    "), /*tp_doc*/
+  0, /*tp_traverse*/
+  0, /*tp_clear*/
+  0, /*tp_richcompare*/
+  0, /*tp_weaklistoffset*/
+  0, /*tp_iter*/
+  0, /*tp_iternext*/
+  __pyx_methods_7cyksuid_6_ksuid_FastGenerator, /*tp_methods*/
+  0, /*tp_members*/
+  0, /*tp_getset*/
+  0, /*tp_base*/
+  0, /*tp_dict*/
+  0, /*tp_descr_get*/
+  0, /*tp_descr_set*/
+  #if !CYTHON_USE_TYPE_SPECS
+  0, /*tp_dictoffset*/
+  #endif
+  0, /*tp_init*/
+  0, /*tp_alloc*/
+  __pyx_tp_new_7cyksuid_6_ksuid_FastGenerator, /*tp_new*/
+  0, /*tp_free*/
+  0, /*tp_is_gc*/
+  0, /*tp_bases*/
+  0, /*tp_mro*/
+  0, /*tp_cache*/
+  0, /*tp_subclasses*/
+  0, /*tp_weaklist*/
+  0, /*tp_del*/
+  0, /*tp_version_tag*/
+  #if CYTHON_USE_TP_FINALIZE
+  0, /*tp_finalize*/
+  #else
+  NULL, /*tp_finalize*/
+  #endif
+  #if (!CYTHON_COMPILING_IN_PYPY || PYPY_VERSION_NUM >= 0x07030800) && (!CYTHON_COMPILING_IN_LIMITED_API || __PYX_LIMITED_VERSION_HEX >= 0x030E0000)
+  #if CYTHON_VECTORCALL_TPNEW
+  __pyx_tp_vectorcall_7cyksuid_6_ksuid_FastGenerator, /*tp_vectorcall*/
+  #else
+  NULL, /*tp_vectorcall*/
+  #endif
+  #endif
+  #if __PYX_NEED_TP_PRINT_SLOT == 1
+  0, /*tp_print*/
+  #endif
+  #if PY_VERSION_HEX >= 0x030C0000
+  0, /*tp_watched*/
+  #endif
+  #if PY_VERSION_HEX >= 0x030d00A4
+  0, /*tp_versions_used*/
+  #endif
+  #if CYTHON_COMPILING_IN_PYPY && PY_VERSION_HEX < 0x030a0000
+  0, /*tp_pypy_flags*/
+  #endif
+};
+#endif
+
 static PyObject *__pyx_tp_new__initialisation_7cyksuid_6_ksuid___pyx_defaults(PyObject *o, 
 #if CYTHON_VECTORCALL_TPNEW
     CYTHON_UNUSED PyObject *const *args, CYTHON_UNUSED Py_ssize_t nargs, CYTHON_UNUSED PyObject *kwnames
@@ -8752,6 +9812,7 @@ static CYTHON_SMALL_CODE int __Pyx_modinit_Exttype___pyx_obj_7cyksuid_6_ksuid__K
 static CYTHON_SMALL_CODE int __Pyx_modinit_Exttype___pyx_obj_7cyksuid_6_ksuid_Ksuid(__pyx_mstatetype *__pyx_mstate); /*proto*/
 static CYTHON_SMALL_CODE int __Pyx_modinit_Exttype___pyx_obj_7cyksuid_6_ksuid_Ksuid40(__pyx_mstatetype *__pyx_mstate); /*proto*/
 static CYTHON_SMALL_CODE int __Pyx_modinit_Exttype___pyx_obj_7cyksuid_6_ksuid_Ksuid48(__pyx_mstatetype *__pyx_mstate); /*proto*/
+static CYTHON_SMALL_CODE int __Pyx_modinit_Exttype___pyx_obj_7cyksuid_6_ksuid_FastGenerator(__pyx_mstatetype *__pyx_mstate); /*proto*/
 static CYTHON_SMALL_CODE int __Pyx_modinit_Exttype___pyx_defaults(__pyx_mstatetype *__pyx_mstate); /*proto*/
 static CYTHON_SMALL_CODE int __Pyx_modinit_Type_import_code(__pyx_mstatetype *__pyx_mstate); /*proto*/
 static CYTHON_SMALL_CODE int __Pyx_modinit_Variable_import_code(__pyx_mstatetype *__pyx_mstate); /*proto*/
@@ -8765,6 +9826,7 @@ static int __Pyx_modinit_Global_init_code(__pyx_mstatetype *__pyx_mstate) {
   __Pyx_RefNannySetupContext("__Pyx_modinit_Global_init_code", 0);
   /*--- Global init code ---*/
   __pyx_v_7cyksuid_6_ksuid__urandom = Py_None; Py_INCREF(Py_None);
+  __pyx_v_7cyksuid_6_ksuid__getpid = Py_None; Py_INCREF(Py_None);
   __Pyx_RefNannyFinishContext();
   return 0;
 }
@@ -8796,14 +9858,14 @@ static int __Pyx_modinit_Exttype___pyx_obj_7cyksuid_6_ksuid__KsuidMixin(__pyx_ms
   __Pyx_RefNannySetupContext("__Pyx_modinit_Exttype___pyx_obj_7cyksuid_6_ksuid__KsuidMixin", 0);
   /*--- Exttype __pyx_obj_7cyksuid_6_ksuid__KsuidMixin ---*/
   #if CYTHON_USE_TYPE_SPECS
-  __pyx_mstate->__pyx_ptype_7cyksuid_6_ksuid__KsuidMixin = (PyTypeObject *) __Pyx_PyType_FromModuleAndSpec(__pyx_m, &__pyx_type_7cyksuid_6_ksuid__KsuidMixin_spec, NULL); if (unlikely(!__pyx_mstate->__pyx_ptype_7cyksuid_6_ksuid__KsuidMixin)) __PYX_ERR(0, 19, __pyx_L1_error)
+  __pyx_mstate->__pyx_ptype_7cyksuid_6_ksuid__KsuidMixin = (PyTypeObject *) __Pyx_PyType_FromModuleAndSpec(__pyx_m, &__pyx_type_7cyksuid_6_ksuid__KsuidMixin_spec, NULL); if (unlikely(!__pyx_mstate->__pyx_ptype_7cyksuid_6_ksuid__KsuidMixin)) __PYX_ERR(0, 30, __pyx_L1_error)
   #else
   __pyx_mstate->__pyx_ptype_7cyksuid_6_ksuid__KsuidMixin = &__pyx_type_7cyksuid_6_ksuid__KsuidMixin;
   #endif
   #if !CYTHON_COMPILING_IN_LIMITED_API
   #endif
   #if !CYTHON_USE_TYPE_SPECS
-  if (__Pyx_PyType_Ready(__pyx_mstate->__pyx_ptype_7cyksuid_6_ksuid__KsuidMixin) < (0)) __PYX_ERR(0, 19, __pyx_L1_error)
+  if (__Pyx_PyType_Ready(__pyx_mstate->__pyx_ptype_7cyksuid_6_ksuid__KsuidMixin) < (0)) __PYX_ERR(0, 30, __pyx_L1_error)
   #endif
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
   PyUnstable_Object_EnableDeferredRefcount((PyObject*)__pyx_mstate->__pyx_ptype_7cyksuid_6_ksuid__KsuidMixin);
@@ -8813,8 +9875,8 @@ static int __Pyx_modinit_Exttype___pyx_obj_7cyksuid_6_ksuid__KsuidMixin(__pyx_ms
     __pyx_mstate->__pyx_ptype_7cyksuid_6_ksuid__KsuidMixin->tp_getattro = PyObject_GenericGetAttr;
   }
   #endif
-  if (PyObject_SetAttr(__pyx_m, __pyx_mstate_global->__pyx_n_u_KsuidMixin, (PyObject *) __pyx_mstate->__pyx_ptype_7cyksuid_6_ksuid__KsuidMixin) < (0)) __PYX_ERR(0, 19, __pyx_L1_error)
-  if (__Pyx_setup_reduce((PyObject *) __pyx_mstate->__pyx_ptype_7cyksuid_6_ksuid__KsuidMixin) < (0)) __PYX_ERR(0, 19, __pyx_L1_error)
+  if (PyObject_SetAttr(__pyx_m, __pyx_mstate_global->__pyx_n_u_KsuidMixin, (PyObject *) __pyx_mstate->__pyx_ptype_7cyksuid_6_ksuid__KsuidMixin) < (0)) __PYX_ERR(0, 30, __pyx_L1_error)
+  if (__Pyx_setup_reduce((PyObject *) __pyx_mstate->__pyx_ptype_7cyksuid_6_ksuid__KsuidMixin) < (0)) __PYX_ERR(0, 30, __pyx_L1_error)
   __Pyx_RefNannyFinishContext();
   return 0;
   __pyx_L1_error:;
@@ -8832,11 +9894,11 @@ static int __Pyx_modinit_Exttype___pyx_obj_7cyksuid_6_ksuid_Ksuid(__pyx_mstatety
   __Pyx_RefNannySetupContext("__Pyx_modinit_Exttype___pyx_obj_7cyksuid_6_ksuid_Ksuid", 0);
   /*--- Exttype __pyx_obj_7cyksuid_6_ksuid_Ksuid ---*/
   #if CYTHON_USE_TYPE_SPECS
-  __pyx_t_1 = PyTuple_Pack(1, (PyObject *)__pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid__KsuidMixin); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 146, __pyx_L1_error)
+  __pyx_t_1 = PyTuple_Pack(1, (PyObject *)__pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid__KsuidMixin); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 167, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_1);
   __pyx_mstate->__pyx_ptype_7cyksuid_6_ksuid_Ksuid = (PyTypeObject *) __Pyx_PyType_FromModuleAndSpec(__pyx_m, &__pyx_type_7cyksuid_6_ksuid_Ksuid_spec, __pyx_t_1);
   __Pyx_XDECREF(__pyx_t_1); __pyx_t_1 = 0;
-  if (unlikely(!__pyx_mstate->__pyx_ptype_7cyksuid_6_ksuid_Ksuid)) __PYX_ERR(0, 146, __pyx_L1_error)
+  if (unlikely(!__pyx_mstate->__pyx_ptype_7cyksuid_6_ksuid_Ksuid)) __PYX_ERR(0, 167, __pyx_L1_error)
   #else
   __pyx_mstate->__pyx_ptype_7cyksuid_6_ksuid_Ksuid = &__pyx_type_7cyksuid_6_ksuid_Ksuid;
   #endif
@@ -8844,7 +9906,7 @@ static int __Pyx_modinit_Exttype___pyx_obj_7cyksuid_6_ksuid_Ksuid(__pyx_mstatety
   __pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid_Ksuid->tp_base = __pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid__KsuidMixin;
   #endif
   #if !CYTHON_USE_TYPE_SPECS
-  if (__Pyx_PyType_Ready(__pyx_mstate->__pyx_ptype_7cyksuid_6_ksuid_Ksuid) < (0)) __PYX_ERR(0, 146, __pyx_L1_error)
+  if (__Pyx_PyType_Ready(__pyx_mstate->__pyx_ptype_7cyksuid_6_ksuid_Ksuid) < (0)) __PYX_ERR(0, 167, __pyx_L1_error)
   #endif
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
   PyUnstable_Object_EnableDeferredRefcount((PyObject*)__pyx_mstate->__pyx_ptype_7cyksuid_6_ksuid_Ksuid);
@@ -8854,8 +9916,8 @@ static int __Pyx_modinit_Exttype___pyx_obj_7cyksuid_6_ksuid_Ksuid(__pyx_mstatety
     __pyx_mstate->__pyx_ptype_7cyksuid_6_ksuid_Ksuid->tp_getattro = PyObject_GenericGetAttr;
   }
   #endif
-  if (PyObject_SetAttr(__pyx_m, __pyx_mstate_global->__pyx_n_u_Ksuid, (PyObject *) __pyx_mstate->__pyx_ptype_7cyksuid_6_ksuid_Ksuid) < (0)) __PYX_ERR(0, 146, __pyx_L1_error)
-  if (__Pyx_setup_reduce((PyObject *) __pyx_mstate->__pyx_ptype_7cyksuid_6_ksuid_Ksuid) < (0)) __PYX_ERR(0, 146, __pyx_L1_error)
+  if (PyObject_SetAttr(__pyx_m, __pyx_mstate_global->__pyx_n_u_Ksuid, (PyObject *) __pyx_mstate->__pyx_ptype_7cyksuid_6_ksuid_Ksuid) < (0)) __PYX_ERR(0, 167, __pyx_L1_error)
+  if (__Pyx_setup_reduce((PyObject *) __pyx_mstate->__pyx_ptype_7cyksuid_6_ksuid_Ksuid) < (0)) __PYX_ERR(0, 167, __pyx_L1_error)
   __Pyx_RefNannyFinishContext();
   return 0;
   __pyx_L1_error:;
@@ -8874,11 +9936,11 @@ static int __Pyx_modinit_Exttype___pyx_obj_7cyksuid_6_ksuid_Ksuid40(__pyx_mstate
   __Pyx_RefNannySetupContext("__Pyx_modinit_Exttype___pyx_obj_7cyksuid_6_ksuid_Ksuid40", 0);
   /*--- Exttype __pyx_obj_7cyksuid_6_ksuid_Ksuid40 ---*/
   #if CYTHON_USE_TYPE_SPECS
-  __pyx_t_1 = PyTuple_Pack(1, (PyObject *)__pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid__KsuidMixin); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 157, __pyx_L1_error)
+  __pyx_t_1 = PyTuple_Pack(1, (PyObject *)__pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid__KsuidMixin); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 178, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_1);
   __pyx_mstate->__pyx_ptype_7cyksuid_6_ksuid_Ksuid40 = (PyTypeObject *) __Pyx_PyType_FromModuleAndSpec(__pyx_m, &__pyx_type_7cyksuid_6_ksuid_Ksuid40_spec, __pyx_t_1);
   __Pyx_XDECREF(__pyx_t_1); __pyx_t_1 = 0;
-  if (unlikely(!__pyx_mstate->__pyx_ptype_7cyksuid_6_ksuid_Ksuid40)) __PYX_ERR(0, 157, __pyx_L1_error)
+  if (unlikely(!__pyx_mstate->__pyx_ptype_7cyksuid_6_ksuid_Ksuid40)) __PYX_ERR(0, 178, __pyx_L1_error)
   #else
   __pyx_mstate->__pyx_ptype_7cyksuid_6_ksuid_Ksuid40 = &__pyx_type_7cyksuid_6_ksuid_Ksuid40;
   #endif
@@ -8886,7 +9948,7 @@ static int __Pyx_modinit_Exttype___pyx_obj_7cyksuid_6_ksuid_Ksuid40(__pyx_mstate
   __pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid_Ksuid40->tp_base = __pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid__KsuidMixin;
   #endif
   #if !CYTHON_USE_TYPE_SPECS
-  if (__Pyx_PyType_Ready(__pyx_mstate->__pyx_ptype_7cyksuid_6_ksuid_Ksuid40) < (0)) __PYX_ERR(0, 157, __pyx_L1_error)
+  if (__Pyx_PyType_Ready(__pyx_mstate->__pyx_ptype_7cyksuid_6_ksuid_Ksuid40) < (0)) __PYX_ERR(0, 178, __pyx_L1_error)
   #endif
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
   PyUnstable_Object_EnableDeferredRefcount((PyObject*)__pyx_mstate->__pyx_ptype_7cyksuid_6_ksuid_Ksuid40);
@@ -8896,8 +9958,8 @@ static int __Pyx_modinit_Exttype___pyx_obj_7cyksuid_6_ksuid_Ksuid40(__pyx_mstate
     __pyx_mstate->__pyx_ptype_7cyksuid_6_ksuid_Ksuid40->tp_getattro = PyObject_GenericGetAttr;
   }
   #endif
-  if (PyObject_SetAttr(__pyx_m, __pyx_mstate_global->__pyx_n_u_Ksuid40, (PyObject *) __pyx_mstate->__pyx_ptype_7cyksuid_6_ksuid_Ksuid40) < (0)) __PYX_ERR(0, 157, __pyx_L1_error)
-  if (__Pyx_setup_reduce((PyObject *) __pyx_mstate->__pyx_ptype_7cyksuid_6_ksuid_Ksuid40) < (0)) __PYX_ERR(0, 157, __pyx_L1_error)
+  if (PyObject_SetAttr(__pyx_m, __pyx_mstate_global->__pyx_n_u_Ksuid40, (PyObject *) __pyx_mstate->__pyx_ptype_7cyksuid_6_ksuid_Ksuid40) < (0)) __PYX_ERR(0, 178, __pyx_L1_error)
+  if (__Pyx_setup_reduce((PyObject *) __pyx_mstate->__pyx_ptype_7cyksuid_6_ksuid_Ksuid40) < (0)) __PYX_ERR(0, 178, __pyx_L1_error)
   __Pyx_RefNannyFinishContext();
   return 0;
   __pyx_L1_error:;
@@ -8916,11 +9978,11 @@ static int __Pyx_modinit_Exttype___pyx_obj_7cyksuid_6_ksuid_Ksuid48(__pyx_mstate
   __Pyx_RefNannySetupContext("__Pyx_modinit_Exttype___pyx_obj_7cyksuid_6_ksuid_Ksuid48", 0);
   /*--- Exttype __pyx_obj_7cyksuid_6_ksuid_Ksuid48 ---*/
   #if CYTHON_USE_TYPE_SPECS
-  __pyx_t_1 = PyTuple_Pack(1, (PyObject *)__pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid__KsuidMixin); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 168, __pyx_L1_error)
+  __pyx_t_1 = PyTuple_Pack(1, (PyObject *)__pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid__KsuidMixin); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 189, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_1);
   __pyx_mstate->__pyx_ptype_7cyksuid_6_ksuid_Ksuid48 = (PyTypeObject *) __Pyx_PyType_FromModuleAndSpec(__pyx_m, &__pyx_type_7cyksuid_6_ksuid_Ksuid48_spec, __pyx_t_1);
   __Pyx_XDECREF(__pyx_t_1); __pyx_t_1 = 0;
-  if (unlikely(!__pyx_mstate->__pyx_ptype_7cyksuid_6_ksuid_Ksuid48)) __PYX_ERR(0, 168, __pyx_L1_error)
+  if (unlikely(!__pyx_mstate->__pyx_ptype_7cyksuid_6_ksuid_Ksuid48)) __PYX_ERR(0, 189, __pyx_L1_error)
   #else
   __pyx_mstate->__pyx_ptype_7cyksuid_6_ksuid_Ksuid48 = &__pyx_type_7cyksuid_6_ksuid_Ksuid48;
   #endif
@@ -8928,7 +9990,7 @@ static int __Pyx_modinit_Exttype___pyx_obj_7cyksuid_6_ksuid_Ksuid48(__pyx_mstate
   __pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid_Ksuid48->tp_base = __pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid__KsuidMixin;
   #endif
   #if !CYTHON_USE_TYPE_SPECS
-  if (__Pyx_PyType_Ready(__pyx_mstate->__pyx_ptype_7cyksuid_6_ksuid_Ksuid48) < (0)) __PYX_ERR(0, 168, __pyx_L1_error)
+  if (__Pyx_PyType_Ready(__pyx_mstate->__pyx_ptype_7cyksuid_6_ksuid_Ksuid48) < (0)) __PYX_ERR(0, 189, __pyx_L1_error)
   #endif
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
   PyUnstable_Object_EnableDeferredRefcount((PyObject*)__pyx_mstate->__pyx_ptype_7cyksuid_6_ksuid_Ksuid48);
@@ -8938,12 +10000,46 @@ static int __Pyx_modinit_Exttype___pyx_obj_7cyksuid_6_ksuid_Ksuid48(__pyx_mstate
     __pyx_mstate->__pyx_ptype_7cyksuid_6_ksuid_Ksuid48->tp_getattro = PyObject_GenericGetAttr;
   }
   #endif
-  if (PyObject_SetAttr(__pyx_m, __pyx_mstate_global->__pyx_n_u_Ksuid48, (PyObject *) __pyx_mstate->__pyx_ptype_7cyksuid_6_ksuid_Ksuid48) < (0)) __PYX_ERR(0, 168, __pyx_L1_error)
-  if (__Pyx_setup_reduce((PyObject *) __pyx_mstate->__pyx_ptype_7cyksuid_6_ksuid_Ksuid48) < (0)) __PYX_ERR(0, 168, __pyx_L1_error)
+  if (PyObject_SetAttr(__pyx_m, __pyx_mstate_global->__pyx_n_u_Ksuid48, (PyObject *) __pyx_mstate->__pyx_ptype_7cyksuid_6_ksuid_Ksuid48) < (0)) __PYX_ERR(0, 189, __pyx_L1_error)
+  if (__Pyx_setup_reduce((PyObject *) __pyx_mstate->__pyx_ptype_7cyksuid_6_ksuid_Ksuid48) < (0)) __PYX_ERR(0, 189, __pyx_L1_error)
   __Pyx_RefNannyFinishContext();
   return 0;
   __pyx_L1_error:;
   __Pyx_XDECREF(__pyx_t_1);
+  __Pyx_RefNannyFinishContext();
+  return -1;
+}
+
+static int __Pyx_modinit_Exttype___pyx_obj_7cyksuid_6_ksuid_FastGenerator(__pyx_mstatetype *__pyx_mstate) {
+  __Pyx_RefNannyDeclarations
+  int __pyx_lineno = 0;
+  const char *__pyx_filename = NULL;
+  int __pyx_clineno = 0;
+  CYTHON_UNUSED_VAR(__pyx_mstate);
+  __Pyx_RefNannySetupContext("__Pyx_modinit_Exttype___pyx_obj_7cyksuid_6_ksuid_FastGenerator", 0);
+  /*--- Exttype __pyx_obj_7cyksuid_6_ksuid_FastGenerator ---*/
+  #if CYTHON_USE_TYPE_SPECS
+  __pyx_mstate->__pyx_ptype_7cyksuid_6_ksuid_FastGenerator = (PyTypeObject *) __Pyx_PyType_FromModuleAndSpec(__pyx_m, &__pyx_type_7cyksuid_6_ksuid_FastGenerator_spec, NULL); if (unlikely(!__pyx_mstate->__pyx_ptype_7cyksuid_6_ksuid_FastGenerator)) __PYX_ERR(0, 200, __pyx_L1_error)
+  #else
+  __pyx_mstate->__pyx_ptype_7cyksuid_6_ksuid_FastGenerator = &__pyx_type_7cyksuid_6_ksuid_FastGenerator;
+  #endif
+  #if !CYTHON_COMPILING_IN_LIMITED_API
+  #endif
+  #if !CYTHON_USE_TYPE_SPECS
+  if (__Pyx_PyType_Ready(__pyx_mstate->__pyx_ptype_7cyksuid_6_ksuid_FastGenerator) < (0)) __PYX_ERR(0, 200, __pyx_L1_error)
+  #endif
+  #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
+  PyUnstable_Object_EnableDeferredRefcount((PyObject*)__pyx_mstate->__pyx_ptype_7cyksuid_6_ksuid_FastGenerator);
+  #endif
+  #if !CYTHON_COMPILING_IN_LIMITED_API
+  if ((CYTHON_USE_TYPE_SLOTS && CYTHON_USE_PYTYPE_LOOKUP) && likely(!__pyx_mstate->__pyx_ptype_7cyksuid_6_ksuid_FastGenerator->tp_dictoffset && __pyx_mstate->__pyx_ptype_7cyksuid_6_ksuid_FastGenerator->tp_getattro == PyObject_GenericGetAttr)) {
+    __pyx_mstate->__pyx_ptype_7cyksuid_6_ksuid_FastGenerator->tp_getattro = PyObject_GenericGetAttr;
+  }
+  #endif
+  if (PyObject_SetAttr(__pyx_m, __pyx_mstate_global->__pyx_n_u_FastGenerator, (PyObject *) __pyx_mstate->__pyx_ptype_7cyksuid_6_ksuid_FastGenerator) < (0)) __PYX_ERR(0, 200, __pyx_L1_error)
+  __Pyx_RefNannyFinishContext();
+  return 0;
+  __pyx_L1_error:;
   __Pyx_RefNannyFinishContext();
   return -1;
 }
@@ -8957,14 +10053,14 @@ static int __Pyx_modinit_Exttype___pyx_defaults(__pyx_mstatetype *__pyx_mstate) 
   __Pyx_RefNannySetupContext("__Pyx_modinit_Exttype___pyx_defaults", 0);
   /*--- Exttype __pyx_defaults ---*/
   #if CYTHON_USE_TYPE_SPECS
-  __pyx_mstate->__pyx_ptype_7cyksuid_6_ksuid___pyx_defaults = (PyTypeObject *) __Pyx_PyType_FromModuleAndSpec(__pyx_m, &__pyx_type_7cyksuid_6_ksuid___pyx_defaults_spec, NULL); if (unlikely(!__pyx_mstate->__pyx_ptype_7cyksuid_6_ksuid___pyx_defaults)) __PYX_ERR(0, 179, __pyx_L1_error)
+  __pyx_mstate->__pyx_ptype_7cyksuid_6_ksuid___pyx_defaults = (PyTypeObject *) __Pyx_PyType_FromModuleAndSpec(__pyx_m, &__pyx_type_7cyksuid_6_ksuid___pyx_defaults_spec, NULL); if (unlikely(!__pyx_mstate->__pyx_ptype_7cyksuid_6_ksuid___pyx_defaults)) __PYX_ERR(0, 243, __pyx_L1_error)
   #else
   __pyx_mstate->__pyx_ptype_7cyksuid_6_ksuid___pyx_defaults = &__pyx_type_7cyksuid_6_ksuid___pyx_defaults;
   #endif
   #if !CYTHON_COMPILING_IN_LIMITED_API
   #endif
   #if !CYTHON_USE_TYPE_SPECS
-  if (__Pyx_PyType_Ready(__pyx_mstate->__pyx_ptype_7cyksuid_6_ksuid___pyx_defaults) < (0)) __PYX_ERR(0, 179, __pyx_L1_error)
+  if (__Pyx_PyType_Ready(__pyx_mstate->__pyx_ptype_7cyksuid_6_ksuid___pyx_defaults) < (0)) __PYX_ERR(0, 243, __pyx_L1_error)
   #endif
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
   PyUnstable_Object_EnableDeferredRefcount((PyObject*)__pyx_mstate->__pyx_ptype_7cyksuid_6_ksuid___pyx_defaults);
@@ -9011,12 +10107,12 @@ static int __Pyx_modinit_Function_import_code(__pyx_mstatetype *__pyx_mstate) {
   {
     __pyx_t_1 = PyImport_ImportModule("cyksuid.fast_base62"); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 1, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_t_1);
-    const char * __pyx_import_signature = __Pyx_PyBytes_AsString(__pyx_mstate_global->__pyx_kp_b_PyObject_char_const_size_t_PyObj);
+    const char * __pyx_import_signature = __Pyx_PyBytes_AsString(__pyx_mstate_global->__pyx_kp_b_PyObject_uint8_t_const_size_t_in);
     #if !CYTHON_ASSUME_SAFE_MACROS
     if (unlikely(!__pyx_import_signature)) __PYX_ERR(0, 1, __pyx_L1_error)
     #endif
-    const char * __pyx_import_name = __pyx_import_signature + 69;
-    void (**const __pyx_import_pointers[])(void) = {(void (**)(void))&__pyx_f_7cyksuid_11fast_base62__fast_b62decode, (void (**)(void))&__pyx_f_7cyksuid_11fast_base62__fast_b62encode, (void (**)(void)) NULL};
+    const char * __pyx_import_name = __pyx_import_signature + 112;
+    void (**const __pyx_import_pointers[])(void) = {(void (**)(void))&__pyx_f_7cyksuid_11fast_base62__fast_b62encode, (void (**)(void))&__pyx_f_7cyksuid_11fast_base62__fast_b62encode_into, (void (**)(void))&__pyx_f_7cyksuid_11fast_base62__fast_b62decode_into, (void (**)(void)) NULL};
     void (**const *__pyx_import_pointer)(void) = __pyx_import_pointers;
     const char *__pyx_import_current_signature = __pyx_import_signature;
     while (*__pyx_import_pointer) {
@@ -9229,8 +10325,12 @@ static CYTHON_SMALL_CODE int __pyx_pymod_exec__ksuid(PyObject *__pyx_pyinit_modu
   PyObject *__pyx_t_2 = NULL;
   Py_ssize_t __pyx_t_3;
   PyObject *__pyx_t_4 = NULL;
-  PyObject *__pyx_t_5 = NULL;
-  size_t __pyx_t_6;
+  int __pyx_t_5;
+  int __pyx_t_6;
+  int __pyx_t_7;
+  PyObject *__pyx_t_8 = NULL;
+  PyObject *__pyx_t_9 = NULL;
+  size_t __pyx_t_10;
   int __pyx_lineno = 0;
   const char *__pyx_filename = NULL;
   int __pyx_clineno = 0;
@@ -9318,6 +10418,7 @@ __Pyx_RefNannySetupContext("PyInit__ksuid", 0);
   if (unlikely((__Pyx_modinit_Exttype___pyx_obj_7cyksuid_6_ksuid_Ksuid(__pyx_mstate) < 0))) __PYX_ERR(0, 1, __pyx_L1_error)
   if (unlikely((__Pyx_modinit_Exttype___pyx_obj_7cyksuid_6_ksuid_Ksuid40(__pyx_mstate) < 0))) __PYX_ERR(0, 1, __pyx_L1_error)
   if (unlikely((__Pyx_modinit_Exttype___pyx_obj_7cyksuid_6_ksuid_Ksuid48(__pyx_mstate) < 0))) __PYX_ERR(0, 1, __pyx_L1_error)
+  if (unlikely((__Pyx_modinit_Exttype___pyx_obj_7cyksuid_6_ksuid_FastGenerator(__pyx_mstate) < 0))) __PYX_ERR(0, 1, __pyx_L1_error)
   if (unlikely((__Pyx_modinit_Exttype___pyx_defaults(__pyx_mstate) < 0))) __PYX_ERR(0, 1, __pyx_L1_error)
   (void)__Pyx_modinit_Type_import_code(__pyx_mstate);
   (void)__Pyx_modinit_Variable_import_code(__pyx_mstate);
@@ -9327,8 +10428,8 @@ __Pyx_RefNannySetupContext("PyInit__ksuid", 0);
 
   /* "cyksuid/_ksuid.pyx":1
  * import os             # <<<<<<<<<<<<<<
+ * import sys as _sys
  * from datetime import datetime, timezone
- * 
 */
   __pyx_t_1 = __Pyx_Import(__pyx_mstate_global->__pyx_n_u_os, 0, 0, NULL, 0); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 1, __pyx_L1_error)
   __pyx_t_2 = __pyx_t_1;
@@ -9338,82 +10439,95 @@ __Pyx_RefNannySetupContext("PyInit__ksuid", 0);
 
   /* "cyksuid/_ksuid.pyx":2
  * import os
+ * import sys as _sys             # <<<<<<<<<<<<<<
+ * from datetime import datetime, timezone
+ * 
+*/
+  __pyx_t_1 = __Pyx_Import(__pyx_mstate_global->__pyx_n_u_sys, 0, 0, NULL, 0); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 2, __pyx_L1_error)
+  __pyx_t_2 = __pyx_t_1;
+  __Pyx_GOTREF(__pyx_t_2);
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_sys_2, __pyx_t_2) < (0)) __PYX_ERR(0, 2, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
+
+  /* "cyksuid/_ksuid.pyx":3
+ * import os
+ * import sys as _sys
  * from datetime import datetime, timezone             # <<<<<<<<<<<<<<
  * 
- * from cython.operator cimport dereference
+ * cimport cython
 */
   {
     PyObject* const __pyx_imported_names[] = {__pyx_mstate_global->__pyx_n_u_datetime,__pyx_mstate_global->__pyx_n_u_timezone};
-    __pyx_t_1 = __Pyx_Import(__pyx_mstate_global->__pyx_n_u_datetime, __pyx_imported_names, 2, NULL, 0); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 2, __pyx_L1_error)
+    __pyx_t_1 = __Pyx_Import(__pyx_mstate_global->__pyx_n_u_datetime, __pyx_imported_names, 2, NULL, 0); if (unlikely(!__pyx_t_1)) __PYX_ERR(0, 3, __pyx_L1_error)
   }
   __pyx_t_2 = __pyx_t_1;
   __Pyx_GOTREF(__pyx_t_2);
   {
     PyObject* const __pyx_imported_names[] = {__pyx_mstate_global->__pyx_n_u_datetime,__pyx_mstate_global->__pyx_n_u_timezone};
     for (__pyx_t_3=0; __pyx_t_3 < 2; __pyx_t_3++) {
-      __pyx_t_4 = __Pyx_ImportFrom(__pyx_t_2, __pyx_imported_names[__pyx_t_3]); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 2, __pyx_L1_error)
+      __pyx_t_4 = __Pyx_ImportFrom(__pyx_t_2, __pyx_imported_names[__pyx_t_3]); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 3, __pyx_L1_error)
       __Pyx_GOTREF(__pyx_t_4);
-      if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_imported_names[__pyx_t_3], __pyx_t_4) < (0)) __PYX_ERR(0, 2, __pyx_L1_error)
+      if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_imported_names[__pyx_t_3], __pyx_t_4) < (0)) __PYX_ERR(0, 3, __pyx_L1_error)
       __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
     }
   }
   __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
 
-  /* "cyksuid/_ksuid.pyx":10
- *                                   _fast_b62decode, _fast_b62encode)
+  /* "cyksuid/_ksuid.pyx":13
+ *                                   _fast_b62encode_into)
  * 
  * BYTE_LENGTH = BASE62_BYTE_LENGTH             # <<<<<<<<<<<<<<
  * STRING_ENCODED_LENGTH = BASE62_ENCODED_LENGTH
  * # Empty KSUID sequence
 */
-  __pyx_t_2 = __Pyx_PyLong_From___pyx_anon_enum(__pyx_e_7cyksuid_11fast_base62_BASE62_BYTE_LENGTH); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 10, __pyx_L1_error)
+  __pyx_t_2 = __Pyx_PyLong_From___pyx_anon_enum(__pyx_e_7cyksuid_11fast_base62_BASE62_BYTE_LENGTH); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 13, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_2);
-  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_BYTE_LENGTH, __pyx_t_2) < (0)) __PYX_ERR(0, 10, __pyx_L1_error)
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_BYTE_LENGTH, __pyx_t_2) < (0)) __PYX_ERR(0, 13, __pyx_L1_error)
   __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
 
-  /* "cyksuid/_ksuid.pyx":11
+  /* "cyksuid/_ksuid.pyx":14
  * 
  * BYTE_LENGTH = BASE62_BYTE_LENGTH
  * STRING_ENCODED_LENGTH = BASE62_ENCODED_LENGTH             # <<<<<<<<<<<<<<
  * # Empty KSUID sequence
  * EMPTY_BYTES = b'\x00' * BASE62_BYTE_LENGTH
 */
-  __pyx_t_2 = __Pyx_PyLong_From___pyx_anon_enum(__pyx_e_7cyksuid_11fast_base62_BASE62_ENCODED_LENGTH); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 11, __pyx_L1_error)
+  __pyx_t_2 = __Pyx_PyLong_From___pyx_anon_enum(__pyx_e_7cyksuid_11fast_base62_BASE62_ENCODED_LENGTH); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 14, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_2);
-  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_STRING_ENCODED_LENGTH, __pyx_t_2) < (0)) __PYX_ERR(0, 11, __pyx_L1_error)
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_STRING_ENCODED_LENGTH, __pyx_t_2) < (0)) __PYX_ERR(0, 14, __pyx_L1_error)
   __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
 
-  /* "cyksuid/_ksuid.pyx":13
+  /* "cyksuid/_ksuid.pyx":16
  * STRING_ENCODED_LENGTH = BASE62_ENCODED_LENGTH
  * # Empty KSUID sequence
  * EMPTY_BYTES = b'\x00' * BASE62_BYTE_LENGTH             # <<<<<<<<<<<<<<
  * # A bytes-encoded maximum value for a KSUID
  * MAX_ENCODED = b"aWgEPTl1tmebfsQzFP4bxwgy80V"
 */
-  __pyx_t_2 = __Pyx_PySequence_Multiply(__pyx_mstate_global->__pyx_kp_b__3, __pyx_e_7cyksuid_11fast_base62_BASE62_BYTE_LENGTH); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 13, __pyx_L1_error)
+  __pyx_t_2 = __Pyx_PySequence_Multiply(__pyx_mstate_global->__pyx_kp_b__3, __pyx_e_7cyksuid_11fast_base62_BASE62_BYTE_LENGTH); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 16, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_2);
-  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_EMPTY_BYTES, __pyx_t_2) < (0)) __PYX_ERR(0, 13, __pyx_L1_error)
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_EMPTY_BYTES, __pyx_t_2) < (0)) __PYX_ERR(0, 16, __pyx_L1_error)
   __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
 
-  /* "cyksuid/_ksuid.pyx":15
+  /* "cyksuid/_ksuid.pyx":18
  * EMPTY_BYTES = b'\x00' * BASE62_BYTE_LENGTH
  * # A bytes-encoded maximum value for a KSUID
  * MAX_ENCODED = b"aWgEPTl1tmebfsQzFP4bxwgy80V"             # <<<<<<<<<<<<<<
  * 
  * cdef _urandom = os.urandom
 */
-  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_MAX_ENCODED, __pyx_mstate_global->__pyx_n_b_aWgEPTl1tmebfsQzFP4bxwgy80V) < (0)) __PYX_ERR(0, 15, __pyx_L1_error)
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_MAX_ENCODED, __pyx_mstate_global->__pyx_n_b_aWgEPTl1tmebfsQzFP4bxwgy80V) < (0)) __PYX_ERR(0, 18, __pyx_L1_error)
 
-  /* "cyksuid/_ksuid.pyx":17
+  /* "cyksuid/_ksuid.pyx":20
  * MAX_ENCODED = b"aWgEPTl1tmebfsQzFP4bxwgy80V"
  * 
  * cdef _urandom = os.urandom             # <<<<<<<<<<<<<<
- * 
- * cdef class _KsuidMixin(object):
+ * cdef _getpid = os.getpid
+ * cdef bint _gil_enabled = not hasattr(_sys, '_is_gil_enabled') or _sys._is_gil_enabled()
 */
-  __Pyx_GetModuleGlobalName(__pyx_t_2, __pyx_mstate_global->__pyx_n_u_os); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 17, __pyx_L1_error)
+  __Pyx_GetModuleGlobalName(__pyx_t_2, __pyx_mstate_global->__pyx_n_u_os); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 20, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_2);
-  __pyx_t_4 = __Pyx_PyObject_GetAttrStr(__pyx_t_2, __pyx_mstate_global->__pyx_n_u_urandom); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 17, __pyx_L1_error)
+  __pyx_t_4 = __Pyx_PyObject_GetAttrStr(__pyx_t_2, __pyx_mstate_global->__pyx_n_u_urandom); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 20, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_4);
   __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
   __Pyx_XGOTREF(__pyx_v_7cyksuid_6_ksuid__urandom);
@@ -9421,133 +10535,195 @@ __Pyx_RefNannySetupContext("PyInit__ksuid", 0);
   __Pyx_GIVEREF(__pyx_t_4);
   __pyx_t_4 = 0;
 
-  /* "cyksuid/_ksuid.pyx":20
+  /* "cyksuid/_ksuid.pyx":21
+ * 
+ * cdef _urandom = os.urandom
+ * cdef _getpid = os.getpid             # <<<<<<<<<<<<<<
+ * cdef bint _gil_enabled = not hasattr(_sys, '_is_gil_enabled') or _sys._is_gil_enabled()
+ * 
+*/
+  __Pyx_GetModuleGlobalName(__pyx_t_4, __pyx_mstate_global->__pyx_n_u_os); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 21, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_4);
+  __pyx_t_2 = __Pyx_PyObject_GetAttrStr(__pyx_t_4, __pyx_mstate_global->__pyx_n_u_getpid); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 21, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_2);
+  __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
+  __Pyx_XGOTREF(__pyx_v_7cyksuid_6_ksuid__getpid);
+  __Pyx_DECREF_SET(__pyx_v_7cyksuid_6_ksuid__getpid, __pyx_t_2);
+  __Pyx_GIVEREF(__pyx_t_2);
+  __pyx_t_2 = 0;
+
+  /* "cyksuid/_ksuid.pyx":22
+ * cdef _urandom = os.urandom
+ * cdef _getpid = os.getpid
+ * cdef bint _gil_enabled = not hasattr(_sys, '_is_gil_enabled') or _sys._is_gil_enabled()             # <<<<<<<<<<<<<<
+ * 
+ * 
+*/
+  __Pyx_GetModuleGlobalName(__pyx_t_2, __pyx_mstate_global->__pyx_n_u_sys_2); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 22, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_2);
+  __pyx_t_6 = __Pyx_HasAttr(__pyx_t_2, __pyx_mstate_global->__pyx_n_u_is_gil_enabled); if (unlikely(__pyx_t_6 == ((int)-1))) __PYX_ERR(0, 22, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
+  __pyx_t_7 = (!__pyx_t_6);
+
+
+  if (!__pyx_t_7) {
+
+  } else {
+
+    __pyx_t_5 = __pyx_t_7;
+
+    goto __pyx_L2_bool_binop_done;
+  }
+  __pyx_t_4 = NULL;
+  __Pyx_GetModuleGlobalName(__pyx_t_8, __pyx_mstate_global->__pyx_n_u_sys_2); if (unlikely(!__pyx_t_8)) __PYX_ERR(0, 22, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_8);
+  __pyx_t_9 = __Pyx_PyObject_GetAttrStr(__pyx_t_8, __pyx_mstate_global->__pyx_n_u_is_gil_enabled); if (unlikely(!__pyx_t_9)) __PYX_ERR(0, 22, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_9);
+  __Pyx_DECREF(__pyx_t_8); __pyx_t_8 = 0;
+  __pyx_t_10 = 1;
+  {
+    PyObject *__pyx_callargs[2] = {__pyx_t_4, NULL};
+    __pyx_t_2 = __Pyx_PyObject_FastCall((PyObject*)__pyx_t_9, __pyx_callargs+__pyx_t_10, (1-__pyx_t_10) | (__pyx_t_10*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
+    __Pyx_XDECREF(__pyx_t_4); __pyx_t_4 = 0;
+    __Pyx_DECREF(__pyx_t_9); __pyx_t_9 = 0;
+    if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 22, __pyx_L1_error)
+    __Pyx_GOTREF(__pyx_t_2);
+  }
+  __pyx_t_7 = __Pyx_PyObject_IsTrue(__pyx_t_2); if (unlikely((__pyx_t_7 < 0))) __PYX_ERR(0, 22, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
+
+  __pyx_t_5 = __pyx_t_7;
+
+  __pyx_L2_bool_binop_done:;
+  __pyx_v_7cyksuid_6_ksuid__gil_enabled = __pyx_t_5;
+
+  /* "cyksuid/_ksuid.pyx":31
  * 
  * cdef class _KsuidMixin(object):
  *     BASE62_LENGTH = BASE62_ENCODED_LENGTH             # <<<<<<<<<<<<<<
  * 
  *     def __init__(self, *args, **kwargs):
 */
-  __pyx_t_4 = __Pyx_PyLong_From___pyx_anon_enum(__pyx_e_7cyksuid_11fast_base62_BASE62_ENCODED_LENGTH); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 20, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_4);
-  if (__Pyx_SetItemOnTypeDict(__pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid__KsuidMixin, __pyx_mstate_global->__pyx_n_u_BASE62_LENGTH, __pyx_t_4) < (0)) __PYX_ERR(0, 20, __pyx_L1_error)
-  __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
+  __pyx_t_2 = __Pyx_PyLong_From___pyx_anon_enum(__pyx_e_7cyksuid_11fast_base62_BASE62_ENCODED_LENGTH); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 31, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_2);
+  if (__Pyx_SetItemOnTypeDict(__pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid__KsuidMixin, __pyx_mstate_global->__pyx_n_u_BASE62_LENGTH, __pyx_t_2) < (0)) __PYX_ERR(0, 31, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
 
-  /* "cyksuid/_ksuid.pyx":51
+  /* "cyksuid/_ksuid.pyx":62
  *         raise ValueError("invalid number of arguments")  # pragma: no cover
  * 
  *     @classmethod             # <<<<<<<<<<<<<<
  *     def from_timestamp(cls, timestamp):
  *         cdef bytes payload = _urandom(cls.PAYLOAD_LENGTH_IN_BYTES)
 */
-  __pyx_t_4 = __Pyx_CyFunction_New(&__pyx_mdef_7cyksuid_6_ksuid_11_KsuidMixin_3from_timestamp, __Pyx_CYFUNCTION_CLASSMETHOD | __Pyx_CYFUNCTION_CCLASS, __pyx_mstate_global->__pyx_n_u_KsuidMixin_from_timestamp, NULL, __pyx_mstate_global->__pyx_n_u_cyksuid__ksuid, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[0])); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 51, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_4);
-  #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
-  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_4);
-  #endif
-  if (__Pyx_SetItemOnTypeDict(__pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid__KsuidMixin, __pyx_mstate_global->__pyx_n_u_from_timestamp, __pyx_t_4) < (0)) __PYX_ERR(0, 51, __pyx_L1_error)
-  __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
-  __Pyx_GetNameInClass(__pyx_t_4, (PyObject*)__pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid__KsuidMixin, __pyx_mstate_global->__pyx_n_u_from_timestamp); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 51, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_4);
-  __pyx_t_2 = __Pyx_Method_ClassMethod(__pyx_t_4); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 51, __pyx_L1_error)
+  __pyx_t_2 = __Pyx_CyFunction_New(&__pyx_mdef_7cyksuid_6_ksuid_11_KsuidMixin_3from_timestamp, __Pyx_CYFUNCTION_CLASSMETHOD | __Pyx_CYFUNCTION_CCLASS, __pyx_mstate_global->__pyx_n_u_KsuidMixin_from_timestamp, NULL, __pyx_mstate_global->__pyx_n_u_cyksuid__ksuid, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[0])); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 62, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_2);
-  __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
-  if (__Pyx_SetItemOnTypeDict(__pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid__KsuidMixin, __pyx_mstate_global->__pyx_n_u_from_timestamp, __pyx_t_2) < (0)) __PYX_ERR(0, 51, __pyx_L1_error)
+  #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
+  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_2);
+  #endif
+  if (__Pyx_SetItemOnTypeDict(__pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid__KsuidMixin, __pyx_mstate_global->__pyx_n_u_from_timestamp, __pyx_t_2) < (0)) __PYX_ERR(0, 62, __pyx_L1_error)
   __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
+  __Pyx_GetNameInClass(__pyx_t_2, (PyObject*)__pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid__KsuidMixin, __pyx_mstate_global->__pyx_n_u_from_timestamp); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 62, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_2);
+  __pyx_t_9 = __Pyx_Method_ClassMethod(__pyx_t_2); if (unlikely(!__pyx_t_9)) __PYX_ERR(0, 62, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_9);
+  __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
+  if (__Pyx_SetItemOnTypeDict(__pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid__KsuidMixin, __pyx_mstate_global->__pyx_n_u_from_timestamp, __pyx_t_9) < (0)) __PYX_ERR(0, 62, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_9); __pyx_t_9 = 0;
 
-  /* "cyksuid/_ksuid.pyx":56
+  /* "cyksuid/_ksuid.pyx":67
  *         return cls(timestamp, payload)
  * 
  *     @classmethod             # <<<<<<<<<<<<<<
  *     def from_payload(cls, payload):
  *         return cls(payload=payload)
 */
-  __pyx_t_2 = __Pyx_CyFunction_New(&__pyx_mdef_7cyksuid_6_ksuid_11_KsuidMixin_5from_payload, __Pyx_CYFUNCTION_CLASSMETHOD | __Pyx_CYFUNCTION_CCLASS, __pyx_mstate_global->__pyx_n_u_KsuidMixin_from_payload, NULL, __pyx_mstate_global->__pyx_n_u_cyksuid__ksuid, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[1])); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 56, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_2);
+  __pyx_t_9 = __Pyx_CyFunction_New(&__pyx_mdef_7cyksuid_6_ksuid_11_KsuidMixin_5from_payload, __Pyx_CYFUNCTION_CLASSMETHOD | __Pyx_CYFUNCTION_CCLASS, __pyx_mstate_global->__pyx_n_u_KsuidMixin_from_payload, NULL, __pyx_mstate_global->__pyx_n_u_cyksuid__ksuid, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[1])); if (unlikely(!__pyx_t_9)) __PYX_ERR(0, 67, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_9);
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
-  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_2);
+  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_9);
   #endif
-  if (__Pyx_SetItemOnTypeDict(__pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid__KsuidMixin, __pyx_mstate_global->__pyx_n_u_from_payload, __pyx_t_2) < (0)) __PYX_ERR(0, 56, __pyx_L1_error)
-  __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
-  __Pyx_GetNameInClass(__pyx_t_2, (PyObject*)__pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid__KsuidMixin, __pyx_mstate_global->__pyx_n_u_from_payload); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 56, __pyx_L1_error)
+  if (__Pyx_SetItemOnTypeDict(__pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid__KsuidMixin, __pyx_mstate_global->__pyx_n_u_from_payload, __pyx_t_9) < (0)) __PYX_ERR(0, 67, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_9); __pyx_t_9 = 0;
+  __Pyx_GetNameInClass(__pyx_t_9, (PyObject*)__pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid__KsuidMixin, __pyx_mstate_global->__pyx_n_u_from_payload); if (unlikely(!__pyx_t_9)) __PYX_ERR(0, 67, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_9);
+  __pyx_t_2 = __Pyx_Method_ClassMethod(__pyx_t_9); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 67, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_2);
-  __pyx_t_4 = __Pyx_Method_ClassMethod(__pyx_t_2); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 56, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_4);
+  __Pyx_DECREF(__pyx_t_9); __pyx_t_9 = 0;
+  if (__Pyx_SetItemOnTypeDict(__pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid__KsuidMixin, __pyx_mstate_global->__pyx_n_u_from_payload, __pyx_t_2) < (0)) __PYX_ERR(0, 67, __pyx_L1_error)
   __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
-  if (__Pyx_SetItemOnTypeDict(__pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid__KsuidMixin, __pyx_mstate_global->__pyx_n_u_from_payload, __pyx_t_4) < (0)) __PYX_ERR(0, 56, __pyx_L1_error)
-  __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
 
-  /* "cyksuid/_ksuid.pyx":60
+  /* "cyksuid/_ksuid.pyx":71
  *         return cls(payload=payload)
  * 
  *     @classmethod             # <<<<<<<<<<<<<<
  *     def from_timestamp_and_payload(cls, timestamp, payload):
  *         return cls(timestamp, payload)
 */
-  __pyx_t_4 = __Pyx_CyFunction_New(&__pyx_mdef_7cyksuid_6_ksuid_11_KsuidMixin_7from_timestamp_and_payload, __Pyx_CYFUNCTION_CLASSMETHOD | __Pyx_CYFUNCTION_CCLASS, __pyx_mstate_global->__pyx_n_u_KsuidMixin_from_timestamp_and_p, NULL, __pyx_mstate_global->__pyx_n_u_cyksuid__ksuid, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[2])); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 60, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_4);
-  #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
-  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_4);
-  #endif
-  if (__Pyx_SetItemOnTypeDict(__pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid__KsuidMixin, __pyx_mstate_global->__pyx_n_u_from_timestamp_and_payload, __pyx_t_4) < (0)) __PYX_ERR(0, 60, __pyx_L1_error)
-  __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
-  __Pyx_GetNameInClass(__pyx_t_4, (PyObject*)__pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid__KsuidMixin, __pyx_mstate_global->__pyx_n_u_from_timestamp_and_payload); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 60, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_4);
-  __pyx_t_2 = __Pyx_Method_ClassMethod(__pyx_t_4); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 60, __pyx_L1_error)
+  __pyx_t_2 = __Pyx_CyFunction_New(&__pyx_mdef_7cyksuid_6_ksuid_11_KsuidMixin_7from_timestamp_and_payload, __Pyx_CYFUNCTION_CLASSMETHOD | __Pyx_CYFUNCTION_CCLASS, __pyx_mstate_global->__pyx_n_u_KsuidMixin_from_timestamp_and_p, NULL, __pyx_mstate_global->__pyx_n_u_cyksuid__ksuid, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[2])); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 71, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_2);
-  __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
-  if (__Pyx_SetItemOnTypeDict(__pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid__KsuidMixin, __pyx_mstate_global->__pyx_n_u_from_timestamp_and_payload, __pyx_t_2) < (0)) __PYX_ERR(0, 60, __pyx_L1_error)
+  #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
+  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_2);
+  #endif
+  if (__Pyx_SetItemOnTypeDict(__pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid__KsuidMixin, __pyx_mstate_global->__pyx_n_u_from_timestamp_and_payload, __pyx_t_2) < (0)) __PYX_ERR(0, 71, __pyx_L1_error)
   __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
+  __Pyx_GetNameInClass(__pyx_t_2, (PyObject*)__pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid__KsuidMixin, __pyx_mstate_global->__pyx_n_u_from_timestamp_and_payload); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 71, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_2);
+  __pyx_t_9 = __Pyx_Method_ClassMethod(__pyx_t_2); if (unlikely(!__pyx_t_9)) __PYX_ERR(0, 71, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_9);
+  __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
+  if (__Pyx_SetItemOnTypeDict(__pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid__KsuidMixin, __pyx_mstate_global->__pyx_n_u_from_timestamp_and_payload, __pyx_t_9) < (0)) __PYX_ERR(0, 71, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_9); __pyx_t_9 = 0;
 
-  /* "cyksuid/_ksuid.pyx":64
+  /* "cyksuid/_ksuid.pyx":75
  *         return cls(timestamp, payload)
  * 
  *     @classmethod             # <<<<<<<<<<<<<<
  *     def from_bytes(cls, raw):
  *         return cls(raw)
 */
-  __pyx_t_2 = __Pyx_CyFunction_New(&__pyx_mdef_7cyksuid_6_ksuid_11_KsuidMixin_9from_bytes, __Pyx_CYFUNCTION_CLASSMETHOD | __Pyx_CYFUNCTION_CCLASS, __pyx_mstate_global->__pyx_n_u_KsuidMixin_from_bytes, NULL, __pyx_mstate_global->__pyx_n_u_cyksuid__ksuid, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[3])); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 64, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_2);
+  __pyx_t_9 = __Pyx_CyFunction_New(&__pyx_mdef_7cyksuid_6_ksuid_11_KsuidMixin_9from_bytes, __Pyx_CYFUNCTION_CLASSMETHOD | __Pyx_CYFUNCTION_CCLASS, __pyx_mstate_global->__pyx_n_u_KsuidMixin_from_bytes, NULL, __pyx_mstate_global->__pyx_n_u_cyksuid__ksuid, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[3])); if (unlikely(!__pyx_t_9)) __PYX_ERR(0, 75, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_9);
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
-  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_2);
+  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_9);
   #endif
-  if (__Pyx_SetItemOnTypeDict(__pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid__KsuidMixin, __pyx_mstate_global->__pyx_n_u_from_bytes, __pyx_t_2) < (0)) __PYX_ERR(0, 64, __pyx_L1_error)
-  __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
-  __Pyx_GetNameInClass(__pyx_t_2, (PyObject*)__pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid__KsuidMixin, __pyx_mstate_global->__pyx_n_u_from_bytes); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 64, __pyx_L1_error)
+  if (__Pyx_SetItemOnTypeDict(__pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid__KsuidMixin, __pyx_mstate_global->__pyx_n_u_from_bytes, __pyx_t_9) < (0)) __PYX_ERR(0, 75, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_9); __pyx_t_9 = 0;
+  __Pyx_GetNameInClass(__pyx_t_9, (PyObject*)__pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid__KsuidMixin, __pyx_mstate_global->__pyx_n_u_from_bytes); if (unlikely(!__pyx_t_9)) __PYX_ERR(0, 75, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_9);
+  __pyx_t_2 = __Pyx_Method_ClassMethod(__pyx_t_9); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 75, __pyx_L1_error)
   __Pyx_GOTREF(__pyx_t_2);
-  __pyx_t_4 = __Pyx_Method_ClassMethod(__pyx_t_2); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 64, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_4);
+  __Pyx_DECREF(__pyx_t_9); __pyx_t_9 = 0;
+  if (__Pyx_SetItemOnTypeDict(__pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid__KsuidMixin, __pyx_mstate_global->__pyx_n_u_from_bytes, __pyx_t_2) < (0)) __PYX_ERR(0, 75, __pyx_L1_error)
   __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
-  if (__Pyx_SetItemOnTypeDict(__pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid__KsuidMixin, __pyx_mstate_global->__pyx_n_u_from_bytes, __pyx_t_4) < (0)) __PYX_ERR(0, 64, __pyx_L1_error)
-  __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
 
-  /* "cyksuid/_ksuid.pyx":109
+  /* "cyksuid/_ksuid.pyx":124
  *         return hash(self.bytes)
  * 
  *     def __bytes__(self):             # <<<<<<<<<<<<<<
  *         return self.bytes
  * 
 */
-  __pyx_t_4 = __Pyx_CyFunction_New(&__pyx_mdef_7cyksuid_6_ksuid_11_KsuidMixin_13__bytes__, __Pyx_CYFUNCTION_CCLASS, __pyx_mstate_global->__pyx_n_u_KsuidMixin___bytes, NULL, __pyx_mstate_global->__pyx_n_u_cyksuid__ksuid, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[4])); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 109, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_4);
+  __pyx_t_2 = __Pyx_CyFunction_New(&__pyx_mdef_7cyksuid_6_ksuid_11_KsuidMixin_13__bytes__, __Pyx_CYFUNCTION_CCLASS, __pyx_mstate_global->__pyx_n_u_KsuidMixin___bytes, NULL, __pyx_mstate_global->__pyx_n_u_cyksuid__ksuid, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[4])); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 124, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_2);
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
-  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_4);
+  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_2);
   #endif
-  if (__Pyx_SetItemOnTypeDict(__pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid__KsuidMixin, __pyx_mstate_global->__pyx_n_u_bytes_2, __pyx_t_4) < (0)) __PYX_ERR(0, 109, __pyx_L1_error)
-  __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
+  if (__Pyx_SetItemOnTypeDict(__pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid__KsuidMixin, __pyx_mstate_global->__pyx_n_u_bytes_2, __pyx_t_2) < (0)) __PYX_ERR(0, 124, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
 
   /* "(tree fragment)":1
  * def __reduce_cython__(self):             # <<<<<<<<<<<<<<
  *     raise TypeError, "self.uid_ cannot be converted to a Python object for pickling"
  * def __setstate_cython__(self, __pyx_state):
 */
-  __pyx_t_4 = __Pyx_CyFunction_New(&__pyx_mdef_7cyksuid_6_ksuid_11_KsuidMixin_27__reduce_cython__, __Pyx_CYFUNCTION_CCLASS, __pyx_mstate_global->__pyx_n_u_KsuidMixin___reduce_cython, NULL, __pyx_mstate_global->__pyx_n_u_cyksuid__ksuid, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[5])); if (unlikely(!__pyx_t_4)) __PYX_ERR(1, 1, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_4);
+  __pyx_t_2 = __Pyx_CyFunction_New(&__pyx_mdef_7cyksuid_6_ksuid_11_KsuidMixin_27__reduce_cython__, __Pyx_CYFUNCTION_CCLASS, __pyx_mstate_global->__pyx_n_u_KsuidMixin___reduce_cython, NULL, __pyx_mstate_global->__pyx_n_u_cyksuid__ksuid, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[5])); if (unlikely(!__pyx_t_2)) __PYX_ERR(1, 1, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_2);
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
-  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_4);
+  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_2);
   #endif
-  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_reduce_cython, __pyx_t_4) < (0)) __PYX_ERR(1, 1, __pyx_L1_error)
-  __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_reduce_cython, __pyx_t_2) < (0)) __PYX_ERR(1, 1, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
 
   /* "(tree fragment)":3
  * def __reduce_cython__(self):
@@ -9555,44 +10731,44 @@ __Pyx_RefNannySetupContext("PyInit__ksuid", 0);
  * def __setstate_cython__(self, __pyx_state):             # <<<<<<<<<<<<<<
  *     raise TypeError, "self.uid_ cannot be converted to a Python object for pickling"
 */
-  __pyx_t_4 = __Pyx_CyFunction_New(&__pyx_mdef_7cyksuid_6_ksuid_11_KsuidMixin_29__setstate_cython__, __Pyx_CYFUNCTION_CCLASS, __pyx_mstate_global->__pyx_n_u_KsuidMixin___setstate_cython, NULL, __pyx_mstate_global->__pyx_n_u_cyksuid__ksuid, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[6])); if (unlikely(!__pyx_t_4)) __PYX_ERR(1, 3, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_4);
+  __pyx_t_2 = __Pyx_CyFunction_New(&__pyx_mdef_7cyksuid_6_ksuid_11_KsuidMixin_29__setstate_cython__, __Pyx_CYFUNCTION_CCLASS, __pyx_mstate_global->__pyx_n_u_KsuidMixin___setstate_cython, NULL, __pyx_mstate_global->__pyx_n_u_cyksuid__ksuid, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[6])); if (unlikely(!__pyx_t_2)) __PYX_ERR(1, 3, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_2);
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
-  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_4);
+  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_2);
   #endif
-  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_setstate_cython, __pyx_t_4) < (0)) __PYX_ERR(1, 3, __pyx_L1_error)
-  __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_setstate_cython, __pyx_t_2) < (0)) __PYX_ERR(1, 3, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
 
-  /* "cyksuid/_ksuid.pyx":147
+  /* "cyksuid/_ksuid.pyx":168
  * 
  * cdef class Ksuid(_KsuidMixin):
  *     PAYLOAD_LENGTH_IN_BYTES = 16             # <<<<<<<<<<<<<<
  *     TIMESTAMP_LENGTH_IN_BYTES = 4
  * 
 */
-  if (__Pyx_SetItemOnTypeDict(__pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid_Ksuid, __pyx_mstate_global->__pyx_n_u_PAYLOAD_LENGTH_IN_BYTES, __pyx_mstate_global->__pyx_int_16) < (0)) __PYX_ERR(0, 147, __pyx_L1_error)
+  if (__Pyx_SetItemOnTypeDict(__pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid_Ksuid, __pyx_mstate_global->__pyx_n_u_PAYLOAD_LENGTH_IN_BYTES, __pyx_mstate_global->__pyx_int_16) < (0)) __PYX_ERR(0, 168, __pyx_L1_error)
 
-  /* "cyksuid/_ksuid.pyx":148
+  /* "cyksuid/_ksuid.pyx":169
  * cdef class Ksuid(_KsuidMixin):
  *     PAYLOAD_LENGTH_IN_BYTES = 16
  *     TIMESTAMP_LENGTH_IN_BYTES = 4             # <<<<<<<<<<<<<<
  * 
  *     def __cinit__(self):
 */
-  if (__Pyx_SetItemOnTypeDict(__pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid_Ksuid, __pyx_mstate_global->__pyx_n_u_TIMESTAMP_LENGTH_IN_BYTES, __pyx_mstate_global->__pyx_int_4) < (0)) __PYX_ERR(0, 148, __pyx_L1_error)
+  if (__Pyx_SetItemOnTypeDict(__pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid_Ksuid, __pyx_mstate_global->__pyx_n_u_TIMESTAMP_LENGTH_IN_BYTES, __pyx_mstate_global->__pyx_int_4) < (0)) __PYX_ERR(0, 169, __pyx_L1_error)
 
   /* "(tree fragment)":1
  * def __reduce_cython__(self):             # <<<<<<<<<<<<<<
  *     raise TypeError, "no default __reduce__ due to non-trivial __cinit__"
  * def __setstate_cython__(self, __pyx_state):
 */
-  __pyx_t_4 = __Pyx_CyFunction_New(&__pyx_mdef_7cyksuid_6_ksuid_5Ksuid_5__reduce_cython__, __Pyx_CYFUNCTION_CCLASS, __pyx_mstate_global->__pyx_n_u_Ksuid___reduce_cython, NULL, __pyx_mstate_global->__pyx_n_u_cyksuid__ksuid, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[7])); if (unlikely(!__pyx_t_4)) __PYX_ERR(1, 1, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_4);
+  __pyx_t_2 = __Pyx_CyFunction_New(&__pyx_mdef_7cyksuid_6_ksuid_5Ksuid_5__reduce_cython__, __Pyx_CYFUNCTION_CCLASS, __pyx_mstate_global->__pyx_n_u_Ksuid___reduce_cython, NULL, __pyx_mstate_global->__pyx_n_u_cyksuid__ksuid, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[7])); if (unlikely(!__pyx_t_2)) __PYX_ERR(1, 1, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_2);
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
-  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_4);
+  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_2);
   #endif
-  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_reduce_cython, __pyx_t_4) < (0)) __PYX_ERR(1, 1, __pyx_L1_error)
-  __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_reduce_cython, __pyx_t_2) < (0)) __PYX_ERR(1, 1, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
 
   /* "(tree fragment)":3
  * def __reduce_cython__(self):
@@ -9600,44 +10776,44 @@ __Pyx_RefNannySetupContext("PyInit__ksuid", 0);
  * def __setstate_cython__(self, __pyx_state):             # <<<<<<<<<<<<<<
  *     raise TypeError, "no default __reduce__ due to non-trivial __cinit__"
 */
-  __pyx_t_4 = __Pyx_CyFunction_New(&__pyx_mdef_7cyksuid_6_ksuid_5Ksuid_7__setstate_cython__, __Pyx_CYFUNCTION_CCLASS, __pyx_mstate_global->__pyx_n_u_Ksuid___setstate_cython, NULL, __pyx_mstate_global->__pyx_n_u_cyksuid__ksuid, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[8])); if (unlikely(!__pyx_t_4)) __PYX_ERR(1, 3, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_4);
+  __pyx_t_2 = __Pyx_CyFunction_New(&__pyx_mdef_7cyksuid_6_ksuid_5Ksuid_7__setstate_cython__, __Pyx_CYFUNCTION_CCLASS, __pyx_mstate_global->__pyx_n_u_Ksuid___setstate_cython, NULL, __pyx_mstate_global->__pyx_n_u_cyksuid__ksuid, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[8])); if (unlikely(!__pyx_t_2)) __PYX_ERR(1, 3, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_2);
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
-  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_4);
+  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_2);
   #endif
-  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_setstate_cython, __pyx_t_4) < (0)) __PYX_ERR(1, 3, __pyx_L1_error)
-  __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_setstate_cython, __pyx_t_2) < (0)) __PYX_ERR(1, 3, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
 
-  /* "cyksuid/_ksuid.pyx":158
+  /* "cyksuid/_ksuid.pyx":179
  * 
  * cdef class Ksuid40(_KsuidMixin):
  *     PAYLOAD_LENGTH_IN_BYTES = 15             # <<<<<<<<<<<<<<
  *     TIMESTAMP_LENGTH_IN_BYTES = 5
  * 
 */
-  if (__Pyx_SetItemOnTypeDict(__pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid_Ksuid40, __pyx_mstate_global->__pyx_n_u_PAYLOAD_LENGTH_IN_BYTES, __pyx_mstate_global->__pyx_int_15) < (0)) __PYX_ERR(0, 158, __pyx_L1_error)
+  if (__Pyx_SetItemOnTypeDict(__pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid_Ksuid40, __pyx_mstate_global->__pyx_n_u_PAYLOAD_LENGTH_IN_BYTES, __pyx_mstate_global->__pyx_int_15) < (0)) __PYX_ERR(0, 179, __pyx_L1_error)
 
-  /* "cyksuid/_ksuid.pyx":159
+  /* "cyksuid/_ksuid.pyx":180
  * cdef class Ksuid40(_KsuidMixin):
  *     PAYLOAD_LENGTH_IN_BYTES = 15
  *     TIMESTAMP_LENGTH_IN_BYTES = 5             # <<<<<<<<<<<<<<
  * 
  *     def __cinit__(self):
 */
-  if (__Pyx_SetItemOnTypeDict(__pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid_Ksuid40, __pyx_mstate_global->__pyx_n_u_TIMESTAMP_LENGTH_IN_BYTES, __pyx_mstate_global->__pyx_int_5) < (0)) __PYX_ERR(0, 159, __pyx_L1_error)
+  if (__Pyx_SetItemOnTypeDict(__pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid_Ksuid40, __pyx_mstate_global->__pyx_n_u_TIMESTAMP_LENGTH_IN_BYTES, __pyx_mstate_global->__pyx_int_5) < (0)) __PYX_ERR(0, 180, __pyx_L1_error)
 
   /* "(tree fragment)":1
  * def __reduce_cython__(self):             # <<<<<<<<<<<<<<
  *     raise TypeError, "no default __reduce__ due to non-trivial __cinit__"
  * def __setstate_cython__(self, __pyx_state):
 */
-  __pyx_t_4 = __Pyx_CyFunction_New(&__pyx_mdef_7cyksuid_6_ksuid_7Ksuid40_5__reduce_cython__, __Pyx_CYFUNCTION_CCLASS, __pyx_mstate_global->__pyx_n_u_Ksuid40___reduce_cython, NULL, __pyx_mstate_global->__pyx_n_u_cyksuid__ksuid, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[9])); if (unlikely(!__pyx_t_4)) __PYX_ERR(1, 1, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_4);
+  __pyx_t_2 = __Pyx_CyFunction_New(&__pyx_mdef_7cyksuid_6_ksuid_7Ksuid40_5__reduce_cython__, __Pyx_CYFUNCTION_CCLASS, __pyx_mstate_global->__pyx_n_u_Ksuid40___reduce_cython, NULL, __pyx_mstate_global->__pyx_n_u_cyksuid__ksuid, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[9])); if (unlikely(!__pyx_t_2)) __PYX_ERR(1, 1, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_2);
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
-  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_4);
+  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_2);
   #endif
-  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_reduce_cython, __pyx_t_4) < (0)) __PYX_ERR(1, 1, __pyx_L1_error)
-  __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_reduce_cython, __pyx_t_2) < (0)) __PYX_ERR(1, 1, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
 
   /* "(tree fragment)":3
  * def __reduce_cython__(self):
@@ -9645,44 +10821,44 @@ __Pyx_RefNannySetupContext("PyInit__ksuid", 0);
  * def __setstate_cython__(self, __pyx_state):             # <<<<<<<<<<<<<<
  *     raise TypeError, "no default __reduce__ due to non-trivial __cinit__"
 */
-  __pyx_t_4 = __Pyx_CyFunction_New(&__pyx_mdef_7cyksuid_6_ksuid_7Ksuid40_7__setstate_cython__, __Pyx_CYFUNCTION_CCLASS, __pyx_mstate_global->__pyx_n_u_Ksuid40___setstate_cython, NULL, __pyx_mstate_global->__pyx_n_u_cyksuid__ksuid, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[10])); if (unlikely(!__pyx_t_4)) __PYX_ERR(1, 3, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_4);
+  __pyx_t_2 = __Pyx_CyFunction_New(&__pyx_mdef_7cyksuid_6_ksuid_7Ksuid40_7__setstate_cython__, __Pyx_CYFUNCTION_CCLASS, __pyx_mstate_global->__pyx_n_u_Ksuid40___setstate_cython, NULL, __pyx_mstate_global->__pyx_n_u_cyksuid__ksuid, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[10])); if (unlikely(!__pyx_t_2)) __PYX_ERR(1, 3, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_2);
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
-  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_4);
+  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_2);
   #endif
-  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_setstate_cython, __pyx_t_4) < (0)) __PYX_ERR(1, 3, __pyx_L1_error)
-  __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_setstate_cython, __pyx_t_2) < (0)) __PYX_ERR(1, 3, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
 
-  /* "cyksuid/_ksuid.pyx":169
+  /* "cyksuid/_ksuid.pyx":190
  * 
  * cdef class Ksuid48(_KsuidMixin):
  *     PAYLOAD_LENGTH_IN_BYTES = 14             # <<<<<<<<<<<<<<
  *     TIMESTAMP_LENGTH_IN_BYTES = 6
  * 
 */
-  if (__Pyx_SetItemOnTypeDict(__pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid_Ksuid48, __pyx_mstate_global->__pyx_n_u_PAYLOAD_LENGTH_IN_BYTES, __pyx_mstate_global->__pyx_int_14) < (0)) __PYX_ERR(0, 169, __pyx_L1_error)
+  if (__Pyx_SetItemOnTypeDict(__pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid_Ksuid48, __pyx_mstate_global->__pyx_n_u_PAYLOAD_LENGTH_IN_BYTES, __pyx_mstate_global->__pyx_int_14) < (0)) __PYX_ERR(0, 190, __pyx_L1_error)
 
-  /* "cyksuid/_ksuid.pyx":170
+  /* "cyksuid/_ksuid.pyx":191
  * cdef class Ksuid48(_KsuidMixin):
  *     PAYLOAD_LENGTH_IN_BYTES = 14
  *     TIMESTAMP_LENGTH_IN_BYTES = 6             # <<<<<<<<<<<<<<
  * 
  *     def __cinit__(self):
 */
-  if (__Pyx_SetItemOnTypeDict(__pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid_Ksuid48, __pyx_mstate_global->__pyx_n_u_TIMESTAMP_LENGTH_IN_BYTES, __pyx_mstate_global->__pyx_int_6) < (0)) __PYX_ERR(0, 170, __pyx_L1_error)
+  if (__Pyx_SetItemOnTypeDict(__pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid_Ksuid48, __pyx_mstate_global->__pyx_n_u_TIMESTAMP_LENGTH_IN_BYTES, __pyx_mstate_global->__pyx_int_6) < (0)) __PYX_ERR(0, 191, __pyx_L1_error)
 
   /* "(tree fragment)":1
  * def __reduce_cython__(self):             # <<<<<<<<<<<<<<
  *     raise TypeError, "no default __reduce__ due to non-trivial __cinit__"
  * def __setstate_cython__(self, __pyx_state):
 */
-  __pyx_t_4 = __Pyx_CyFunction_New(&__pyx_mdef_7cyksuid_6_ksuid_7Ksuid48_5__reduce_cython__, __Pyx_CYFUNCTION_CCLASS, __pyx_mstate_global->__pyx_n_u_Ksuid48___reduce_cython, NULL, __pyx_mstate_global->__pyx_n_u_cyksuid__ksuid, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[11])); if (unlikely(!__pyx_t_4)) __PYX_ERR(1, 1, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_4);
+  __pyx_t_2 = __Pyx_CyFunction_New(&__pyx_mdef_7cyksuid_6_ksuid_7Ksuid48_5__reduce_cython__, __Pyx_CYFUNCTION_CCLASS, __pyx_mstate_global->__pyx_n_u_Ksuid48___reduce_cython, NULL, __pyx_mstate_global->__pyx_n_u_cyksuid__ksuid, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[11])); if (unlikely(!__pyx_t_2)) __PYX_ERR(1, 1, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_2);
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
-  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_4);
+  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_2);
   #endif
-  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_reduce_cython, __pyx_t_4) < (0)) __PYX_ERR(1, 1, __pyx_L1_error)
-  __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_reduce_cython, __pyx_t_2) < (0)) __PYX_ERR(1, 1, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
 
   /* "(tree fragment)":3
  * def __reduce_cython__(self):
@@ -9690,79 +10866,94 @@ __Pyx_RefNannySetupContext("PyInit__ksuid", 0);
  * def __setstate_cython__(self, __pyx_state):             # <<<<<<<<<<<<<<
  *     raise TypeError, "no default __reduce__ due to non-trivial __cinit__"
 */
-  __pyx_t_4 = __Pyx_CyFunction_New(&__pyx_mdef_7cyksuid_6_ksuid_7Ksuid48_7__setstate_cython__, __Pyx_CYFUNCTION_CCLASS, __pyx_mstate_global->__pyx_n_u_Ksuid48___setstate_cython, NULL, __pyx_mstate_global->__pyx_n_u_cyksuid__ksuid, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[12])); if (unlikely(!__pyx_t_4)) __PYX_ERR(1, 3, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_4);
+  __pyx_t_2 = __Pyx_CyFunction_New(&__pyx_mdef_7cyksuid_6_ksuid_7Ksuid48_7__setstate_cython__, __Pyx_CYFUNCTION_CCLASS, __pyx_mstate_global->__pyx_n_u_Ksuid48___setstate_cython, NULL, __pyx_mstate_global->__pyx_n_u_cyksuid__ksuid, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[12])); if (unlikely(!__pyx_t_2)) __PYX_ERR(1, 3, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_2);
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
-  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_4);
+  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_2);
   #endif
-  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_setstate_cython, __pyx_t_4) < (0)) __PYX_ERR(1, 3, __pyx_L1_error)
-  __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_setstate_cython, __pyx_t_2) < (0)) __PYX_ERR(1, 3, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
 
-  /* "cyksuid/_ksuid.pyx":179
+  /* "cyksuid/_ksuid.pyx":211
+ *     cdef Py_ssize_t _available
+ * 
+ *     def __reduce__(self):             # <<<<<<<<<<<<<<
+ *         # A copy would issue the same unused payloads as the original generator.
+ *         raise TypeError("FastGenerator cannot be copied or pickled")
+*/
+  __pyx_t_2 = __Pyx_CyFunction_New(&__pyx_mdef_7cyksuid_6_ksuid_13FastGenerator_1__reduce__, __Pyx_CYFUNCTION_CCLASS, __pyx_mstate_global->__pyx_n_u_FastGenerator___reduce, NULL, __pyx_mstate_global->__pyx_n_u_cyksuid__ksuid, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[13])); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 211, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_2);
+  #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
+  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_2);
+  #endif
+  if (__Pyx_SetItemOnTypeDict(__pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid_FastGenerator, __pyx_mstate_global->__pyx_n_u_reduce, __pyx_t_2) < (0)) __PYX_ERR(0, 211, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
+
+  /* "cyksuid/_ksuid.pyx":243
  * 
  * 
  * def ksuid(time_func=None, rand_func=None, ksuid_cls=Ksuid):             # <<<<<<<<<<<<<<
  *     """Factory to construct KSUID objects.
  * 
 */
-  __pyx_t_4 = __Pyx_CyFunction_New(&__pyx_mdef_7cyksuid_6_ksuid_1ksuid, 0, __pyx_mstate_global->__pyx_n_u_ksuid, NULL, __pyx_mstate_global->__pyx_n_u_cyksuid__ksuid, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[13])); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 179, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_4);
+  __pyx_t_2 = __Pyx_CyFunction_New(&__pyx_mdef_7cyksuid_6_ksuid_1ksuid, 0, __pyx_mstate_global->__pyx_n_u_ksuid, NULL, __pyx_mstate_global->__pyx_n_u_cyksuid__ksuid, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[14])); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 243, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_2);
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
-  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_4);
+  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_2);
   #endif
-  if (!__Pyx_CyFunction_InitDefaults(__pyx_t_4, __pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid___pyx_defaults)) __PYX_ERR(0, 179, __pyx_L1_error)
+  if (!__Pyx_CyFunction_InitDefaults(__pyx_t_2, __pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid___pyx_defaults)) __PYX_ERR(0, 243, __pyx_L1_error)
   __Pyx_INCREF((PyObject *)__pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid_Ksuid);
-  __Pyx_CyFunction_Defaults(struct __pyx_defaults, __pyx_t_4)->arg0 = ((PyObject *)__pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid_Ksuid);
+  __Pyx_CyFunction_Defaults(struct __pyx_defaults, __pyx_t_2)->arg0 = ((PyObject *)__pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid_Ksuid);
   __Pyx_GIVEREF(__pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid_Ksuid);
-  __Pyx_CyFunction_SetDefaultsGetter(__pyx_t_4, __pyx_pf_7cyksuid_6_ksuid_4__defaults__);
-  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_ksuid, __pyx_t_4) < (0)) __PYX_ERR(0, 179, __pyx_L1_error)
-  __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
+  __Pyx_CyFunction_SetDefaultsGetter(__pyx_t_2, __pyx_pf_7cyksuid_6_ksuid_4__defaults__);
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_ksuid, __pyx_t_2) < (0)) __PYX_ERR(0, 243, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
 
-  /* "cyksuid/_ksuid.pyx":201
+  /* "cyksuid/_ksuid.pyx":265
  * 
  * 
  * def parse(object s, object ksuid_cls=None):             # <<<<<<<<<<<<<<
  *     """Parse KSUID from a base62 encoded string."""
  * 
 */
-  __pyx_t_4 = __Pyx_CyFunction_New(&__pyx_mdef_7cyksuid_6_ksuid_3parse, 0, __pyx_mstate_global->__pyx_n_u_parse, NULL, __pyx_mstate_global->__pyx_n_u_cyksuid__ksuid, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[14])); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 201, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_4);
+  __pyx_t_2 = __Pyx_CyFunction_New(&__pyx_mdef_7cyksuid_6_ksuid_3parse, 0, __pyx_mstate_global->__pyx_n_u_parse, NULL, __pyx_mstate_global->__pyx_n_u_cyksuid__ksuid, __pyx_mstate_global->__pyx_d, ((PyObject *)__pyx_mstate_global->__pyx_codeobj_tab[15])); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 265, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_2);
   #if CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX >= 0x030E0000
-  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_4);
+  PyUnstable_Object_EnableDeferredRefcount(__pyx_t_2);
   #endif
-  __Pyx_CyFunction_SetDefaultsTuple(__pyx_t_4, __pyx_mstate_global->__pyx_tuple[2]);
-  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_parse, __pyx_t_4) < (0)) __PYX_ERR(0, 201, __pyx_L1_error)
-  __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
+  __Pyx_CyFunction_SetDefaultsTuple(__pyx_t_2, __pyx_mstate_global->__pyx_tuple[2]);
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_parse, __pyx_t_2) < (0)) __PYX_ERR(0, 265, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
 
-  /* "cyksuid/_ksuid.pyx":222
+  /* "cyksuid/_ksuid.pyx":300
  * 
  * # Represents a completely empty (invalid) KSUID
  * Empty = Ksuid(EMPTY_BYTES)             # <<<<<<<<<<<<<<
 */
-  __pyx_t_2 = NULL;
-  __Pyx_GetModuleGlobalName(__pyx_t_5, __pyx_mstate_global->__pyx_n_u_EMPTY_BYTES); if (unlikely(!__pyx_t_5)) __PYX_ERR(0, 222, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_5);
-  __pyx_t_6 = 1;
+  __pyx_t_9 = NULL;
+  __Pyx_GetModuleGlobalName(__pyx_t_4, __pyx_mstate_global->__pyx_n_u_EMPTY_BYTES); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 300, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_4);
+  __pyx_t_10 = 1;
   {
-    PyObject *__pyx_callargs[2] = {__pyx_t_2, __pyx_t_5};
-    __pyx_t_4 = __Pyx_PyObject_FastCall((PyObject*)__pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid_Ksuid, __pyx_callargs+__pyx_t_6, (2-__pyx_t_6) | (__pyx_t_6*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
-    __Pyx_XDECREF(__pyx_t_2); __pyx_t_2 = 0;
-    __Pyx_DECREF(__pyx_t_5); __pyx_t_5 = 0;
-    if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 222, __pyx_L1_error)
-    __Pyx_GOTREF((PyObject *)__pyx_t_4);
+    PyObject *__pyx_callargs[2] = {__pyx_t_9, __pyx_t_4};
+    __pyx_t_2 = __Pyx_PyObject_FastCall((PyObject*)__pyx_mstate_global->__pyx_ptype_7cyksuid_6_ksuid_Ksuid, __pyx_callargs+__pyx_t_10, (2-__pyx_t_10) | (__pyx_t_10*__Pyx_PY_VECTORCALL_ARGUMENTS_OFFSET));
+    __Pyx_XDECREF(__pyx_t_9); __pyx_t_9 = 0;
+    __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
+    if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 300, __pyx_L1_error)
+    __Pyx_GOTREF((PyObject *)__pyx_t_2);
   }
-  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_Empty, ((PyObject *)__pyx_t_4)) < (0)) __PYX_ERR(0, 222, __pyx_L1_error)
-  __Pyx_DECREF((PyObject *)__pyx_t_4); __pyx_t_4 = 0;
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_Empty, ((PyObject *)__pyx_t_2)) < (0)) __PYX_ERR(0, 300, __pyx_L1_error)
+  __Pyx_DECREF((PyObject *)__pyx_t_2); __pyx_t_2 = 0;
 
   /* "cyksuid/_ksuid.pyx":1
  * import os             # <<<<<<<<<<<<<<
+ * import sys as _sys
  * from datetime import datetime, timezone
- * 
 */
-  __pyx_t_4 = __Pyx_PyDict_NewPresized(0); if (unlikely(!__pyx_t_4)) __PYX_ERR(0, 1, __pyx_L1_error)
-  __Pyx_GOTREF(__pyx_t_4);
-  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_test, __pyx_t_4) < (0)) __PYX_ERR(0, 1, __pyx_L1_error)
-  __Pyx_DECREF(__pyx_t_4); __pyx_t_4 = 0;
+  __pyx_t_2 = __Pyx_PyDict_NewPresized(0); if (unlikely(!__pyx_t_2)) __PYX_ERR(0, 1, __pyx_L1_error)
+  __Pyx_GOTREF(__pyx_t_2);
+  if (PyDict_SetItem(__pyx_mstate_global->__pyx_d, __pyx_mstate_global->__pyx_n_u_test, __pyx_t_2) < (0)) __PYX_ERR(0, 1, __pyx_L1_error)
+  __Pyx_DECREF(__pyx_t_2); __pyx_t_2 = 0;
 
   /*--- Wrapped vars code ---*/
 
@@ -9770,7 +10961,8 @@ __Pyx_RefNannySetupContext("PyInit__ksuid", 0);
   __pyx_L1_error:;
   __Pyx_XDECREF(__pyx_t_2);
   __Pyx_XDECREF(__pyx_t_4);
-  __Pyx_XDECREF(__pyx_t_5);
+  __Pyx_XDECREF(__pyx_t_8);
+  __Pyx_XDECREF(__pyx_t_9);
   if (__pyx_m) {
     if (__pyx_mstate->__pyx_d && stringtab_initialized) {
       __Pyx_AddTraceback("init cyksuid._ksuid", __pyx_clineno, __pyx_lineno, __pyx_filename);
@@ -9805,7 +10997,7 @@ static int __Pyx_InitCachedBuiltins(__pyx_mstatetype *__pyx_mstate) {
   const char *__pyx_filename = NULL;
   int __pyx_clineno = 0;
   CYTHON_UNUSED_VAR(__pyx_mstate);
-  __pyx_builtin_NotImplemented = __Pyx_GetBuiltinName(__pyx_mstate->__pyx_n_u_NotImplemented); if (!__pyx_builtin_NotImplemented) __PYX_ERR(0, 123, __pyx_L1_error)
+  __pyx_builtin_NotImplemented = __Pyx_GetBuiltinName(__pyx_mstate->__pyx_n_u_NotImplemented); if (!__pyx_builtin_NotImplemented) __PYX_ERR(0, 144, __pyx_L1_error)
 
   /* Cached unbound methods */
   __pyx_mstate->__pyx_umethod_PyDict_Type_items.type = (PyObject*)&PyDict_Type;
@@ -9828,7 +11020,7 @@ static int __Pyx_InitCachedConstants(__pyx_mstatetype *__pyx_mstate) {
   CYTHON_UNUSED_VAR(__pyx_mstate);
   __Pyx_RefNannySetupContext("__Pyx_InitCachedConstants", 0);
 
-  /* "cyksuid/_ksuid.pyx":58
+  /* "cyksuid/_ksuid.pyx":69
  *     @classmethod
  *     def from_payload(cls, payload):
  *         return cls(payload=payload)             # <<<<<<<<<<<<<<
@@ -9837,12 +11029,12 @@ static int __Pyx_InitCachedConstants(__pyx_mstatetype *__pyx_mstate) {
 */
   {
     PyObject* __pyx_temp[1] = {__pyx_mstate_global->__pyx_n_u_payload};
-    __pyx_mstate_global->__pyx_tuple[0] = __Pyx_PyTuple_FromArray(__pyx_temp, 1); if (unlikely(!__pyx_mstate_global->__pyx_tuple[0])) __PYX_ERR(0, 58, __pyx_L1_error)
+    __pyx_mstate_global->__pyx_tuple[0] = __Pyx_PyTuple_FromArray(__pyx_temp, 1); if (unlikely(!__pyx_mstate_global->__pyx_tuple[0])) __PYX_ERR(0, 69, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_mstate_global->__pyx_tuple[0]);
   }
   __Pyx_GIVEREF(__pyx_mstate_global->__pyx_tuple[0]);
 
-  /* "cyksuid/_ksuid.pyx":71
+  /* "cyksuid/_ksuid.pyx":82
  *     def datetime(self):
  *         """Timestamp portion of the ID as a datetime.datetime object."""
  *         return datetime.fromtimestamp(self.timestamp, tz=timezone.utc)             # <<<<<<<<<<<<<<
@@ -9851,12 +11043,12 @@ static int __Pyx_InitCachedConstants(__pyx_mstatetype *__pyx_mstate) {
 */
   {
     PyObject* __pyx_temp[1] = {__pyx_mstate_global->__pyx_n_u_tz};
-    __pyx_mstate_global->__pyx_tuple[1] = __Pyx_PyTuple_FromArray(__pyx_temp, 1); if (unlikely(!__pyx_mstate_global->__pyx_tuple[1])) __PYX_ERR(0, 71, __pyx_L1_error)
+    __pyx_mstate_global->__pyx_tuple[1] = __Pyx_PyTuple_FromArray(__pyx_temp, 1); if (unlikely(!__pyx_mstate_global->__pyx_tuple[1])) __PYX_ERR(0, 82, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_mstate_global->__pyx_tuple[1]);
   }
   __Pyx_GIVEREF(__pyx_mstate_global->__pyx_tuple[1]);
 
-  /* "cyksuid/_ksuid.pyx":201
+  /* "cyksuid/_ksuid.pyx":265
  * 
  * 
  * def parse(object s, object ksuid_cls=None):             # <<<<<<<<<<<<<<
@@ -9865,7 +11057,7 @@ static int __Pyx_InitCachedConstants(__pyx_mstatetype *__pyx_mstate) {
 */
   {
     PyObject* __pyx_temp[1] = {Py_None};
-    __pyx_mstate_global->__pyx_tuple[2] = __Pyx_PyTuple_FromArray(__pyx_temp, 1); if (unlikely(!__pyx_mstate_global->__pyx_tuple[2])) __PYX_ERR(0, 201, __pyx_L1_error)
+    __pyx_mstate_global->__pyx_tuple[2] = __Pyx_PyTuple_FromArray(__pyx_temp, 1); if (unlikely(!__pyx_mstate_global->__pyx_tuple[2])) __PYX_ERR(0, 265, __pyx_L1_error)
     __Pyx_GOTREF(__pyx_mstate_global->__pyx_tuple[2]);
   }
   __Pyx_GIVEREF(__pyx_mstate_global->__pyx_tuple[2]);
@@ -9906,41 +11098,41 @@ static int __Pyx_InitConstants(__pyx_mstatetype *__pyx_mstate) {
   int __pyx_clineno = 0;
   CYTHON_UNUSED_VAR(__pyx_mstate);
   {
-    const struct { const unsigned int length: 6; } str_length_index[] = {{15},{1},{1},{27},{9},{27},{18},{7},{6},{2},{28},{27},{9},{50},{61},{13},{11},{11},{5},{5},{23},{25},{7},{25},{27},{7},{25},{27},{11},{14},{23},{21},{25},{11},{21},{29},{31},{22},{24},{26},{38},{20},{12},{9},{8},{8},{12},{8},{10},{8},{11},{12},{10},{17},{13},{12},{12},{19},{8},{13},{5},{18},{3},{8},{5},{18},{3},{14},{8},{6},{7},{10},{12},{14},{26},{13},{3},{5},{5},{9},{2},{5},{7},{3},{9},{3},{1},{4},{10},{9},{9},{8},{2},{2},{7},{3},{6}};
-    const struct { const unsigned int length: 7; } bytes_length_index[] = {{1},{100},{27},{9},{99},{9},{11},{13},{13},{24},{119}};
+    const struct { const unsigned int length: 6; } str_length_index[] = {{15},{1},{1},{27},{41},{9},{27},{18},{7},{6},{25},{2},{28},{27},{9},{50},{61},{13},{11},{11},{5},{13},{24},{5},{23},{25},{7},{25},{27},{7},{25},{27},{11},{14},{23},{21},{25},{11},{21},{29},{31},{22},{24},{26},{38},{20},{12},{9},{8},{8},{12},{8},{10},{8},{11},{12},{10},{17},{13},{12},{12},{19},{8},{13},{15},{4},{5},{18},{3},{8},{5},{18},{3},{14},{8},{6},{7},{10},{12},{14},{26},{13},{6},{3},{5},{5},{9},{2},{5},{7},{3},{9},{3},{1},{4},{10},{3},{9},{9},{8},{2},{2},{3},{7},{3},{6}};
+    const struct { const unsigned int length: 8; } bytes_length_index[] = {{1},{169},{27},{9},{99},{9},{11},{11},{13},{13},{24},{205}};
     #ifndef CYTHON_COMPRESS_STRINGS
       #define CYTHON_COMPRESS_STRINGS 90
     #endif
-    #if (CYTHON_COMPRESS_STRINGS) == 1 /* compression: zlib (903 bytes) */
-static const char cstring[] = "x\332}TOo\3336\024O1\017\363R`[\320\016h\013\024`P\024H\266\316k\212 p\261\303\240\324jg\264v\354\332\335\232]\010\212\242\024.\022\251\210Tj\371\344\243\217<\352\350c\216=\346c\344\350\243?B?\302HI\376\223x\231`\353\221\357\367\376\374\336\243\036wdL\010\360b\344\207\204\311\335\332\357\366 \"X\002!c\300c\340\244\222\210g\300\347\022<\215\337\366>4\033;O\343\335\267\"\241.\340\316?\332R\000\024\023@\3030\221\310\t\010NO\r\370+\314E-J\007.\025\006 \314\274}L\3319\n\2647a\230\273\304\005yP\223\2162\177\216\261$t\210\316\357\351\330~b\210\t*\212\000.\343\300%\036J\002\t \214\211\233`\002!p\023\002$\007\214\263_t\244s\212\002\215\352\\TB(H\340\3254\031\0100bLW\342\020\2009;\047\261\324\371\265\027\002\235T\236pVV\004<]xD\361i\240)\035Z=\373\340\005|g\267\337\364\3778<\356\333\345\322nu\372\307\320(zv\030\3114oI\376\252-h\341<*\204s\265 RH$o\000\373\317Kq\213c\016\334\342Z/\305m\256\365\377rmY\037\241\335~u\324\260\033m.\233a\024\020\323b\342v\254\343wGV\243\254\0206\333E}\275\376\373f\373\315\334\245D\373\315\226\335\353[\255\316M\353\"s\213\016([Yj\036\371\247\004\341u\345\r\326\327\3015\346\253\260\027\363\260\214yS\033\2414\340\310]\323K\032\022\0350\214\376\007A\314]\370\303N:\320\377\006\305\022\266\311@\276\047\036\204\371\047dH\301eI\3205&\372\361\022\206\215\364\347\314\365\023\"\312r\311\335$\3105\014\205\271\324\303\001K\263\263\004\005s\365\374\243^\357\316\\A\006f\243\333\263\010%V\022\256\267\rj\232\206\037\025\020\363\230\047\2222\202\004\246\024\211\224a\312k\013\255p\022O\377\240\240C\222W\207\365\020\020\250+\2201\302\304A\370\024\007\242\034\362Z1\344\256\316e\032\350\0223\321\345\\/\217g\365H\2567\373\366\326\033d\001\234\220\001\225$\024y\262\374\0055\007.\"\024\013R:D<\212\215\2779\200\030}\022f\346u\037\312\233\302\204\312\241EL\263\030rf:5L\214\047\327\367\027\326\267OB\304F\047=*.\202\237v\360\t\212\315e!\364\346\0310]\201rw\325 \241L\326\241\\\267\201\036\322=w\016^\024mY\356\213\006\241\277|\273\323\017\366dH\034Ot\207\257;\373\316\340\223""\237\326\237\3779\2723\255l\216\177V\335\321\346\325\346\243\253G\373\237\255/?l|]\035\r\325=eg\367\263\277\047\342b{Z\375~\234fwf\225or\2755\255\336W\326\254\3620{8\331\236\274\274\260\246K 7\314\036L\266f\225\037\325q\206\246\225\273\343\227\312R\375lk\224\303R\355\215\254\231^\010\265\275\272\254g+\233\3372d6\217\263\217\223\356\004_lM\227\372\253\r\235\373K\265\340\270\245\236\250\256\001\023u\250\374\254\253\363}{O\355\251W\352lZ\375n\354\253\356L\013\252\316\256\036\034|v.+\227\326ewV)s\033\326\251\372J/\n\233\242@9\336\313\313\233\023\207\023k\362\341b\373_4\231\223?";
-    PyObject *data = __Pyx_DecompressString(cstring, 903, 1);
+    #if (CYTHON_COMPRESS_STRINGS) == 1 /* compression: zlib (1023 bytes) */
+static const char cstring[] = "x\332}TMO\033G\030\006\325U\010\225\234\"\022\211D\252\264\250B\2026ucB\221\243\036\252%l(J0vpZ\350e4;;k\246\354\316.;\263\340\345\344\243\217{\334\243\217\034s\344gp\364\221\237\220\237\320wf\327_\270\304\262wf\236\347\375x\336w\326\357\272\214(5\334\010\267}\312\345F\345\017\253\023R\"\r!##\210\014;\221T\2744\332\2014\326\242wX\310=\312i\204%P\004s\016\260M\r\022\204\214:\312<d\344\314\243\316\373\243O\373\273\353k\321\306{\0213 \354\177!\2440pD\r\346\373\261\304\266GIr\246\310_\221^*a\322q\230P\004\345\372\251e@\324\315\337\266\215\010s\047\360s1m\302\370\005\366 ,\345$p\300BgS\202\031o\0179\036\3736\205\n\\H\332\216Ui\202\211<\262\303\003\303\241.\216=i \024Q\047&\024!\303\211\251!\003\203\007\374\027\210t\301\260\007,\344b\022!A=\267\002*\321T\321\374\202FJ!xa\243\221\310\323\200\027\245\032\356\260\027 i\307<\262\2667\321\007\253\276\327\372s\347\244e\025[\353\240\321:A\n8\262\374P&S\335\235:T\3062uC\365c\014\022\235\272\340*J\255\024\022\313{\304\326\253by\300Q\023\017\270\326\212\345!\327\332\377\271\036\230\307\310\252\277=\334\265v\353\201\334\367C\217\252{\240N\303<\371ph\356\026m@\373\365\274\tG\255\217\373\365\275\241K\301\266\366\017\254\243\226y\320\270o\235g>`\035\306\047\266\240C\277$\010M\203\367TO\2233\312\047i7\n\374\"\346}4\304\211\027`g\006\227\314\247\020\320\017\277\302\300\013=\362G\215\244\003\277]F$\252\323\216\374H]\204\364{\246D\241qI\310Q&\360qcN\324\332\036*\207\217\217\031\327k\340\304\236F8\366\365\n\177-T\230\235\307\330\033\302\303Wj\266;C\200v\324\001\3323\n%&\022\316\266\r\201L\245\217\tD\202(\210%\343T\035\332\314C\305\177\017\211D`A\030\303\"\341\204\005\225\221\241\260c\027\276H\260+\252\013&\236v\347HF\230P\033\2233\342\211bjT\362\251\341@z\325S\207\252IP\314\203\361\215M\336\322t\377\037\276\r\305\214\010\350o\310\234S\332a\222\372B\247\324\017\004J\002\021\342H\320\302-\014B5\244\364\315D\370R\250\211\001\r*\346\014\024\255bjv\024\\m\256\002\256\272x\0051\343|\310\305\222\300\004\213\251\230k$\207\3710\371i=f\\\326\220T3G""\300\371\245\241\232\204\344\306\034\340\306:9\305\221\002\277n5d\001\327\0163V\310\205\231\203\354\355\315\274\217\367\317p\0232\030\203y\3135\210\377n[\215\226W\225>\265]\321\274z\327\330\262;\227\355\244\366\352\257\356\374\240\264\330\3739mv\027o\027_\334\276\330\372l~\371~\356\333\205\356U\272\234Z\331\323\354\237\276\270^\035,<\351%\331\374]\351\221\306\315\301\302\323\324\274+=\317\236\367W\373o\256\315\301\230\320\206\331J\177\351\256\364,=\311\360\240\364]\357Mj\246\255l\251\253i\231V\273\346\335B\271\307\322\363l^m\237\364D\272\232\243\371\266\226M\034~\317\260:\374\220\035\367\233}r\2754\030\343\267s \343K9\227\273\224\376\2306\007\013\345\333\362Zn\010\262\037/\247\325\364mz\016p\257\255\330\345\364u\212\323\313\014\027\002nW\266?\3337\245\033\363\246\251\212K\322o\322\352`\250M!\262W\325\305\016J+P\326\263\214\366\253\023](\367\250\022\233\231*\023D\316\363\034gM\250{\006\271+z\263\234\355\250\266<\352\306\275=\220geK\252G\325\377\000\263\007\003\224";
+    PyObject *data = __Pyx_DecompressString(cstring, 1023, 1);
     #define __Pyx_DecompressString_LZSS_UNUSED
     if (unlikely(!data)) __PYX_ERR(0, 1, __pyx_L1_error)
     const char* const bytes = __Pyx_PyBytes_AsString(data);
     #if !CYTHON_ASSUME_SAFE_MACROS
     if (likely(bytes)); else { Py_DECREF(data); __PYX_ERR(0, 1, __pyx_L1_error) }
     #endif
-    #elif (CYTHON_COMPRESS_STRINGS) > 0 && (CYTHON_COMPRESS_STRINGS) <= 90 /* compression: lzss (1145 bytes) */
-static const char cstring[] = "\377(tree fr\377agment).\377?Expect \377str or b\377ytes, go\377t %rKSUI\377D(%r)Ksu\277id obj\047\000s\377 are imm\377utablecy\355k\031\001/_\002\002.pyoxdis\025\001en\033\001\177gcinval;\000\377encoded \334P\002k\001ing\024\005nu\327mbe}\000fY\000gu\356\225\001sis;\003dno\377 default\377 __reduc\377e__ due \377to non-t?rivial\033\000i\000\377it__self\375.\256\000_ cann\376\307\000be conv\347ert}\0003\000a P\337ython\313\004 f\276\366\000pickl\220\000B\377ASE62_LE\377NGTHBYTE~\004\004EMPTY_\r\001?SEmpty\216\"\223\"\265.\216\006cQ\002__\017\005s\377etstate_6\014\n40\312\"40\"\024\024\002\212$\02485\0038#\025\025\001e\016M\377AX_ENCOD\377EDNotImp\373le\370AedPAY\357LOAD\346\004_IN~\332\003STRING+\005\376\204$TIMESTA\363MP\036\r\350\003Mixi1n\000\010\222 \306b__\007\013\272D\360\242%$\013\237.E\tfrom\321_N\003\212\204\002m\002.\021\002pa\337yload\035\016ti\333me\376 mp\000\027_a\367nd_8\005_Pyx\376\001\000Dict_Ne\177xtRef__\276b\230\301A\310\000\313\005_d\037\001\331\000f7unc\340\000_g\342E\355\000\363ma\207 \004\001odul]e\032\001nam\003\002p\\\000>\213c_qual\017\005\315\204\005L\267n\347\204\006exa\001\314`_C\005\231sf\010\245/_t\365\000\370 i\377s_corout\377ineascii\377asyncio.\336\r\006sbuf\000\000_s\267ize\367\206\002cl)\000_\376\311@traceba_ckcls\336\206\004.\337\206\003odate\327!de\316\206\001\000\321\206\004\225G\207I\260B\376&\000\013\357)\331A\376\245Fhexitem\351s\324\207\002\331\207\002_\201\000osp\357arse\345Dpopyr\267A\375!raws\360\206\001\047set\243\207\004\365A_\230A\371Fn\207azon\215\206\001zu6\001\377omutcval\177ues\000PyO\326\210\002\177 *(char\251\207\001\277st *, \222!_\373t)\025\tuint8\373_t\022\017_fast/_b62\221#\000\007\006\363\210\003\377aWgEPTl1\377tmebfsQz\377FP4bxwgy\37780V\200\001\330\004\n\377\210+\220Q\200\n\320\n\377\032\320\0324\260A\360\020\377\000\005\010\200z\220\023\220\377E\230\024\230Z\240s\250\377!\330\010\017\210y\230\001\367\340\004\007\023\002A\330\010\024\377\220A\340\004\031\230\031\240?!\2409\250A\330\017\007$\002\377\230""\030\240\021\340\004\025\220\377Y\230a\330\004\013\2109\177\220A\220T\230\021\2005\000\377\017\210t\2201\200A\340\356N\000s\220!\000\010\2208\230\356\r\010;\230a!\001\035\230X\177\240Q\240c\250\021\330)\004\266\025\000\320\000y\000\360\010\236\003\021\357\220#\220Q\232\001u\220B\357\220g\230Qm\000\t\023\220\3771\220C\220q\330\010\016\337\210g\220Q\340\004\000i\220\377q\320\0306\260b\270\004\377\270A\270Q\340\004\017\210\374w\002\262\001y\220\003\2201\330\234\036\003\333\003t\2101\332\002\261\005_?\240A\240U\250!";
-    PyObject *data = __Pyx_DecompressString_LZSS(cstring, 1145, 1724);
+    #elif (CYTHON_COMPRESS_STRINGS) > 0 && (CYTHON_COMPRESS_STRINGS) <= 90 /* compression: lzss (1311 bytes) */
+static const char cstring[] = "\377(tree fr\377agment).\377?Expect \377str or b\377ytes, go\377t %rFast\177Generat\030\000\357cann\024\000be \277copied+\001p\377ickledKS\377UID(%r)K\267sui\026\000bjP\000s\377 are imm\377utablecy\355k\031\001/_\002\002.pyoxdis\025\001en\001\002\374\202\002S\000256 ra\357ndom\207\003gci\357nvalT\000enc\343odu\000i\002\255\001ing\276\024\005numbe\277\000fvr\000gu\327\001sisT\003\377dno defa\377ult __re\377duce__ d\377ue to no\377n-trivia\371l\033\000i\000it__soelf.\307\000_ \351\t\237nvert\365\0003\000a\377 Python \215o\346\002 f\270 \207\"\220\000B\377ASE62_LE\377NGTHBYTE~\004\004EMPTY_\r\001?SEmpty\321*\336*\241.\235\007\314\"\321\"\013\007cv\002_\375_\017\005setsta\267te_\014\n40\210B4Q0\"\024\024\002$\02485\0038#\025\374\025\001e\016MAX_EN\377CODEDNot\337Imple\337aed\177PAYLOAD\213$\367_IN\377\003STRI\363NG+\005\251$TIME\237STAMP\036\r\350\003M\217ixin\000\010\247 \255\204\002_\201_\007\013\337D\242%$\013\237.E\tf\217rom_N\003\310\204\002m\002.\376\021\002payload\336\035\016time\376 mp\276\000\027_and_8\005_\367Pyx\001\000Dict\377_NextRef\303__\330\205\002\301A\310\000\313\005_d\274\037\001\331\000func\340\000_\231g\342E\355\000ma\207 \004\001o\357dule\032\001nam\362\003\002p\\\000\213c_qua\301l\017\005\362\204\005\373\204\006\225&\215\205\005ex\224a\001\314`_C\005sf\010\245/_\371t\365\000\370 is_co\377routine_\336\n\000gil_\365\205\004_s\377ysasciia\177syncio. \006\357sbuf\000\000_si\333ze\361\207\002cl:\002n_\377tracebac\257kcls\257\207\004.\260\207\003d7ate\352!de\206\207\001\211\207\004\000\250G\232I\303B\221F\000\013\202I\354A\270F\376\335 pidhexiOtems\253\210\002\260\210\002_\207\000\177osparse\376D\327pop\241\210\001_\226Ara;ws\256\207\001set\341\207\004\362\000p\221a\031\002\225f\243azon\251\206\001\337zuidu\337\210\003ut\377cvalues\000\367PyO\307\207\003*(ui\377nt8_t co\177nst *, \241!\357_t)\000\025\000 (c\007har\021\001\010\033<\005;\000,\002\376;\016_fast_b\25362\322\211\003\000\001\014_\201\000o\370\013\007\355#\020\002aWgEP\377Tl1tmebf\377sQzFP4bx""\377wgy80V\200\001\377\330\004\n\210+\220Q\200\377\n\320\n\032\320\0324\260\377A\360\020\000\005\010\200z\377\220\023\220E\230\024\230Z\377\240s\250!\330\010\017\210\277y\230\001\340\004\007\023\002A\377\330\010\024\220A\340\004\031\377\230\031\240!\2409\250A\371\330\017\007$\002\230\030\240\021\340\377\004\025\220Y\230a\330\004\377\013\2109\220A\220T\230\373\021\2005\000\017\210t\2201\377\200A\340\010\016\210i\220\367q\230\001\007\001\017\210s\220\271!\020\003\005\0038\2301\016\007;\373\230a,\001\035\230X\240Q\217\240c\250\021\210\001,\001\025\000\320\355\000\204\000\360\016\251\003\021\220#\377\220Q\330\010\016\320\016%\374#\003\264\000\t\023\2201\220C\333\220q\024\000\210g\032\001\023\220\1773\220a\220w\230az\004\377\320\0306\260b\270\004\270\367A\270Q\331\001y\220\003\220s1\330\224\005\353\001t\2101\350\002\377\330\004\030\230\001\230\025\230\367e\2401\373\010\016\210e\220\236\252\000\230A\330\tU\002b\003X\323\230Q\365\000\001\016\340\277#\230\023\373\230B\223!\007\200u\210G.\234\000E\230\021\240!1";
+    PyObject *data = __Pyx_DecompressString_LZSS(cstring, 1311, 2024);
     #define __Pyx_DecompressString_UNUSED
     if (unlikely(!data)) __PYX_ERR(0, 1, __pyx_L1_error)
     const char* const bytes = __Pyx_PyBytes_AsString(data);
     #if !CYTHON_ASSUME_SAFE_MACROS
     if (likely(bytes)); else { Py_DECREF(data); __PYX_ERR(0, 1, __pyx_L1_error) }
     #endif
-    #else /* compression: none (1724 bytes) */
-static const char bytes[] = "(tree fragment).?Expect str or bytes, got %rKSUID(%r)Ksuid objects are immutablecyksuid/_ksuid.pyxdisableenablegcinvalid encoded KSUID stringinvalid number of argumentsisenabledno default __reduce__ due to non-trivial __cinit__self.uid_ cannot be converted to a Python object for picklingBASE62_LENGTHBYTE_LENGTHEMPTY_BYTESEmptyKsuidKsuid.__reduce_cython__Ksuid.__setstate_cython__Ksuid40Ksuid40.__reduce_cython__Ksuid40.__setstate_cython__Ksuid48Ksuid48.__reduce_cython__Ksuid48.__setstate_cython__MAX_ENCODEDNotImplementedPAYLOAD_LENGTH_IN_BYTESSTRING_ENCODED_LENGTHTIMESTAMP_LENGTH_IN_BYTES_KsuidMixin_KsuidMixin.__bytes___KsuidMixin.__reduce_cython___KsuidMixin.__setstate_cython___KsuidMixin.from_bytes_KsuidMixin.from_payload_KsuidMixin.from_timestamp_KsuidMixin.from_timestamp_and_payload__Pyx_PyDict_NextRef__annotate____bytes____dict____func____getstate____main____module____name____pyx_state__qualname____reduce____reduce_cython____reduce_ex____set_name____setstate____setstate_cython____test___is_coroutineasciiasyncio.coroutinesbufbuf_sizebytescline_in_tracebackclscyksuid._ksuiddatetimedecodeencodedfrom_bytesfrom_payloadfrom_timestampfrom_timestamp_and_payloadfromtimestamphexitemsksuidksuid_clsosparsepayloadpoprand_funcrawsselfsetdefaulttime_functimestamptimezonetstzurandomutcvalues\000PyObject *(char const *, size_t)\000PyObject *(uint8_t const *, size_t)\000_fast_b62decode\000_fast_b62encodeaWgEPTl1tmebfsQzFP4bxwgy80V\200\001\330\004\n\210+\220Q\200\n\320\n\032\320\0324\260A\360\020\000\005\010\200z\220\023\220E\230\024\230Z\240s\250!\330\010\017\210y\230\001\340\004\007\200z\220\023\220A\330\010\024\220A\340\004\031\230\031\240!\2409\250A\330\004\007\200z\220\023\220A\330\010\017\210y\230\001\230\030\240\021\340\004\025\220Y\230a\330\004\013\2109\220A\220T\230\021\200A\330\010\017\210t\2201\200A\340\010\017\210s\220!\2201\200A\340\010\017\210s\220!\2208\2301\200A\340\010\017\210s\220!\220;\230a\200A\340\010\035\230X\240Q\240c\250\021\330\010\017\210s\220!\220;\230a""\320\000\024\220A\360\010\000\005\010\200z\220\021\220#\220Q\330\010\017\210u\220B\220g\230Q\230a\330\t\023\2201\220C\220q\330\010\016\210g\220Q\340\010\016\210i\220q\320\0306\260b\270\004\270A\270Q\340\004\017\210s\220!\2201\330\004\007\200y\220\003\2201\330\010\016\210i\220q\230\001\340\004\007\200t\2101\330\010\024\220A\330\004\013\2109\220A\220_\240A\240U\250!";
+    #else /* compression: none (2024 bytes) */
+static const char bytes[] = "(tree fragment).?Expect str or bytes, got %rFastGenerator cannot be copied or pickledKSUID(%r)Ksuid objects are immutablecyksuid/_ksuid.pyxdisableenableexpected 256 random bytesgcinvalid encoded KSUID stringinvalid number of argumentsisenabledno default __reduce__ due to non-trivial __cinit__self.uid_ cannot be converted to a Python object for picklingBASE62_LENGTHBYTE_LENGTHEMPTY_BYTESEmptyFastGeneratorFastGenerator.__reduce__KsuidKsuid.__reduce_cython__Ksuid.__setstate_cython__Ksuid40Ksuid40.__reduce_cython__Ksuid40.__setstate_cython__Ksuid48Ksuid48.__reduce_cython__Ksuid48.__setstate_cython__MAX_ENCODEDNotImplementedPAYLOAD_LENGTH_IN_BYTESSTRING_ENCODED_LENGTHTIMESTAMP_LENGTH_IN_BYTES_KsuidMixin_KsuidMixin.__bytes___KsuidMixin.__reduce_cython___KsuidMixin.__setstate_cython___KsuidMixin.from_bytes_KsuidMixin.from_payload_KsuidMixin.from_timestamp_KsuidMixin.from_timestamp_and_payload__Pyx_PyDict_NextRef__annotate____bytes____dict____func____getstate____main____module____name____pyx_state__qualname____reduce____reduce_cython____reduce_ex____set_name____setstate____setstate_cython____test___is_coroutine_is_gil_enabled_sysasciiasyncio.coroutinesbufbuf_sizebytescline_in_tracebackclscyksuid._ksuiddatetimedecodeencodedfrom_bytesfrom_payloadfrom_timestampfrom_timestamp_and_payloadfromtimestampgetpidhexitemsksuidksuid_clsosparsepayloadpoprand_funcrawsselfsetdefaultsystime_functimestamptimezonetstzuidurandomutcvalues\000PyObject *(uint8_t const *, size_t)\000int (char *, uint8_t const *, size_t)\000int (uint8_t *, char const *, size_t)\000_fast_b62encode\000_fast_b62encode_into\000_fast_b62decode_intoaWgEPTl1tmebfsQzFP4bxwgy80V\200\001\330\004\n\210+\220Q\200\n\320\n\032\320\0324\260A\360\020\000\005\010\200z\220\023\220E\230\024\230Z\240s\250!\330\010\017\210y\230\001\340\004\007\200z\220\023\220A\330\010\024\220A\340\004\031\230\031\240!\2409\250A\330\004\007\200z\220\023\220A\330\010\017\210y\230\001\230\030\240\021\340\004\025\220Y\230a\330\004\013\2109\220A\220T\230""\021\200A\330\010\017\210t\2201\200A\340\010\016\210i\220q\230\001\200A\340\010\017\210s\220!\2201\200A\340\010\017\210s\220!\2208\2301\200A\340\010\017\210s\220!\220;\230a\200A\340\010\035\230X\240Q\240c\250\021\330\010\017\210s\220!\220;\230a\320\000\024\220A\360\016\000\005\010\200z\220\021\220#\220Q\330\010\016\320\016%\240Q\240c\250\021\250!\330\t\023\2201\220C\220q\330\010\016\210g\220Q\330\010\023\2203\220a\220w\230a\340\010\016\210i\220q\320\0306\260b\270\004\270A\270Q\340\004\007\200y\220\003\2201\330\010\016\210i\220q\230\001\340\004\007\200t\2101\330\010\024\220A\330\004\030\230\001\230\025\230e\2401\340\004\007\200z\220\023\220A\330\010\016\210e\2208\2301\230A\330\t\023\2203\220a\330\010\016\210g\220X\230Q\230a\330\t\023\2203\220a\330\010\016\210g\220X\230Q\230a\340\010\017\210y\230\001\230\023\230B\230a\330\004\007\200u\210G\2201\220E\230\021\330\004\013\2101";
     PyObject *data = NULL;
     #define __Pyx_DecompressString_UNUSED
     #define __Pyx_DecompressString_LZSS_UNUSED
     #endif
     PyObject **stringtab = __pyx_mstate->__pyx_string_tab;
     Py_ssize_t pos = 0;
-    for (int i = 0; i < 97; i++) {
+    for (int i = 0; i < 106; i++) {
       Py_ssize_t bytes_length = str_length_index[i].length;
       PyObject *string = PyUnicode_DecodeUTF8(bytes + pos, bytes_length, NULL);
-      if (likely(string) && i >= 15) PyUnicode_InternInPlace(&string);
+      if (likely(string) && i >= 17) PyUnicode_InternInPlace(&string);
       if (unlikely(!string)) {
         Py_XDECREF(data);
         __PYX_ERR(0, 1, __pyx_L1_error)
@@ -9948,8 +11140,8 @@ static const char bytes[] = "(tree fragment).?Expect str or bytes, got %rKSUID(%
       stringtab[i] = string;
       pos += bytes_length;
     }
-    for (int i = 97; i < 108; i++) {
-      Py_ssize_t bytes_length = bytes_length_index[i-97].length;
+    for (int i = 106; i < 118; i++) {
+      Py_ssize_t bytes_length = bytes_length_index[i-106].length;
       PyObject *string = PyBytes_FromStringAndSize(bytes + pos, bytes_length);
       stringtab[i] = string;
       pos += bytes_length;
@@ -9959,15 +11151,15 @@ static const char bytes[] = "(tree fragment).?Expect str or bytes, got %rKSUID(%
       }
     }
     Py_XDECREF(data);
-    for (Py_ssize_t i = 0; i < 108; i++) {
+    for (Py_ssize_t i = 0; i < 118; i++) {
       if (unlikely(PyObject_Hash(stringtab[i]) == -1)) {
         __PYX_ERR(0, 1, __pyx_L1_error)
       }
     }
     #if CYTHON_IMMORTAL_CONSTANTS
     {
-      PyObject **table = stringtab + 97;
-      for (Py_ssize_t i=0; i<11; ++i) {
+      PyObject **table = stringtab + 106;
+      for (Py_ssize_t i=0; i<12; ++i) {
         #if PY_VERSION_HEX >= 0x030F0000
         PyUnstable_SetImmortal(table[i]);
         #elif CYTHON_COMPILING_IN_CPYTHON_FREETHREADING
@@ -9991,15 +11183,16 @@ static const char bytes[] = "(tree fragment).?Expect str or bytes, got %rKSUID(%
   {
     PyObject **numbertab = __pyx_mstate->__pyx_number_tab + 0;
     int8_t const cint_constants_1[] = {4,5,6,14,15,16};
-    for (int i = 0; i < 6; i++) {
-      numbertab[i] = PyLong_FromLong(cint_constants_1[i - 0]);
+    int16_t const cint_constants_2[] = {256};
+    for (int i = 0; i < 7; i++) {
+      numbertab[i] = PyLong_FromLong((i < 6 ? cint_constants_1[i - 0] : cint_constants_2[i - 6]));
       if (unlikely(!numbertab[i])) __PYX_ERR(0, 1, __pyx_L1_error)
     }
   }
   #if CYTHON_IMMORTAL_CONSTANTS
   {
     PyObject **table = __pyx_mstate->__pyx_number_tab;
-    for (Py_ssize_t i=0; i<6; ++i) {
+    for (Py_ssize_t i=0; i<7; ++i) {
       #if PY_VERSION_HEX >= 0x030F0000
       PyUnstable_SetImmortal(table[i]);
       #elif CYTHON_COMPILING_IN_CPYTHON_FREETHREADING
@@ -10033,7 +11226,7 @@ typedef struct {
     unsigned int num_kwonly_args : 1;
     unsigned int nlocals : 3;
     unsigned int flags : 10;
-    unsigned int first_line : 8;
+    unsigned int first_line : 9;
 } __Pyx_PyCode_New_function_description;
 #ifdef __cplusplus
 } /* anonymous namespace */
@@ -10053,27 +11246,27 @@ static int __Pyx_CreateCodeObjects(__pyx_mstatetype *__pyx_mstate) {
   PyObject* tuple_dedup_map = PyDict_New();
   if (unlikely(!tuple_dedup_map)) return -1;
   {
-    const __Pyx_PyCode_New_function_description descr = {2, 0, 0, 3, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 51};
+    const __Pyx_PyCode_New_function_description descr = {2, 0, 0, 3, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 62};
     PyObject* const varnames[] = {__pyx_mstate->__pyx_n_u_cls, __pyx_mstate->__pyx_n_u_timestamp, __pyx_mstate->__pyx_n_u_payload};
     __pyx_mstate_global->__pyx_codeobj_tab[0] = __Pyx_PyCode_New(descr, varnames, __pyx_mstate->__pyx_kp_u_cyksuid__ksuid_pyx, __pyx_mstate->__pyx_n_u_from_timestamp, __pyx_mstate->__pyx_kp_b_iso88591_A_XQc_s_a, tuple_dedup_map); if (unlikely(!__pyx_mstate_global->__pyx_codeobj_tab[0])) goto bad;
   }
   {
-    const __Pyx_PyCode_New_function_description descr = {2, 0, 0, 2, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 56};
+    const __Pyx_PyCode_New_function_description descr = {2, 0, 0, 2, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 67};
     PyObject* const varnames[] = {__pyx_mstate->__pyx_n_u_cls, __pyx_mstate->__pyx_n_u_payload};
     __pyx_mstate_global->__pyx_codeobj_tab[1] = __Pyx_PyCode_New(descr, varnames, __pyx_mstate->__pyx_kp_u_cyksuid__ksuid_pyx, __pyx_mstate->__pyx_n_u_from_payload, __pyx_mstate->__pyx_kp_b_iso88591_A_s_81, tuple_dedup_map); if (unlikely(!__pyx_mstate_global->__pyx_codeobj_tab[1])) goto bad;
   }
   {
-    const __Pyx_PyCode_New_function_description descr = {3, 0, 0, 3, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 60};
+    const __Pyx_PyCode_New_function_description descr = {3, 0, 0, 3, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 71};
     PyObject* const varnames[] = {__pyx_mstate->__pyx_n_u_cls, __pyx_mstate->__pyx_n_u_timestamp, __pyx_mstate->__pyx_n_u_payload};
     __pyx_mstate_global->__pyx_codeobj_tab[2] = __Pyx_PyCode_New(descr, varnames, __pyx_mstate->__pyx_kp_u_cyksuid__ksuid_pyx, __pyx_mstate->__pyx_n_u_from_timestamp_and_payload, __pyx_mstate->__pyx_kp_b_iso88591_A_s_a, tuple_dedup_map); if (unlikely(!__pyx_mstate_global->__pyx_codeobj_tab[2])) goto bad;
   }
   {
-    const __Pyx_PyCode_New_function_description descr = {2, 0, 0, 2, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 64};
+    const __Pyx_PyCode_New_function_description descr = {2, 0, 0, 2, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 75};
     PyObject* const varnames[] = {__pyx_mstate->__pyx_n_u_cls, __pyx_mstate->__pyx_n_u_raw};
     __pyx_mstate_global->__pyx_codeobj_tab[3] = __Pyx_PyCode_New(descr, varnames, __pyx_mstate->__pyx_kp_u_cyksuid__ksuid_pyx, __pyx_mstate->__pyx_n_u_from_bytes, __pyx_mstate->__pyx_kp_b_iso88591_A_s_1, tuple_dedup_map); if (unlikely(!__pyx_mstate_global->__pyx_codeobj_tab[3])) goto bad;
   }
   {
-    const __Pyx_PyCode_New_function_description descr = {1, 0, 0, 1, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 109};
+    const __Pyx_PyCode_New_function_description descr = {1, 0, 0, 1, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 124};
     PyObject* const varnames[] = {__pyx_mstate->__pyx_n_u_self};
     __pyx_mstate_global->__pyx_codeobj_tab[4] = __Pyx_PyCode_New(descr, varnames, __pyx_mstate->__pyx_kp_u_cyksuid__ksuid_pyx, __pyx_mstate->__pyx_n_u_bytes_2, __pyx_mstate->__pyx_kp_b_iso88591_A_t1, tuple_dedup_map); if (unlikely(!__pyx_mstate_global->__pyx_codeobj_tab[4])) goto bad;
   }
@@ -10118,14 +11311,19 @@ static int __Pyx_CreateCodeObjects(__pyx_mstatetype *__pyx_mstate) {
     __pyx_mstate_global->__pyx_codeobj_tab[12] = __Pyx_PyCode_New(descr, varnames, __pyx_mstate->__pyx_kp_u_tree_fragment, __pyx_mstate->__pyx_n_u_setstate_cython, __pyx_mstate->__pyx_kp_b_iso88591_Q, tuple_dedup_map); if (unlikely(!__pyx_mstate_global->__pyx_codeobj_tab[12])) goto bad;
   }
   {
-    const __Pyx_PyCode_New_function_description descr = {3, 0, 0, 5, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 179};
-    PyObject* const varnames[] = {__pyx_mstate->__pyx_n_u_time_func, __pyx_mstate->__pyx_n_u_rand_func, __pyx_mstate->__pyx_n_u_ksuid_cls, __pyx_mstate->__pyx_n_u_payload, __pyx_mstate->__pyx_n_u_ts};
-    __pyx_mstate_global->__pyx_codeobj_tab[13] = __Pyx_PyCode_New(descr, varnames, __pyx_mstate->__pyx_kp_u_cyksuid__ksuid_pyx, __pyx_mstate->__pyx_n_u_ksuid, __pyx_mstate->__pyx_kp_b_iso88591_4A_z_E_Zs_y_z_A_A_9A_z_A_y_Ya_9, tuple_dedup_map); if (unlikely(!__pyx_mstate_global->__pyx_codeobj_tab[13])) goto bad;
+    const __Pyx_PyCode_New_function_description descr = {1, 0, 0, 1, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 211};
+    PyObject* const varnames[] = {__pyx_mstate->__pyx_n_u_self};
+    __pyx_mstate_global->__pyx_codeobj_tab[13] = __Pyx_PyCode_New(descr, varnames, __pyx_mstate->__pyx_kp_u_cyksuid__ksuid_pyx, __pyx_mstate->__pyx_n_u_reduce, __pyx_mstate->__pyx_kp_b_iso88591_A_iq, tuple_dedup_map); if (unlikely(!__pyx_mstate_global->__pyx_codeobj_tab[13])) goto bad;
   }
   {
-    const __Pyx_PyCode_New_function_description descr = {2, 0, 0, 4, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 201};
-    PyObject* const varnames[] = {__pyx_mstate->__pyx_n_u_s, __pyx_mstate->__pyx_n_u_ksuid_cls, __pyx_mstate->__pyx_n_u_buf, __pyx_mstate->__pyx_n_u_buf_size};
-    __pyx_mstate_global->__pyx_codeobj_tab[14] = __Pyx_PyCode_New(descr, varnames, __pyx_mstate->__pyx_kp_u_cyksuid__ksuid_pyx, __pyx_mstate->__pyx_n_u_parse, __pyx_mstate->__pyx_kp_b_iso88591_A_z_Q_uBgQa_1Cq_gQ_iq_6b_AQ_s_1, tuple_dedup_map); if (unlikely(!__pyx_mstate_global->__pyx_codeobj_tab[14])) goto bad;
+    const __Pyx_PyCode_New_function_description descr = {3, 0, 0, 5, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 243};
+    PyObject* const varnames[] = {__pyx_mstate->__pyx_n_u_time_func, __pyx_mstate->__pyx_n_u_rand_func, __pyx_mstate->__pyx_n_u_ksuid_cls, __pyx_mstate->__pyx_n_u_payload, __pyx_mstate->__pyx_n_u_ts};
+    __pyx_mstate_global->__pyx_codeobj_tab[14] = __Pyx_PyCode_New(descr, varnames, __pyx_mstate->__pyx_kp_u_cyksuid__ksuid_pyx, __pyx_mstate->__pyx_n_u_ksuid, __pyx_mstate->__pyx_kp_b_iso88591_4A_z_E_Zs_y_z_A_A_9A_z_A_y_Ya_9, tuple_dedup_map); if (unlikely(!__pyx_mstate_global->__pyx_codeobj_tab[14])) goto bad;
+  }
+  {
+    const __Pyx_PyCode_New_function_description descr = {2, 0, 0, 6, (unsigned int)(CO_OPTIMIZED|CO_NEWLOCALS), 265};
+    PyObject* const varnames[] = {__pyx_mstate->__pyx_n_u_s, __pyx_mstate->__pyx_n_u_ksuid_cls, __pyx_mstate->__pyx_n_u_buf, __pyx_mstate->__pyx_n_u_buf_size, __pyx_mstate->__pyx_n_u_raw, __pyx_mstate->__pyx_n_u_uid};
+    __pyx_mstate_global->__pyx_codeobj_tab[15] = __Pyx_PyCode_New(descr, varnames, __pyx_mstate->__pyx_kp_u_cyksuid__ksuid_pyx, __pyx_mstate->__pyx_n_u_parse, __pyx_mstate->__pyx_kp_b_iso88591_A_z_Q_Qc_1Cq_gQ_3awa_iq_6b_AQ_y, tuple_dedup_map); if (unlikely(!__pyx_mstate_global->__pyx_codeobj_tab[15])) goto bad;
   }
   Py_DECREF(tuple_dedup_map);
   return 0;
@@ -11936,6 +13134,38 @@ static void __Pyx_RejectKeywords(const char* function_name, PyObject *kwds) {
             function_name, key);
         Py_DECREF(key);
     }
+}
+
+/* RaiseErrorWithObjectTypes (used by ExtTypeTest) */
+static void __Pyx_RaiseErrorWithTypes1(PyObject* exc_type, const char *message, const char *arg, PyTypeObject *type_obj1, PyTypeObject *type_obj2) {
+    __Pyx_TypeName type_name1 = __Pyx_PyType_GetFullyQualifiedName(type_obj1);
+    #if CYTHON_COMPILING_IN_LIMITED_API && __PYX_LIMITED_VERSION_HEX < 0x030d0000
+    if (unlikely(!type_name1)) return;
+    #endif
+    __Pyx_TypeName type_name2 = __Pyx_PyType_GetFullyQualifiedName(type_obj2);
+    #if CYTHON_COMPILING_IN_LIMITED_API && __PYX_LIMITED_VERSION_HEX < 0x030d0000
+    if (unlikely(!type_name2)) goto type2_failed;
+    #endif
+    PyErr_Format(exc_type, message, arg, type_name1, type_name2);
+    __Pyx_DECREF_TypeName(type_name2);
+#if CYTHON_COMPILING_IN_LIMITED_API && __PYX_LIMITED_VERSION_HEX < 0x030d0000
+type2_failed:
+#endif
+    __Pyx_DECREF_TypeName(type_name1);
+}
+
+/* ExtTypeTest */
+static CYTHON_INLINE int __Pyx_TypeTest(PyObject *obj, PyTypeObject *type) {
+    if (unlikely(!type)) {
+        PyErr_SetString(PyExc_SystemError, "Missing type object");
+        return 0;
+    }
+    if (likely(__Pyx_TypeCheck(obj, type)))
+        return 1;
+    __Pyx_RaiseTypeErrorWithTypes(
+        "Cannot convert " __Pyx_FMT_TYPENAME " to " __Pyx_FMT_TYPENAME,
+        Py_TYPE(obj), type);
+    return 0;
 }
 
 /* AllocateExtensionType */
@@ -15242,6 +16472,307 @@ static CYTHON_INLINE PyObject* __Pyx_PyLong_From_int64_t(int64_t value) {
         Py_XDECREF(from_bytes_str);
         return result;
 #endif
+    }
+}
+
+/* CIntFromPy */
+static PY_LONG_LONG __Pyx_LargePyLong___Pyx_PyLong_As_PY_LONG_LONG(PyObject *x);
+static PY_LONG_LONG __Pyx_raise_neg_overflow___Pyx_PyLong_As_PY_LONG_LONG(void) {
+    const char* type_name = "PY_LONG_LONG";
+    PyErr_Format(PyExc_OverflowError,
+        "can't convert negative value to %.200s", type_name);
+    return (PY_LONG_LONG) -1;
+}
+static PY_LONG_LONG __Pyx_raise_overflow___Pyx_PyLong_As_PY_LONG_LONG(void) {
+    const char* type_name = "PY_LONG_LONG";
+    PyErr_Format(PyExc_OverflowError,
+        "value too large to convert to %.200s", type_name);
+    return (PY_LONG_LONG) -1;
+}
+static CYTHON_INLINE PY_LONG_LONG __Pyx_PyULong___Pyx_PyLong_As_PY_LONG_LONG(PyObject *x) {
+    const int is_unsigned = 1;
+#if CYTHON_USE_PYLONG_INTERNALS
+    {
+        const digit* digits = __Pyx_PyLong_Digits(x);
+        const Py_ssize_t size = __Pyx_PyLong_DigitCount(x);
+        if (size == 2 && (8 * sizeof(PY_LONG_LONG) > 1 * PyLong_SHIFT)) {
+            if ((8 * sizeof(unsigned long) > 2 * PyLong_SHIFT)) {
+                __PYX_VERIFY_RETURN_INT(PY_LONG_LONG, unsigned long, (((((unsigned long)digits[1]) << PyLong_SHIFT) | (unsigned long)digits[0])))
+            } else if ((8 * sizeof(PY_LONG_LONG) >= 2 * PyLong_SHIFT)) {
+                return (PY_LONG_LONG) (((((PY_LONG_LONG)digits[1]) << PyLong_SHIFT) | (PY_LONG_LONG)digits[0]));
+            }
+        } else
+        if (size == 3 && (8 * sizeof(PY_LONG_LONG) > 2 * PyLong_SHIFT)) {
+            if ((8 * sizeof(unsigned long) > 3 * PyLong_SHIFT)) {
+                __PYX_VERIFY_RETURN_INT(PY_LONG_LONG, unsigned long, (((((((unsigned long)digits[2]) << PyLong_SHIFT) | (unsigned long)digits[1]) << PyLong_SHIFT) | (unsigned long)digits[0])))
+            } else if ((8 * sizeof(PY_LONG_LONG) >= 3 * PyLong_SHIFT)) {
+                return (PY_LONG_LONG) (((((((PY_LONG_LONG)digits[2]) << PyLong_SHIFT) | (PY_LONG_LONG)digits[1]) << PyLong_SHIFT) | (PY_LONG_LONG)digits[0]));
+            }
+        } else
+        if (size == 4 && (8 * sizeof(PY_LONG_LONG) > 3 * PyLong_SHIFT)) {
+            if ((8 * sizeof(unsigned long) > 4 * PyLong_SHIFT)) {
+                __PYX_VERIFY_RETURN_INT(PY_LONG_LONG, unsigned long, (((((((((unsigned long)digits[3]) << PyLong_SHIFT) | (unsigned long)digits[2]) << PyLong_SHIFT) | (unsigned long)digits[1]) << PyLong_SHIFT) | (unsigned long)digits[0])))
+            } else if ((8 * sizeof(PY_LONG_LONG) >= 4 * PyLong_SHIFT)) {
+                return (PY_LONG_LONG) (((((((((PY_LONG_LONG)digits[3]) << PyLong_SHIFT) | (PY_LONG_LONG)digits[2]) << PyLong_SHIFT) | (PY_LONG_LONG)digits[1]) << PyLong_SHIFT) | (PY_LONG_LONG)digits[0]));
+            }
+        } else
+        {}
+    }
+#elif CYTHON_COMPILING_IN_CPYTHON && PY_VERSION_HEX < 0x030C00A7
+    if (unlikely(Py_SIZE(x) < 0)) {
+        goto raise_neg_overflow;
+    }
+#else
+    {
+        int result = PyObject_RichCompareBool(x, Py_False, Py_LT);
+        if (unlikely(result < 0))
+            return (PY_LONG_LONG) -1;
+        if (unlikely(result == 1))
+            goto raise_neg_overflow;
+    }
+#endif
+    if ((sizeof(PY_LONG_LONG) <= sizeof(unsigned long))) {
+        __PYX_VERIFY_RETURN_INT_EXC(PY_LONG_LONG, unsigned long, PyLong_AsUnsignedLong(x))
+    } else if ((sizeof(PY_LONG_LONG) <= sizeof(unsigned PY_LONG_LONG))) {
+        __PYX_VERIFY_RETURN_INT_EXC(PY_LONG_LONG, unsigned PY_LONG_LONG, PyLong_AsUnsignedLongLong(x))
+    }
+    return __Pyx_LargePyLong___Pyx_PyLong_As_PY_LONG_LONG(x);
+raise_neg_overflow:
+    return __Pyx_raise_neg_overflow___Pyx_PyLong_As_PY_LONG_LONG();
+raise_overflow:
+    return __Pyx_raise_overflow___Pyx_PyLong_As_PY_LONG_LONG();
+}
+static CYTHON_INLINE PY_LONG_LONG __Pyx_PySLong___Pyx_PyLong_As_PY_LONG_LONG(PyObject *x) {
+    const int is_unsigned = 0;
+#if CYTHON_USE_PYLONG_INTERNALS
+    if (__Pyx_PyLong_IsNeg(x)) {
+        const Py_ssize_t size = __Pyx_PyLong_DigitCount(x);
+        const digit* digits = __Pyx_PyLong_Digits(x);
+        if (size == 2 && (8 * sizeof(PY_LONG_LONG) > 1 * PyLong_SHIFT)) {
+            if ((8 * sizeof(long) > 2 * PyLong_SHIFT)) {
+                long ival = - (long) (((((unsigned long)digits[1]) << PyLong_SHIFT) | (unsigned long)digits[0]));
+                __PYX_VERIFY_RETURN_INT(PY_LONG_LONG, long, ival)
+            } else if ((8 * sizeof(PY_LONG_LONG) - 1 > 2 * PyLong_SHIFT)) {
+                return (PY_LONG_LONG) (((PY_LONG_LONG) -1) * (((((PY_LONG_LONG)digits[1]) << PyLong_SHIFT) | (PY_LONG_LONG)digits[0])));
+            }
+        } else
+        if (size == 3 && (8 * sizeof(PY_LONG_LONG) > 2 * PyLong_SHIFT)) {
+            if ((8 * sizeof(long) > 3 * PyLong_SHIFT)) {
+                long ival = - (long) (((((((unsigned long)digits[2]) << PyLong_SHIFT) | (unsigned long)digits[1]) << PyLong_SHIFT) | (unsigned long)digits[0]));
+                __PYX_VERIFY_RETURN_INT(PY_LONG_LONG, long, ival)
+            } else if ((8 * sizeof(PY_LONG_LONG) - 1 > 3 * PyLong_SHIFT)) {
+                return (PY_LONG_LONG) (((PY_LONG_LONG) -1) * (((((((PY_LONG_LONG)digits[2]) << PyLong_SHIFT) | (PY_LONG_LONG)digits[1]) << PyLong_SHIFT) | (PY_LONG_LONG)digits[0])));
+            }
+        } else
+        if (size == 4 && (8 * sizeof(PY_LONG_LONG) > 3 * PyLong_SHIFT)) {
+            if ((8 * sizeof(long) > 4 * PyLong_SHIFT)) {
+                long ival = - (long) (((((((((unsigned long)digits[3]) << PyLong_SHIFT) | (unsigned long)digits[2]) << PyLong_SHIFT) | (unsigned long)digits[1]) << PyLong_SHIFT) | (unsigned long)digits[0]));
+                __PYX_VERIFY_RETURN_INT(PY_LONG_LONG, long, ival)
+            } else if ((8 * sizeof(PY_LONG_LONG) - 1 > 4 * PyLong_SHIFT)) {
+                return (PY_LONG_LONG) (((PY_LONG_LONG) -1) * (((((((((PY_LONG_LONG)digits[3]) << PyLong_SHIFT) | (PY_LONG_LONG)digits[2]) << PyLong_SHIFT) | (PY_LONG_LONG)digits[1]) << PyLong_SHIFT) | (PY_LONG_LONG)digits[0])));
+            }
+        } else
+        {}
+    } else {
+        const Py_ssize_t size = __Pyx_PyLong_DigitCount(x);
+        const digit* digits = __Pyx_PyLong_Digits(x);
+        if (size == 2 && (8 * sizeof(PY_LONG_LONG) > 1 * PyLong_SHIFT)) {
+            if ((8 * sizeof(long) > 2 * PyLong_SHIFT)) {
+                __PYX_VERIFY_RETURN_INT(PY_LONG_LONG, unsigned long, (((((unsigned long)digits[1]) << PyLong_SHIFT) | (unsigned long)digits[0])))
+            } else if ((8 * sizeof(PY_LONG_LONG) - 1 > 2 * PyLong_SHIFT)) {
+                return (PY_LONG_LONG) (((((PY_LONG_LONG)digits[1]) << PyLong_SHIFT) | (PY_LONG_LONG)digits[0]));
+            }
+        } else
+        if (size == 3 && (8 * sizeof(PY_LONG_LONG) > 2 * PyLong_SHIFT)) {
+            if ((8 * sizeof(long) > 3 * PyLong_SHIFT)) {
+                __PYX_VERIFY_RETURN_INT(PY_LONG_LONG, unsigned long, (((((((unsigned long)digits[2]) << PyLong_SHIFT) | (unsigned long)digits[1]) << PyLong_SHIFT) | (unsigned long)digits[0])))
+            } else if ((8 * sizeof(PY_LONG_LONG) - 1 > 3 * PyLong_SHIFT)) {
+                return (PY_LONG_LONG) (((((((PY_LONG_LONG)digits[2]) << PyLong_SHIFT) | (PY_LONG_LONG)digits[1]) << PyLong_SHIFT) | (PY_LONG_LONG)digits[0]));
+            }
+        } else
+        if (size == 4 && (8 * sizeof(PY_LONG_LONG) > 3 * PyLong_SHIFT)) {
+            if ((8 * sizeof(long) > 4 * PyLong_SHIFT)) {
+                __PYX_VERIFY_RETURN_INT(PY_LONG_LONG, unsigned long, (((((((((unsigned long)digits[3]) << PyLong_SHIFT) | (unsigned long)digits[2]) << PyLong_SHIFT) | (unsigned long)digits[1]) << PyLong_SHIFT) | (unsigned long)digits[0])))
+            } else if ((8 * sizeof(PY_LONG_LONG) - 1 > 4 * PyLong_SHIFT)) {
+                return (PY_LONG_LONG) (((((((((PY_LONG_LONG)digits[3]) << PyLong_SHIFT) | (PY_LONG_LONG)digits[2]) << PyLong_SHIFT) | (PY_LONG_LONG)digits[1]) << PyLong_SHIFT) | (PY_LONG_LONG)digits[0]));
+            }
+        } else
+        {}
+    }
+#endif
+    #if __PYX_LIMITED_VERSION_HEX >= 0x030d0000
+    if ((sizeof(PY_LONG_LONG) <= sizeof(int)) && (sizeof(int) < sizeof(long))) {
+        __PYX_VERIFY_RETURN_INT_EXC(PY_LONG_LONG, int, PyLong_AsInt(x))
+    } else
+    #endif
+    if ((sizeof(PY_LONG_LONG) <= sizeof(long))) {
+        __PYX_VERIFY_RETURN_INT_EXC(PY_LONG_LONG, long, PyLong_AsLong(x))
+    } else if ((sizeof(PY_LONG_LONG) <= sizeof(PY_LONG_LONG))) {
+        __PYX_VERIFY_RETURN_INT_EXC(PY_LONG_LONG, PY_LONG_LONG, PyLong_AsLongLong(x))
+    }
+    return __Pyx_LargePyLong___Pyx_PyLong_As_PY_LONG_LONG(x);
+raise_neg_overflow:
+    return __Pyx_raise_neg_overflow___Pyx_PyLong_As_PY_LONG_LONG();
+raise_overflow:
+    return __Pyx_raise_overflow___Pyx_PyLong_As_PY_LONG_LONG();
+}
+static PY_LONG_LONG __Pyx_LargePyLong___Pyx_PyLong_As_PY_LONG_LONG(PyObject *x) {
+#ifdef __Pyx_HAS_GCC_DIAGNOSTIC
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wconversion"
+#endif
+    const PY_LONG_LONG neg_one = (PY_LONG_LONG) -1, const_zero = (PY_LONG_LONG) 0;
+#ifdef __Pyx_HAS_GCC_DIAGNOSTIC
+#pragma GCC diagnostic pop
+#endif
+    const int is_unsigned = neg_one > const_zero;
+    PY_LONG_LONG val;
+    int ret = -1;
+#if PY_VERSION_HEX >= 0x030d00A6 && !CYTHON_COMPILING_IN_LIMITED_API
+    Py_ssize_t bytes_copied = PyLong_AsNativeBytes(
+        x, &val, sizeof(val), Py_ASNATIVEBYTES_NATIVE_ENDIAN | (is_unsigned ? Py_ASNATIVEBYTES_UNSIGNED_BUFFER | Py_ASNATIVEBYTES_REJECT_NEGATIVE : 0));
+    if (unlikely(bytes_copied == -1)) {
+    } else if (unlikely(bytes_copied > (Py_ssize_t) sizeof(val))) {
+        goto raise_overflow;
+    } else {
+        ret = 0;
+    }
+#elif PY_VERSION_HEX < 0x030d0000 && !(CYTHON_COMPILING_IN_PYPY || CYTHON_COMPILING_IN_LIMITED_API) || defined(_PyLong_AsByteArray)
+    int one = 1; int is_little = (int)*(unsigned char *)&one;
+    unsigned char *bytes = (unsigned char *)&val;
+    ret = _PyLong_AsByteArray((PyLongObject *)x,
+                                bytes, sizeof(val),
+                                is_little, !is_unsigned);
+    if ((0)) goto raise_overflow;
+#else
+    PyObject *v;
+    PyObject *stepval = NULL, *mask = NULL, *shift = NULL;
+    int bits, remaining_bits, is_negative = 0;
+    int chunk_size = (sizeof(long) < 8) ? 30 : 62;
+    if (likely(PyLong_CheckExact(x))) {
+        v = __Pyx_NewRef(x);
+    } else {
+        v = PyNumber_Long(x);
+        if (unlikely(!v)) return (PY_LONG_LONG) -1;
+        assert(PyLong_CheckExact(v));
+    }
+    {
+        int result = PyObject_RichCompareBool(v, Py_False, Py_LT);
+        if (unlikely(result < 0)) {
+            Py_DECREF(v);
+            return (PY_LONG_LONG) -1;
+        }
+        is_negative = result == 1;
+    }
+    if (is_unsigned && unlikely(is_negative)) {
+        Py_DECREF(v);
+        PyErr_SetString(PyExc_OverflowError,
+            "can't convert negative value to PY_LONG_LONG");
+        return (PY_LONG_LONG) -1;
+    } else if (is_negative) {
+        stepval = PyNumber_Invert(v);
+        Py_DECREF(v);
+        if (unlikely(!stepval))
+            return (PY_LONG_LONG) -1;
+    } else {
+        stepval = v;
+    }
+    v = NULL;
+    val = (PY_LONG_LONG) 0;
+    mask = PyLong_FromLong((1L << chunk_size) - 1); if (unlikely(!mask)) goto done;
+    shift = PyLong_FromLong(chunk_size); if (unlikely(!shift)) goto done;
+    for (bits = 0; bits < (int) sizeof(PY_LONG_LONG) * 8 - chunk_size; bits += chunk_size) {
+        PyObject *tmp, *digit;
+        long idigit;
+        digit = PyNumber_And(stepval, mask);
+        if (unlikely(!digit)) goto done;
+        idigit = PyLong_AsLong(digit);
+        Py_DECREF(digit);
+        if (unlikely(idigit < 0)) goto done;
+        val |= ((PY_LONG_LONG) idigit) << bits;
+        tmp = PyNumber_Rshift(stepval, shift);
+        if (unlikely(!tmp)) goto done;
+        Py_DECREF(stepval); stepval = tmp;
+    }
+    Py_DECREF(shift); shift = NULL;
+    Py_DECREF(mask); mask = NULL;
+    {
+        long idigit = PyLong_AsLong(stepval);
+        if (unlikely(idigit < 0)) goto done;
+        remaining_bits = ((int) sizeof(PY_LONG_LONG) * 8) - bits - (is_unsigned ? 0 : 1);
+        if (unlikely(idigit >= (1L << remaining_bits)))
+            goto raise_overflow;
+        val |= ((PY_LONG_LONG) idigit) << bits;
+    }
+    if (!is_unsigned) {
+        if (unlikely(val & (((PY_LONG_LONG) 1) << (sizeof(PY_LONG_LONG) * 8 - 1))))
+            goto raise_overflow;
+        if (is_negative)
+            val = ~val;
+    }
+    ret = 0;
+done:
+    Py_XDECREF(shift);
+    Py_XDECREF(mask);
+    Py_XDECREF(stepval);
+#endif
+    if (unlikely(ret))
+        return (PY_LONG_LONG) -1;
+    return val;
+raise_overflow:
+    return __Pyx_raise_overflow___Pyx_PyLong_As_PY_LONG_LONG();
+}
+static CYTHON_INLINE PY_LONG_LONG __Pyx_PyLong___Pyx_PyLong_As_PY_LONG_LONG(PyObject *x) {
+#ifdef __Pyx_HAS_GCC_DIAGNOSTIC
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wconversion"
+#endif
+    const PY_LONG_LONG neg_one = (PY_LONG_LONG) -1, const_zero = (PY_LONG_LONG) 0;
+#ifdef __Pyx_HAS_GCC_DIAGNOSTIC
+#pragma GCC diagnostic pop
+#endif
+    const int is_unsigned = neg_one > const_zero;
+    if (is_unsigned) {
+        #if CYTHON_USE_PYLONG_INTERNALS
+        if (unlikely(__Pyx_PyLong_IsNeg(x))) {
+            goto raise_neg_overflow;
+        } else if (__Pyx_PyLong_IsCompact(x)) {
+            __PYX_VERIFY_RETURN_INT(PY_LONG_LONG, __Pyx_compact_upylong, __Pyx_PyLong_CompactValueUnsigned(x))
+        } else
+        #endif
+        {
+            return __Pyx_PyULong___Pyx_PyLong_As_PY_LONG_LONG(x);
+        }
+    } else {
+        #if CYTHON_USE_PYLONG_INTERNALS
+        if (__Pyx_PyLong_IsCompact(x)) {
+            __PYX_VERIFY_RETURN_INT(PY_LONG_LONG, __Pyx_compact_pylong, __Pyx_PyLong_CompactValue(x))
+        } else
+        #endif
+        {
+            return __Pyx_PySLong___Pyx_PyLong_As_PY_LONG_LONG(x);
+        }
+    }
+#if CYTHON_USE_PYLONG_INTERNALS
+raise_neg_overflow:
+    return __Pyx_raise_neg_overflow___Pyx_PyLong_As_PY_LONG_LONG();
+raise_overflow:
+    return __Pyx_raise_overflow___Pyx_PyLong_As_PY_LONG_LONG();
+#endif
+}
+static PY_LONG_LONG __Pyx_NonPyLong___Pyx_PyLong_As_PY_LONG_LONG(PyObject *x) {
+    PY_LONG_LONG val;
+    PyObject *tmp = __Pyx_PyNumber_Long(x);
+    if (!tmp) return (PY_LONG_LONG) -1;
+    val = __Pyx_PyLong_As_PY_LONG_LONG(tmp);
+    Py_DECREF(tmp);
+    return val;
+}
+static CYTHON_INLINE PY_LONG_LONG __Pyx_PyLong_As_PY_LONG_LONG(PyObject *x) {
+    if (likely(PyLong_Check(x))) {
+        return __Pyx_PyLong___Pyx_PyLong_As_PY_LONG_LONG(x);
+    } else {
+        return __Pyx_NonPyLong___Pyx_PyLong_As_PY_LONG_LONG(x);
     }
 }
 

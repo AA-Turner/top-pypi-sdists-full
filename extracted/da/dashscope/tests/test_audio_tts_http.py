@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import logging
@@ -1177,6 +1178,117 @@ class _AsyncTrackedStream(httpx.AsyncByteStream):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "read_first",
+    [False, True],
+    ids=["unstarted", "buffered"],
+)
+async def test_async_http_tts_close_stops_iteration(read_first, caplog):
+    caplog.set_level(logging.ERROR, logger=_HTTP_TTS_LOGGER)
+    data = b"".join(
+        _frame({"output": {"audio": {"data": _b64(chunk)}}})
+        for chunk in (b"first", b"second")
+    )
+    wire = _AsyncTrackedStream(data)
+    response = httpx.Response(
+        200,
+        stream=wire,
+        headers={"content-type": "text/event-stream"},
+    )
+    async with _make_async_client(lambda request: response) as client:
+        stream = await client.audio.tts.http.stream("你好", **_TTS_ARGS)
+        iterator = stream.__aiter__()
+        if read_first:
+            assert (await iterator.__anext__()).audio == b"first"
+
+        await stream.aclose()
+        await stream.aclose()
+
+        assert response.is_closed
+        assert wire.closed
+        with pytest.raises(StopAsyncIteration):
+            await iterator.__anext__()
+        assert not _http_tts_errors(caplog)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "has_aclose",
+    [False, True],
+    ids=["plain", "closable"],
+)
+async def test_async_http_tts_close_accepts_plain_async_iterator(has_aclose):
+    from dashscope.resources.audio.http_tts import (
+        AsyncHttpSynthesisStream,
+        HttpSynthesisChunk,
+    )
+
+    class AudioIterator:
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            return HttpSynthesisChunk(audio=b"audio")
+
+    class ClosableAudioIterator(AudioIterator):
+        async def aclose(self):
+            pytest.fail("The caller owns the iterator's cleanup")
+
+    inner = ClosableAudioIterator() if has_aclose else AudioIterator()
+    wire = _AsyncTrackedStream()
+    response = httpx.Response(200, stream=wire)
+    stream = AsyncHttpSynthesisStream(inner, response)
+    iterator = stream.__aiter__()
+    assert (await iterator.__anext__()).audio == b"audio"
+
+    await stream.aclose()
+
+    assert wire.closed
+    with pytest.raises(StopAsyncIteration):
+        await iterator.__anext__()
+
+
+@pytest.mark.asyncio
+async def test_async_http_tts_close_from_another_task_during_read():
+    reading = asyncio.Event()
+    deliver = asyncio.Event()
+
+    class PendingStream(_AsyncTrackedStream):
+        async def __aiter__(self):
+            reading.set()
+            await deliver.wait()
+            # A read already in flight may still return data after close.
+            yield _frame({"output": {"audio": {"data": _b64(b"late")}}})
+
+    wire = PendingStream()
+    response = httpx.Response(
+        200,
+        stream=wire,
+        headers={"content-type": "text/event-stream"},
+    )
+    async with _make_async_client(lambda request: response) as client:
+        stream = await client.audio.tts.http.stream("你好", **_TTS_ARGS)
+        iterator = stream.__aiter__()
+        reader = asyncio.create_task(iterator.__anext__())
+        try:
+            await asyncio.wait_for(reading.wait(), timeout=2)
+            await asyncio.wait_for(stream.aclose(), timeout=2)
+
+            assert not reader.done()
+            assert response.is_closed
+            assert wire.closed
+            deliver.set()
+            with pytest.raises(StopAsyncIteration):
+                await asyncio.wait_for(reader, timeout=2)
+            with pytest.raises(StopAsyncIteration):
+                await iterator.__anext__()
+        finally:
+            if not reader.done():
+                reader.cancel()
+            await asyncio.gather(reader, return_exceptions=True)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("async_mode", [False, True])
 @pytest.mark.parametrize(
     "fault",
@@ -1613,3 +1725,87 @@ async def test_http_tts_success_close_and_validation_do_not_log_errors(
             await client.aclose()
         else:
             client.close()
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+@pytest.mark.asyncio
+async def test_prompt_audio_generation_contract(asynchronous):
+    calls = []
+    clips = [
+        {"audio_url": "https://cdn.test/ref.wav"},
+        {"audio_data": "data:audio/wav;base64,AAAA"},
+    ]
+
+    def handler(request):
+        assert (
+            request.url.path == "/api/v1/services/audio/tts/SpeechSynthesizer"
+        )
+        assert "X-DashScope-SSE" not in request.headers
+        calls.append(json.loads(request.content))
+        if len(calls) == 2:
+            return httpx.Response(
+                400,
+                json={
+                    "code": "CLIENT_ERROR",
+                    "message": "bad prompt",
+                    "request_id": "req-error",
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "request_id": "req-audio",
+                "output": {
+                    "audio": {
+                        "url": "https://cdn.test/generated.wav",
+                        "id": "clip",
+                        "expires_at": 12345,
+                        "duration": 1.25,
+                    },
+                },
+                "usage": {"duration": 1},
+            },
+        )
+
+    client = (_make_async_client if asynchronous else _make_client)(handler)
+    generate = client.audio.tts.http.generate
+    result = generate(
+        "@voice1 says hello",
+        references=clips,
+        format="wav",
+        channels=2,
+        sample_rate=48000,
+        extra_input={"seed": 0},
+    )
+    if asynchronous:
+        result = await result
+    assert result.audio_url == "https://cdn.test/generated.wav"
+    assert result.audio_duration == 1.25
+    assert result.audio_id == "clip"
+    assert result.expires_at == 12345
+    assert calls[0] == {
+        "model": "qwen-audio-3.1-tts-next",
+        "input": {
+            "text_prompt": "@voice1 says hello",
+            "references": clips,
+            "format": "wav",
+            "channels": 2,
+            "sample_rate": 48000,
+            "seed": 0,
+        },
+    }
+    with pytest.raises(BadRequestError) as caught:
+        result = generate("hello")
+        if asynchronous:
+            await result
+    assert caught.value.request_id == "req-error"
+    assert calls[1]["input"] == {"text_prompt": "hello"}
+    with pytest.raises(ValueError, match="one audio_url or audio_data"):
+        result = generate("hello", references=[{}])
+        if asynchronous:
+            await result
+    assert len(calls) == 2
+    if asynchronous:
+        await client.aclose()
+    else:
+        client.close()

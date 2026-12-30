@@ -150,6 +150,10 @@ spec_regexes = {
     # subsequent pattern is only matched if the string has the required
     # (minimum) width.
     "f_with_precision": r"(?=.{{{width}}})([-+]?([\d ]+(\.\d{{{decimals}}})+|\.\d{{{decimals}}})([eE][-+]?\d+)?)",
+    # General format specifier with a width (e.g. {foo:8.3g}). The precision is a
+    # number of significant digits, and trailing zeros and even the decimal point
+    # are dropped, so only the (minimum) width can be checked.
+    "g_with_width": r"(?=.{{{width}}})([-+]?([\d ]+(\.\d*)?|\.\d+)([eE][-+]?\d+)?)",
     "i": r"[-+]?(0[xX][\dA-Fa-f]+|0[0-7]*|\d+)",
     "o": r"[-+]?[0-7]",
     "s": r"\S",
@@ -158,10 +162,12 @@ spec_regexes = {
 spec_regexes["e"] = spec_regexes["f"]
 spec_regexes["E"] = spec_regexes["f"]
 spec_regexes["g"] = spec_regexes["f"]
+spec_regexes["F"] = spec_regexes["f"]
+spec_regexes["G"] = spec_regexes["f"]
 spec_regexes["X"] = spec_regexes["x"]
 spec_regexes[""] = spec_regexes["s"]
 allow_multiple = ["b", "c", "d", "o", "s", "", "x", "X"]
-fixed_point_types = ["f", "e", "E", "g"]
+fixed_point_types = ["f", "F", "e", "E", "g", "G"]
 # integer types and the base they are written in
 int_bases = {"d": 10, "x": 16, "X": 16, "o": 8, "b": 2}
 # alignments that put the padding before the value
@@ -174,13 +180,19 @@ fmt_spec_regex = re.compile(
 )
 
 
-def _get_fixed_point_regex(width: str | None, precision: str | None) -> str:
+def _get_fixed_point_regex(ftype: str, width: str | None, precision: str | None) -> str:
     """Get regular expression for fixed point numbers.
 
     Args:
+        ftype: Format type (ex. "f" or "g").
         width: Total width of the string representation.
-        precision: Number of decimals.
+        precision: Number of decimals, or of significant digits for the general
+            formats ("g" and "G").
     """
+    if ftype in ("g", "G"):
+        if width:
+            return spec_regexes["g_with_width"].format(width=width)
+        return spec_regexes["f"]
     if width or precision:
         if precision is None:
             precision = "0,"
@@ -335,7 +347,7 @@ def format_spec_to_regex(field_name: str, format_spec: str) -> str:
 
     char_type = spec_regexes[ftype]
     if ftype in fixed_point_types:
-        char_type = _get_fixed_point_regex(width=width, precision=precision)
+        char_type = _get_fixed_point_regex(ftype, width=width, precision=precision)
     if ftype in ("s", "") and align and align.endswith("="):
         raise ValueError("Invalid format specification: '{}'".format(format_spec))
     final_regex = char_type
@@ -611,6 +623,10 @@ class GlobifyFormatter(string.Formatter):
             return "*"
         if "%" in format_spec:
             return _apply_between_percent_escapes(format_spec, _glob_datetime_directives)
+        spec_match = fmt_spec_regex.match(format_spec)
+        if spec_match and spec_match["type"] in fixed_point_types:
+            # the width is only a minimum and the precision is not a width
+            return "?" * int(spec_match["width"] or 0) + "*"
         if not re.search("[0-9]+", format_spec):
             # non-integer type
             return "*"

@@ -439,8 +439,9 @@ def hold_key(credential_env: dict | None) -> bool:
     from probe.foundation.service_api.wire import Method
 
     from ..drain.credentials import credential_fingerprint
+    from ..kept_key import KEY_VARIABLES
 
-    env = {k: v for k, v in (credential_env or {}).items() if k in ("PROBE_TOKEN", "PROBE_INGEST_TOKEN", "PROBE_BASE_URL")}
+    env = {k: v for k, v in (credential_env or {}).items() if k in KEY_VARIABLES}
     fingerprint = credential_fingerprint(env.get("PROBE_TOKEN"), env.get("PROBE_INGEST_TOKEN"))
     if fingerprint is None:
         return False
@@ -553,14 +554,11 @@ def _read_stored_login(env: dict) -> tuple[dict, str, str] | None:
 
         try:
             from ....settings import settings as config_module
+            from ....settings.key_home import get_saved_server
 
             name = config_module.current_context_name() or None
             stored = config_module.load_context(name)
-            base = (
-                env.get("PROBE_BASE_URL")
-                or stored.get("base_url")
-                or config_module.DEFAULT_BASE_URL
-            )
+            base = env.get("PROBE_BASE_URL") or get_saved_server(stored)
             identity = stored.get("identity") or {}
             account = (identity.get("customer_id"), identity.get("user_id"))
         except Exception:  # noqa: BLE001
@@ -574,10 +572,11 @@ def _read_stored_login(env: dict) -> tuple[dict, str, str] | None:
             del env["PROBE_TOKEN"]  # an earlier login of this account's, copied
     try:
         from ....settings import settings as config_module
+        from ....settings.key_home import get_saved_server
 
         name = config_module.current_context_name() or None
         stored = config_module.load_context(name)
-        stored_base = stored.get("base_url") or config_module.DEFAULT_BASE_URL
+        stored_base = get_saved_server(stored)
         base = env.get("PROBE_BASE_URL") or stored_base
     except Exception:  # noqa: BLE001 -- an unreadable config (or a home not answering): inherit, as before
         return None

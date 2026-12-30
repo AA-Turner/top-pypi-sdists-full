@@ -3,21 +3,25 @@
 from .deployment import (
     EXAMPLES_FOLDER,
     SCHEMA_VERSION,
+    SELF_HOSTED_KEY_TAG,
     DeploymentAddresses,
     DeploymentDocument,
     DeploymentLinks,
     DeploymentSignIn,
     DeploymentSwitches,
     Operator,
+    PageSources,
 )
 
 __all__ = [
     "EXAMPLES_FOLDER",
     "SCHEMA_VERSION",
+    "SELF_HOSTED_KEY_TAG",
     "DeploymentAddresses",
     "DeploymentDocument",
     "DeploymentLinks",
     "DeploymentSignIn",
     "DeploymentSwitches",
     "Operator",
+    "PageSources",
 ]

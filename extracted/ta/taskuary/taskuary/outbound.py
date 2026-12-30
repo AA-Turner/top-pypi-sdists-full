@@ -157,6 +157,10 @@ def _attach_to_draft(hdr: dict, box: str, draft_id: str, f: dict):
             raise RuntimeError(f'uploading {f["name"]} failed at {start} ({rr.status_code}): {_graph_said(rr)}')
 
 
+class NotSent(RuntimeError):
+    "A mail that failed before the step that sends it - its draft or a file going up: nothing went, whatever cut it."
+
+
 def _rcpts_of(xs) -> list: return [{'emailAddress': {'address': a}} for a in xs]
 
 
@@ -167,45 +171,59 @@ def _send_with_files(hdr: dict, box: str, to: list, cc: list, subject: str, body
     Graph's one-shot /reply and /sendMail take a body and nothing else, so anything with an
     attachment has to exist as a message first. A reply keeps its thread by starting from
     createReply - whose draft already holds the quoted original, which our text goes above, exactly
-    where the one-shot road puts it."""
-    import html as _html
-    said = html or _html.escape(body).replace(chr(10), '<br>')
-    if reply_to_graph_id:
-        r = requests.post(f'{GRAPH}/users/{box}/messages/{reply_to_graph_id}/createReply', headers=hdr, timeout=30, data='{}')
-        if r.status_code >= 300: raise (GoneAtSource if r.status_code == 404 else RuntimeError)(f'graph could not open a reply ({r.status_code}): {_graph_said(r)}')
-        draft = r.json() or {}
-        did = draft.get('id')
-        quoted = ((draft.get('body') or {}).get('content') or '')
-        patch = {'body': {'contentType': 'HTML', 'content': said + quoted}}
-        if to: patch['toRecipients'] = [{'emailAddress': {'address': a}} for a in to]
-        if cc: patch['ccRecipients'] = [{'emailAddress': {'address': a}} for a in cc]
-        if bcc: patch['bccRecipients'] = _rcpts_of(bcc)
-        if retitle and subject: patch['subject'] = subject
-        r = requests.patch(f'{GRAPH}/users/{box}/messages/{did}', headers=hdr, timeout=30, data=json.dumps(patch))
-    else:
-        msg = {'subject': subject or '(no subject)', 'body': {'contentType': 'HTML', 'content': said},
-               'toRecipients': [{'emailAddress': {'address': a}} for a in to]}
-        if cc: msg['ccRecipients'] = [{'emailAddress': {'address': a}} for a in cc]
-        if bcc: msg['bccRecipients'] = _rcpts_of(bcc)
-        r = requests.post(f'{GRAPH}/users/{box}/messages', headers=hdr, timeout=30, data=json.dumps(msg))
-        did = (r.json() or {}).get('id') if r.status_code < 300 else None
+    where the one-shot road puts it.
+
+    A CONNECTION DROPPED BEFORE THE SEND IS TRIED ONCE MORE, FROM A NEW DRAFT (2026-12-29: a 12 MB zip's upload lost its connection and
+    the card read "delivery unknown"): nothing went, so nothing can go twice. Only the send step's own lost answer is unknown."""
+    drops = (requests.exceptions.ConnectionError, requests.exceptions.Timeout)
+    compose = lambda: _compose_draft(hdr, box, to, cc, subject, body, reply_to_graph_id, files, html, bcc, retitle)
     try:
-        if r.status_code >= 300: raise RuntimeError(f'graph could not compose the mail ({r.status_code}): {_graph_said(r)}')
-        if not did: raise RuntimeError('graph composed no draft to attach to')
-        for f in files: _attach_to_draft(hdr, box, did, f)
-    except Exception:
-        # ...and the half-made draft goes back: left in the owner's Drafts, every Try again added one more beside it. Before /send only -
-        # past it the mail may have gone, and that draft is the record of it
-        if did:
-            try: requests.delete(f'{GRAPH}/users/{box}/messages/{did}', headers=hdr, timeout=30)
-            except Exception as e: logger.warning(f'the unsent draft {did} was not taken back: {e}')
-        raise
+        try: did = compose()
+        except drops as e: logger.info(f'a mail with files lost its connection before it was sent, tried once more: {type(e).__name__}'); did = compose()
+    except GoneAtSource: raise
+    except drops as e: raise NotSent('the connection to Outlook dropped while the email and its files were going up') from e
+    except Exception as e: raise NotSent(str(e)) from e
     r = requests.post(f'{GRAPH}/users/{box}/messages/{did}/send', headers=hdr, timeout=120)
     if r.status_code >= 300:
         error = UncertainDelivery if r.status_code >= 500 else RuntimeError
         raise error(f'graph sendMail failed ({r.status_code}): {_graph_said(r)}')
     return {'channel': 'email', 'to': to, 'cc': cc, 'bcc': list(bcc), 'mailbox': box, 'threaded': bool(reply_to_graph_id),
             'attached': [f['name'] for f in files]}
+
+
+def _compose_draft(hdr, box, to, cc, subject, body, reply_to_graph_id, files, html, bcc, retitle) -> str:
+    "The mail as a draft in the mailbox, its files on it, not sent -> its id. One that fails leaves no draft behind."
+    import html as _html
+    did, said = None, html or _html.escape(body).replace(chr(10), '<br>')
+    try:
+        if reply_to_graph_id:
+            r = requests.post(f'{GRAPH}/users/{box}/messages/{reply_to_graph_id}/createReply', headers=hdr, timeout=30, data='{}')
+            if r.status_code >= 300: raise (GoneAtSource if r.status_code == 404 else RuntimeError)(f'graph could not open a reply ({r.status_code}): {_graph_said(r)}')
+            draft = r.json() or {}
+            did = draft.get('id')
+            quoted = ((draft.get('body') or {}).get('content') or '')
+            patch = {'body': {'contentType': 'HTML', 'content': said + quoted}}
+            if to: patch['toRecipients'] = _rcpts_of(to)
+            if cc: patch['ccRecipients'] = _rcpts_of(cc)
+            if bcc: patch['bccRecipients'] = _rcpts_of(bcc)
+            if retitle and subject: patch['subject'] = subject
+            r = requests.patch(f'{GRAPH}/users/{box}/messages/{did}', headers=hdr, timeout=30, data=json.dumps(patch))
+        else:
+            msg = {'subject': subject or '(no subject)', 'body': {'contentType': 'HTML', 'content': said}, 'toRecipients': _rcpts_of(to)}
+            if cc: msg['ccRecipients'] = _rcpts_of(cc)
+            if bcc: msg['bccRecipients'] = _rcpts_of(bcc)
+            r = requests.post(f'{GRAPH}/users/{box}/messages', headers=hdr, timeout=30, data=json.dumps(msg))
+            did = (r.json() or {}).get('id') if r.status_code < 300 else None
+        if r.status_code >= 300: raise RuntimeError(f'graph could not compose the mail ({r.status_code}): {_graph_said(r)}')
+        if not did: raise RuntimeError('graph composed no draft to attach to')
+        for f in files: _attach_to_draft(hdr, box, did, f)
+        return did
+    except Exception:
+        # ...and the half-made draft goes back: left in the owner's Drafts, every Try again added one more beside it
+        if did:
+            try: requests.delete(f'{GRAPH}/users/{box}/messages/{did}', headers=hdr, timeout=30)
+            except Exception as e: logger.warning(f'the unsent draft {did} was not taken back: {e}')
+        raise
 
 
 def send_email(store, to: list, subject: str, body: str, reply_to_graph_id: str = None, mailbox: str = None,
@@ -218,7 +236,7 @@ def send_email(store, to: list, subject: str, body: str, reply_to_graph_id: str 
     where the sender can see it. It rides the same approval and the same audit line as the reply
     itself, because it IS the reply: one send, one record of who received it.
 
-    `html`: a shared result (sharing.email_html) goes as HTML rendered from this same text - a new mail only, never a reply."""
+    `html`: a shared result or animated signature rendered from the approved text."""
     box = mailbox or _mailbox(store)
     connector_id = connector_id or _source_connector_id(store, 'email', box)
     tok = _graph_token(store, connector_id=connector_id)
@@ -260,12 +278,12 @@ def _moved_id(hdr: dict, box: str, thread: dict | None) -> str | None:
 
 
 def _graph_send(hdr: dict, box: str, to: list, cc: list, bcc: list, subject: str, body: str, reply_to_graph_id, files: list, html, retitle) -> dict:
-    if files: return _send_with_files(hdr, box, to, cc, subject, body, reply_to_graph_id, files, html=None if reply_to_graph_id else html, bcc=bcc, retitle=retitle)
+    if files: return _send_with_files(hdr, box, to, cc, subject, body, reply_to_graph_id, files, html=html, bcc=bcc, retitle=retitle)
     if reply_to_graph_id:
         # Graph reads the reply `comment` as HTML, so plain-text newlines collapse into one long
         # line - greeting, body and signature all jammed together. Escape and give the breaks back.
         import html as _html
-        comment = _html.escape(body).replace(chr(10), '<br>')
+        comment = html or _html.escape(body).replace(chr(10), '<br>')
         # a reply with NO message object keeps Graph's own recipients; the moment we send one it
         # replaces them, so `to` has to go back in whenever there is a cc to add
         m = {}
@@ -773,11 +791,14 @@ def as_new(env: dict, msg: dict) -> dict:
             'subject': ' '.join(str(env.get('subject') or '').split()) or re_subject(msg.get('Subject')), **({'bcc': env['bcc']} if env.get('bcc') else {})}
 
 
-def answer_new(store, msg: dict, body: str, env: dict) -> dict:
+def answer_new(store, msg: dict, body: str, env: dict, html=None) -> dict:
     "Send the answer to mail `msg` as that new email, the mail it answers quoted under the words as a reply in its thread would carry it."
     new = as_new(env, msg)
+    if html:
+        from html import escape
+        html += '<br><br>' + escape(quoted(msg)).replace('\n', '<br>')
     sent = send_out(store, 'email', new['to'], new['subject'], f'{body}\n\n{quoted(msg)}', cc=new['cc'], attachments=env.get('attachments'),
-                    mailbox=new['mailbox'], **({'bcc': new['bcc']} if new.get('bcc') else {}))
+                    mailbox=new['mailbox'], **({'bcc': new['bcc']} if new.get('bcc') else {}), **({'html': html} if html else {}))
     return {**sent, 'mailbox': sent.get('mailbox') or new['mailbox']}
 
 
@@ -1139,6 +1160,7 @@ def refused_before_send(error) -> bool: return isinstance(error, ConnectionRefus
 def delivery_uncertain(error):
     """Transport loss, server errors and partial sends do not establish non-delivery - a refusal before anything went does."""
     # A read timeout describes a lost response, even if its details mention a disconnected stream.
+    if isinstance(error, NotSent): return False
     if isinstance(error, (requests.exceptions.ReadTimeout, UncertainDelivery)): return True
     if refused_before_send(error): return False
     if isinstance(error, UNKNOWN_ERRORS): return True
@@ -1266,7 +1288,7 @@ def chat_quote(msg: dict) -> dict | None:
 
 
 def reply_to_message(store, msg: dict, body: str, to: list = None, cc: list = None, attachments: list = None, bcc: list = None,
-                     subject: str = None) -> dict:
+                     subject: str = None, html: str = None) -> dict:
     """Answer wherever the request came from. The message row carries everything needed:
     the mailbox it arrived in, the Graph id for threading, or the chat id."""
     _no_placeholder(body)
@@ -1293,7 +1315,7 @@ def reply_to_message(store, msg: dict, body: str, to: list = None, cc: list = No
                   and json.loads(x.get('ConfigJson') or '{}').get('address', '').lower() == box.lower()), None)
         if not c: raise Fixable(f'no mail connection is set up for {box}', *MAIL)
         return send_smtp(store, c, to or [msg.get('FromEmail')], subj,
-                         body, cc=cc, bcc=bcc, attachments=read_attachments(attachments), **reply_headers(msg))
+                         body, cc=cc, bcc=bcc, attachments=read_attachments(attachments), **reply_headers(msg), **({'html': html} if html else {}))
     # ...and mail that came in another way (a forward, the push door) leaves through the SMTP mailbox it was addressed to - or
     # the only one there is when no Outlook is connected: the Graph road alone answered "the outlook connection is not set
     # up" with an IMAP mailbox connected and working (2026-10-06)
@@ -1303,12 +1325,12 @@ def reply_to_message(store, msg: dict, body: str, to: list = None, cc: list = No
         # in-thread only when the row kept the mail's own Message-ID: this road's conversation key is no mail id at all
         hdrs = reply_headers(msg)
         return send_smtp(store, smtp, to or [msg.get('FromEmail')], subj,
-                         body, cc=cc, bcc=bcc, attachments=read_attachments(attachments), **(hdrs if hdrs.get('references') else {}))
+                         body, cc=cc, bcc=bcc, attachments=read_attachments(attachments), **(hdrs if hdrs.get('references') else {}), **({'html': html} if html else {}))
     if ch == 'email':
         return send_email(store, to or [msg.get('FromEmail')], subj,
                           body, ext[6:] if ext.startswith('graph:') else None, msg.get('SourceName'),
                           _source_connector_id(store, 'email', msg.get('SourceName')), cc=cc, bcc=bcc,
-                          attachments=attachments, retitle=bool(subject),
+                          attachments=attachments, retitle=bool(subject), **({'html': html} if html else {}),
                           thread={'conv': msg.get('ConversationId'), 'sent': msg.get('SentAt'), 'from': msg.get('FromEmail')})
     if ch == 'teams':
         chat = (msg.get('ConversationId') or '')[6:]        # 'teams:19:...'

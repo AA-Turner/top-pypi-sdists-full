@@ -40,6 +40,7 @@ from .. import errors
 from ..capture.code.hand_set import init_code
 from ..client.client import Client
 from ..keep_secrets import use_run_reason
+from ..settings.read_only_seat import fetch_read_only_seat, make_seat_refusal
 from ..settings.settings import Mode, env_run_id, resolve_mode
 from ..run.context.context import FailureContext
 from ..guard import (
@@ -184,9 +185,9 @@ def init(
     code_before = init_code.set(None)
     try:
         kept = None
-        if any(name in kw for name in ATTACH_ARGUMENTS) and resolve_mode(mode) is not Mode.DISABLED:
-            kept = _settle_attach_arguments(client, resolve_mode(mode), reinit, kw)
-        if token is not None and resolve_mode(mode) is not Mode.DISABLED:
+        if any(name in kw for name in ATTACH_ARGUMENTS) and _get_mode(mode, client) is not Mode.DISABLED:
+            kept = _settle_attach_arguments(client, _get_mode(mode, client), reinit, kw)
+        if token is not None and _get_mode(mode, client) is not Mode.DISABLED:
             # An argument Probe does not take is dropped with a warning naming it; the run records (Revision 5).
             dropped = drop_unknown_arguments("probe.init", kw, _get_init_arguments())
             # Read once, before any retry: an iterator is spent by its first read (finding 5).
@@ -195,7 +196,7 @@ def init(
         while True:
             kw = dict(given)  # each try starts from what the script passed (this body pops what it reads)
             try:
-                run_mode = resolve_mode(mode)
+                run_mode = _get_mode(mode, client)
                 if run_mode is Mode.ONLINE and _names_offline_run():
                     # An offline `execute()` hands its child its `local:<key>` id: a run only this
                     # machine's queue holds, so the child joins it offline (no server knows it yet).
@@ -296,6 +297,19 @@ def init(
         init_code.reset(code_before)
         is_recording_required.reset(required)
         leave_guard(token)
+
+
+def _get_mode(mode: str | None, client: Client | None) -> Mode:
+    """`resolve_mode` for the key this run sends with: a passed client's own, else the one the process finds. The
+    server is asked first where that key is marked read-only: a new run says what the seat is now. Raises for one
+    that ``require_recording``, unless the script asked for ``disabled`` itself."""
+    key = getattr(client, "_seat_key", None)
+    if resolve_mode(mode, token="") is Mode.DISABLED:
+        return Mode.DISABLED
+    seat = fetch_read_only_seat(key)
+    if seat is not None and is_recording_required.get():
+        raise make_seat_refusal(seat)
+    return resolve_mode(mode, token=key)
 
 
 def _settle_attach_arguments(client: Client | None, mode: Mode, reinit: Any, kw: dict) -> Any:

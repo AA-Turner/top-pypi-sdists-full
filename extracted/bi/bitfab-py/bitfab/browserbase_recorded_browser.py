@@ -85,7 +85,7 @@ def _playwright_member(name: str, is_async: bool) -> Any:
 def _warn_opening(name: str) -> None:
     warn_once(
         f"browserbase-replay-opened:{name}",
-        f"{name} is not recorded, so replaying your agent opened a Browserbase "
+        f"{name} is not recorded, so running your agent opened a Browserbase "
         "session to answer it, on an empty page. An agent that decides "
         "something from it can take a different path than it did.",
     )
@@ -129,12 +129,12 @@ class RecordedBrowser:
         if member is None:
             raise AttributeError(
                 f"{name} is not something a recorded browser step can answer "
-                "while your agent is replayed."
+                "while your agent is run again."
             )
         reads = isinstance(member, property)
         if name.startswith("expect_") or (reads and answers.is_async):
             raise RuntimeError(
-                f"{name} needs a browser, and replaying your agent does not open "
+                f"{name} needs a browser, and running your agent does not open "
                 "one. Leave out mock_steps_on_replay to run the browser steps "
                 "live instead."
             )

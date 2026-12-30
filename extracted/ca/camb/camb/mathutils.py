@@ -4,7 +4,7 @@ independent of the main camb code.
 
 """
 
-from ctypes import POINTER, c_bool, c_double, c_int
+from ctypes import POINTER, c_double, c_int
 
 import numpy as np
 
@@ -152,7 +152,8 @@ def phi_olver(L, K, nu, chi):
 
     Fast with peak-relative accuracy around 1e-4; use :func:`phi_recurs` for a slower high-accuracy reference.
     For ``K=0`` this returns the spherical Bessel function :math:`j_L(\nu\chi)`.
-    Falls back to the recursive result where the Olver approximation may be unreliable.
+    Uses a short recurrence from the spectral endpoint for nearby closed modes. Open modes
+    outside the leading map's range use Airy, a short series, a small-nu approximation, or recurrence.
 
     :param L: multipole index
     :param K: dimensionless curvature sign, one of -1, 0, 1
@@ -273,7 +274,7 @@ _coupling_3j.argtypes = [
     numpy_2d,
     POINTER(c_int),
     POINTER(c_int),
-    POINTER(c_bool),
+    POINTER(c_int),
     numpy_3d,
     POINTER(c_int),
 ]
@@ -281,7 +282,7 @@ _coupling_3j.argtypes = [
 
 def threej_coupling(W, lmax, pol=False):
     r"""
-    Calculate symmetric coupling matrix :math`\Xi` for given weights :math:`W_{\ell}`,
+    Calculate symmetric coupling matrix :math:`\Xi` for given weights :math:`W_{\ell}`,
     where :math:`\langle\tilde{C}_\ell\rangle = \Xi_{\ell \ell'} (2\ell'+1) C_\ell`.
     The weights are related to the power spectrum of the mask P
     by :math:`W_\ell = (2 \ell + 1) P_\ell / 4 \pi`.
@@ -289,6 +290,10 @@ def threej_coupling(W, lmax, pol=False):
 
     If pol is False and W is an array of weights, produces array of temperature couplings, otherwise for pol is True
     produces set of TT, TE, EE, EB couplings (and weights must have one spectrum - for same masks - or three).
+
+    The matrices are calculated by recursion between their elements, with cost scaling as lmax^2. Elements that are
+    very small compared to nearby ones have larger fractional errors, e.g. due to cancellation if the weights are not all
+    positive, or if they are only non-zero for a very narrow range of L.
 
     Use :func:`scalar_coupling_matrix` or :func:`pcl_coupling_matrix` to get the coupling matrix directly from the
     mask power spectrum.
@@ -307,7 +312,7 @@ def threej_coupling(W, lmax, pol=False):
         assert len(W) == 3
     else:
         n = len(W)
-    M = np.zeros((n, lmax + 1, lmax + 1))
+    M = np.empty((n, lmax + 1, lmax + 1))
     nW = len(W)
     lmax_w = min(2 * lmax, len(W[0]) - 1)
     for m in W[1:]:
@@ -315,7 +320,7 @@ def threej_coupling(W, lmax, pol=False):
     Wmat = np.empty((nW, lmax_w + 1))
     for i, m in enumerate(W):
         Wmat[i, :] = m[: lmax_w + 1]
-    _coupling_3j(Wmat, c_int(lmax_w), c_int(nW), c_bool(pol), M, c_int(lmax))
+    _coupling_3j(Wmat, c_int(lmax_w), c_int(nW), c_int(bool(pol)), M, c_int(lmax))
     if n == 1:
         return M[0, :, :]
     else:
@@ -347,10 +352,9 @@ def scalar_coupling_matrix(P, lmax):
     fac = (2 * np.arange(lmax_power + 1) + 1) / 4 / np.pi
     M = threej_coupling([fac * power[: lmax_power + 1] for power in P], lmax)
     factor = 2 * np.arange(lmax + 1) + 1
-    if len(P) == 1:
-        return M * factor
-    else:
-        return [m * factor for m in M]
+    for mat in [M] if len(P) == 1 else M:
+        mat *= factor
+    return M
 
 
 def pcl_coupling_matrix(P, lmax, pol=False):
@@ -360,8 +364,9 @@ def pcl_coupling_matrix(P, lmax, pol=False):
 
     :param P: power spectrum of mask
     :param lmax: lmax for the matrix
-    :param pol: whether to calculate TE, EE, BB couplings
-    :return: coupling matrix (square but not symmetric), or list of TT, TE, EE, BB if pol
+    :param pol: whether to calculate the polarization couplings
+    :return: coupling matrix (square but not symmetric), or list of matrices TT, TE, M_plus, M_minus if pol, where
+             the pseudo-Cl are EE = M_plus @ EE + M_minus @ BB and BB = M_plus @ BB + M_minus @ EE
     """
 
     P = np.asarray(P, dtype=np.float64)
@@ -374,7 +379,9 @@ def pcl_coupling_matrix(P, lmax, pol=False):
 
     factor = 2 * np.arange(lmax + 1) + 1
     if pol:
-        return [mat * factor for mat in M]
+        for mat in M:
+            mat *= factor
+        return M
     else:
         return M * factor
 

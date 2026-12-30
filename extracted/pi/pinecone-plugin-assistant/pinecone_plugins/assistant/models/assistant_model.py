@@ -41,6 +41,22 @@ HOST_SUFFIX = "assistant"
 MODELS = ["gpt-4o", "gpt-4.1", "o4-mini", "claude-3-5-sonnet", "claude-3-7-sonnet", "gemini-2.5-pro"]
 API_VERSION = "2025-10"
 
+
+def is_redirect_error(error: Exception) -> bool:
+    status = getattr(error, "status", None)
+    return isinstance(status, int) and 300 <= status < 400
+
+
+def _raise_for_status(response: requests.Response) -> None:
+    """Like ``response.raise_for_status()``, but also raises on a 3xx response."""
+    response.raise_for_status()
+    if 300 <= response.status_code < 400:
+        raise requests.HTTPError(
+            f"{response.status_code} Redirect: {response.reason} for url: {response.url}",
+            response=response,
+        )
+
+
 class AssistantModel:
     def __init__(self, assistant: OpenAIAssistantModel, client_builder, config):
         self.assistant = assistant
@@ -327,7 +343,9 @@ class AssistantModel:
                 time.sleep(5)
                 try:
                     file = self.describe_file(file_id=file_id)
-                except Exception:
+                except Exception as e:
+                    if is_redirect_error(e):
+                        raise
                     file = None
         else:
             file = self.describe_file(file_id=file_id)
@@ -336,7 +354,9 @@ class AssistantModel:
                 timeout -= 5
                 try:
                     file = self.describe_file(file_id=file_id)
-                except Exception:
+                except Exception as e:
+                    if is_redirect_error(e):
+                        raise
                     file = None
 
         if timeout and timeout < 0:
@@ -520,9 +540,10 @@ class AssistantModel:
 
         try:
             response = requests.post(
-                base_url, headers=headers, json=content, timeout=60, stream=True
+                base_url, headers=headers, json=content, timeout=60, stream=True,
+                allow_redirects=False
             )
-            response.raise_for_status()
+            _raise_for_status(response)
 
             for line in response.iter_lines():
                 if line:
@@ -788,9 +809,10 @@ class AssistantModel:
 
         try:
             response = requests.post(
-                base_url, headers=headers, json=content, timeout=60, stream=True
+                base_url, headers=headers, json=content, timeout=60, stream=True,
+                allow_redirects=False
             )
-            response.raise_for_status()
+            _raise_for_status(response)
 
             for line in response.iter_lines():
                 if line:

@@ -1,9 +1,9 @@
 Metadata-Version: 2.4
 Name: openccu-data
-Version: 2026.12.8
+Version: 2026.12.9
 Summary: Extract and distribute Homematic CCU/OpenCCU configuration metadata (translations, easymodes, link profiles).
-Author-email: SukramJ <sukramj@icloud.com>
-License: MIT License
+Author-email: SukramJ <me@sukramj.dev>
+License-Expression: MIT AND LicenseRef-HMSL-2.0
 Project-URL: Homepage, https://github.com/sukramj/openccu-data
 Project-URL: Source Code, https://github.com/sukramj/openccu-data
 Project-URL: Bug Reports, https://github.com/sukramj/openccu-data/issues
@@ -11,7 +11,6 @@ Project-URL: Changelog, https://github.com/sukramj/openccu-data/blob/main/change
 Keywords: home,automation,homematic,ccu,openccu,openccu-base,easymode
 Classifier: Development Status :: 5 - Production/Stable
 Classifier: Intended Audience :: Developers
-Classifier: License :: OSI Approved :: MIT License
 Classifier: Natural Language :: English
 Classifier: Natural Language :: German
 Classifier: Operating System :: OS Independent
@@ -27,6 +26,7 @@ Requires-Python: >=3.14
 Description-Content-Type: text/markdown
 License-File: LICENSE
 License-File: NOTICE.md
+License-File: licenses/HMSL-2.0.txt
 Provides-Extra: test
 Requires-Dist: pytest>=8.0.0; extra == "test"
 Requires-Dist: pytest-cov>=5.0.0; extra == "test"
@@ -313,7 +313,8 @@ for the rules that apply.
 
 - **Code**: [MIT](./LICENSE).
 - **Data artifacts** under `openccu_data/data/`: derivative of OpenCCU-Base/OpenCCU
-  and subject to the EQ-3 license (see [NOTICE.md](./NOTICE.md)). The curated
+  and under the Homematic Software License 2.0 of eQ-3
+  ([text](./licenses/HMSL-2.0.txt), see [NOTICE.md](./NOTICE.md)). The curated
   `translation_custom/` overrides are MIT.
 
 "Homematic" and "HomematicIP" are trademarks of eQ-3 AG. This project is not

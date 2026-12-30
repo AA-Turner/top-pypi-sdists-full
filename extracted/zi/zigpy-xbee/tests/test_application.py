@@ -73,8 +73,7 @@ def network_info(node_info):
 def app(monkeypatch):
     """Sample ControllerApplication fixture."""
     monkeypatch.setattr(application, "TIMEOUT_TX_STATUS", 0.1)
-    monkeypatch.setattr(application, "TIMEOUT_REPLY", 0.1)
-    monkeypatch.setattr(application, "TIMEOUT_REPLY_EXTENDED", 0.1)
+    monkeypatch.setattr(application, "ASSOCIATION_STATE_POLL_INTERVAL", 0)
     app = application.ControllerApplication(APP_CONFIG)
     api = XBee(APP_CONFIG[config.CONF_DEVICE])
     monkeypatch.setattr(api, "_command", mock.AsyncMock())
@@ -119,6 +118,8 @@ def _test_rx(
 def test_rx(app):
     """Test message receiving."""
     device = mock.MagicMock()
+    # zigpy >= 2.4 requires the coordinator to be a ZigbeeDevice
+    device.__class__ = zigpy.device.ZigbeeDevice
     _test_rx(app, device, 0x1234, data=b"\x01\x02\x03\x04")
     assert device.packet_received.call_count == 1
     packet = device.packet_received.call_args[0][0]
@@ -135,6 +136,7 @@ def test_rx_nwk_0000(app):
     """Test receiving self-addressed message."""
     app._handle_reply = mock.MagicMock()
     app.get_device = mock.MagicMock()
+    app.get_device.return_value.__class__ = zigpy.device.ZigbeeDevice
     app.handle_rx(
         b"\x01\x02\x03\x04\x05\x06\x07\x08",
         0x0000,
@@ -369,7 +371,7 @@ async def _test_start_network(
             "SL": 0x04030201,
             "ZS": zs,
             "VR": 0x1234,
-        }.get(cmd, None)
+        }.get(cmd)
 
     def init_api_mode_mock():
         nonlocal api_mode
@@ -464,6 +466,39 @@ async def test_start_network_registers_endpoints(app):
     assert isinstance(ep2.in_clusters[0x0000], Basic)
 
 
+async def test_start_network_coordinator_finalized_by_zigpy(app):
+    """Test the coordinator is left for zigpy to finalize, with all endpoints."""
+    fired = []
+
+    class Listener:
+        def raw_device_initialized(self, device):
+            fired.append(
+                {
+                    ep_id: sorted(ep.in_clusters)
+                    for ep_id, ep in device.endpoints.items()
+                    if ep_id != 0  # the ZDO endpoint has no clusters
+                }
+            )
+
+    app.add_listener(Listener())
+    await _test_start_network(app, ai_status=0x00)
+
+    # `start_network()` itself fires nothing ...
+    assert fired == []
+    assert app._device.original_signature is None
+
+    # ... zigpy's `initialize()` calls `device_initialized()` on the coordinator
+    # right after `start_network()`, which finalizes it and fires the event once
+    app.device_initialized(app._device)
+
+    assert len(fired) == 1
+    assert set(fired[0]) == set(app._device.endpoints) - {0}
+    # zigpy's endpoints, with their clusters -- not just the XBee endpoint
+    assert fired[0][1]
+    assert fired[0][2]
+    assert app._device.original_signature is not None
+
+
 async def test_start_network_no_api_mode(app):
     """Test start network when not in API mode."""
     with pytest.raises(asyncio.TimeoutError):
@@ -492,7 +527,7 @@ async def test_permit_with_link_key(app):
     app._api._command = mock.AsyncMock(return_value=xbee_t.TXStatus.SUCCESS)
     app._api._at_command = mock.AsyncMock(return_value="OK")
     node = t.EUI64(b"\x01\x02\x03\x04\x05\x06\x07\x08")
-    link_key = b"\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0A\x0B\x0C\x0D\x0E\x0F"
+    link_key = b"\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f"
     time_s = 500
     await app.permit_with_link_key(node=node, link_key=link_key, time_s=time_s)
     app._api._at_command.assert_called_once_with("KT", time_s)
@@ -643,6 +678,7 @@ def test_rx_device_annce(app, ieee, nwk):
     cluster_id = zdo_t.ZDOCmd.Device_annce
     device = mock.MagicMock()
     device.status = device.Status.NEW
+    device.__class__ = zigpy.device.ZigbeeDevice
     device.zdo = zigpy.zdo.ZDO(None)
     app.get_device = mock.MagicMock(return_value=device)
     app.handle_join = mock.MagicMock()
@@ -735,7 +771,7 @@ async def test_move_network_to_channel(app):
 
 async def test_energy_scan(app):
     """Test channel energy scan."""
-    rssi = b"\x0A\x0F\x14\x19\x1E\x23\x28\x2D\x32\x37\x3C\x41\x46\x4B\x50\x55"
+    rssi = b"\x0a\x0f\x14\x19\x1e\x23\x28\x2d\x32\x37\x3c\x41\x46\x4b\x50\x55"
     app._api._at_command = mock.AsyncMock(spec=XBee._at_command, return_value=rssi)
     time_s = 3
     count = 3
@@ -774,15 +810,13 @@ async def test_energy_scan_legacy_module(app):
         channels=list(range(11, 27)), duration_exp=time_s, count=count
     )
     app._api._at_command.assert_called_once_with("ED", bytes([time_s]))
-    assert energy == {c: 0 for c in range(11, 27)}
+    assert energy == dict.fromkeys(range(11, 27), 0)
 
 
 def test_neighbors_updated(app, device):
     """Test LQI from neighbour scan."""
     router = device(ieee=b"\x01\x02\x03\x04\x05\x06\x07\x08")
-    router.radio_details = mock.MagicMock()
     end_device = device(ieee=b"\x08\x07\x06\x05\x04\x03\x02\x01")
-    end_device.radio_details = mock.MagicMock()
 
     app.devices[router.ieee] = router
     app.devices[end_device.ieee] = end_device
@@ -819,7 +853,7 @@ def test_neighbors_updated(app, device):
         # Let's also include an unknown device
         zdo_t.Neighbor(
             extended_pan_id=pan_id,
-            ieee=t.EUI64(b"\x00\x0F\x0E\x0D\x0C\x0B\x0A\x09"),
+            ieee=t.EUI64(b"\x00\x0f\x0e\x0d\x0c\x0b\x0a\x09"),
             nwk=t.NWK(0x9999),
             device_type=0x2,
             rx_on_when_idle=0x0,
@@ -834,8 +868,8 @@ def test_neighbors_updated(app, device):
 
     app.neighbors_updated(router.ieee, neighbors)
 
-    router.radio_details.assert_called_once_with(lqi=128)
-    end_device.radio_details.assert_called_once_with(lqi=100)
+    assert router.lqi == 128
+    assert end_device.lqi == 100
 
 
 def test_routes_updated_schedule(app):
@@ -857,9 +891,7 @@ async def test_routes_updated(app, device):
     app._api._at_command = mock.AsyncMock(return_value=rssi)
 
     router1 = device(ieee=b"\x01\x02\x03\x04\x05\x06\x07\x08")
-    router1.radio_details = mock.MagicMock()
     router2 = device(ieee=b"\x08\x07\x06\x05\x04\x03\x02\x01")
-    router2.radio_details = mock.MagicMock()
 
     app.devices[router1.ieee] = router1
     app.devices[router2.ieee] = router2
@@ -889,10 +921,10 @@ async def test_routes_updated(app, device):
 
     await app._routes_updated(router1.ieee, routes)
 
-    router1.radio_details.assert_called_once_with(rssi=-80)
-    assert router2.radio_details.call_count == 0
+    assert router1.rssi == -80
+    assert router2.rssi is None
 
-    router1.radio_details.reset_mock()
+    router1.rssi = None
 
     routes = [
         zdo_t.Route(
@@ -907,7 +939,7 @@ async def test_routes_updated(app, device):
     ]
     await app._routes_updated(router2.ieee, routes)
 
-    assert router1.radio_details.call_count == 0
-    assert router2.radio_details.call_count == 0
+    assert router1.rssi is None
+    assert router2.rssi is None
 
     app._api._at_command.assert_awaited_once_with("DB")

@@ -19,13 +19,15 @@ You should have received a copy of the GNU General Public License
 along with evo.  If not, see <http://www.gnu.org/licenses/>.
 """
 
+from __future__ import annotations
+
 import dataclasses
 import logging
 import math
 import warnings
 from collections import defaultdict
 from typing import (
-    DefaultDict,
+    TYPE_CHECKING,
     Protocol,
     runtime_checkable,
 )
@@ -35,14 +37,16 @@ import tf2_py
 from geometry_msgs.msg import TransformStamped
 from rosbags.rosbag1 import Reader as Rosbag1Reader
 from rosbags.rosbag2 import Reader as Rosbag2Reader
-from rosbags.typesys import get_typestore, get_types_from_msg, Stores
-from rosbags.typesys.store import Typestore
+from rosbags.typesys import Stores, get_types_from_msg, get_typestore
 
 from evo import EvoException
 from evo.core.trajectory import PoseTrajectory3D
 from evo.tools import tf_id
 from evo.tools.file_interface import _get_xyz_quat_from_transform_stamped
 from evo.tools.settings import SETTINGS
+
+if TYPE_CHECKING:
+    from rosbags.typesys.store import Typestore
 
 logger = logging.getLogger(__name__)
 
@@ -106,7 +110,7 @@ class TfDuration(Ros1TimeLike, Ros2TimeLike, Ros2StampLike):
     nanosec: int
 
     @classmethod
-    def from_sec(cls, sec: float) -> "TfDuration":
+    def from_sec(cls, sec: float) -> TfDuration:
         """Instantiates a duration given a number of seconds."""
         frac, whole = math.modf(sec)
         return cls(sec=int(whole), nanosec=int(frac * 1e9))
@@ -154,7 +158,7 @@ class CacheKey:
         return hash(f"{self.reader.path}+{self.topic}")
 
 
-class TfCache(object):
+class TfCache:
     """
     For caching TF messages and looking up trajectories of specific transforms.
 
@@ -373,15 +377,15 @@ class TfCache(object):
             _start_time: TimeSpec = self.cache[CacheKey(reader, topic)]
 
             if hasattr(latest_time, "nsecs"):
-                from rospy import Time, Duration
+                from rospy import Duration, Time
 
                 start_time = Time(_start_time.sec, _start_time.nanosec)
                 step = Duration.from_sec(
                     1.0 / SETTINGS.tf_cache_lookup_frequency
                 )
             else:
-                from rclpy.time import Time
                 from rclpy.duration import Duration
+                from rclpy.time import Time
 
                 start_time = Time(
                     seconds=_start_time.sec, nanoseconds=_start_time.nanosec
@@ -405,7 +409,7 @@ class TfCache(object):
         return trajectory
 
 
-__instance: DefaultDict[int, TfCache] = defaultdict(lambda: TfCache())
+__instance: defaultdict[int, TfCache] = defaultdict(lambda: TfCache())
 
 
 def instance(hash: int) -> TfCache:

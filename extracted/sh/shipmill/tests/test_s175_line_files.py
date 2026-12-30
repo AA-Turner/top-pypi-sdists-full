@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from shipmill import commands
-from shipmill.commands import entry, product_check, review_check
+from shipmill.commands import product_check, review_check
 from shipmill.domain.gate.protected import protected_areas
 from shipmill.policy import rubric
 
@@ -37,13 +37,12 @@ RUBRIC = ("check", "show", "add-rule", "protect", "set-cap", "retire")
 )
 def test_s175_1_s175_2_each_command_runs_from_commands_alone(words: tuple[str, str]) -> None:
     assert words in commands.MOVED
-    assert words not in entry.LEFT
 
 
 @pytest.mark.parametrize(
     ("argv", "removed", "added"),
     [
-        (["add", "users", "A seller"], [], ["- U-2: A seller"]),
+        (["add", "users", "A seller", "--unreserved"], [], ["- U-2: A seller"]),
         (["edit", "Q-1", "Boxed"], ["- Q-1: Every widget is tested"], ["- Q-1: Boxed"]),
         (["retire", "G-3"], ["- G-3: Buyers can track a widget"], []),
         (["measure", "G-3", "human_touch <= 20%"], [], ["  measure: human_touch <= 20%"]),
@@ -88,7 +87,8 @@ def test_s175_1_an_id_retired_by_the_command_is_never_handed_out_again(
     assert product(root, "retire", "G-3") == review(root, "retire", "I-3") == 0
     commit(root, {}, "retire both")
     capsys.readouterr()
-    assert product(root, "add", "goals", "New") == review(root, "add-rule", "New") == 0
+    assert product(root, "add", "goals", "New", "--unreserved") == 0
+    assert review(root, "add-rule", "New", "--unreserved") == 0
     assert capsys.readouterr().out == "- G-4: New\n- I-4: New\n"
 
 
@@ -116,7 +116,7 @@ def test_s175_2_check_and_the_merge_gate_read_the_same_areas(text: str, count: i
 
 @pytest.mark.parametrize(("text", "count"), SECTIONS)
 def test_s175_2_decide_classify_goes_by_the_areas_check_reads(repo: Repo, text: str, count: int) -> None:
-    """The merge gate's road: it asks `decide classify`, which parses each REVIEW.md of the default branch"""
+    """The merge gate's road: it asks `zone classify`, which parses each REVIEW.md of the default branch"""
     based(repo, **{"REVIEW.md": text})
     found = answer(classified(repo, "--files", "src/land.py"))
     assert [zone["zone"] for zone in found["zones"]] == ["protected"] * count

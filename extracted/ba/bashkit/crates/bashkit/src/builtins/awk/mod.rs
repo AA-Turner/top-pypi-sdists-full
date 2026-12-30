@@ -35,6 +35,7 @@ mod parser;
 pub(crate) mod regex;
 mod value;
 
+use crate::shared_sort::SharedSort as _;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
@@ -47,11 +48,14 @@ use self::interp::{Interp, Limits};
 use self::io::{Bridge, BridgeState, Host, Io};
 use self::parser::{ParseError, ParseErrorKind, Parser};
 use self::value::Value;
-use super::{Builtin, Context, Date, ExecutionPlan, PlanDriver, PlanStep, SubCommand};
+use super::{
+    Builtin, Context, Date, ExecutionPlan, InputChunks, PipedCommand, PlanDriver, PlanStep,
+    SubCommand,
+};
 use crate::StreamData;
 use crate::error::Result;
 use crate::fs::vfs_join;
-use crate::interpreter::ExecResult;
+use crate::interpreter::{ExecResult, on_evaluator_stack};
 
 /// awk command - pattern scanning and processing
 #[derive(Clone, Copy, Default)]
@@ -154,6 +158,8 @@ struct Opts {
     assigns: Vec<String>,
     progs: Vec<ProgSrc>,
     csv: bool,
+    /// The program was the first operand.
+    positional: bool,
     operands: Vec<String>,
 }
 
@@ -169,6 +175,7 @@ fn parse_opts(args: &[String]) -> std::result::Result<Opts, Box<ExecResult>> {
         assigns: Vec::new(),
         progs: Vec::new(),
         csv: false,
+        positional: false,
         operands: Vec::new(),
     };
     let mut i = 0;
@@ -235,12 +242,111 @@ fn parse_opts(args: &[String]) -> std::result::Result<Opts, Box<ExecResult>> {
     let mut rest = args[i..].iter().cloned();
     if o.progs.is_empty() {
         match rest.next() {
-            Some(p) => o.progs.push(ProgSrc::Text(p)),
+            Some(p) => {
+                o.positional = true;
+                o.progs.push(ProgSrc::Text(p));
+            }
             None => return Err(usage_error(None)),
         }
     }
     o.operands = rest.collect();
     Ok(o)
+}
+
+/// Whether `awk args` reads stdin. A program that has only `BEGIN` rules
+/// reads no main input, unless it calls `getline` for it.
+pub(crate) fn reads_stdin(args: &[String]) -> bool {
+    let Ok(opts) = parse_opts(args) else {
+        return false;
+    };
+    let mut program = String::new();
+    let mut known = true;
+    for source in &opts.progs {
+        match source {
+            ProgSrc::Text(text) => {
+                program.push_str(text);
+                program.push('\n');
+            }
+            ProgSrc::File(f) if f == "-" => return true,
+            ProgSrc::File(_) => known = false,
+        }
+    }
+    // `getline < "-"` takes stdin next to any file operands.
+    if opts.operands.iter().any(|o| o == "-") || program.contains("\"-\"") {
+        return true;
+    }
+    // `var=value` is an assignment, not a file.
+    let is_assignment = |operand: &String| {
+        operand.split_once('=').is_some_and(|(name, _)| {
+            !name.starts_with(|c: char| c.is_ascii_digit())
+                && !name.is_empty()
+                && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        })
+    };
+    if !opts.operands.iter().all(is_assignment) {
+        return false;
+    }
+    // `cmd | getline` reads the command, any other `getline` may read stdin.
+    let asks_for_a_line = program
+        .match_indices("getline")
+        .any(|(at, _)| !program[..at].trim_end().ends_with(['|', '&']));
+    if !known || asks_for_a_line {
+        return true;
+    }
+    let sources = [Source {
+        name: String::new(),
+        start: 0,
+    }];
+    on_evaluator_stack(|| Parser::new(&program, &sources).parse_program()).is_ok_and(|prog| {
+        !(prog.rules.is_empty()
+            && prog.end.is_empty()
+            && prog.beginfile.is_empty()
+            && prog.endfile.is_empty())
+    })
+}
+
+/// What `awk ARGS` could run, for static analysis (TM-ESC-032). Shares the
+/// option and program parsers with execution.
+pub(crate) struct AwkPrograms {
+    /// Runs commands, or reads a program from a file.
+    pub(crate) may_run_commands: bool,
+    /// The program texts, joined.
+    pub(crate) text: String,
+    /// The program is an operand, not given by `-e` or `-f`.
+    pub(crate) positional: bool,
+    /// How many of ARGS follow the options and the program.
+    pub(crate) operands: usize,
+}
+
+/// `Err` when awk runs no program: a usage error, `--help`, `--version`.
+pub(crate) fn programs(args: &[String]) -> std::result::Result<AwkPrograms, ()> {
+    if super::check_help_version(args, "", Some("")).is_some() {
+        return Err(());
+    }
+    let opts = parse_opts(args).map_err(|_| ())?;
+    let mut text = String::new();
+    let mut from_file = false;
+    for prog in &opts.progs {
+        match prog {
+            ProgSrc::File(_) => from_file = true,
+            ProgSrc::Text(t) => {
+                text.push_str(t);
+                text.push('\n');
+            }
+        }
+    }
+    // A program that does not parse runs nothing.
+    let sources = [Source {
+        name: String::new(),
+        start: 0,
+    }];
+    let program = on_evaluator_stack(|| Parser::new(&text, &sources).parse_program());
+    Ok(AwkPrograms {
+        may_run_commands: from_file || program.is_ok_and(|p| p.may_run_commands),
+        text,
+        positional: opts.positional,
+        operands: opts.operands.len(),
+    })
 }
 
 /// gawk's message for a parse error, and the exit status.
@@ -348,7 +454,7 @@ impl Awk {
             program.push_str(&text);
         }
 
-        let prog = match Parser::new(&program, &sources).parse_program() {
+        let prog = match on_evaluator_stack(|| Parser::new(&program, &sources).parse_program()) {
             Ok(p) => p,
             Err(e) => {
                 let (msg, code) = format_parse_error(&program, &sources, &e);
@@ -361,13 +467,27 @@ impl Awk {
             .iter()
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
-        env.sort();
+        env.shared_sort();
+        // A plan has no stdout stream: its driver streams.
+        let live = ctx.stdin_stream().is_some();
         let host = Host {
+            input: live.then(|| InputChunks::owned_stdin(ctx)).transpose()?,
+            out: ctx.stdout_stream(),
+            err: ctx.stderr_stream(),
+            buffering: ctx.stdout_buffering(),
             fs: ctx.fs.clone(),
             cwd: ctx.cwd.clone(),
             env,
-            stdin: ctx.stdin.map(|s| s.text_lossy().into_owned()),
-            stdin_lossy: ctx.stdin.is_some_and(|s| s.text().is_err()),
+            stdin: ctx
+                .stdin
+                .filter(|_| !live)
+                .map(|s| s.text_lossy().into_owned()),
+            stdin_usage: ctx
+                .shell
+                .as_ref()
+                .and_then(|s| s.stdin_consumed.clone())
+                .zip(ctx.stdin.map(crate::StreamData::len)),
+            stdin_lossy: !live && ctx.stdin.is_some_and(|s| s.text().is_err()),
             budget: ctx
                 .execution_budget()
                 .and_then(|b| b.try_with(Clone::clone).ok()),
@@ -452,11 +572,15 @@ impl Awk {
     }
 
     fn result(interp: &mut Interp, code: i32) -> Result<ExecResult> {
-        if let Some(e) = interp.budget_error.take() {
-            return Err(e.into());
+        if let Some(e) = interp.request_error.take() {
+            return Err(e);
         }
-        let mut r = ExecResult::with_code(std::mem::take(&mut interp.io.stdout), code);
-        r.stderr = std::mem::take(&mut interp.io.stderr).into();
+        let (mut stdout, mut stderr) = std::mem::take(&mut interp.io.passed);
+        stdout.extend_from_slice(interp.io.stdout.as_bytes());
+        stderr.extend_from_slice(interp.io.stderr.as_bytes());
+        let mut r = ExecResult::with_code(String::new(), code);
+        r.stdout = StreamData::from(stdout);
+        r.stderr = StreamData::from(stderr);
         Ok(r)
     }
 
@@ -499,13 +623,14 @@ impl Builtin for Awk {
         };
         let fut = async move {
             let code = interp.run().await;
-            let emitted = interp.io.emitted;
+            let emitted = (interp.io.passed.0.len(), interp.io.passed.1.len());
             Self::result(&mut interp, code).map(|r| (r, emitted))
         };
         Ok(Some(ExecutionPlan::Driver(Box::new(AwkRun {
             fut: Some(Box::pin(fut)),
             bridge,
             queued: None,
+            spawn: None,
         }))))
     }
 }
@@ -517,6 +642,7 @@ struct AwkRun {
     fut: Option<RunFuture>,
     bridge: Bridge,
     queued: Option<PlanStep>,
+    spawn: Option<Arc<PipedCommand>>,
 }
 
 impl AwkRun {
@@ -525,12 +651,17 @@ impl AwkRun {
             fut: None,
             bridge,
             queued: Some(PlanStep::Done(r)),
+            spawn: None,
         }
     }
 }
 
 #[async_trait]
 impl PlanDriver for AwkRun {
+    fn take_spawn(&mut self) -> Option<Arc<PipedCommand>> {
+        self.spawn.take()
+    }
+
     async fn next(&mut self, last: Option<ExecResult>) -> Result<PlanStep> {
         if let Some(r) = last {
             if let Ok(mut s) = self.bridge.lock() {
@@ -544,11 +675,14 @@ impl PlanDriver for AwkRun {
         };
         let bridge = self.bridge.clone();
         // Ready(Some) when awk finished, Ready(None) when it waits on a
-        // command; real I/O pending inside awk keeps us pending.
+        // command or has output to stream; real I/O pending inside awk keeps us pending.
         let outcome = std::future::poll_fn(|cx| match fut.as_mut().poll(cx) {
             Poll::Ready(r) => Poll::Ready(Some(r)),
             Poll::Pending => {
-                if bridge.lock().is_ok_and(|s| s.request.is_some()) {
+                if bridge
+                    .lock()
+                    .is_ok_and(|s| s.request.is_some() || s.emit.is_some() || s.spawn.is_some())
+                {
                     Poll::Ready(None)
                 } else {
                     Poll::Pending
@@ -574,6 +708,20 @@ impl PlanDriver for AwkRun {
                 Ok(step)
             }
             None => {
+                let emit = self.bridge.lock().ok().and_then(|mut s| s.emit.take());
+                if let Some((stdout, stderr)) = emit {
+                    return Ok(PlanStep::Emit {
+                        stdout: StreamData::from(stdout),
+                        stderr: StreamData::from(stderr),
+                    });
+                }
+                self.spawn = self.bridge.lock().ok().and_then(|mut s| s.spawn.take());
+                if self.spawn.is_some() {
+                    return Ok(PlanStep::Emit {
+                        stdout: StreamData::new(),
+                        stderr: StreamData::new(),
+                    });
+                }
                 let Some(req) = self.bridge.lock().ok().and_then(|mut s| s.request.take()) else {
                     return Ok(PlanStep::Done(ExecResult::default()));
                 };

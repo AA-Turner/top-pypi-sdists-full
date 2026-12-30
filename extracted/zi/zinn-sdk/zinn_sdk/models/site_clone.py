@@ -32,8 +32,9 @@ class SiteClone:
             finished copy. Never the internal diagnosis.
         failure_code (SiteCloneFailureCode): Empty unless `step` is `failed`. `copy_not_made`: the copy of the original
             site could not be taken. `target_not_built`: the new site never came up. `app_copy_unavailable`: copying this
-            kind of app is temporarily off. `not_compatible`: the two sites run different software. `unknown`: a fault on
-            our side. Clients translate the code; `message` is its English.
+            kind of app is temporarily off. `not_compatible`: the two sites run different software. `database_not_separate`:
+            the site does not use the database login we issued, so the copy would have used the original's data; nothing was
+            changed. `unknown`: a fault on our side. Clients translate the code; `message` is its English.
         can_retry (bool): Whether `retrySiteClone` will accept this row.
         created_at (datetime.datetime):
         finished_at (datetime.datetime | None | Unset):

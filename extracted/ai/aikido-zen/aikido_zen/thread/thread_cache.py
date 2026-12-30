@@ -7,6 +7,7 @@ from aikido_zen.background_process.commands import sync_data
 from aikido_zen.background_process.packages import PackagesStore
 from aikido_zen.background_process.routes import Routes
 from aikido_zen.background_process.service_config import ServiceConfig
+from aikido_zen.helpers.ip_matcher import IPMatcher
 from aikido_zen.helpers.logging import logger
 from aikido_zen.storage.ai_statistics import AIStatistics
 from aikido_zen.storage.firewall_lists import FirewallLists
@@ -33,6 +34,12 @@ class ThreadCache:
         """Checks the given IP against the list of bypassed ips"""
         return self.config.is_bypassed_ip(ip)
 
+    def count_request(self, context):
+        if context.counted or self.config.is_excluded_from_request_count(context.route):
+            return
+        context.counted = True
+        self.stats.increment_total_hits()
+
     def is_user_blocked(self, user_id):
         """Checks if the user id is blocked"""
         return user_id in self.config.blocked_uids
@@ -44,6 +51,7 @@ class ThreadCache:
         """Empties out all values of the cache"""
         self.routes = Routes(max_size=1000)
         self.firewall_lists = FirewallLists()
+        self.sidequest = IPMatcher()
         self.config = ServiceConfig(
             endpoints=[],
             blocked_uids=set(),
@@ -101,6 +109,9 @@ class ThreadCache:
             self.firewall_lists = FirewallLists(data)
         except Exception as error:
             logger.error("Zen failed to update the firewall lists: %s", error)
+
+    def apply_sidequest(self, data):
+        self.sidequest = IPMatcher(data)
 
     def apply_config(self, data):
         config = ServiceConfig.from_dict(data)

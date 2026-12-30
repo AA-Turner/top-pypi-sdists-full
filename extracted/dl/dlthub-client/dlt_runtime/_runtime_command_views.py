@@ -2,9 +2,10 @@
 import getpass
 import json
 import sys
+from collections.abc import Sequence
 from dataclasses import asdict
-from datetime import datetime, timezone
-from typing import Any, Optional, Sequence, Union
+from datetime import UTC, datetime
+from typing import Any
 
 # Other libraries
 import humanize
@@ -84,7 +85,7 @@ def _format_datetime(value: datetime) -> str:
     """Format a datetime as short relative time ('5m ago'), or ISO when --timestamps is set."""
     if _show_exact_timestamps:
         return value.isoformat()
-    when = datetime.now(timezone.utc)
+    when = datetime.now(UTC)
     secs = int((when - value).total_seconds())
     # Future timestamps are rare in practice; let humanize handle them verbosely.
     if secs < 0:
@@ -284,9 +285,7 @@ def _extract_keys(data: dict[str, Any], keys_dict: dict[str, str]) -> dict[str, 
     return {key: data.get(key, "") for key in keys_dict}
 
 
-def format_job_selector(
-    job_ref: str, all_job_refs: Optional[Sequence[str]] = None
-) -> str:
+def format_job_selector(job_ref: str, all_job_refs: Sequence[str] | None = None) -> str:
     """Shortest form of `job_ref` that round-trips through the dlt `resolve_job_ref`."""
     section, name = parse_job_ref(TJobRef(job_ref))
     # Module-level (`jobs.name`) has no section to elide.
@@ -305,11 +304,11 @@ def format_job_selector(
 def _preprocess_run_output(
     run: dict[str, Any],
     headers: dict[str, str],
-    all_job_refs: Optional[Sequence[str]] = None,
+    all_job_refs: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     result = _humanize_row(_extract_keys(run, headers))
     result["job_name"] = format_job_selector(run["job_ref"], all_job_refs)
-    if "status" in result and result["status"]:
+    if result.get("status"):
         result["status"] = format_run_status(JobRunStatus(result["status"]))
     # The server sends no duration for an active run. Show the elapsed time, against
     # the budget when there is one, as `_print_job_run_info` does.
@@ -322,10 +321,10 @@ def _preprocess_run_output(
                 if max_rts
                 else _format_duration_seconds(elapsed)
             )
-    return {key: result[key] for key in headers.keys() if key in result}
+    return {key: result[key] for key in headers if key in result}
 
 
-def _compute_active_elapsed(started_at: Any) -> Optional[float]:
+def _compute_active_elapsed(started_at: Any) -> float | None:
     """Seconds elapsed since `started_at` (ISO str or datetime); None if unparseable."""
     if not started_at:
         return None
@@ -338,14 +337,14 @@ def _compute_active_elapsed(started_at: Any) -> Optional[float]:
         started = started_at
     else:
         return None
-    return (datetime.now(timezone.utc) - started).total_seconds()
+    return (datetime.now(UTC) - started).total_seconds()
 
 
 def _format_log_line(log: Any) -> str:
     """Format a log line as `[line] HH:MM:SS.mmm [source] msg`, or full ISO with --timestamps."""
     try:
         if isinstance(log.reported_at, str):
-            timestamp = datetime.fromisoformat(log.reported_at.replace("Z", "+00:00"))
+            timestamp = datetime.fromisoformat(log.reported_at)
         else:
             timestamp = log.reported_at
 
@@ -367,8 +366,8 @@ def _print_login_result(result: LoginResult, minimal_logging: bool) -> None:
     """Display login result."""
     if not minimal_logging:
         label = "Logged in as" if result["is_new_login"] else "Already logged in as"
-        fmt.secho("%s %s" % (label, fmt.bold(result["email"])), fg="green")
-        fmt.echo("  dltHub web app: %s" % fmt.bold(result["web_ui_url"]))
+        fmt.secho(f"{label} {fmt.bold(result['email'])}", fg="green")
+        fmt.echo(f"  dltHub web app: {fmt.bold(result['web_ui_url'])}")
 
 
 def _format_file_delta_counts(delta: FileDelta) -> str:
@@ -448,19 +447,17 @@ def _print_sync_result(
 
 def _format_workspace_label(
     workspace_id: str,
-    workspace_name: Optional[str] = None,
-    organization_name: Optional[str] = None,
+    workspace_name: str | None = None,
+    organization_name: str | None = None,
 ) -> str:
     """Canonical workspace label used by every workspace-rendering view."""
 
     if workspace_name and organization_name:
-        return "%s (%s) %s" % (
-            fmt.bold(workspace_name),
-            fmt.bold(organization_name),
-            workspace_id,
+        return (
+            f"{fmt.bold(workspace_name)} ({fmt.bold(organization_name)}) {workspace_id}"
         )
     if workspace_name:
-        return "%s %s" % (fmt.bold(workspace_name), workspace_id)
+        return f"{fmt.bold(workspace_name)} {workspace_id}"
     return workspace_id
 
 
@@ -470,8 +467,8 @@ def _print_org_groups_interactive(groups: list[OrganizationGroup]) -> None:
         # Plain UUID alongside the bold name so users can copy it for
         # `--org-id <UUID>` without re-running another command.
         fmt.echo(
-            "Organization %s  %s:"
-            % (fmt.bold(group["organization_name"]), group["organization_id"])
+            f"Organization {fmt.bold(group['organization_name'])}  "
+            f"{group['organization_id']}:"
         )
         create_id = group["create_id"]
         if create_id is None:
@@ -506,9 +503,7 @@ def _print_org_groups_non_interactive(groups: list[OrganizationGroup]) -> None:
     fmt.echo("")
     for group in groups:
         org_id = group["organization_id"]
-        fmt.echo(
-            "Organization %s  %s:" % (fmt.bold(group["organization_name"]), org_id)
-        )
+        fmt.echo(f"Organization {fmt.bold(group['organization_name'])}  {org_id}:")
         for choice in group["workspaces"]:
             ws = choice["workspace"]
             fmt.echo(f"  {fmt.bold(ws['name'])}  {ws['id']}")
@@ -523,7 +518,7 @@ def _print_org_groups_non_interactive(groups: list[OrganizationGroup]) -> None:
 
 def _resolve_picker_choice(
     groups: list[OrganizationGroup], chosen_id: int
-) -> Union[WorkspaceInfo, CreateInOrgChoice]:
+) -> WorkspaceInfo | CreateInOrgChoice:
     """Map the `[N]` input of the user back to a workspace or a create row.
 
     Looks up the IDs that `_group_workspaces_by_org` stamps.
@@ -555,7 +550,7 @@ def _can_prompt() -> bool:
 
 def _prompt_workspace_selection(
     groups: list[OrganizationGroup],
-) -> Union[WorkspaceInfo, CreateInOrgChoice]:
+) -> WorkspaceInfo | CreateInOrgChoice:
     """Show the menu for workspace selection.
 
     Without a terminal, prints the commands that connect or create each choice, then
@@ -616,13 +611,11 @@ def _prompt_new_workspace(default_name: str = "default") -> tuple[str, str]:
     fmt.echo("\nCreating a new workspace...")
     if not fmt.is_interactive():
         fmt.echo(
-            "Using default workspace name `%s` (non-interactive mode)" % default_name
+            f"Using default workspace name `{default_name}` (non-interactive mode)"
         )
         return default_name, ""
     name = (
-        fmt.text_input(
-            "Workspace name (leave empty for `%s`)" % default_name, default=""
-        )
+        fmt.text_input(f"Workspace name (leave empty for `{default_name}`)", default="")
         or default_name
     )
     description = fmt.text_input("Workspace description (optional)", default="")
@@ -631,8 +624,7 @@ def _prompt_new_workspace(default_name: str = "default") -> tuple[str, str]:
 
 def _print_workspace_name_taken(name: str) -> None:
     fmt.warning(
-        "A workspace named '%s' already exists in this organization. Pick another name."
-        % name
+        f"A workspace named '{name}' already exists in this organization. Pick another name."
     )
 
 
@@ -647,16 +639,12 @@ def _print_device_flow_start(
     if not_logged_in_hint:
         fmt.echo("Not logged in.")
         fmt.echo("")
-    fmt.echo(
-        "Open %s and make sure that the page shows the code %s"
-        % (
-            fmt.style(verification_uri_complete, underline=True, bold=True),
-            fmt.style(user_code, fg=_DLT_CHIP_FG, bg=_DLT_CHIP_BG, bold=True),
-        )
-    )
+    url = fmt.style(verification_uri_complete, underline=True, bold=True)
+    code = fmt.style(user_code, fg=_DLT_CHIP_FG, bg=_DLT_CHIP_BG, bold=True)
+    fmt.echo(f"Open {url} and make sure that the page shows the code {code}")
     fmt.echo("")
     fmt.echo("After completing authentication in the browser, run:")
-    fmt.echo("  dlthub login --resume %s" % device_code)
+    fmt.echo(f"  dlthub login --resume {device_code}")
 
 
 def _print_device_flow_interactive(
@@ -669,14 +657,12 @@ def _print_device_flow_interactive(
     if not_logged_in_hint:
         fmt.echo("Not logged in.")
     fmt.echo("")
-    fmt.echo(
-        "Login code:%s"
-        % fmt.style(" %s " % user_code, fg=_DLT_CHIP_FG, bg=_DLT_CHIP_BG, bold=True)
-    )
+    chip = fmt.style(f" {user_code} ", fg=_DLT_CHIP_FG, bg=_DLT_CHIP_BG, bold=True)
+    fmt.echo(f"Login code:{chip}")
     fmt.echo("Confirm in the browser that the page shows this code.")
     fmt.echo("")
     fmt.echo("If your browser did not open automatically, open this URL:")
-    fmt.echo("  %s" % fmt.style(verification_uri_complete, underline=True, bold=True))
+    fmt.echo(f"  {fmt.style(verification_uri_complete, underline=True, bold=True)}")
     fmt.echo("")
 
 
@@ -692,7 +678,7 @@ def _print_loopback_login(
     fmt.echo("Opening your browser to log in...")
     fmt.echo("")
     fmt.echo("If your browser did not open automatically, open this URL:")
-    fmt.echo("  %s" % fmt.style(authorization_url, underline=True, bold=True))
+    fmt.echo(f"  {fmt.style(authorization_url, underline=True, bold=True)}")
     fmt.echo("")
 
 
@@ -712,10 +698,20 @@ def _open_login_page(url: str) -> None:
     open_url(url)
 
 
+def _print_served_app_url(url: str, browser_url: str | None = None) -> None:
+    """Echo the plain app `url`, and open `browser_url` when set. The swap code
+    stays in `browser_url` and never reaches stdout."""
+    if browser_url:
+        fmt.echo(f"Opening {url}")
+        open_url(browser_url)
+        return
+    fmt.echo(url)
+
+
 def _print_show_url(
     label: str,
     url: str,
-    browser_url: Optional[str] = None,
+    browser_url: str | None = None,
 ) -> None:
     """Echo the swap-free `url`; open `browser_url` when set. The single-use
     swap code rides only in `browser_url` and must never reach stdout."""
@@ -749,31 +745,21 @@ def _print_workspace_connected(info: ConnectedWorkspaceInfo) -> None:
         fmt.echo(f"Created workspace with ID: {fmt.bold(info['workspace_id'])}")
     prefix = "Auto-connected" if info.get("auto") else "Connected"
     environment = info.get("environment")
-    fmt.echo(
-        "%s to workspace: %s%s"
-        % (
-            prefix,
-            _format_workspace_label(
-                info["workspace_id"],
-                info.get("workspace_name"),
-                info.get("organization_name"),
-            ),
-            f" in environment `{environment}`" if environment else "",
-        )
+    label = _format_workspace_label(
+        info["workspace_id"],
+        info.get("workspace_name"),
+        info.get("organization_name"),
     )
+    suffix = f" in environment `{environment}`" if environment else ""
+    fmt.echo(f"{prefix} to workspace: {label}{suffix}")
 
 
 def _print_runtime_info(info: RuntimeInfo) -> None:
     """Display workspace overview."""
     if "email" in info:
         fmt.echo(f"User: {fmt.bold(info['email'])}")
-    fmt.echo(
-        "Workspace: %s"
-        % _format_workspace_label(
-            info["workspace_id"],
-            info["workspace_name"],
-        )
-    )
+    label = _format_workspace_label(info["workspace_id"], info["workspace_name"])
+    fmt.echo(f"Workspace: {label}")
     if "environment" in info:
         fmt.echo(f"Environment: {fmt.bold(info['environment'])}")
     org_name = info.get("organization_name")
@@ -836,7 +822,7 @@ def _print_deployment_info_header() -> None:
 # Views that show API models
 
 
-def _print_workspaces(workspaces: list[Any], current_ws_id: Optional[str]) -> None:
+def _print_workspaces(workspaces: list[Any], current_ws_id: str | None) -> None:
     """Display workspace list with current workspace marked."""
     if not workspaces:
         fmt.echo("No workspaces found")
@@ -868,7 +854,7 @@ def _print_job_run_info(run: Any) -> None:
     max_rts = run.max_run_time_seconds
     # Live duration for in-progress runs.
     if duration is None and started is not None and ended is None:
-        duration = (datetime.now(timezone.utc) - started).total_seconds()
+        duration = (datetime.now(UTC) - started).total_seconds()
 
     # Active run: show "<elapsed> of <max>" so the budget is visible inline.
     if duration is not None and ended is None and max_rts:
@@ -1062,7 +1048,7 @@ def _preprocess_job_output(
     job: dict[str, Any],
     headers: dict[str, str],
     access: JobAccessInfo,
-    all_job_refs: Optional[Sequence[str]] = None,
+    all_job_refs: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     """Extract job fields for display, including entry_point from job_definition."""
     result = _humanize_row(_extract_keys(job, headers))
@@ -1146,9 +1132,7 @@ def _print_job_resumed(job_ref: str, *, was_paused: bool = True) -> None:
     fmt.echo(JOB_RESUME_MESSAGE.format(job_ref=job_ref))
 
 
-def _job_label_with_trigger(
-    job: Any, all_job_refs: Optional[Sequence[str]] = None
-) -> str:
+def _job_label_with_trigger(job: Any, all_job_refs: Sequence[str] | None = None) -> str:
     """Job selector plus '(trigger: ...)' suffix when default_trigger is set."""
     label = format_job_selector(job.job_ref, all_job_refs)
     trigger = job.default_trigger
@@ -1162,7 +1146,7 @@ def _print_deploy_result(
     *,
     deployment_module: str,
     job_count: int,
-    description: Optional[str] = None,
+    description: str | None = None,
     dry_run: bool = False,
 ) -> None:
     """Display deploy manifest result as a reconciliation plan."""
@@ -1231,7 +1215,7 @@ def _print_deploy_plan_summary(
     *,
     deployment_module: str,
     job_count: int,
-    description: Optional[str] = None,
+    description: str | None = None,
 ) -> None:
     """The reconciliation plan as job counts; `_print_deploy_result` lists the jobs."""
     fmt.echo(
@@ -1244,7 +1228,7 @@ def _print_deploy_plan_summary(
     for w in result.warnings:
         fmt.warning(w)
     if job_count or result.archived:
-        fmt.echo("Use %s to see the jobs." % fmt.bold("-v"))
+        fmt.echo(f"Use {fmt.bold('-v')} to see the jobs.")
 
 
 def _print_bulk_cancel_result(result: Any, *, dry_run: bool = False) -> None:

@@ -7,6 +7,7 @@ use oxigraph::model::*;
 use spargebra::{Query, SparqlParser};
 
 use crate::constraints::{self, Constraint};
+use crate::declaration::{DeclarationKind, DeclaredIn};
 use crate::graph::*;
 use crate::model;
 use crate::path::Path;
@@ -36,6 +37,9 @@ pub(crate) struct Rule {
     pub order: BigDecimal,
     pub deactivated: bool,
     pub conditions: Vec<usize>,
+    /// Whether a condition refers to something that is no shape. The rule
+    /// cannot be applied then: such a condition would hold for every node.
+    pub unknown_condition: bool,
     pub queries: Vec<NativeQuery>,
     pub triple: Option<[NodeExpression; 3]>,
 }
@@ -101,6 +105,9 @@ pub struct CompiledShapes {
     /// bare SHACL function declarations.
     pub(crate) extension_functions: Vec<NamedNode>,
     calls_extension_functions: bool,
+    /// The declared `sh:JSFunction`s. SPARQL can call them, unlike the other functions of a host.
+    pub(crate) javascript_functions: Vec<NamedNode>,
+    called_functions: Vec<NamedNode>,
     shapes_with_empty_targets: Vec<Term>,
     ignored_constraints: Vec<IgnoredConstraint>,
     /// Constraints, by shape index, whose only suitable validator is in JavaScript. A host
@@ -167,7 +174,7 @@ fn query(
     construct: bool,
     given: &[Variable],
     namespaces: &[(String, String)],
-) -> Result<NativeQuery> {
+) -> Result<Query> {
     let Term::Literal(text) = declaration.text else {
         return Err(Error::Invalid(
             "SPARQL query must be a string literal".into(),
@@ -210,7 +217,7 @@ fn query(
     if construct {
         crate::functions::project_bindings(&mut parsed, &[Variable::new_unchecked("this")]);
     }
-    Ok(NativeQuery::new(parsed))
+    Ok(parsed)
 }
 
 /// Whether the target is a query that returns `?this` and can never give it a
@@ -244,11 +251,18 @@ fn lower_target(
         model::Target::SubjectsOf(predicate) => Target::Subjects(predicate),
         model::Target::ObjectsOf(predicate) => Target::Objects(predicate),
         model::Target::Sparql(target) => Target::Sparql {
-            query: Box::new(query(graph, target.select, false, &[], namespaces)?),
+            query: Box::new(NativeQuery::new(query(
+                graph,
+                target.select,
+                false,
+                &[],
+                namespaces,
+            )?)),
             bindings: Vec::new(),
         },
         model::Target::Custom(target) => {
-            let definition = crate::structural::target_type(graph, &target.target_type)?;
+            let definition = crate::structural::target_type(graph, &target.target_type)
+                .declared_in(DeclarationKind::Constraint)?;
             let mut bindings = Vec::new();
             for parameter in crate::functions::lower_parameters(definition.parameters)? {
                 let values = &target
@@ -270,7 +284,7 @@ fn lower_target(
                 }
             }
             let given: Vec<_> = bindings.iter().map(|(v, _)| v.clone()).collect();
-            let mut parsed = query(graph, definition.select, false, &given, namespaces)?.parsed;
+            let mut parsed = query(graph, definition.select, false, &given, namespaces)?;
             crate::functions::project_bindings(&mut parsed, &given);
             Target::Sparql {
                 query: Box::new(NativeQuery::new(parsed)),
@@ -291,7 +305,7 @@ fn lower_rule(
     for kind in declaration.kinds {
         match kind {
             model::RuleKind::Sparql(body) => {
-                queries.push(query(graph, body, true, &[], namespaces)?)
+                queries.push(NativeQuery::new(query(graph, body, true, &[], namespaces)?))
             }
             model::RuleKind::Triple(body) => {
                 if triple.is_some() {
@@ -322,6 +336,7 @@ fn lower_rule(
                     .ok_or_else(|| Error::Invalid("Unknown condition shape".into()))
             })
             .collect::<Result<_>>()?,
+        unknown_condition: false,
         queries,
         triple,
     })
@@ -374,17 +389,54 @@ fn extension_functions(
     }
     let called = !names.is_empty();
     for kind in ["JSFunction", "SHACLFunction"] {
-        for node in subjects(store, &iri(RDF, "type"), Some(&iri(SH, kind).into()))? {
-            if let Term::NamedNode(node) = node {
-                names.insert(node);
-            }
-        }
+        names.extend(declared_functions(store, kind)?);
     }
     Ok((names.into_iter().collect(), called))
 }
 
+/// The functions that the shapes graph declares with this SHACL class.
+fn declared_functions(store: &(impl GraphRead + ?Sized), kind: &str) -> Result<Vec<NamedNode>> {
+    let nodes = subjects(store, &iri(RDF, "type"), Some(&iri(SH, kind).into()))?;
+    Ok(nodes
+        .into_iter()
+        .filter_map(|node| match node {
+            Term::NamedNode(node) => Some(node),
+            _ => None,
+        })
+        .collect())
+}
+
+/// The functions that the SPARQL of the shapes calls by their IRI and that the shapes graph does
+/// not declare as a query. Only the host program can have them.
+fn called_functions(shapes: &[Shape], functions: &Functions) -> Vec<NamedNode> {
+    // bounded: the distinct names in the text of the shapes.
+    let mut names = std::collections::BTreeSet::new();
+    let mut keep = |name: &NamedNode| {
+        if !functions.contains(name) {
+            names.insert(name.clone());
+        }
+    };
+    functions.visit_called_functions(&mut keep);
+    for shape in shapes {
+        for target in &shape.targets {
+            if let Target::Sparql { query, .. } = target {
+                query.visit_called_functions(&mut keep);
+            }
+        }
+        for constraint in &shape.constraints {
+            if let Constraint::Sparql(constraint) = constraint {
+                constraint.query.visit_called_functions(&mut keep);
+            }
+        }
+        for query in shape.rules.iter().flat_map(|rule| &rule.queries) {
+            query.visit_called_functions(&mut keep);
+        }
+    }
+    names.into_iter().collect()
+}
+
 /// Every shape of the graph: by type, target, rule or incoming shape reference.
-fn shape_nodes(
+pub(crate) fn shape_nodes(
     store: &(impl GraphRead + ?Sized),
     advanced: bool,
     conditional_shapes: bool,
@@ -460,6 +512,18 @@ impl CompiledShapes {
                 .shapes
                 .iter()
                 .any(|shape| shape.extension_targets.iter().any(|t| t.native.is_none()))
+    }
+
+    /// The functions that the SPARQL of these shapes calls and that the shapes graph does not
+    /// declare as a query, each once. A host program that registered some of them passes them
+    /// as [`Options::registered`](crate::Options::registered).
+    pub fn called_functions(&self) -> &[NamedNode] {
+        &self.called_functions
+    }
+
+    /// Whether the shapes graph declares this function in JavaScript, for an extension host.
+    pub fn declares_in_javascript(&self, function: &NamedNode) -> bool {
+        self.javascript_functions.contains(function)
     }
 
     /// Whether this program can execute against selected ordinary Graph frames.
@@ -634,6 +698,21 @@ impl CompiledShapes {
             &dyn crate::RegexLexicalResolver,
         )>,
     ) -> Result<Self> {
+        // Declarations with a more specific kind already have it.
+        Self::read_program(source, options, namespaces, non_ascii_decimal, regex)
+            .declared_in(DeclarationKind::Shape)
+    }
+
+    fn read_program(
+        source: IndexedShapesSource,
+        options: CompileOptions,
+        namespaces: &[(String, String)],
+        non_ascii_decimal: fn(char) -> Option<u8>,
+        regex: Option<(
+            std::sync::Arc<crate::RegexPolicy>,
+            &dyn crate::RegexLexicalResolver,
+        )>,
+    ) -> Result<Self> {
         let CompileOptions {
             advanced,
             numeric_booleans,
@@ -642,9 +721,10 @@ impl CompiledShapes {
         } = options;
         let digits = constraints::DecimalDigitPolicy::new(non_ascii_decimal);
         let store = crate::shapes_policy::ShapesPolicy::new(&source, numeric_booleans);
-        let components = crate::components::Component::discover(&store)?;
+        let components = crate::components::Component::discover(&store)
+            .declared_in(DeclarationKind::Constraint)?;
         let functions = if advanced {
-            Functions::compile(&store, namespaces)?
+            Functions::compile(&store, namespaces).declared_in(DeclarationKind::Constraint)?
         } else {
             Functions::default()
         };
@@ -674,7 +754,7 @@ impl CompiledShapes {
             for node in values(&store, shape, "path")? {
                 if let std::collections::hash_map::Entry::Vacant(entry) = paths.entry(node.clone())
                 {
-                    entry.insert(Path::read(&store, &node)?);
+                    entry.insert(Path::read(&store, &node).declared_in(DeclarationKind::General)?);
                 }
             }
         }
@@ -752,12 +832,10 @@ impl CompiledShapes {
             for component in declaration.components {
                 match component {
                     model::Component::Sparql(sparql) => {
-                        constraints.push(Constraint::Sparql(Box::new(crate::sparql::lower(
-                            &store,
-                            *sparql,
-                            path.as_ref(),
-                            namespaces,
-                        )?)))
+                        constraints.push(Constraint::Sparql(Box::new(
+                            crate::sparql::lower(&store, *sparql, path.as_ref(), namespaces)
+                                .declared_in(DeclarationKind::Constraint)?,
+                        )))
                     }
                     model::Component::Expression(expression) => {
                         constraints.push(Constraint::NodeExpression {
@@ -791,7 +869,10 @@ impl CompiledShapes {
                             extension_requirement =
                                 Some(format!("No applicable validator for {}", definition.node));
                         }
-                        match definition.lower(&store, application, path.as_ref(), namespaces)? {
+                        match definition
+                            .lower(&store, application, path.as_ref(), namespaces)
+                            .declared_in(DeclarationKind::Constraint)?
+                        {
                             Some(lowered) => constraints.extend(lowered),
                             None if deactivated => (),
                             None if needs_javascript => {
@@ -812,7 +893,9 @@ impl CompiledShapes {
                             core,
                             digits,
                             regex.as_ref().map(|(policy, lexical)| (policy, *lexical)),
-                        )? {
+                        )
+                        .declared_in(DeclarationKind::Constraint)?
+                        {
                             constraints.push(constraint);
                         }
                     }
@@ -826,7 +909,8 @@ impl CompiledShapes {
                 .rules
                 .into_iter()
                 .map(|rule| lower_rule(&store, rule, indices, namespaces))
-                .collect::<Result<Vec<_>>>()?;
+                .collect::<Result<Vec<_>>>()
+                .declared_in(DeclarationKind::Rule)?;
             rules.sort_by(|a, b| {
                 a.order
                     .cmp(&b.order)
@@ -857,6 +941,10 @@ impl CompiledShapes {
                 extension_targets,
             });
         }
+        // Only the advanced features have rules and node expressions.
+        if advanced {
+            crate::known_shapes::mark_unknown_shapes(&store, &mut shapes, &components)?;
+        }
         let mut missing_property_shapes = Vec::new();
         for shape in &shapes {
             for constraint in &shape.constraints {
@@ -883,15 +971,15 @@ impl CompiledShapes {
                         }
                     }
                     node => {
-                        return Err(Error::Invalid(format!(
-                            "sh:property points to {node} without sh:path"
-                        )));
+                        return Err(Error::Malformed {
+                            kind: DeclarationKind::General,
+                            message: format!("sh:property points to {node} without sh:path"),
+                        });
                     }
                 }
             }
         }
         let mut execution_order: Vec<_> = (0..shapes.len()).collect();
-
         execution_order.sort_by(|&a, &b| shapes[a].order.cmp(&shapes[b].order));
         let selected_frames = !advanced
             && missing_property_shapes.is_empty()
@@ -922,11 +1010,18 @@ impl CompiledShapes {
         } else {
             (Vec::new(), false)
         };
+        let javascript_functions = if advanced {
+            declared_functions(&store, "JSFunction")?
+        } else {
+            Vec::new()
+        };
         Ok(Self {
             shapes_with_empty_targets,
             extension_requirement,
             extension_functions,
             calls_extension_functions,
+            javascript_functions,
+            called_functions: called_functions(&shapes, &functions),
             ignored_constraints,
             javascript_constraints,
             missing_property_shapes,

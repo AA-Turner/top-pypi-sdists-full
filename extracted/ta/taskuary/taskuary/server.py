@@ -329,6 +329,9 @@ async def _lifespan(_app):
     # ...and a start the restart cut before its turn began reads over on its row (turnend.unowned): nothing is started because of it
     try: turnend.unowned(store)
     except Exception as e: logger.warning(f'starts cut by the restart not ended: {e}')
+    # ...and a task he had closed, open only for a check the restart cut, is closed again with its check due again (checkback.recover)
+    try: from . import checkback as _checkback; _checkback.recover(store)
+    except Exception as e: logger.warning(f'checks cut by the restart not put back: {e}')
     # ...and a routine's run of steps it cut says so on its task (flow.keep_cut_runs) - never walked again by itself
     from . import flow as _flow
     try: _flow.keep_cut_runs(store)
@@ -787,6 +790,7 @@ class AssistantMessageBody(AssistantSessionBody):
     target: str | None = None        # the one question these words answer (workerstate.ask_id): refused where it no longer waits - '' where he saw none
     forward: dict | None = None      # his Reply under one card, from MetaChat: {review, revision} (general.forwards)
 class DecideBody(BaseModel):
+    signature_art: dict[str, str] | None = None
     approve_system: bool = False
     shown_steps: dict = {}
     verb: str; final_text: str | None = None; note: str | None = None
@@ -1328,17 +1332,27 @@ class _HashedAssets(StaticFiles):
         from starlette.datastructures import Headers
         if scope.get('method') != 'GET' or 'gzip' not in Headers(scope=scope).get('accept-encoding', ''): return r
         import gzip, os
-        st = os.stat(r.path); key = (str(r.path), st.st_mtime_ns, st.st_size)
+        st = r.stat_result
+        key = (str(r.path), st.st_mtime_ns, st.st_size)
         body = self._gz.get(key)
         if body is None:
-            raw = await asyncio.to_thread(Path(r.path).read_bytes)
+            try:
+                raw = await asyncio.to_thread(Path(r.path).read_bytes)
+            except FileNotFoundError:
+                # A build retired this chunk between StaticFiles' lookup and the read.
+                # Repeat the safe lookup, which also checks the previous build.
+                return await super().get_response(path, scope)
             body = await asyncio.to_thread(gzip.compress, raw, 6, mtime=0)
             self._gz[key] = body
         keep = {k: r.headers[k] for k in ('cache-control', 'etag', 'last-modified') if k in r.headers}
         return Response(body, media_type=r.media_type, headers={**keep, 'Vary': 'Accept-Encoding', 'Content-Encoding': 'gzip'})
 
 
-app.mount('/assets', _HashedAssets(directory=str(_assets), check_dir=False), name='assets')
+_static_assets = _HashedAssets(directory=str(_assets), check_dir=False)
+_website = _web_root.parent.parent / 'website'
+if (_website / 'vite.config.js').is_file():
+    _static_assets.all_directories.append(str(_website / '.previous-assets'))
+app.mount('/assets', _static_assets, name='assets')
 # ...and the walk's shots of each tab. NOT under /assets: those are vite's hashed build output, and
 # these are files the repo ships and the page names by a fixed path (walk.STOPS holds `/walk/x.png`),
 # so mounting /assets never covered them. It was missing for a whole branch - the files were on disk,
@@ -2509,17 +2523,18 @@ def task_run_stop(task_id: int, run: str, request: Request):
     return {**current, 'stopped_now': stopped}
 
 @app.post('/api/tasks/{task_id}/trust')
-def task_trust(task_id: int, scope: str = '', seen: str = ''):
+def task_trust(task_id: int, scope: str = '', seen: str = '', also: str = None):
     """The owner vouches for everything on this task so far (origin.raise_to). Not on guard.AGENT_WRITES, so a session
     cannot vouch for itself; a stranger who writes afterwards lowers it again. `scope` 'org': for the sender's whole organisation
     (senders.trust_org) - everyone at that domain, by mail or Teams, from now on. `seen`: the messages the Trust he pressed was drawn for
-    (senders.unvouched) - others on the task by now, and nobody is trusted: he reads the new state first."""
+    (senders.unvouched) - others on the task by now, and nobody is trusted: he reads the new state first.
+    `also`: the other tasks the card said this press starts, where it said so (origin.starts_too) - others by now, and nothing starts either."""
     from . import origin, senders, ingest as _ing
     if not store.get_task(task_id): raise HTTPException(404, 'task not found')
     # ...a press that lifts nothing starts nothing new (pressed twice, or on the phone and the desk) - it hands only what was never given (_trusted_starts)
     lifts = store.task_has_tag(task_id, _ing.HOLD_TAG) or origin.of_task(store, task_id)[0] == 'stranger'
     h = origin.hold(store, task_id) or {}
-    try: org, others = _vouch(task_id, scope, seen)
+    try: org, others = _vouch(task_id, scope, seen, None if also is None else {int(x) for x in also.split(',') if x.strip().isdigit()})
     except senders.Moved as e: raise HTTPException(409, str(e))
     except ValueError as e: raise HTTPException(422, str(e))
     o, why = origin.of_task(store, task_id)
@@ -2531,15 +2546,15 @@ def task_trust(task_id: int, scope: str = '', seen: str = ''):
             **({'released': others} if others else {})}
 
 
-def _vouch(task_id: int, scope: str = '', seen: str = '') -> tuple:
+def _vouch(task_id: int, scope: str = '', seen: str = '', also=None) -> tuple:
     """THE ONE TRUST PRESS (the task page, the phone, Trust and start): the sender its press names is trusted (origin.raise_to ->
     senders.vouch), or with scope 'org' their organisation (senders.trust_org) - and since a trust is a person's, not a task's, every
     other task their words held starts at once, as this one does (the owner, 2026-11-11). -> (org or None, [the other tasks it started]).
     Raises ValueError where there is no organisation to name."""
     from . import origin, senders
     was = origin.held_tasks(store, but=task_id, whole=scope == 'org')
-    org = senders.trust_org(store, task_id, ACTOR, seen) if scope == 'org' else origin.raise_to(store, task_id, 'trusted', ACTOR, seen)
-    others = []
+    org = senders.trust_org(store, task_id, ACTOR, seen) if scope == 'org' else origin.raise_to(store, task_id, 'trusted', ACTOR, seen, also)
+    if also is not None: was &= also          # ...one that came in since is not started by a press that never named it
     # ...each start that breaks is kept on its own task (_trust_start), never in the way of the one he pressed
     return org, [t for t in origin.released(store, was) if _trust_start(t)[0] is not None]
 
@@ -6176,7 +6191,8 @@ def press_review(st, rid: int, body: DecideBody):
     from .chatlog import filing
     with (filing(st, rv['TaskId']) if rv.get('TaskId') else contextlib.nullcontext()):
         return land(st, rv, body.verb, body.final_text, body.note, ACTOR, cc=body.cc, reply_text=body.reply_text, anyway=body.anyway, fields=body.fields,
-                    bcc=body.bcc, subject=body.subject, closes=body.closes, always=body.always)
+                    bcc=body.bcc, subject=body.subject, closes=body.closes, always=body.always,
+                    **({'signature_art': body.signature_art} if body.signature_art else {}))
 
 # A BULK CARD (bulkcard.py): one press does every act on it, by each act's own road, in the background - its progress read here, drawn as a bar.
 # The owner's alone: no agent door (guard.AGENT_WRITES) lists it
@@ -6184,12 +6200,13 @@ class BatchRunBody(BaseModel):
     approve_system: bool = False
     skip: list[int] = []
     shown: dict = {}      # shown: {row id: what the card drew of it} (bulkcard.unlike_drawn)
+    anyway: bool = False  # Send anyway: past deliveries nobody can confirm
 
 @app.post('/api/reviews/batch/{key}/run')
 def batch_run(key: str, body: BatchRunBody):
     from . import bulkcard
     if body.approve_system and (not body.shown or demo.enabled()): raise HTTPException(409, 'Show the selected commands first')
-    try: return bulkcard.run(store, key, body.skip, ACTOR, drawn=body.shown, approve_system=body.approve_system)
+    try: return bulkcard.run(store, key, body.skip, ACTOR, drawn=body.shown, approve_system=body.approve_system, anyway=body.anyway)
     except bulkcard.StartFailed as e: return JSONResponse({'detail': str(e), 'run_id': e.run_id}, status_code=409)
     except ValueError as e: raise HTTPException(409, str(e))
 
@@ -8030,7 +8047,8 @@ def _pile_payload(force: bool = False, current: str = None, only: str = None,
         p = funnel.page_fyi(p, max(0, int(fyi)), keep=(current, exclude, (walk or {}).get('on'), below,
                                                        *((walk or {}).get('members') or ()), *railwalk.members_of(below)))
     p = funnel.present(store, p)
-    if plain and not held: funnel.keep(store, {k: v for k, v in p.items() if k not in ('walk', 'generated_at')})
+    # ...with a task open too: he always has one, and the list kept was the last one read with none (his start, 2026-12-29)
+    if not (only or include_surfaced or exclude or held): funnel.keep(store, {k: v for k, v in p.items() if k not in ('walk', 'current')})
     return funnel_presentation.since(store, p, since)
 
 def _pile_along(only: str = None, include_surfaced: bool = False, exclude: str = None, fyi: int = None, force: bool = True,
@@ -8058,7 +8076,7 @@ def metachat_read(rev: str = '', since: float = 0):
     from . import metachat
     return _revisioned(metachat.snapshot(store, since), rev)
 
-class MetaTurnBody(BaseModel): line_id: str; text: str = ''; attachments: list[str] = []; to: int | None = None; target: str | None = None; ask: bool = False; at: str | None = None; word: dict[str, dict] | None = None
+class MetaTurnBody(BaseModel): line_id: str; text: str = ''; attachments: list[str] = []; to: int | None = None; target: str | None = None; at: str | None = None
 class MetaPressBody(BaseModel): tid: int | None = None; again: bool = False
 
 @app.post('/api/metachat/turn')
@@ -8067,23 +8085,22 @@ def metachat_turn(body: MetaTurnBody):
     from . import concierge, general, metachat
     files = prompt_images(body.attachments)
     if gone := [f for f in body.attachments if not prompt_images([f])]: raise HTTPException(422, f'{concierge._named(gone)} is no longer here, so nothing was sent. Attach it again.')
-    try: return metachat.turn(store, body.line_id, body.text, files, body.to, body.target, ask=body.ask, at=body.at, word=body.word)
+    try: return metachat.turn(store, body.line_id, body.text, files, body.to, body.target, at=body.at)
     except general.Stale as e: raise HTTPException(409, str(e))
     except ValueError as e: raise HTTPException(422, str(e))
 
-class MetaFocusBody(BaseModel): do: str; id: str | None = None; tid: int | None = None; word: dict[str, dict] | None = None; keys: list[str] = []
+class MetaFocusBody(BaseModel): do: str; id: str | None = None; tid: int | None = None; word: dict[str, dict] | None = None; done: bool = False
 
 @app.post('/api/metachat/focus')
 def metachat_focus(body: MetaFocusBody):
-    """What stands on his table in MetaChat (metawalk). `begin`: walk me through it all; `show`: that decision (`id`); `on`: tell him what is new, and where what stood there is through
-    with, bring the next - reads and closes nothing; `told`: these lines (`keys`) of what he was told were on his screen, and are read; `word`: what he chose so far on the list `id`; `did`: a card on `id` did what he pressed, and it may be through with; `move`: his own move on from `id`; `settle`: his `word` on each task gone through together
+    """What stands on his table in MetaChat (metawalk). `begin`: walk me through it all; `show`: that decision (`id`); `on`: where what stood there is through
+    with, bring the next - reads and closes nothing; `word`: what he chose so far on the list `id`; `did`: a card on `id` did what he pressed, and it may be through with; `move`: his Next on the card `id`, or its Mark done (`done`); `settle`: his `word` on each task gone through together
     there; `reopen`: what that move put down is back - `tid`, of several."""
     from . import metawalk
-    if body.do == 'told': metawalk.told(store, body.id, body.keys)
-    elif body.do in ('reopen', 'show', 'settle', 'word'):
-        try: metawalk.show(store, body.id) if body.do == 'show' else metawalk.word(store, body.id, body.word or {}) if body.do == 'word' else metawalk.reopen(store, body.id, body.tid) if body.do == 'reopen' else metawalk.settle(store, body.id, body.word or {})
+    if body.do in ('reopen', 'show', 'settle', 'word', 'move'):
+        try: metawalk.move(store, body.id, body.done) if body.do == 'move' else metawalk.show(store, body.id) if body.do == 'show' else metawalk.word(store, body.id, body.word or {}) if body.do == 'word' else metawalk.reopen(store, body.id, body.tid) if body.do == 'reopen' else metawalk.settle(store, body.id, body.word or {})
         except LookupError as e: raise HTTPException(409, e.args[0])
-    elif body.do in ('move', 'did'): (metawalk.move if body.do == 'move' else metawalk.did)(store, body.id)
+    elif body.do == 'did': metawalk.did(store, body.id)
     elif body.do in ('begin', 'on'): (metawalk.begin if body.do == 'begin' else metawalk.advance)(store)
     else: raise HTTPException(422, 'no such move')
     return {'ok': True}
@@ -11272,7 +11289,7 @@ def signature_learn(body: SignatureLearnBody | None = None):
 def signature_overview():
     """Settings' signature: the switch, the default, each mailbox's own when there are several, and whether to offer the one
     the sent mail ends with (once)."""
-    return signatures.overview(store)
+    return {**signatures.overview(store), 'animated_email': True}
 
 class MailboxSignatureBody(BaseModel):
     address: str

@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from probe.foundation.tls.server_ca import note_named_host
 from probe.sdk.secret_gate import freeze_stream, freeze_upload
 
 from ... import errors
@@ -185,6 +186,7 @@ def _instrumented(verb: str):
             started = time.monotonic()
             label = _blob_label(url)
             base = self.settings.base_url
+            note_named_host(url, base)  # its storage: trusted as the server is
             observer().begin_transport(verb, label, base=base)
             error = None
             try:

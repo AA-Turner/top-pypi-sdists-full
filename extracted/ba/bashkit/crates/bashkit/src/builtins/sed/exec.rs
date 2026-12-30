@@ -35,13 +35,19 @@
 //!   (finding F) and keeps `$` literal in the replacement (finding A).
 //! - Input is one continuous stream across operands unless `-s`/`-i` asks for
 //!   per-file streams, so `$`, line numbers and `q` behave like GNU (finding D).
+//! - A pipeline stage takes its lines from a [`Feed`] as they arrive. What is
+//!   printed goes out before the machine waits for the next line. Only `$`
+//!   looks one line ahead, as in GNU sed: `sed '$d'` is one line behind.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
-use super::pattern::SedRegex;
+use super::pattern::{FANCY_BACKTRACK_LIMIT, SearchGaveUp, SedRegex};
 use super::script::{Addr, CaseOp, EndAddr, Kind, Program, RepPart, StartAddr, Subst};
 use crate::builtins::limits::SED_MAX_CYCLE_STEPS;
-use crate::limits::{BudgetedString, ExecutionBudget, LimitExceeded};
+use crate::builtins::streamed_files::StreamedFiles;
+use crate::builtins::{InputChunks, StdoutStream, cut_records};
+use crate::error::Error;
+use crate::limits::{BudgetedString, ExecutionBudget, ExecutionBudgetLease, LimitExceeded};
 
 /// One input line plus the two facts the engine needs about it.
 pub(super) struct InputLine {
@@ -91,6 +97,17 @@ impl Sink {
         }
     }
 
+    /// `line`, taking `text` over when it starts the output.
+    fn line_owned(&mut self, text: BudgetedString, had_newline: bool) {
+        self.flush_pending();
+        if self.error.is_none() && self.buf.is_empty() {
+            self.buf = text;
+            self.line("", had_newline);
+        } else {
+            self.line(&text, had_newline);
+        }
+    }
+
     /// Write text that already carries its own terminator.
     fn raw(&mut self, text: &str) {
         self.flush_pending();
@@ -120,6 +137,20 @@ impl Sink {
     }
 }
 
+/// The input of a pipeline stage, and where its output goes meanwhile.
+pub(super) struct Feed<'a> {
+    pub(super) input: InputChunks<'a>,
+    /// `None`: stdout is returned whole.
+    pub(super) out: Option<StdoutStream>,
+    pub(super) cwd: &'a std::path::Path,
+    /// Bytes were lost in decoding.
+    pub(super) replaced: bool,
+    /// The reader of `out` has gone.
+    pub(super) broken: bool,
+    /// Ends the whole request (cancelled, over a limit).
+    pub(super) failed: Option<Error>,
+}
+
 #[derive(Default, Clone)]
 struct RangeState {
     active: bool,
@@ -130,6 +161,13 @@ struct RangeState {
     /// line before the range is ever evaluated — and must not re-open
     /// afterwards, when `line_no >= start` is still trivially true.
     start_spent: bool,
+}
+
+/// A file named by `r`/`R`. A missing one is ignored, as in GNU sed.
+pub(super) enum ReadFile {
+    Text(String),
+    /// It exists but cannot be read (a directory): fatal once it is used.
+    Failed(String),
 }
 
 enum Append {
@@ -153,7 +191,7 @@ enum Cycle {
 pub(super) struct Machine<'a> {
     prog: &'a Program,
     names: &'a [String],
-    read_files: &'a HashMap<String, String>,
+    read_files: &'a HashMap<String, ReadFile>,
     quiet: bool,
     default_line_len: usize,
     sep: char,
@@ -161,7 +199,10 @@ pub(super) struct Machine<'a> {
 
     out: Sink,
     pub(super) stderr: String,
-    pub(super) write_files: HashMap<String, Sink>,
+    write_files: HashMap<String, Sink>,
+    /// Where `write_files` go, and the index of each there.
+    files: StreamedFiles,
+    file_ids: HashMap<String, usize>,
 
     range: Vec<RangeState>,
     hold: BudgetedString,
@@ -174,14 +215,20 @@ pub(super) struct Machine<'a> {
     read_cursor: HashMap<String, usize>,
     last_regex: Option<std::sync::Arc<SedRegex>>,
     pub(super) exit_code: Option<i32>,
-    warned: bool,
+    /// A cap ended the run: the output is cut short.
+    pub(super) stopped: bool,
     /// `q` terminates the line it printed even when the input line had no
     /// terminator, unlike falling off the end of input. `Q`, which prints
     /// nothing, does not.
     flush_newline_on_quit: bool,
 
     // Per-segment state.
-    lines: &'a [InputLine],
+    lines: VecDeque<InputLine>,
+    /// For the text in `lines`; shrinks as they are read (#3257).
+    pub(super) input_lease: Option<ExecutionBudgetLease>,
+    /// More lines, until its input ends.
+    pub(super) feed: Option<Feed<'a>>,
+    /// Lines read.
     cursor: usize,
     line_no: usize,
     ps: BudgetedString,
@@ -202,14 +249,16 @@ struct WriteHandles<'a> {
 }
 
 impl<'a> Machine<'a> {
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
         prog: &'a Program,
         names: &'a [String],
-        read_files: &'a HashMap<String, String>,
+        read_files: &'a HashMap<String, ReadFile>,
         quiet: bool,
         line_len: usize,
         sep: char,
         execution_budget: Option<ExecutionBudget>,
+        files: StreamedFiles,
     ) -> Result<Self, LimitExceeded> {
         let out = Sink::with_sep(sep, execution_budget.as_ref());
         // Fail closed before any growth: a dead budget refuses the machine
@@ -230,6 +279,8 @@ impl<'a> Machine<'a> {
             out,
             stderr: String::new(),
             write_files: HashMap::new(),
+            files,
+            file_ids: HashMap::new(),
             range: Vec::new(),
             hold,
             hold_had_newline: true,
@@ -237,9 +288,11 @@ impl<'a> Machine<'a> {
             read_cursor: HashMap::new(),
             last_regex: None,
             exit_code: None,
-            warned: false,
+            stopped: false,
             flush_newline_on_quit: false,
-            lines: &[],
+            lines: VecDeque::new(),
+            input_lease: None,
+            feed: None,
             cursor: 0,
             line_no: 0,
             ps,
@@ -254,6 +307,14 @@ impl<'a> Machine<'a> {
         self.exit_code.is_some()
     }
 
+    /// Bytes of the current segment not read when `q` or `Q` ended the run.
+    pub(super) fn unread_bytes(&self) -> usize {
+        self.lines
+            .iter()
+            .map(|l| l.text.len() + usize::from(l.had_newline))
+            .sum()
+    }
+
     /// Refuse pattern/hold growth (or exhausted aggregate work / an expired
     /// deadline) by parking the error on the output sink. `run_segment`
     /// already aborts on a sink error, so this surfaces as `Err` ->
@@ -263,7 +324,7 @@ impl<'a> Machine<'a> {
         if self.out.error.is_none() {
             self.out.error = Some(error);
         }
-        self.warned = true;
+        self.stopped = true;
         Cycle::Break
     }
 
@@ -289,16 +350,21 @@ impl<'a> Machine<'a> {
         Ok(std::mem::replace(&mut self.ps, fresh))
     }
 
-    /// Replace pattern space, dropping the old charge before taking the new
-    /// one so a same-size rewrite near the limit is not double-counted.
-    fn set_ps(&mut self, text: &str) -> Result<(), LimitExceeded> {
-        self.ps = self.fresh_space()?;
-        self.ps.try_push_str(text)
+    /// The next line, moved out of `lines` with its part of the lease.
+    fn take_line(&mut self) -> Option<InputLine> {
+        let line = self.lines.pop_front()?;
+        if let Some(lease) = &mut self.input_lease {
+            lease.release(line.text.len());
+        }
+        Some(line)
     }
 
     /// Run one input stream and return everything it wrote to stdout.
-    pub(super) fn run_segment(&mut self, lines: &'a [InputLine]) -> Result<String, LimitExceeded> {
-        self.lines = lines;
+    pub(super) async fn run_segment(
+        &mut self,
+        lines: Vec<InputLine>,
+    ) -> Result<String, LimitExceeded> {
+        self.lines = lines.into();
         self.cursor = 0;
         self.line_no = 0;
         self.range = vec![RangeState::default(); self.prog.cmds.len()];
@@ -326,7 +392,7 @@ impl<'a> Machine<'a> {
             if restart {
                 restarts += 1;
                 if restarts > SED_MAX_CYCLE_STEPS {
-                    self.warn_loop_limit();
+                    self.stop_at_loop_limit();
                     break;
                 }
                 if self.cursor != restart_cursor {
@@ -337,7 +403,7 @@ impl<'a> Machine<'a> {
                     restart_cursor = self.cursor;
                 }
             } else {
-                if !self.read_next() {
+                if !self.read_next().await {
                     break;
                 }
                 restarts = 0;
@@ -345,13 +411,17 @@ impl<'a> Machine<'a> {
             }
             restart = false;
 
-            match self.cycle() {
+            match self.cycle().await {
                 Cycle::Break => {
                     break;
                 }
                 Cycle::Auto => {
                     if !self.quiet {
-                        self.out.line(&self.ps, self.ps_had_newline);
+                        // The next cycle reads a new pattern space: hand this
+                        // one over, so that a line as long as the budget
+                        // allows is held once.
+                        let ps = self.take_ps()?;
+                        self.out.line_owned(ps, self.ps_had_newline);
                     }
                     self.flush_appends();
                 }
@@ -375,8 +445,9 @@ impl<'a> Machine<'a> {
         }
     }
 
-    fn cycle(&mut self) -> Cycle {
-        let cmds = &self.prog.cmds;
+    async fn cycle(&mut self) -> Cycle {
+        let prog = self.prog;
+        let cmds = &prog.cmds;
         let mut pc = 0usize;
         let mut steps = 0usize;
         // The step budget is per line read: a loop that keeps reading input
@@ -388,6 +459,9 @@ impl<'a> Machine<'a> {
                 step_cursor = self.cursor;
                 steps = 0;
             }
+            if self.stopped {
+                return Cycle::Break;
+            }
             if let Some(budget) = &self.execution_budget
                 && let Err(error) = budget.check().and_then(|()| budget.consume_work(1))
             {
@@ -395,14 +469,20 @@ impl<'a> Machine<'a> {
             }
             steps += 1;
             if steps > SED_MAX_CYCLE_STEPS {
-                self.warn_loop_limit();
-                break;
+                self.stop_at_loop_limit();
+                return Cycle::Break;
             }
 
             let cmd = &cmds[pc];
             let (matched, range_ended) = match &cmd.addr {
                 None => (true, false),
-                Some(addr) => self.address_matches(pc, addr),
+                Some(addr) => match self.address_matches(pc, addr).await {
+                    Ok(matched) => matched,
+                    Err(SearchGaveUp) => {
+                        self.stop_at_backtrack_limit();
+                        return Cycle::Break;
+                    }
+                },
             };
             let apply = if cmd.negate { !matched } else { matched };
 
@@ -524,19 +604,27 @@ impl<'a> Machine<'a> {
                         self.out.line(&self.ps, self.ps_had_newline);
                     }
                     self.flush_appends();
-                    if !self.read_next() {
+                    if !self.read_next().await {
+                        if self.stopped {
+                            return Cycle::Break;
+                        }
                         self.exit_code = Some(0);
                         return Cycle::Silent;
                     }
                 }
                 Kind::NextAppend => {
                     self.flush_appends();
-                    if self.cursor >= self.lines.len() {
+                    if !self.more().await {
+                        if self.stopped {
+                            return Cycle::Break;
+                        }
                         // GNU extension: print what we have and stop.
                         self.exit_code = Some(0);
                         return Cycle::Auto;
                     }
-                    let line = &self.lines[self.cursor];
+                    let Some(line) = self.take_line() else {
+                        return Cycle::Break;
+                    };
                     // GNU joins with the buffer delimiter (NUL under -z).
                     if let Err(error) = self
                         .ps
@@ -640,7 +728,15 @@ impl<'a> Machine<'a> {
                     self.out.raw(&text);
                 }
                 Kind::ReadFile(name) => self.appends.push(Append::File(name.clone())),
-                Kind::ReadLine(name) => self.appends.push(Append::FileLine(name.clone())),
+                Kind::ReadLine(name) => {
+                    // GNU reads the line here and ends before the pattern
+                    // space is printed; `r` reads only after that.
+                    if let Some(ReadFile::Failed(reason)) = self.read_files.get(name) {
+                        self.read_failed(name, reason);
+                        return Cycle::Break;
+                    }
+                    self.appends.push(Append::FileLine(name.clone()));
+                }
                 Kind::WriteFile(name) => {
                     let nl = self.ps_had_newline;
                     let mut handles = WriteHandles {
@@ -696,68 +792,162 @@ impl<'a> Machine<'a> {
             pc += 1;
         }
 
+        if self.stopped {
+            return Cycle::Break;
+        }
         Cycle::Auto
     }
 
-    fn warn_loop_limit(&mut self) {
-        if self.warned {
-            return;
-        }
-        self.warned = true;
-        self.stderr.push_str(&format!(
-            "sed: warning: branch/label loop limit ({SED_MAX_CYCLE_STEPS}) reached on line {}; \
-             output may be truncated\n",
-            self.line_no
+    /// Decision (#3228, #2446): a cap ends the run with status 1. Lines
+    /// finished before it stay in the output; the half-processed one is not
+    /// printed, and `-i` leaves the file as it was, because a cut result that
+    /// looks complete is worse than none.
+    fn stop_at_loop_limit(&mut self) {
+        let line = self.line_no;
+        self.stop(format!(
+            "branch/label loop limit ({SED_MAX_CYCLE_STEPS}) exceeded on line {line}"
         ));
     }
 
-    fn read_next(&mut self) -> bool {
-        if self.cursor >= self.lines.len() {
-            return false;
-        }
-        let line = &self.lines[self.cursor];
-        // Admit the transient line clone as scratch BEFORE allocating it:
-        // the clone lives until set_ps stores a fresh charged copy, so its
-        // bytes stay charged the whole time. Admission itself fails closed.
-        let _scratch = match &self.execution_budget {
-            Some(budget) => match budget.lease_bytes(line.text.len()) {
-                Ok(lease) => Some(lease),
-                Err(error) => {
-                    if self.out.error.is_none() {
-                        self.out.error = Some(error);
-                    }
-                    self.warned = true;
+    fn stop_at_backtrack_limit(&mut self) {
+        let line = self.line_no;
+        self.stop(format!(
+            "regex backtracking limit ({FANCY_BACKTRACK_LIMIT}) exceeded on line {line}"
+        ));
+    }
+
+    fn read_failed(&mut self, name: &str, reason: &str) {
+        self.stderr
+            .push_str(&format!("sed: read error on {name}: {reason}\n"));
+        self.exit_code = Some(4);
+        self.stopped = true;
+    }
+
+    fn stop(&mut self, why: String) {
+        self.stderr
+            .push_str(&format!("sed: {why}; output truncated\n"));
+        self.exit_code = Some(1);
+        self.stopped = true;
+    }
+
+    /// Whether there is another line; waits for it.
+    async fn more(&mut self) -> bool {
+        while self.lines.is_empty() {
+            let Some(mut feed) = self.feed.take() else {
+                return false;
+            };
+            match self.next_lines(&mut feed).await {
+                Ok(true) => self.feed = Some(feed),
+                Ok(false) => {
+                    self.feed = Some(feed);
                     return false;
                 }
-            },
-            None => None,
-        };
-        let text = line.text.clone();
-        let had_newline = line.had_newline;
-        let file = line.file;
-        if let Some(budget) = &self.execution_budget
-            && let Err(error) = budget.consume_input(text.len())
+                Err(error) => {
+                    feed.failed = Some(error);
+                    self.stopped = true;
+                    self.exit_code = Some(1);
+                    self.feed = Some(feed);
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    /// Send what was printed, then wait for lines. `false`: there are none.
+    async fn next_lines(&mut self, feed: &mut Feed<'_>) -> Result<bool, Error> {
+        if feed.broken || feed.failed.is_some() || self.out.error.is_some() {
+            return Ok(false);
+        }
+        if let Some(out) = &feed.out
+            && !self.out.buf.is_empty()
         {
-            if self.out.error.is_none() {
-                self.out.error = Some(error);
+            let fresh = BudgetedString::new(self.execution_budget.as_ref())?;
+            let text = std::mem::replace(&mut self.out.buf, fresh);
+            if !out.write(text.as_bytes()).await? {
+                feed.broken = true;
+                self.stopped = true;
+                self.exit_code = Some(141);
+                return Ok(false);
             }
-            self.warned = true;
+        }
+        self.send_files(feed.cwd)?;
+        let sep = self.sep;
+        let Some(piece) = self
+            .files
+            .next(&mut feed.input, cut_records(sep as u8))
+            .await?
+        else {
+            return Ok(false);
+        };
+        let text = String::from_utf8_lossy(&piece);
+        feed.replaced |= text.as_bytes() != &piece[..];
+        super::split_lines(text.into_owned(), sep, 0, |line| self.lines.push_back(line));
+        Ok(true)
+    }
+
+    /// Hand over what was written to the files of `w`.
+    fn send_files(&mut self, cwd: &std::path::Path) -> Result<(), Error> {
+        for (name, sink) in &mut self.write_files {
+            if let Some(error) = sink.error.take() {
+                return Err(error.into());
+            }
+            let id = match self.file_ids.get(name) {
+                Some(id) => *id,
+                None => {
+                    let id = self.files.add(name, super::resolve(cwd, name), false)?;
+                    self.file_ids.insert(name.clone(), id);
+                    id
+                }
+            };
+            if !sink.buf.is_empty() {
+                self.files.push(id, sink.buf.as_bytes())?;
+                sink.buf = BudgetedString::new(self.execution_budget.as_ref())?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Write the rest of the files of `w`; returns those that failed.
+    pub(super) async fn close_files(
+        &mut self,
+        cwd: &std::path::Path,
+    ) -> Result<Vec<(String, Error)>, Error> {
+        self.send_files(cwd)?;
+        self.files.flush().await?;
+        Ok(std::mem::take(&mut self.files.errors))
+    }
+
+    async fn read_next(&mut self) -> bool {
+        if !self.more().await {
             return false;
         }
-        if let Err(error) = self.set_ps(&text) {
-            if self.out.error.is_none() {
-                self.out.error = Some(error);
-            }
-            self.warned = true;
+        let Some(line) = self.take_line() else {
+            return false;
+        };
+        if let Err(error) = self.start_ps(line.text) {
+            self.space_fail(error);
             return false;
         }
-        self.ps_had_newline = had_newline;
-        self.cur_file = file;
+        self.ps_had_newline = line.had_newline;
+        self.cur_file = line.file;
         self.cursor += 1;
         self.line_no += 1;
         // Reading a line clears the `t`/`T` flag, as GNU's read_pattern_space does.
         self.sub_made = false;
         true
+    }
+
+    /// Make `text` the pattern space, dropping the old charge before taking
+    /// the new one so a same-size rewrite near the limit is not counted twice.
+    fn start_ps(&mut self, text: String) -> Result<(), LimitExceeded> {
+        self.ps = self.fresh_space()?;
+        if let Some(budget) = &self.execution_budget {
+            budget.consume_input(text.len())?;
+            self.ps = BudgetedString::adopt(text, None, budget)?;
+            return Ok(());
+        }
+        self.ps.try_push_owned(text)
     }
 
     fn label_pc(&self, target: &str) -> usize {
@@ -800,8 +990,13 @@ impl<'a> Machine<'a> {
                     self.out.raw(&text);
                 }
                 Append::File(name) => {
-                    let Some(content) = self.read_files.get(&name) else {
-                        continue;
+                    let content = match self.read_files.get(&name) {
+                        Some(ReadFile::Text(content)) => content,
+                        Some(ReadFile::Failed(reason)) => {
+                            self.read_failed(&name, reason);
+                            return;
+                        }
+                        None => continue,
                     };
                     if content.is_empty() {
                         continue;
@@ -812,8 +1007,10 @@ impl<'a> Machine<'a> {
                     }
                 }
                 Append::FileLine(name) => {
-                    let Some(content) = self.read_files.get(&name) else {
-                        continue;
+                    let content = match self.read_files.get(&name) {
+                        Some(ReadFile::Text(content)) => content,
+                        // `R` has stopped the script on a file that failed.
+                        Some(ReadFile::Failed(_)) | None => continue,
                     };
                     let offset = self.read_cursor.entry(name.clone()).or_insert(0);
                     if *offset >= content.len() {
@@ -852,14 +1049,23 @@ impl<'a> Machine<'a> {
         }
     }
 
-    fn is_last_line(&self) -> bool {
-        self.cursor >= self.lines.len()
+    /// Whether an address regex matches; no regex at all never does.
+    fn regex_matches(&self, re: Option<std::sync::Arc<SedRegex>>) -> Result<bool, SearchGaveUp> {
+        re.map_or(Ok(false), |re| re.is_match(&self.ps))
+    }
+
+    async fn is_last_line(&mut self) -> bool {
+        !self.more().await
     }
 
     /// Returns `(selected, range_just_closed)`.
-    fn address_matches(&mut self, pc: usize, addr: &Addr) -> (bool, bool) {
+    async fn address_matches(
+        &mut self,
+        pc: usize,
+        addr: &Addr,
+    ) -> Result<(bool, bool), SearchGaveUp> {
         let Some(end) = &addr.end else {
-            return (self.start_matches(&addr.start), false);
+            return Ok((self.start_matches(&addr.start).await?, false));
         };
 
         let state = self.range[pc].clone();
@@ -873,10 +1079,10 @@ impl<'a> Machine<'a> {
                     Some(e) => (self.line_no >= e, self.line_no <= e),
                     None => (false, true),
                 },
-                EndAddr::Last => (self.is_last_line(), true),
+                EndAddr::Last => (self.is_last_line().await, true),
                 EndAddr::Regex(re) => {
                     let re = self.resolve(re);
-                    (re.is_some_and(|re| re.is_match(&self.ps)), true)
+                    (self.regex_matches(re)?, true)
                 }
             };
             if closed {
@@ -891,7 +1097,7 @@ impl<'a> Machine<'a> {
                 };
             }
             if selected || !matches!(end, EndAddr::Plus(_) | EndAddr::Multiple(_)) {
-                return (selected, selected && closed);
+                return Ok((selected, selected && closed));
             }
             // Fall through and retest the start address on this line.
         }
@@ -902,10 +1108,10 @@ impl<'a> Machine<'a> {
             // A numeric start opens on the first line at or past it, once.
             StartAddr::Line(n) => !state.start_spent && self.line_no >= *n,
             StartAddr::Zero => !state.start_spent,
-            other => self.start_matches(other),
+            other => self.start_matches(other).await?,
         };
         if !starts {
-            return (false, false);
+            return Ok((false, false));
         }
         if one_shot {
             self.range[pc].start_spent = true;
@@ -926,10 +1132,10 @@ impl<'a> Machine<'a> {
         if let Some(e) = end_line
             && e <= self.line_no
         {
-            return (true, true);
+            return Ok((true, true));
         }
-        if matches!(end, EndAddr::Last) && self.is_last_line() {
-            return (true, true);
+        if matches!(end, EndAddr::Last) && self.is_last_line().await {
+            return Ok((true, true));
         }
         // Running off the end of input does NOT close a range: GNU only fires
         // `c` when the end address actually matched, so `sed '1,5c\Z'` over two
@@ -939,8 +1145,8 @@ impl<'a> Machine<'a> {
             && matches!(addr.start, StartAddr::Zero)
         {
             let re = self.resolve(re);
-            if re.is_some_and(|re| re.is_match(&self.ps)) {
-                return (true, true);
+            if self.regex_matches(re)? {
+                return Ok((true, true));
             }
         }
 
@@ -949,17 +1155,17 @@ impl<'a> Machine<'a> {
             end_line,
             start_spent: one_shot,
         };
-        (true, false)
+        Ok((true, false))
     }
 
-    fn start_matches(&mut self, start: &StartAddr) -> bool {
-        match start {
+    async fn start_matches(&mut self, start: &StartAddr) -> Result<bool, SearchGaveUp> {
+        Ok(match start {
             StartAddr::Line(n) => self.line_no == *n,
             // `0` is only legal as the start of `0,/re/`, which
             // `address_matches` handles before reaching here; the parser
             // rejects a bare `0` address.
             StartAddr::Zero => false,
-            StartAddr::Last => self.is_last_line(),
+            StartAddr::Last => self.is_last_line().await,
             StartAddr::Step(first, step) => {
                 if *step == 0 {
                     self.line_no == *first
@@ -971,9 +1177,9 @@ impl<'a> Machine<'a> {
             }
             StartAddr::Regex(re) => {
                 let re = self.resolve(re);
-                re.is_some_and(|re| re.is_match(&self.ps))
+                self.regex_matches(re)?
             }
-        }
+        })
     }
 
     // ----- substitution ----------------------------------------------------
@@ -982,7 +1188,15 @@ impl<'a> Machine<'a> {
         let Some(re) = self.resolve(&subst.re) else {
             return Ok(());
         };
-        let spans = re.matches(&self.ps);
+        let most = if subst.global {
+            usize::MAX
+        } else {
+            subst.occurrence
+        };
+        let Ok(spans) = re.matches(&self.ps, most) else {
+            self.stop_at_backtrack_limit();
+            return Ok(());
+        };
         if spans.len() < subst.occurrence {
             return Ok(());
         }
@@ -1189,9 +1403,26 @@ mod tests {
         // The empty file map must outlive the machine; a `&'static` empty
         // map is the simplest owner. Lazily leaked once per test process.
         use std::sync::OnceLock;
-        static EMPTY: OnceLock<HashMap<String, String>> = OnceLock::new();
+        static EMPTY: OnceLock<HashMap<String, ReadFile>> = OnceLock::new();
         let files = EMPTY.get_or_init(HashMap::new);
-        Machine::new(prog, &[], files, true, 0, '\n', budget)
+        let written = StreamedFiles::with(
+            Arc::new(crate::fs::InMemoryFs::new()),
+            Default::default(),
+            budget.clone(),
+        );
+        Machine::new(prog, &[], files, true, 0, '\n', budget, written)
+    }
+
+    /// Lines that are all there never wait.
+    fn run_lines(
+        machine: &mut Machine<'_>,
+        lines: Vec<InputLine>,
+    ) -> Result<String, LimitExceeded> {
+        use futures_util::FutureExt;
+        machine
+            .run_segment(lines)
+            .now_or_never()
+            .expect("no input to wait for")
     }
 
     /// TM-DOS-018 follow-up: the synchronous segment loop cannot be
@@ -1236,7 +1467,7 @@ mod tests {
             Ok(machine) => machine,
             Err(error) => panic!("live budget must construct: {error:?}"), // debug-ok: test assertion
         };
-        let result = machine.run_segment(&test_lines());
+        let result = run_lines(&mut machine, test_lines());
         assert!(result.is_ok(), "live budget must run, got {result:?}"); // debug-ok: test assertion
     }
 
@@ -1262,7 +1493,7 @@ mod tests {
             Ok(machine) => machine,
             Err(error) => panic!("live budget must construct: {error:?}"), // debug-ok: test assertion
         };
-        let result = machine.run_segment(&many_x_lines(1500));
+        let result = run_lines(&mut machine, many_x_lines(1500));
         assert!(result.is_err(), "doubling loop must refuse, got {result:?}"); // debug-ok: test assertion
     }
 
@@ -1277,7 +1508,7 @@ mod tests {
             Ok(machine) => machine,
             Err(error) => panic!("live budget must construct: {error:?}"), // debug-ok: test assertion
         };
-        let result = machine.run_segment(&test_lines());
+        let result = run_lines(&mut machine, test_lines());
         assert!(result.is_err(), "work budget must refuse, got {result:?}"); // debug-ok: test assertion
     }
 
@@ -1294,7 +1525,7 @@ mod tests {
             Ok(machine) => machine,
             Err(error) => panic!("live budget must construct: {error:?}"), // debug-ok: test assertion
         };
-        let result = machine.run_segment(&many_x_lines(2));
+        let result = run_lines(&mut machine, many_x_lines(2));
         assert!(result.is_ok(), "swap must fit, got {result:?}"); // debug-ok: test assertion
     }
 
@@ -1309,7 +1540,7 @@ mod tests {
             Ok(machine) => machine,
             Err(error) => panic!("live budget must construct: {error:?}"), // debug-ok: test assertion
         };
-        let result = machine.run_segment(&many_x_lines(2));
+        let result = run_lines(&mut machine, many_x_lines(2));
         assert!(result.is_ok(), "drain must fit, got {result:?}"); // debug-ok: test assertion
     }
 
@@ -1324,7 +1555,7 @@ mod tests {
             Ok(machine) => machine,
             Err(error) => panic!("live budget must construct: {error:?}"), // debug-ok: test assertion
         };
-        let result = machine.run_segment(&many_x_lines(2));
+        let result = run_lines(&mut machine, many_x_lines(2));
         assert!(result.is_ok(), "same-size rewrite must fit, got {result:?}"); // debug-ok: test assertion
     }
 
@@ -1344,7 +1575,7 @@ mod tests {
             had_newline: true,
             file: 0,
         }];
-        let result = machine.run_segment(&lines);
+        let result = run_lines(&mut machine, lines);
         assert!(
             result.is_err(),
             "widening rewrite must refuse, got {result:?}" // debug-ok: test assertion
@@ -1367,7 +1598,7 @@ mod tests {
             had_newline: true,
             file: 0,
         }];
-        let result = machine.run_segment(&lines);
+        let result = run_lines(&mut machine, lines);
         assert!(result.is_err(), "hold appends must refuse, got {result:?}"); // debug-ok: test assertion
     }
 
@@ -1382,7 +1613,7 @@ mod tests {
             Ok(machine) => machine,
             Err(error) => panic!("live budget must construct: {error:?}"), // debug-ok: test assertion
         };
-        let result = machine.run_segment(&many_x_lines(10));
+        let result = run_lines(&mut machine, many_x_lines(10));
         assert!(result.is_err(), "input budget must refuse, got {result:?}"); // debug-ok: test assertion
     }
 }

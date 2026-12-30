@@ -4,8 +4,11 @@ container-only machine skips it at run time), and the link outcome echoed at the
 
 from __future__ import annotations
 
+import os
 import shlex
 from collections.abc import Iterable
+
+from probe.foundation.tls.server_ca import CA_BUNDLE_ENV
 
 #: In the line itself, so a task that already has it (a recovery, a re-launch) never gets it twice.
 MARKER = "# probe-node reporter (Probe's SkyPilot policy)"
@@ -34,6 +37,7 @@ def build_setup(
     setup: str | None,
     base_url: str | None,
     *,
+    ca_value: str | None = None,
     should_report_activity: bool = True,
     is_spot: bool = False,
 ) -> str | None:
@@ -46,18 +50,25 @@ def build_setup(
     env = f'{ENROLL_SECRET}="${ENROLL_SECRET}"'
     if base_url:
         env += f" PROBE_BASE_URL={shlex.quote(base_url)}"
+    if ca_value:
+        env += f" {CA_BUNDLE_ENV}={shlex.quote(ca_value)}"
     if not should_report_activity:
         env += " PROBE_NODE_ACTIVITY=0"
     if is_spot:
         env += " PROBE_NODE_LABELS=pricing=spot${probe_cloud:+,provider=$probe_cloud}"
     else:
         env += " ${probe_cloud:+PROBE_NODE_LABELS=provider=$probe_cloud}"
+    # A team's own copy of the releases (`compute_connect.install.adapter.DOWNLOAD_URL_ENV`), set on this server.
+    root = (os.environ.get("PROBE_NODE_DOWNLOAD_URL") or "").strip().rstrip("/")
+    if root:
+        env += f" PROBE_NODE_DOWNLOAD_URL={shlex.quote(root)}"
+    script = shlex.quote(f"{root}/probe-node-latest/node.sh") if root else NODE_SCRIPT_URL
     line = (
         f"{MARKER}\n"
         'if [ -z "${KUBERNETES_SERVICE_HOST:-}" ] && [ -d /run/systemd/system ] '
         "&& ! systemctl is-active --quiet probe-node 2>/dev/null; then\n"
         f"  {_CLOUD_FROM_SKYPILOT}\n"
-        f"  (curl -fsSL {NODE_SCRIPT_URL} | sudo -n env {env} sh) "
+        f"  (curl -fsSL {script} | sudo -n env {env} sh) "
         "|| echo 'probe: probe-node did not install; the job runs without it' >&2\n"
         "fi\n"
     )

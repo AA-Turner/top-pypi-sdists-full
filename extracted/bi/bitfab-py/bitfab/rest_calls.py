@@ -132,7 +132,7 @@ def refuse(error: Exception) -> NoReturn:
 def _refused(service: RestService, where: str) -> NoReturn:
     refuse(
         RestCallRefusedError(
-            f"A request to {where} was held back during replay so it never reaches "
+            f"A request to {where} was held back during a scenario run so it never reaches "
             f"{service.sandbox_name}: the {service.sandbox_name} sandbox is on, and "
             f"it answers {service.answered} only."
         )
@@ -152,7 +152,7 @@ def run_in_sandbox(service: RestService, call: RestCall) -> dict[str, Any]:
     if client is None:
         refuse(
             service_calls.ServiceCallHeldBackError(
-                f"{name} was held back during replay: no Bitfab client is set up."
+                f"{name} was held back during a scenario run: no Bitfab client is set up."
             )
         )
     params = call.params()
@@ -171,7 +171,7 @@ def run_in_sandbox(service: RestService, call: RestCall) -> dict[str, Any]:
     if not isinstance(answer, dict) or not isinstance(answer.get("status"), int):
         refuse(
             service_calls.ServiceCallHeldBackError(
-                f"{name} was held back during replay: the {service.sandbox_name} "
+                f"{name} was held back during a scenario run: the {service.sandbox_name} "
                 "sandbox gave no answer for it."
             )
         )

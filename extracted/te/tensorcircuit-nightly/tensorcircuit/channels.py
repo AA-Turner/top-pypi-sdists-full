@@ -4,8 +4,9 @@ Some common noise quantum channels.
 
 import sys
 from typing import Any, Sequence, Union, Optional, Dict
-from functools import partial
+from functools import partial, reduce
 import numpy as np
+import tensornetwork as tn
 
 
 from . import cons
@@ -499,6 +500,257 @@ def thermalrelaxationchannel(
             f"got method={method!r}, expected one of "
             f"['ByChoi', 'ByKraus', 'AUTO']."
         )
+
+
+def leakagechannel(p: float, ps: float = 0.0) -> Sequence[Gate]:
+    r"""
+    Return the leakage channel of a qubit in a circuit with ``leakage=True``, whose leaked
+    level is :math:`\vert 2 \rangle`. The population of :math:`\vert 1 \rangle` leaks with
+    probability ``p`` and the leaked population returns to :math:`\vert 1 \rangle` with
+    probability ``ps``, without coherence between the leaked and the qubit levels.
+
+    :Example:
+
+    >>> c = tc.DMCircuit(1, leakage=True)
+    >>> c.x(0)
+    >>> c.leakage(0, p=0.1)
+
+    :param p: the probability to leak from :math:`\vert 1 \rangle`
+    :type p: float
+    :param ps: the probability to return from the leaked level, defaults to 0.0
+    :type ps: float, optional
+    :return: Kraus operators of shape [3, 3]
+    :rtype: Sequence[Gate]
+    """
+    g = [
+        [Gate(m) for m in row] for row in np.eye(9, dtype=cons.npdtype).reshape([3] * 4)
+    ]
+    return KrausList(
+        [
+            g[0][0] + _sqrt(1 - p) * g[1][1],
+            _sqrt(p) * g[2][1],
+            _sqrt(ps) * g[1][2],
+            _sqrt(1 - ps) * g[2][2],
+        ],
+        name="leakage",
+        is_unitary=False,
+    )
+
+
+def leakedphasechannel(phi: float) -> Sequence[Gate]:
+    r"""
+    Return the phase that a qubit in :math:`\vert 1 \rangle` gets when the other qubit is
+    leaked, e.g. after a CZ gate, in a circuit with ``leakage=True``. It is the identity
+    when neither or both of the qubits are leaked.
+
+    :param phi: the phase :math:`\phi`
+    :type phi: float
+    :return: A single unitary of shape [3, 3, 3, 3]
+    :rtype: Sequence[Gate]
+    """
+    one_leaked = np.zeros([9], dtype=cons.npdtype)
+    one_leaked[[5, 7]] = 1.0  # |12> and |21>
+    phase = backend.exp(1j * backend.cast(backend.convert_to_tensor(phi), dtypestr))
+    rest = backend.convert_to_tensor(1 - one_leaked)
+    diagonal = rest + phase * backend.convert_to_tensor(one_leaked)
+    unitary = backend.reshape(backend.diagflat(diagonal), [3] * 4)
+    return KrausList([Gate(unitary)], name="leakedphase", is_unitary=True)
+
+
+def pairleakagechannel(p20: float, p02: float = 0.0) -> Sequence[Gate]:
+    r"""
+    Return the leakage channel of two qubits in :math:`\vert 11 \rangle`, e.g. after a CZ
+    gate, in a circuit with ``leakage=True``. One qubit leaks and the other one falls to
+    :math:`\vert 0 \rangle`, by an exchange of :math:`\vert 11 \rangle` with
+    :math:`\vert 20 \rangle` and :math:`\vert 02 \rangle`. Thus :math:`\vert 20 \rangle` and
+    :math:`\vert 02 \rangle` also return to :math:`\vert 11 \rangle` with the same
+    probabilities, and into each other with a smaller one if both are nonzero. There is no
+    coherence between the leaked and the qubit levels after it.
+
+    :Example:
+
+    >>> c = tc.DMCircuit(2, leakage=True)
+    >>> c.x(0)
+    >>> c.x(1)
+    >>> c.cz(0, 1)
+    >>> c.pairleakage(0, 1, p20=0.02, p02=0.01)
+
+    :param p20: the probability from :math:`\vert 11 \rangle` to :math:`\vert 20 \rangle`,
+        i.e. that the first qubit leaks
+    :type p20: float
+    :param p02: the probability from :math:`\vert 11 \rangle` to :math:`\vert 02 \rangle`,
+        i.e. that the second qubit leaks, defaults to 0.0
+    :type p02: float, optional
+    :return: Kraus operators of shape [3, 3, 3, 3]
+    :rtype: Sequence[Gate]
+    """
+    levels = [backend.convert_to_tensor(v) for v in np.eye(9, dtype=cons.npdtype)]
+    both, leaked = levels[4], _sqrt(p20) * levels[6] + _sqrt(p02) * levels[2]
+    stay = _sqrt(1 - p20 - p02)
+    unitary = (
+        backend.convert_to_tensor(np.eye(9, dtype=cons.npdtype))
+        - (1 - stay) * backend.outer_product(both, both)
+        - 1j * backend.outer_product(leaked, both)
+        - 1j * backend.outer_product(both, leaked)
+        - backend.outer_product(leaked, leaked) / (1 + stay)
+    )
+    # each qubit is either leaked or not afterwards
+    projectors = [np.diag([1, 1, 0]), np.diag([0, 0, 1])]
+    kraus = [
+        backend.convert_to_tensor(np.kron(a, b).astype(cons.npdtype)) @ unitary
+        for a in projectors
+        for b in projectors
+    ]
+    return KrausList(
+        [Gate(backend.reshape(k, [3] * 4)) for k in kraus],
+        name="pairleakage",
+        is_unitary=False,
+    )
+
+
+def recorded_kraus(
+    kraus: Sequence[Tensor], kind: Optional[str] = None, is_unitary: bool = False
+) -> Sequence[Gate]:
+    """
+    The Kraus operators as given, to record a channel without the function creating it.
+
+    :param kraus: tensors of the Kraus operators
+    :type kraus: Sequence[Tensor]
+    :param kind: name of the channel, defaults to None
+    :type kind: Optional[str], optional
+    :param is_unitary: whether each operator is proportional to a unitary, defaults to False
+    :type is_unitary: bool, optional
+    :return: Kraus operators
+    :rtype: Sequence[Gate]
+    """
+    # numpy arrays if restored from json
+    kraus = [array_to_tensor(k) if isinstance(k, np.ndarray) else k for k in kraus]
+    return KrausList([Gate(k) for k in kraus], kind, is_unitary)
+
+
+def kraus_to_qir(kraus: Sequence[Gate], index: Sequence[int]) -> Dict[str, Any]:
+    """
+    The qir of a channel given by its Kraus operators.
+
+    :param kraus: Kraus operators
+    :type kraus: Sequence[Gate]
+    :param index: The qubits the channel acts on
+    :type index: Sequence[int]
+    :return: qir of the channel
+    :rtype: Dict[str, Any]
+    """
+    tensors = [
+        k.tensor if isinstance(k, tn.Node) else array_to_tensor(k) for k in kraus
+    ]
+    d = round(backend.sizen(tensors[0]) ** (0.5 / len(index)))
+    name = getattr(kraus, "name", None) or "general_kraus"
+    is_unitary = bool(getattr(kraus, "is_unitary", False))
+    return {
+        "index": index,
+        "name": name,
+        "is_channel": True,
+        "channel_f": recorded_kraus,
+        "channel_parameters": {
+            "kraus": [backend.reshaped(k, d) for k in tensors],
+            "kind": name,
+            "is_unitary": is_unitary,
+        },
+        "channel_unitary": is_unitary,
+    }
+
+
+def embed_kraus(kraus: Sequence[Gate], is_unitary: bool = False) -> Sequence[Gate]:
+    """
+    Embed qubit operators into qubits with a leaked level. The channel acts trivially
+    when any of its qubits is leaked.
+
+    :param kraus: Kraus operators on qubits
+    :type kraus: Sequence[Gate]
+    :param is_unitary: whether each operator is proportional to a unitary, in which case
+        their number is kept, defaults to False
+    :type is_unitary: bool, optional
+    :return: Kraus operators with dimension 3 for each leg
+    :rtype: Sequence[Gate]
+    """
+    ops = [k.tensor if isinstance(k, tn.Node) else k for k in kraus]
+    ops = [backend.cast(backend.convert_to_tensor(k), dtypestr) for k in ops]
+    ops = [backend.reshapem(k) for k in ops]
+    n = int(np.log2(ops[0].shape[0]) + 1e-9)
+    unleaked = np.all(np.indices([3] * n).reshape([n, -1]) < 2, axis=0)
+    basis = np.eye(3**n, dtype=cons.npdtype)[:, unleaked]
+    leaked = backend.convert_to_tensor(np.diag(1 - unleaked).astype(cons.npdtype))
+    right = backend.convert_to_tensor(basis.T)
+    left = backend.convert_to_tensor(basis)
+    embedded = [left @ k @ right for k in ops]
+    if is_unitary:
+        weights = [backend.sum(backend.abs(k) ** 2) / 2**n for k in ops]
+        embedded = [k + _sqrt(w) * leaked for k, w in zip(embedded, weights)]
+    else:
+        embedded.append(leaked)
+    return KrausList(
+        [Gate(backend.reshape(k, [3] * (2 * n))) for k in embedded],
+        name=getattr(kraus, "name", None),
+        is_unitary=is_unitary,
+    )
+
+
+def embed_diagonal(diag: Tensor) -> Tensor:
+    """
+    Same as :func:`embed_kraus` for the diagonal elements of a diagonal qubit gate.
+
+    :param diag: diagonal elements on qubits
+    :type diag: Tensor
+    :return: diagonal elements with dimension 3 for each leg, 1 when any qubit is leaked
+    :rtype: Tensor
+    """
+    diag = backend.reshape(backend.cast(diag, dtypestr), [-1])
+    n = int(np.log2(diag.shape[0]) + 1e-9)
+    unleaked = np.all(np.indices([3] * n).reshape([n, -1]) < 2, axis=0)
+    # positions in the original elements, the additional last one is for leaked qubits
+    index = np.where(unleaked, np.cumsum(unleaked) - 1, 2**n)
+    elements = backend.concat([diag, backend.ones([1], dtype=dtypestr)])
+    embedded = backend.gather1d(elements, backend.convert_to_tensor(index))
+    return backend.reshape(embedded, [3] * n)
+
+
+def leakage_basis() -> Any:
+    """
+    The five components of the density matrix of a qubit with a leaked level that remain
+    without coherence between the leaked and the qubit levels.
+
+    :return: Orthonormal rows of shape [5, 9] on the row-major vectorized density matrix:
+        I, X, Y, Z of the qubit levels and the leaked population
+    :rtype: Array
+    """
+    basis = np.zeros([5, 3, 3], dtype=cons.npdtype)
+    basis[0, :2, :2] = np.eye(2)
+    basis[1, :2, :2] = [[0, 1], [1, 0]]
+    basis[2, :2, :2] = [[0, 1j], [-1j, 0]]
+    basis[3, :2, :2] = np.diag([1, -1])
+    basis[:4] /= np.sqrt(2)
+    basis[4, 2, 2] = 1
+    return basis.reshape([5, 9])
+
+
+def kraus_to_leakage_super(kraus: Sequence[Gate]) -> Tensor:
+    """
+    Superoperator of a channel in :func:`leakage_basis`.
+
+    :param kraus: Kraus operators with dimension 3 for each leg
+    :type kraus: Sequence[Gate]
+    :return: Tensor with dimension 5 for each leg, the output legs first
+    :rtype: Tensor
+    """
+    superop = kraus_to_super_gate(kraus)
+    n = int(np.log(superop.shape[0]) / np.log(9) + 1e-9)
+    order = [i + k for i in range(n) for k in (0, n)]
+    order += [2 * n + i for i in order]
+    superop = backend.transpose(backend.reshape(superop, [3] * (4 * n)), order)
+    basis = reduce(np.kron, [leakage_basis()] * n)
+    left = backend.convert_to_tensor(basis)
+    right = backend.convert_to_tensor(basis.conj().T)
+    superop = left @ backend.reshape(superop, [9**n, 9**n]) @ right
+    return backend.reshape(superop, [5] * (2 * n))
 
 
 def _collect_channels() -> Sequence[str]:

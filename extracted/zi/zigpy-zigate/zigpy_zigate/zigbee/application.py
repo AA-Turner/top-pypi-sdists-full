@@ -47,7 +47,7 @@ class ControllerApplication(zigpy.application.ControllerApplication):
             await api.set_time()
 
             (_, version), lqi = await api.version()
-        except Exception:
+        except (Exception, asyncio.CancelledError):
             await api.disconnect()
             raise
 
@@ -186,6 +186,8 @@ class ControllerApplication(zigpy.application.ControllerApplication):
             except zigpy.exceptions.NetworkNotFormed as e:
                 if attempt == 2:
                     raise zigpy.exceptions.FormationFailure() from e
+            else:
+                break
 
     async def permit_with_link_key(self, node, link_key, time_s=60):
         LOGGER.warning("ZiGate does not support joins with link keys")
@@ -314,8 +316,10 @@ class ControllerApplication(zigpy.application.ControllerApplication):
                 addr_mode=t.ZIGPY_TO_ZIGATE_ADDR_MODE[packet.dst.addr_mode, ack],
                 radius=packet.radius,
             )
-        except NoResponseError:
-            raise zigpy.exceptions.DeliveryError("ZiGate did not respond to command")
+        except NoResponseError as exc:
+            raise zigpy.exceptions.DeliveryError(
+                "ZiGate did not respond to command"
+            ) from exc
 
         self._pending[tsn] = asyncio.get_running_loop().create_future()
 

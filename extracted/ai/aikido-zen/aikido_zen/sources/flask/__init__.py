@@ -1,12 +1,12 @@
 from weakref import ref
 from aikido_zen.context import Context, current_context
 from aikido_zen.helpers.get_argument import get_argument
+from aikido_zen.helpers.keep_all_values import keep_all_values
 from aikido_zen.sinks import on_import, patch_function, before_modify_return, after
 from .extract_cookies import extract_cookies_from_flask_request_and_save_data
 from .extract_query import extract_query_from_flask_request_and_save_data
 from .extract_view_args import extract_view_args_from_flask_request_and_save_data
 import aikido_zen.sources.functions.request_handler as funcs
-from aikido_zen.sources.functions.request_handler import pre_response as should_block
 from aikido_zen.sources.functions.response_with_context import (
     keep_context_for_body,
     record_file,
@@ -38,9 +38,11 @@ def _body_read_after(func, instance, args, kwargs, return_value):
     if context is None:
         return
     form = instance.__dict__.get("form")
-    if form and context.body is not form:
-        context.set_body(form)
-        context.parsed_userinput.pop("body", None)
+    if form:
+        body = keep_all_values(form)
+        if context.body != body:
+            context.set_body(body)
+            context.parsed_userinput.pop("body", None)
     elif context.body is None and return_value:
         context.set_body(return_value)
 
@@ -60,14 +62,12 @@ def _call(func, instance, args, kwargs):
     # Old requests may outlive their response; avoid retaining our captured data.
     environ["aikido_zen.context"] = ref(context1)
     context1.set_as_current_context()
-    funcs.request_handler(stage="init")
 
-    # Checks for blocked IPs, blocked UAs, ...
-    should_block_current_request = should_block()
-    if should_block_current_request is not None:
+    blocked = funcs.request_handler(stage="pre_response")
+    if blocked is not None:
         from flask import Response
 
-        msg, status_code = should_block_current_request
+        msg, status_code = blocked
         try:
             return Response(msg, status=status_code, mimetype="text/plain")(
                 environ, start_response

@@ -14,6 +14,7 @@ from typing import Any, cast
 
 from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
+from cayu._runtime_notes import begins_with_runtime_note
 from cayu._validation import (
     canonical_durable_json_bytes,
     copy_durable_record,
@@ -2897,11 +2898,14 @@ def _latest_user_message(messages: list[Message]) -> tuple[int, str, str, str | 
 
 
 def _message_text(message: Message, *, ignored_manifest: str | None = None) -> str:
-    return "\n".join(
-        part.text
+    texts = [
+        part
         for part in message.content
-        if type(part) is TextPart and part.text != ignored_manifest
-    ).strip()
+        if not (type(part) is TextPart and part.text == ignored_manifest)
+    ]
+    # A note of the runtime isn't what the user asks about.
+    said = texts[1:] if begins_with_runtime_note(texts) else texts
+    return "\n".join(part.text for part in said if type(part) is TextPart).strip()
 
 
 def _message_digest(message: Message, *, ignored_manifest: str | None = None) -> str:
@@ -4373,7 +4377,7 @@ def _policy_request_with_memory(
     state: dict[str, Any] | None,
     current_texts: list[str],
 ) -> ContextRequest:
-    """Use dispatch's memory placement for estimates, counts and cache prefixes."""
+    """Use dispatch's memory placement for local estimates and cache prefixes."""
 
     if not retained_placements and (state is None or not current_texts):
         return request
@@ -4401,7 +4405,9 @@ def _policy_request_with_memory(
             )
         return projected
 
-    return _with_runtime_projection(request, place)
+    # Candidate prompts have no committed exposure record. Use the local
+    # estimate until the selected prompt can cross the model dispatch fence.
+    return _with_runtime_projection(request.model_copy(update={"count_input_tokens": None}), place)
 
 
 async def _advance_recall_history(

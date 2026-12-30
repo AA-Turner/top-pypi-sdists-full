@@ -1,8 +1,10 @@
+# Python internals
 from http import HTTPStatus
 from typing import Any
 from urllib.parse import quote
 from uuid import UUID
 
+# Other libraries
 import httpx
 
 from ... import errors
@@ -16,6 +18,7 @@ def _get_kwargs(
     workspace_id: UUID,
     job_id: UUID,
 ) -> dict[str, Any]:
+
     _kwargs: dict[str, Any] = {
         "method": "post",
         "url": "/api/v1/workspaces/{workspace_id}/jobs/{job_id}/-resume".format(
@@ -94,8 +97,6 @@ def sync_detailed(
     the whole period the job was paused for. An externally controlled job answers 409 with
     `externally_controlled`. Idempotent.
 
-    Requires the developer role (or higher) in the workspace.
-
     Args:
         workspace_id (UUID):
         job_id (UUID):
@@ -131,8 +132,6 @@ def sync(
     the whole period the job was paused for. An externally controlled job answers 409 with
     `externally_controlled`. Idempotent.
 
-    Requires the developer role (or higher) in the workspace.
-
     Args:
         workspace_id (UUID):
         job_id (UUID):
@@ -162,8 +161,6 @@ async def asyncio_detailed(
     Resumes a paused job, so the scheduler starts it again. The first run after resuming covers
     the whole period the job was paused for. An externally controlled job answers 409 with
     `externally_controlled`. Idempotent.
-
-    Requires the developer role (or higher) in the workspace.
 
     Args:
         workspace_id (UUID):
@@ -197,8 +194,6 @@ async def asyncio(
     Resumes a paused job, so the scheduler starts it again. The first run after resuming covers
     the whole period the job was paused for. An externally controlled job answers 409 with
     `externally_controlled`. Idempotent.
-
-    Requires the developer role (or higher) in the workspace.
 
     Args:
         workspace_id (UUID):

@@ -27,7 +27,10 @@ from excel_mcp.calc.values import (
 
 @function("AVERAGE")
 def average(*args: Value) -> float:
-    values = numbers(args)
+    return mean(numbers(args))
+
+
+def mean(values: list[float]) -> float:
     if not values:
         raise FormulaError(DIV0)
     return naive_sum(values) / len(values)
@@ -81,7 +84,7 @@ def a_values(args: tuple[Value, ...], text_in_arrays: bool = False) -> list[floa
                 if isinstance(v, ExcelError):
                     raise FormulaError(v)
                 if is_number(v):
-                    found.append(float(v))  # pyright: ignore[reportArgumentType]
+                    found.append(float(v))
                 elif text_in_arrays and isinstance(v, str):
                     found.append(0.0)
         else:
@@ -91,10 +94,7 @@ def a_values(args: tuple[Value, ...], text_in_arrays: bool = False) -> list[floa
 
 @function("AVERAGEA")
 def averagea(*args: Value) -> float:
-    values = a_values(args, text_in_arrays=True)
-    if not values:
-        raise FormulaError(DIV0)
-    return naive_sum(values) / len(values)
+    return mean(a_values(args, text_in_arrays=True))
 
 
 @function("MAXA")
@@ -127,7 +127,7 @@ def mode(*args: Value) -> float:
     return next(v for v in values if counts[v] == best)
 
 
-def _variance(values: list[float], sample: bool) -> float:
+def variance(values: list[float], sample: bool) -> float:
     n = len(values)
     if n < (2 if sample else 1):
         raise FormulaError(DIV0)
@@ -137,22 +137,22 @@ def _variance(values: list[float], sample: bool) -> float:
 
 @function("VAR.S", "VAR")
 def var_s(*args: Value) -> float:
-    return _variance(numbers(args), sample=True)
+    return variance(numbers(args), sample=True)
 
 
 @function("VAR.P", "VARP")
 def var_p(*args: Value) -> float:
-    return _variance(numbers(args), sample=False)
+    return variance(numbers(args), sample=False)
 
 
 @function("STDEV.S", "STDEV")
 def stdev_s(*args: Value) -> float:
-    return math.sqrt(_variance(numbers(args), sample=True))
+    return math.sqrt(variance(numbers(args), sample=True))
 
 
 @function("STDEV.P", "STDEVP")
 def stdev_p(*args: Value) -> float:
-    return math.sqrt(_variance(numbers(args), sample=False))
+    return math.sqrt(variance(numbers(args), sample=False))
 
 
 @function("DEVSQ")
@@ -160,7 +160,7 @@ def devsq(*args: Value) -> float:
     values = numbers(args)
     if not values:
         raise FormulaError(NUM)
-    return _variance(values, sample=False) * len(values)
+    return variance(values, sample=False) * len(values)
 
 
 @function("AVEDEV")
@@ -188,19 +188,18 @@ def harmean(*args: Value) -> float:
     return len(values) / naive_sum(1 / v for v in values)
 
 
-@function("LARGE")
+@function("LARGE", omitted={0: 0})
 def large(array: Value, k: Value) -> float:
-    values = sorted(array_numbers(array), reverse=True)
-    rank = to_number(scalar(k))
-    position = math.ceil(rank)
-    if rank < 1 or position > len(values):
-        raise FormulaError(NUM)
-    return values[position - 1]
+    return _kth(array, k, reverse=True)
 
 
-@function("SMALL")
+@function("SMALL", omitted={0: 0})
 def small(array: Value, k: Value) -> float:
-    values = sorted(array_numbers(array))
+    return _kth(array, k, reverse=False)
+
+
+def _kth(array: Value, k: Value, reverse: bool) -> float:
+    values = sorted(array_numbers(array), reverse=reverse)
     rank = to_number(scalar(k))
     position = math.ceil(rank)
     if rank < 1 or position > len(values):
@@ -249,17 +248,17 @@ def _percentile(values: list[float], k: float, exclusive: bool) -> float:
     return ordered[low] + (position - low) * (ordered[high] - ordered[low])
 
 
-@function("PERCENTILE.INC", "PERCENTILE")
+@function("PERCENTILE.INC", "PERCENTILE", omitted={0: 0})
 def percentile_inc(array: Value, k: Value) -> float:
     return _percentile(array_numbers(array), to_number(scalar(k)), exclusive=False)
 
 
-@function("PERCENTILE.EXC")
+@function("PERCENTILE.EXC", omitted={0: 0})
 def percentile_exc(array: Value, k: Value) -> float:
     return _percentile(array_numbers(array), to_number(scalar(k)), exclusive=True)
 
 
-@function("QUARTILE.INC", "QUARTILE")
+@function("QUARTILE.INC", "QUARTILE", omitted={0: 0})
 def quartile_inc(array: Value, quart: Value) -> float:
     q = to_int(scalar(quart))
     if not 0 <= q <= 4:
@@ -267,7 +266,7 @@ def quartile_inc(array: Value, quart: Value) -> float:
     return _percentile(array_numbers(array), q / 4, exclusive=False)
 
 
-@function("QUARTILE.EXC")
+@function("QUARTILE.EXC", omitted={0: 0})
 def quartile_exc(array: Value, quart: Value) -> float:
     q = to_int(scalar(quart))
     if not 1 <= q <= 3:
@@ -279,32 +278,31 @@ def _percent_rank(array: Value, x: Value, significance: Value, exclusive: bool) 
     values = sorted(array_numbers(array))
     target, digits = to_number(scalar(x)), to_int(scalar(significance))
     n = len(values)
-    if digits < 1 or not n:
+    if n == 1 and target == values[0]:
+        return 1.0
+    if not n:
         raise FormulaError(NUM)
     if target < values[0] or target > values[-1]:
         raise FormulaError(NA)
+    if digits < 1:
+        raise FormulaError(NUM)
     below = sum(v < target for v in values)
     if target in values:
         position = float(below)
     else:
         low, high = values[below - 1], values[below]
         position = below - 1 + (target - low) / (high - low)
-    if exclusive:
-        rank = (position + 1) / (n + 1)
-    elif n == 1:
-        raise FormulaError(DIV0)
-    else:
-        rank = position / (n - 1)
+    rank = (position + 1) / (n + 1) if exclusive else position / (n - 1)
     scale = 10**digits
     return math.floor(rank * scale + 1e-9) / scale
 
 
-@function("PERCENTRANK.INC", "PERCENTRANK", omitted={2: 3})
+@function("PERCENTRANK.INC", "PERCENTRANK", omitted={0: 0, 2: 3})
 def percentrank_inc(array: Value, x: Value, significance: Value = 3) -> float:
     return _percent_rank(array, x, significance, exclusive=False)
 
 
-@function("PERCENTRANK.EXC", omitted={2: 3})
+@function("PERCENTRANK.EXC", omitted={0: 0, 2: 3})
 def percentrank_exc(array: Value, x: Value, significance: Value = 3) -> float:
     return _percent_rank(array, x, significance, exclusive=True)
 

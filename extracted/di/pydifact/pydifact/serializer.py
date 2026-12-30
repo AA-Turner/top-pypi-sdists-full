@@ -19,9 +19,10 @@
 # LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 # THE SOFTWARE.
-from pydifact.control.characters import Characters
 import re
 
+from pydifact.control.characters import Characters
+from pydifact.exceptions import EDISyntaxError
 from pydifact.segments import Segment
 
 
@@ -56,17 +57,9 @@ class Serializer:
 
         # first, check if UNA header is wanted.
         if with_una_header:
-            if not segments:
-                return self.characters.service_string_advice
-            else:
-                collection_parts += [self.characters.service_string_advice]
-                if break_lines:
-                    collection_parts += ["\n"]
-
-        else:
-            # no una header wanted!
-            if not segments:
-                return ""
+            collection_parts += [self.characters.service_string_advice]
+            if break_lines:
+                collection_parts += ["\n"]
 
         # iter through all segments
         for segment in segments:
@@ -106,5 +99,13 @@ class Serializer:
             string,
             type(string),
         )
+
+        if not self.characters.has_escape_character:
+            if any(char in string for char in self.replace_map if char != " "):
+                raise EDISyntaxError(
+                    f"'{string}' contains a control character, but no escape "
+                    "character is defined."
+                )
+            return string
 
         return self.regexp.sub(lambda match: self.replace_map[match.group(0)], string)

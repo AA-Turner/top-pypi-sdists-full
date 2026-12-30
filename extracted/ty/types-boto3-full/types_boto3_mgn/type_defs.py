@@ -362,6 +362,7 @@ __all__ = (
     "ReplicationConfigurationTemplateResponseTypeDef",
     "ReplicationConfigurationTemplateTypeDef",
     "ReplicationConfigurationTypeDef",
+    "ResourceConfigurationTypeDef",
     "ResponseMetadataTypeDef",
     "ResumeReplicationRequestTypeDef",
     "RetryDataReplicationRequestTypeDef",
@@ -420,6 +421,7 @@ __all__ = (
     "StartTestResponseTypeDef",
     "StopReplicationRequestTypeDef",
     "StorageConfigurationTypeDef",
+    "SubnetConfigurationTypeDef",
     "TagResourceRequestTypeDef",
     "TargetNetworkTypeDef",
     "TargetNetworkUpdateTypeDef",
@@ -1202,6 +1204,10 @@ class ReplicationConfigurationReplicatedDiskTypeDef(TypedDict):
     stagingDiskType: NotRequired[ReplicationConfigurationReplicatedDiskStagingDiskTypeType]
     iops: NotRequired[int]
     throughput: NotRequired[int]
+
+
+class SubnetConfigurationTypeDef(TypedDict):
+    availabilityZoneID: NotRequired[str]
 
 
 class ResumeReplicationRequestTypeDef(TypedDict):
@@ -2341,6 +2347,10 @@ class TemplateActionDocumentTypeDef(TypedDict):
     category: NotRequired[ActionCategoryType]
 
 
+class ResourceConfigurationTypeDef(TypedDict):
+    subnet: NotRequired[SubnetConfigurationTypeDef]
+
+
 class SecurityGroupConfigurationOutputTypeDef(TypedDict):
     associations: NotRequired[SecurityGroupAssociationsOutputTypeDef]
 
@@ -2916,6 +2926,7 @@ class NetworkMigrationMapperSegmentConstructTypeDef(TypedDict):
     properties: NotRequired[dict[str, str]]
     enrichedProperties: NotRequired[dict[str, dict[str, Any]]]
     configuration: NotRequired[OperationConfigurationUnionOutputTypeDef]
+    resourceConfiguration: NotRequired[ResourceConfigurationTypeDef]
 
 
 SecurityGroupConfigurationUnionTypeDef = Union[

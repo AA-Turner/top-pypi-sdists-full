@@ -7,10 +7,14 @@ from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable, Mappi
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any, Literal, Protocol
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 from cayu.deadlines import ExecutionDeadline
 from cayu.tasks.handler_cancellation import _captured_task_cancellation
+
+if TYPE_CHECKING:
+    from cayu.external_agents._kept import Keep, KeptRun
+    from cayu.external_agents._sandbox_kept import SandboxKeepBase
 
 
 @dataclass(frozen=True)
@@ -72,6 +76,14 @@ class ExternalAgentContext:
     _inside_task_handler: Callable[[], AbstractContextManager[None]] = field(
         default_factory=_captured_task_cancellation, init=False, repr=False
     )
+    # Drains buffered CLI observations before checking budget outside the adapter's loop.
+    _drain_observations: list[Callable[[], Awaitable[None]]] = field(
+        default_factory=list, init=False, repr=False
+    )
+    # Whether what ``check_budget`` raised ends the run by itself.
+    ends_run: Callable[[Exception], bool] | None = field(default=None, repr=False)
+    # For a launcher with ``keep_in``; None when the run can't be kept.
+    kept: KeptRun | None = field(default=None, repr=False)
 
     async def allow_tool(self, name: str, arguments: dict[str, Any], call_id: str) -> bool:
         self.execution_deadline.require_admission("external tool authorization")
@@ -126,6 +138,9 @@ class ExternalAgentLaunch:
     # Why the sandbox's host stopped a guest process, if it did
     # (``RunnerInteractiveProcess.interrupted``). None: the launcher can't tell.
     interrupted: Callable[[], str | None] | None = None
+    # Set by a launcher with ``keep_in`` or ``keep=True``: its ``begin`` returns the
+    # program to start in place of ``executable``.
+    keep: Keep | SandboxKeepBase | None = None
 
     def protect_secrets(self, protector: Callable[[str], None] | None) -> None:
         if protector is not None:

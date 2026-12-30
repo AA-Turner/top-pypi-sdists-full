@@ -456,15 +456,10 @@ fn sync_frozen_returns_exit_code_two() {
     let dir = TempDir::new().unwrap();
     let source = create_source(&dir, "base", &[("coder", "# v1")], &[]);
 
-    let _agents_dir = dir.child("project").child(".agents");
-    mars()
-        .args([
-            "init",
-            "--root",
-            dir.child("project").path().to_str().unwrap(),
-        ])
-        .assert()
-        .success();
+    // Without a Mars floor, `mars.lock` records package files, so an edited one counts as a change.
+    dir.child("project/mars.toml")
+        .write_str("[settings]\n")
+        .unwrap();
 
     mars()
         .args([
@@ -533,21 +528,6 @@ fn sync_mars_local_skill_overlay_overrides_mars_toml() {
     let source = create_source(&dir, "base", &[], &[("planning", source_skill)]);
 
     let project = dir.child("project");
-    mars()
-        .args(["init", ".codex", "--root", project.path().to_str().unwrap()])
-        .assert()
-        .success();
-
-    mars()
-        .args([
-            "add",
-            source.to_str().unwrap(),
-            "--root",
-            project.path().to_str().unwrap(),
-        ])
-        .assert()
-        .success();
-
     project
         .child("mars.toml")
         .write_str(&format!(
@@ -696,7 +676,10 @@ fn a_hidden_skill_is_loadable_in_a_harness_folder_while_an_agent_lists_it() {
         assert!(!flipped.contains("loadable"), "{flipped}");
         assert!(sync("").contains("already up to date"));
         let verbose = sync("--verbose");
-        assert!(verbose.contains("because `worker` lists it"), "{verbose}");
+        assert!(
+            verbose.contains("because agent `worker` needs it"),
+            "{verbose}"
+        );
         assert!(!verbose.contains("dropped for .opencode"), "{verbose}");
         offline_mars(dir.path())
             .args(["doctor", "--root", project.path().to_str().unwrap()])
@@ -1812,8 +1795,9 @@ fn link_force_adopts_unmanaged_collision_and_records_lock() {
         "# Planning from Mars"
     );
 
-    let lock =
-        mars_agents::lock::load(&mars_agents::layout::Layout::project(project.path())).unwrap();
+    let lock = mars_agents::lock::load(&mars_agents::layout::Layout::project(project.path()))
+        .unwrap()
+        .installed;
     assert!(lock.contains_output(".agents", "skills/planning"));
 }
 
@@ -2060,7 +2044,7 @@ fn sync_keeps_a_hook_entry_the_user_edited_in_a_dropped_target() {
 fn give_cursor_the_claude_skills(project: &assert_fs::fixture::ChildPath) {
     let mut lock =
         mars_agents::lock::load(&mars_agents::layout::Layout::project(project.path())).unwrap();
-    for item in lock.items.values_mut() {
+    for item in lock.installed.items.values_mut() {
         let claude: Vec<_> = item
             .outputs
             .iter()
@@ -2084,7 +2068,7 @@ fn give_cursor_the_claude_skills(project: &assert_fs::fixture::ChildPath) {
     mars_agents::lock::write(
         &mars_agents::layout::Layout::project(project.path()),
         &lock,
-        &lock.recorded_targets(),
+        &mars_agents::lock::SharedLock::Records(Box::new(lock.installed.clone())),
     )
     .unwrap();
 }

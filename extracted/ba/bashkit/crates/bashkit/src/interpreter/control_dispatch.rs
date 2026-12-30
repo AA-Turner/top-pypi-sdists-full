@@ -35,6 +35,24 @@ macro_rules! control_clause {
             .await?
     };
 }
+/// An error in a `for ((;;))` clause ends the loop.
+macro_rules! end_failed_clause {
+    ($shell:ident, $acc:ident) => {
+        if let Some(mut failed) = $shell.take_failed_clause() {
+            // The loop's output so far may have been streamed.
+            $shell
+                .maybe_emit_output(&failed.stdout, &failed.stderr, $shell.output_emit_count)
+                .await?;
+            $acc.append_output(&mut failed, &$shell.execution_budget)?;
+            return Ok(ExecResult {
+                exit_code: failed.exit_code,
+                control_flow: failed.control_flow,
+                errexit_suppressed: true,
+                ..$acc.finish()
+            });
+        }
+    };
+}
 macro_rules! control_compound {
     (plain, $shell:ident, $compound:ident) => {
         $shell.execute_compound($compound)
@@ -66,7 +84,6 @@ macro_rules! sequence_body {
         for (_index, command) in $commands.iter().enumerate() {
             sequence_yield!($kind, $shell);
             let emit_before = $shell.output_emit_count;
-            $shell.sequence_accum = (stdout.len(), stderr.len());
             let mut result = list_command!($kind, $shell, command, _index $(, $prepared)?).await?;
             if $shell.merge_stderr {
                 $shell.merge_stderr_into_stdout(&mut result)?;
@@ -75,7 +92,7 @@ macro_rules! sequence_body {
             $shell.maybe_emit_output(&result.stdout, &result.stderr, emit_before)
                 .await?;
             if $shell.retain_streamed_output() {
-                $shell.append_output(&mut stdout, &mut stderr, &result.stdout, &result.stderr, false)?;
+                $shell.append_output(&mut stdout, &mut stderr, &mut result.stdout, &mut result.stderr, false)?;
             }
             exit_code = result.exit_code;
             $shell.last_exit_code = exit_code;
@@ -96,7 +113,9 @@ macro_rules! sequence_body {
             // result.errexit_suppressed (e.g. AND-OR lists).
             let suppress = result.errexit_suppressed;
             if $check_errexit && $shell.errexit_active() && exit_code != 0 && !suppress {
-                $shell.errexit_fired = true;
+                $shell.ending.unwinds &= !$shell.ending.in_function;
+                $shell.ending.errexit_failed = true;
+                // A function that ends the shell does so with all redirects.
                 return Ok(ExecResult {
                     stdout,
                     stderr,
@@ -136,6 +155,7 @@ macro_rules! arithmetic_for_body {
                 }
             }
             control_clause!($kind, $shell, &$arith_for.init, 0, true $(, $prepared)?);
+            end_failed_clause!($shell, acc);
         }
 
         $shell.counters.enter_loop();
@@ -156,6 +176,7 @@ macro_rules! arithmetic_for_body {
                 }
                 if !$arith_for.condition.is_empty() {
                     let cond_result = control_clause!($kind, $shell, &$arith_for.condition, 1, false $(, $prepared)?);
+                    end_failed_clause!($shell, acc);
                     if cond_result == 0 {
                         break;
                     }
@@ -191,6 +212,7 @@ macro_rules! arithmetic_for_body {
                         }
                     }
                     control_clause!($kind, $shell, &$arith_for.step, 2, true $(, $prepared)?);
+                    end_failed_clause!($shell, acc);
                 }
             }
 
@@ -198,7 +220,7 @@ macro_rules! arithmetic_for_body {
             // body. Preserve that order in buffered execution too; prepending
             // them to the finished loop moves them ahead of its first output.
             if let Some(debug) = debug.take() {
-                acc.append_output(&ExecResult {
+                acc.append_output(&mut ExecResult {
                     stdout: debug.stdout,
                     stderr: debug.stderr,
                     ..Default::default()
@@ -231,7 +253,11 @@ macro_rules! for_body {
                 // Brace expansion runs first, on the unexpanded word.
                 let braced = $shell.brace_expand_word(w0);
                 for w in braced.as_deref().unwrap_or(std::slice::from_ref(w0)) {
-                    let fields = $shell.expand_word_to_fields(w).await?;
+                    let condition = std::mem::take(&mut $shell.condition_sequence_depth);
+                    let fields = $shell.expand_word_to_glob_fields(w).await;
+                    $shell.condition_sequence_depth = condition;
+                    $shell.finish_expansion()?;
+                    let (fields, escaped) = fields?;
 
                     // Quoted words skip brace/glob expansion — unless the
                     // word has unquoted glob chars (e.g. `"$var"*.ext`)
@@ -243,15 +269,14 @@ macro_rules! for_body {
                     for expanded in fields {
                         for item in [expanded] {
                             match $shell
-                                .expand_glob_item(&item, w.quoted && w.has_unquoted_glob)
+                                .expand_glob_item(&item, escaped)
                                 .await
                             {
                                 Ok(items) => vals.extend(items),
                                 Err(pat) => {
-                                    $shell.last_exit_code = 1;
-                                    return Ok(ExecResult::err(
+                                    // As for a simple command: the line ends.
+                                    return Err(crate::error::Error::LineAbort(
                                         $shell.diag(format!("no match: {pat}\n")),
-                                        1,
                                     ));
                                 }
                             }
@@ -340,7 +365,7 @@ macro_rules! condition_loop_body {
 
                 // Check $condition (no errexit - conditions are expected to fail)
                 let emit_before_cond = $shell.output_emit_count;
-                let condition_result = control_condition!($kind, $shell, $condition, 0 $(, $prepared)?).await?;
+                let mut condition_result = control_condition!($kind, $shell, $condition, 0 $(, $prepared)?).await?;
                 // Condition commands produce visible output (e.g., `while cat <<EOF; do ... done`)
                 $shell.maybe_emit_output(
                     &condition_result.stdout,
@@ -348,7 +373,7 @@ macro_rules! condition_loop_body {
                     emit_before_cond,
                 )
                 .await?;
-                acc.append_output(&condition_result, &$shell.execution_budget)?;
+                acc.append_output(&mut condition_result, &$shell.execution_budget)?;
                 // `while break; do` leaves the loop from its $condition.
                 if condition_result.control_flow != ControlFlow::None {
                     match acc.accumulate(ExecResult {
@@ -407,8 +432,8 @@ macro_rules! if_body {
         let mut cond_stderr = crate::StreamData::new();
 
         // Execute condition (no errexit checking - conditions are expected to fail)
-        let condition_result = control_condition!($kind, $shell, &$if_cmd.condition, 0 $(, $prepared)?).await?;
-        $shell.append_output(&mut cond_stdout, &mut cond_stderr, &condition_result.stdout, &condition_result.stderr, false)?;
+        let mut condition_result = control_condition!($kind, $shell, &$if_cmd.condition, 0 $(, $prepared)?).await?;
+        $shell.append_output(&mut cond_stdout, &mut cond_stderr, &mut condition_result.stdout, &mut condition_result.stderr, false)?;
         // `exit`/`return`/`break` (or a fatal expansion error) inside the
         // condition ends the `if` with that control flow.
         if condition_result.control_flow != ControlFlow::None {
@@ -424,7 +449,7 @@ macro_rules! if_body {
         if condition_result.exit_code == 0 {
             // Condition succeeded, execute then branch
             let mut result = control_body!($kind, $shell, &$if_cmd.then_branch, 1 $(, $prepared)?).await?;
-            $shell.append_output(&mut cond_stdout, &mut cond_stderr, &result.stdout, &result.stderr, false)?;
+            $shell.append_output(&mut cond_stdout, &mut cond_stderr, &mut result.stdout, &mut result.stderr, false)?;
             result.stdout = cond_stdout;
             result.stderr = cond_stderr;
             return Ok(result);
@@ -432,8 +457,8 @@ macro_rules! if_body {
 
         // Check elif branches
         for (_index, (elif_condition, elif_body)) in $if_cmd.elif_branches.iter().enumerate() {
-            let elif_result = control_condition!($kind, $shell, elif_condition, 2 + _index * 2 $(, $prepared)?).await?;
-            $shell.append_output(&mut cond_stdout, &mut cond_stderr, &elif_result.stdout, &elif_result.stderr, false)?;
+            let mut elif_result = control_condition!($kind, $shell, elif_condition, 2 + _index * 2 $(, $prepared)?).await?;
+            $shell.append_output(&mut cond_stdout, &mut cond_stderr, &mut elif_result.stdout, &mut elif_result.stderr, false)?;
             if elif_result.control_flow != ControlFlow::None {
                 return Ok(ExecResult {
                     stdout: cond_stdout,
@@ -446,7 +471,7 @@ macro_rules! if_body {
 
             if elif_result.exit_code == 0 {
                 let mut result = control_body!($kind, $shell, elif_body, 3 + _index * 2 $(, $prepared)?).await?;
-                $shell.append_output(&mut cond_stdout, &mut cond_stderr, &result.stdout, &result.stderr, false)?;
+                $shell.append_output(&mut cond_stdout, &mut cond_stderr, &mut result.stdout, &mut result.stderr, false)?;
                 result.stdout = cond_stdout;
                 result.stderr = cond_stderr;
                 return Ok(result);
@@ -456,7 +481,7 @@ macro_rules! if_body {
         // Execute else branch if present
         if let Some(else_branch) = &$if_cmd.else_branch {
             let mut result = control_body!($kind, $shell, else_branch, 2 + $if_cmd.elif_branches.len() * 2 $(, $prepared)?).await?;
-            $shell.append_output(&mut cond_stdout, &mut cond_stderr, &result.stdout, &result.stderr, false)?;
+            $shell.append_output(&mut cond_stdout, &mut cond_stderr, &mut result.stdout, &mut result.stderr, false)?;
             result.stdout = cond_stdout;
             result.stderr = cond_stderr;
             return Ok(result);
@@ -482,58 +507,60 @@ macro_rules! compound_redirect_body {
                 $shell.current_line = line;
             }
             // Process input redirections before executing $compound.
-            // WTF: a coproc fd as a $compound's stdin (`while read l; do
-            // ...; done <&${C[0]}`) is read to end of input up front, not
-            // line by line as the loop runs.
             let stdin_setup = match $shell
-                .process_input_redirections(None, $redirects, StdinDemand::All, HighFdStdin::Any)
+                .process_input_redirections(
+                    None,
+                    $redirects,
+                    InputUse {
+                        share: true,
+                        parts: InParts::Shared,
+                        ..InputUse::of(StdinDemand::All)
+                    },
+                )
                 .await
             {
                 Ok(s) => s,
                 Err(crate::error::Error::CommandFailure(msg)) => {
+                    $shell.compound_redirect_failed = true;
                     return Ok(ExecResult::err(msg, 1));
                 }
                 Err(e) => return Err(e),
             };
-            // Keep stdin's byte/text storage admitted through the body.
-            let _stdin_storage = stdin_setup.stdin_lease;
             let stdin = stdin_setup.stdin;
             // An input of its own replaces the whole stdin: the body must
             // not read on into the enclosing pipe once it is used up.
-            let stdin_scope = stdin.map(|stdin| $shell.enter_own_stdin(Some(stdin)));
+            let stdin_scope = match stdin_setup.shared {
+                Some(fd) => Some(StdinScope::Own(std::mem::replace(
+                    &mut $shell.stdin,
+                    fd.source.clone(),
+                ))),
+                None => stdin.map(|stdin| $shell.enter_own_stdin(Some(stdin))),
+            };
 
-            // Suspend output callback while output $redirects are active
-            // so that maybe_emit_output inside the $compound body does not
-            // leak output that will be redirected (e.g. `{ cmd; } 2>/dev/null`).
-            let region = $shell.enter_output_region($redirects);
+            let mut region = match $shell.enter_output_region($redirects).await {
+                Ok(Ok(region)) => region,
+                failed => {
+                    if let Some(scope) = stdin_scope {
+                        $shell.leave_stdin(scope);
+                    }
+                    $shell.output_routed = false;
+                    $shell.compound_redirect_failed = true;
+                    return Ok(failed?.err().unwrap_or_default());
+                }
+            };
 
-            let has_dup_output = $redirects.iter().any(|r| r.kind == RedirectKind::DupOutput);
-            let has_file_redirect = $redirects.iter().any(|r| {
-                matches!(
-                    r.kind,
-                    RedirectKind::Output
-                        | RedirectKind::Clobber
-                        | RedirectKind::Append
-                        | RedirectKind::OutputBoth
-                )
-            });
-            let capture_pending_fd = (has_dup_output && has_file_redirect)
-                || redirection::has_high_fd_file_redirect($redirects);
-            if capture_pending_fd {
-                if $shell.pending_fd_capture_depth == 0 {
-                    $shell.clear_pending_fd_redirect_state();
-                }
-                $shell.pending_fd_capture_depth += 1;
+            let live = $shell.begin_live_region(&mut region);
+            let body = control_compound!($kind, $shell, $compound $(, $prepared)?);
+            let mut result = match &live {
+                Some(live) => Box::pin(live.run(body)).await,
+                None => body.await,
+            };
+            let passed_on = $shell.end_live_region(live, &mut region, &mut result);
+            if !$redirects.is_empty() {
+                let fails = !matches!($compound, CompoundCommand::Subshell(_));
+                $shell.run_exit_trap_in_place(&mut result, fails).await;
             }
-            let result = control_compound!($kind, $shell, $compound $(, $prepared)?).await;
-            if capture_pending_fd {
-                $shell.pending_fd_capture_depth = $shell.pending_fd_capture_depth.saturating_sub(1);
-                if result.is_err() {
-                    $shell.clear_pending_fd_redirect_state();
-                }
-            }
-            // Restore callback before applying redirections
-            $shell.leave_output_region(region);
+            let output = $shell.leave_output_region(region, &mut result);
             if let Some(scope) = stdin_scope {
                 $shell.leave_stdin(scope);
             }
@@ -544,7 +571,9 @@ macro_rules! compound_redirect_body {
                 if let Some(line) = end_line {
                     $shell.current_line = line;
                 }
-                $shell.apply_redirections(result, $redirects).await
+                let result = $shell.write_region_output(result, output).await;
+                $shell.output_routed = false;
+                $shell.end_passed_on(passed_on, result?).await
             }
         })
     }};
@@ -573,14 +602,8 @@ impl Interpreter {
         prepared: script_plan::PreparedControl<'a, 'a>,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<ExecResult>> + Send + 'a>> {
         Box::pin(async move {
-            // Prepared compounds have no own redirects, but retain the same
-            // lexical fd-scope boundary as the ordinary compound wrapper.
-            let scope_len = self.fd_redirect_scope.len();
             let shell = &mut *self;
-            let result =
-                compound_redirect_body!(prepared, shell, compound, redirects, prepared).await;
-            self.fd_redirect_scope.truncate(scope_len);
-            result
+            compound_redirect_body!(prepared, shell, compound, redirects, prepared).await
         })
     }
 

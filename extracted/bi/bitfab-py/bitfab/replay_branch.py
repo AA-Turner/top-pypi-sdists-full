@@ -1,13 +1,13 @@
-"""The database branch a single replay item runs against.
+"""The database branch a single scenario run uses.
 
-``get_current_replay_branch()`` hands you one inside a replayed function when
+``get_current_replay_branch()`` hands you one inside the function being run when
 the source trace carried a DB snapshot reference and the Bitfab service
-resolved a branch from it. Outside a replay item, or when no branch was
+resolved a branch from it. Outside a scenario run, or when no branch was
 resolved, that accessor returns ``None`` and your code keeps reading
 ``os.environ["DATABASE_URL"]`` the normal way.
 
-Immutable and scoped to one item: the accessor builds it from the replay
-``ContextVar``, so parallel replay items each see their own branch and no
+Immutable and scoped to one item: the accessor builds it from the SDK's run context, a
+``ContextVar``, so parallel scenario runs each see their own branch and no
 lease state lives on a long-lived object.
 
 Internally the resolved per-item state is a ``DbBranchLease`` (the SDK/server
@@ -23,7 +23,7 @@ from typing import Any, TypedDict
 
 class DbBranchLease(TypedDict, total=False):
     """Per-item DB branch the Bitfab service resolved from the source trace's
-    ``db_snapshot_ref``. Carried on the replay context (camelCase keys, since
+    ``db_snapshot_ref``. Carried on the scenario run context (camelCase keys, since
     it arrives straight off the wire). ``neonBranchId`` is the literal Neon
     branch id; passing it to ``release_db_branch_lease`` deletes that branch.
     """
@@ -41,8 +41,8 @@ class DbBranchLease(TypedDict, total=False):
 
 
 class DbBranchOptions(TypedDict, total=False):
-    """How the DB snapshot branch each replay item runs against is sized and
-    warmed. Passed as ``client.replay(db_branch={...})``. Every key is
+    """How the DB snapshot branch each scenario run uses is sized and
+    warmed. Passed as ``client.run_scenarios(db_branch={...})``. Every key is
     optional, so this dict is only worth passing to override the mirror
     project's own sizing; to branch with those defaults, pass
     ``db_branch=True``.
@@ -51,7 +51,7 @@ class DbBranchOptions(TypedDict, total=False):
         min_cu: Autoscaling floor for the branch's compute, in Neon Compute
             Units (0.25 to 56). Omit to keep the mirror project's own default.
             Raise it when the mirror is provisioned smaller than the database
-            it stands in for, so replay latency reflects your code rather than
+            it stands in for, so a run's latency reflects your code rather than
             a cold, undersized branch.
         max_cu: Autoscaling ceiling, in Neon Compute Units. Equal to ``min_cu``
             pins the size, which keeps items comparable: otherwise a later item
@@ -59,7 +59,7 @@ class DbBranchOptions(TypedDict, total=False):
             better number for the same code.
         warmup_sql: SQL that warms the branch's cache. The server appends it to
             the branch's readiness check, so it runs BEFORE your function sees
-            the branch and its time is not charged to the replayed call.
+            the branch and its time is not charged to your function's call.
             Invalid SQL fails the branch rather than silently leaving it cold.
     """
 
@@ -94,7 +94,7 @@ _LEASE_FIELDS = (
 
 
 class ReplayBranch:
-    """The database branch resolved for the replay item currently running."""
+    """The database branch resolved for the current scenario run."""
 
     # __slots__ is load-bearing, not an optimization: without it the instance
     # grows a __dict__ carrying _url, and anything that walks it (a logged
@@ -159,10 +159,10 @@ class ReplayBranch:
     @property
     def database_url(self) -> str:
         """Connection string for this item's branch. Point your database client
-        at it instead of the live database for the duration of the replayed
+        at it instead of the live database for the duration of the
         call.
 
-        Reading it records on the trace that the replayed code obtained the
+        Reading it records on the trace that your code obtained the
         branch URL, which is what separates "a branch was provisioned" from
         "the branch was actually used". The other fields inspect the lease
         without exposing the connection string, so they deliberately do not

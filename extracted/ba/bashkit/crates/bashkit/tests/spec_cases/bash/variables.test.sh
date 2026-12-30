@@ -798,3 +798,46 @@ set -u
 ### expect
 stat: 1
 ### end
+
+### var_transform_assign_arrays
+a=([2]="x y" [5]=z)
+printf '<%s>\n' "${a[@]@A}" "${a[*]@A}"
+declare -A m=([k]=v)
+echo "${m[@]@A}"
+a=()
+echo "${a[@]@A}"
+### expect
+<declare>
+<-a>
+<a=([2]="x y" [5]="z")>
+<declare -a a=([2]="x y" [5]="z")>
+declare -A m=([k]="v" )
+declare -a a=()
+### end
+
+### indexed_array_default_assignment_aborts_redirect
+set -u
+e=()
+cat <<< "${e[@]:=d}"
+echo reached
+### expect
+reached
+### end
+
+### transform_expands_a_computed_key_once
+declare -A m=([1]=o); i=0
+v=${m[$((i++ + 1))]@P}; echo "$v $i"
+v="${m[$((i++))]@P}${m[1]@Q}"; echo "$v $i"
+### expect
+o 1
+o'o' 2
+### end
+
+### transform_indirect_target_is_checked
+# `${!t@Q}` refuses what `${!t}` refuses
+t='bad-name'; (echo "${!t@Q}") 2>/dev/null; echo "$?"
+t='a[1]'; a=(x 'y z'); echo "${!t@Q}" "${!t@A}"
+### expect
+1
+'y z' declare -a a='y z'
+### end

@@ -16,6 +16,7 @@ from ....foundation.machine_slot import (
     write_sign_in,
 )
 from ..hosted import is_same_service
+from ..key_home import get_saved_server
 from ..machine_key import (
     MACHINE_TOKEN_KIND,
     TOKEN_KIND_KEY,
@@ -39,7 +40,7 @@ def find_contexts_with_key(token: str | None, base_url: str | None, *, skip: str
     device_id = get_this_device_id()
     return [name for name, context in _load_contexts().items()
             if name != skip and pick_machine_credentials(context, device_id).get(TOKEN_KEY) == token
-            and is_same_service(_get_base_url(context), _get_base_url({"base_url": base_url}))]
+            and is_same_service(get_saved_server(context), get_saved_server({"base_url": base_url}))]
 
 
 def describe_key_users(names: list[str]) -> str:
@@ -76,7 +77,7 @@ class KeyHandover:
         contexts = _load_contexts()
         signed_in = contexts.get(name) or {}
         mine = pick_machine_credentials(signed_in, device_id)
-        handover = cls(name, device_id, key, str(updates.get("base_url") or _get_base_url(signed_in)),
+        handover = cls(name, device_id, key, str(updates.get("base_url") or get_saved_server(signed_in)),
                        is_shared_home=is_shared_home,
                        records={field: updates.get(field) for field in (TOKEN_KIND_KEY, TOKEN_SHA256_KEY, _IDENTITY_KEY)})
         if mine.get(TOKEN_KEY) not in (None, "", key):
@@ -120,7 +121,7 @@ class KeyHandover:
             return None
         mine = pick_machine_credentials(context, self.device_id)
         token = mine.get(TOKEN_KEY)
-        if not token or not is_same_service(_get_base_url(mine), self.base_url):
+        if not token or not is_same_service(get_saved_server(mine), self.base_url):
             return None
         return mine if has_machine_key(mine) or token == self.key else None
 
@@ -142,7 +143,7 @@ class KeyHandover:
         """A key with no known owner may be another computer's: ask the server it was saved for."""
         token = str(context.get(TOKEN_KEY) or "")
         if token != self.key and _has_unknown_owner(context, self.device_id) and token not in self.answers:
-            self.answers[token] = fetch_key_answer(_get_base_url(context), token)
+            self.answers[token] = fetch_key_answer(get_saved_server(context), token)
 
 
 def _load_contexts() -> dict[str, dict]:
@@ -151,12 +152,6 @@ def _load_contexts() -> dict[str, dict]:
     contexts = load_file().get(CONTEXTS_KEY)
     found = contexts.items() if isinstance(contexts, dict) else ()
     return {name: context for name, context in found if isinstance(context, dict)}
-
-
-def _get_base_url(context: Mapping) -> str:
-    from ..settings import DEFAULT_BASE_URL
-
-    return str(context.get("base_url") or DEFAULT_BASE_URL)
 
 
 def _has_unknown_owner(context: Mapping, device_id: str) -> bool:
@@ -198,4 +193,4 @@ def _keep_account(mine: Mapping) -> None:
     of it in PROBE_TOKEN, go on with the new key."""
     from ...delivery.outbox.drain.accounts import record_account
 
-    record_account(_get_fingerprint(mine[TOKEN_KEY]), _get_account(mine), login_of=_get_base_url(mine))
+    record_account(_get_fingerprint(mine[TOKEN_KEY]), _get_account(mine), login_of=get_saved_server(mine))

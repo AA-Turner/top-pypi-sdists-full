@@ -29,7 +29,7 @@ from mpp._parsing import (
     _parse_timestamp,
     parse_received_authorization,
 )
-from mpp._replay_store import check_fallback_allowed
+from mpp._replay_store import check_fallback_allowed, require_explicit_store
 from mpp._typing import is_mapping
 from mpp._validation import Validation
 from mpp.errors import (
@@ -66,10 +66,10 @@ from mpp.server.method import (
     resolve,
 )
 from mpp.server.verify import (
-    _application_meta,
     _authenticate_echo,
     _body_digest_error,
     _challenge_from_echo,
+    _check_route_terms,
     _secret_keys,
     _with_normalized_addresses,
 )
@@ -212,6 +212,9 @@ def _settle_option(options: dict[str, Any], methods: Sequence[ServerMethod]) -> 
             f"{method.key} can't settle after the handler: settle='after-handler' supports "
             "evm charges settled by an x402 facilitator only."
         )
+    if _credential_expiry.issued_grace(method) is not False:
+        # A Credential stays claimed only until its Challenge expires.
+        raise TypeError("settle='after-handler' doesn't support credential_grace_ms.")
     timeout = method._max_timeout_seconds
     if timeout is not None and timeout < _AFTER_HANDLER_MIN_TIMEOUT_SECONDS:
         raise TypeError(
@@ -321,7 +324,12 @@ def _select(methods: Sequence[ServerMethod], options: Mapping[str, Any]) -> list
     Several configured offers of one method, such as one per accepted currency, collapse
     to the one a route names; when none matches, the first one takes the route's value.
     """
-    selected = [
+    return _agreeing(methods, options) or [methods[0]]
+
+
+def _agreeing(methods: Sequence[ServerMethod], options: Mapping[str, Any]) -> list[ServerMethod]:
+    """The methods whose defaults agree with explicit route options, if any."""
+    return [
         method
         for method in methods
         if not any(
@@ -329,7 +337,6 @@ def _select(methods: Sequence[ServerMethod], options: Mapping[str, Any]) -> list
             for key, value in (method.defaults or {}).items()
         )
     ]
-    return selected or [methods[0]]
 
 
 def _same(key: str, value: Any, other: Any) -> bool:
@@ -436,10 +443,11 @@ class Mpp:
                 ``[current, *previous]`` to rotate it: challenges are issued with the first
                 key and verified with any, so those issued before the rotation still verify.
             store: Replay store shared by every method configured without its own, such
-                as a Tempo or EVM charge built without ``store=``. Without either, such a
-                method falls back to an in-memory store, logging a warning; in production
-                or on a multi-instance platform this raises instead. Pass
-                ``MemoryStore()`` to accept instance-local replay protection there.
+                as a Tempo, Stripe or EVM charge built without ``store=``. A Tempo or Stripe
+                charge with neither raises: pass ``MemoryStore()`` to accept instance-local
+                replay protection. An EVM charge or Tempo session without either falls back
+                to an in-memory store, logging a warning; in production or on a
+                multi-instance platform this raises instead.
             requires_auth: Read Payment credentials from ``Payment-Authorization`` so
                 ``Authorization`` remains available for application authentication.
             unique_challenges: Disable only while rolling out nonce-aware verification
@@ -484,7 +492,10 @@ class Mpp:
         for method in self.methods:
             if method._has_store is not None and not method._has_store():
                 name = method.key.replace("/", ".")
-                check_fallback_allowed(name, f"{name}(store=...) or Mpp(store=...)")
+                option = f"{name}(store=...) or Mpp(store=...)"
+                if method._requires_store:
+                    require_explicit_store(name, option)
+                check_fallback_allowed(name, option)
         self.realm = _validated_realm(detect_realm() if realm is None else realm)
         self._secret_keys = _secret_keys(detect_secret_key() if secret_key is None else secret_key)
         self.unique_challenges = unique_challenges
@@ -656,7 +667,9 @@ class Mpp:
             # unless they all settle the same way (copies from one configuration).
             if len(candidates) > 1 and not _settle_alike(candidates):
                 raise InvalidChallengeError(echo.id, _SEVERAL_METHODS)
-            method = _select(candidates, {"currency": echoed_request.get("currency")})[0]
+            named = _agreeing(candidates, {"currency": echoed_request.get("currency")})
+            alike = named or candidates
+            method = alike[0]
         else:
             # Read `request` as route input first. Only when no method accepts it as
             # route input is it compared as the echoed wire request (the 0.15 form), so an
@@ -696,7 +709,17 @@ class Mpp:
                     "credential matches several configured methods; "
                     "they cannot be told apart by request",
                 )
-            method = _select(matching, request)[0]
+            alike = _agreeing(matching, request) or matching
+            # The copies that derive the scope the client signed come first; without any, the
+            # first copy's scope is checked below.
+            signed_scope = echoed_request.get("_mppx_scope")
+            alike = [
+                candidate
+                for candidate in alike
+                if (scope := scopes.get(id(candidate))) is not None
+                and _custom_scope_matches(scope, signed_scope, wire=False)
+            ] or alike
+            method = alike[0]
             if normalized:
                 # Route issuance binds the normalized input's scope, including one the
                 # method's resolve_request derives.
@@ -705,12 +728,26 @@ class Mpp:
                 expected_scope, echoed_request.get("_mppx_scope"), wire=wire_scope
             ):
                 raise InvalidChallengeError(echo.id, "credential scope does not match")
+            # A copy that derives another scope didn't issue this credential, so its grace
+            # doesn't count below.
+            alike = [
+                candidate
+                for candidate in alike
+                if _custom_scope_matches(scopes.get(id(candidate)), signed_scope, wire=False)
+            ]
         # Checked against the method that matched: only it knows how long after expiry it
-        # accepts the credential, and it checks a late one again itself (mppx).
-        if _credential_expiry.is_expired(
-            expires, datetime.now(UTC), _credential_expiry.grace_of(method, credential)
-        ):
+        # accepts the credential, and it checks a late one again itself (mppx). Copies with
+        # other graces can't be told apart here, so a late credential must suit them all.
+        now = datetime.now(UTC)
+        graces = [_credential_expiry.grace_of(copy, credential) for copy in alike]
+        if _credential_expiry.is_expired(expires, now, max(graces)):
             raise PaymentExpiredError(echo.expires)
+        if _credential_expiry.is_expired(expires, now, min(graces)):
+            raise InvalidChallengeError(
+                echo.id,
+                "credential expired and matches several configured methods with different "
+                "credential_grace_ms; they cannot be told apart",
+            )
         unsupported = sorted(set(method_options or {}) - set(method.credential_options))
         if unsupported:
             raise TypeError(f"unsupported method option: {unsupported[0]}")
@@ -718,11 +755,13 @@ class Mpp:
         if request is not None or meta is not _CONTEXT_UNSET or body is not _CONTEXT_UNSET:
             expected_meta = None if meta is _CONTEXT_UNSET else meta
             expected_body = None if body is _CONTEXT_UNSET else body
-            if _application_meta(echoed_opaque) != _application_meta(expected_meta):
-                raise InvalidChallengeError(echo.id, "credential opaque does not match")
-            http_body = http_request.body if http_request is not None else None
-            if digest_error := _body_digest_error(echo.digest, expected_body, http_body):
-                raise InvalidChallengeError(echo.id, digest_error)
+            _check_route_terms(
+                echo,
+                echoed_opaque,
+                meta=expected_meta,
+                body=expected_body,
+                http_body=http_request.body if http_request is not None else None,
+            )
         elif http_request is not None and echo.digest is not None:
             # Without a route context, a digest still binds the request's own body. A route that
             # binds another value with body= issued its digest over that value, so say to pass it.

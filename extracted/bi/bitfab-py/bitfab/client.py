@@ -45,6 +45,7 @@ from bitfab import (
     service_hooks,
     subtree,
 )
+from bitfab.assertions import AssertionsClient
 from bitfab.baml import run_function_with_baml
 from bitfab.cache_write_tokens import openai_cache_write_tokens
 from bitfab.categories import CategoriesClient
@@ -64,7 +65,6 @@ from bitfab.error_chain import describe_error
 from bitfab.experiment_id import resolve_experiment_id
 from bitfab.experiments import ExperimentsClient
 from bitfab.github_sandbox import READ_WHOLE_OBJECT as GITHUB_READ_WHOLE_OBJECT
-from bitfab.graders import GradersClient
 from bitfab.http import (
     ApiKeyInput,
     HttpClient,
@@ -130,25 +130,24 @@ from bitfab.replay_failures import MissingRecordingError
 from bitfab.replay_interrupt import ReplayInterrupt
 from bitfab.running_trace import while_function_runs
 from bitfab.sandbox import (
-    POSTGRES_SANDBOX_NAME,
     SANDBOX_FIXTURE_PREFIX,
     SANDBOX_SESSION_KEY,
     Sandbox,
     SandboxSession,
     SandboxStartCtx,
+    current_session,
     is_live_sandbox,
-    is_sandbox_off,
     leaves_calls_to_the_service,
     seeding_session,
     sends_for_real,
     serves_recording_in_seed,
-    warn_of_blocks_used_as_settings,
 )
 from bitfab.sandbox_modes import (
     SANDBOX_RECORDING_CONTEXT_KEY,
     SandboxModeSetting,
     SandboxSetting,
     resolve_client_sandboxes,
+    seed_sandboxes,
 )
 from bitfab.sandbox_stores import SandboxStoresClient, write_sandbox_stores
 from bitfab.selective_replay import SelectiveReplayOptions, json_fingerprint
@@ -884,7 +883,7 @@ def _missing_recording_error(
         else f"recorded occurrence {call_index + 1} is unavailable"
     )
     message = (
-        "Replay selected span "
+        "The mock strategy selected span "
         f"'{trace_function_key}:{span_name}' for mocking, but {reason}. "
         f"The real span was not executed.{called_with}"
     )
@@ -1212,9 +1211,9 @@ class CurrentTrace:
             pass
 
     def record_sandbox_state(self, name: str, state: Any) -> None:
-        """Record the state a sandbox starts from when this trace is replayed.
+        """Record the state a sandbox starts from when this trace is run again.
 
-        Stored on the trace's root span. A replay hands it to the sandbox
+        Stored on the trace's root span. A scenario run hands it to the sandbox
         named ``name`` as ``ctx.recorded_state`` in its ``start`` (and a
         sandbox with no ``start`` starts from it). The first recording per
         name in a trace is kept, so call it before the run changes that
@@ -1429,17 +1428,17 @@ def get_current_span() -> CurrentSpan | _NoOpCurrentSpan:
 
 
 def get_current_replay_branch() -> ReplayBranch | None:
-    """Get the database branch the current replay item is running against.
+    """Get the database branch the current scenario run is running against.
 
-    Call this from inside a function being replayed with
-    ``client.replay(db_branch=...)`` and point your database client at
-    ``branch.database_url`` so the replay reads the data as it was at trace
+    Call this from inside a function being run with
+    ``client.run_scenarios(db_branch=...)`` and point your database client at
+    ``branch.database_url`` so the scenario run reads the data as it was at trace
     time::
 
         branch = get_current_replay_branch()
         url = branch.database_url if branch else os.environ["DATABASE_URL"]
 
-    Returns ``None`` outside a replay item, and for an item whose source trace
+    Returns ``None`` outside a scenario run, and for a run whose source trace
     carried no DB snapshot reference, so live request code takes the same path
     it always did.
     """
@@ -1461,15 +1460,15 @@ def get_current_replay_branch() -> ReplayBranch | None:
 def postgres_sandbox_url(*, env_key: str = "DATABASE_URL") -> str | None:
     """The connection string your database client should use right now.
 
-    Inside a replay item with the Postgres sandbox on
+    Inside a scenario run with the Postgres sandbox on
     (``sandboxes={"postgres": True}`` or ``db_branch``), this is the
     sandbox: a copy of your database as it stood when the original trace ran.
-    Everywhere else, in production and in a replay without the sandbox, it is
+    Everywhere else, in production and in a scenario run without the sandbox, it is
     the environment variable named by ``env_key``::
 
         engine = create_engine(postgres_sandbox_url())
 
-    Reading the sandbox's connection string records on the replay trace that
+    Reading the sandbox's connection string records on the run's trace that
     your code used the sandbox.
     """
     note_database_env_key(env_key)
@@ -1599,23 +1598,6 @@ class CapturedSpan(TypedDict):
     endedAt: str | None
 
 
-def _seed_sandboxes(sandboxes: Sequence[Sandbox] | None) -> list[Sandbox]:
-    warn_of_blocks_used_as_settings(sandboxes or [])
-    chosen = [sandbox for sandbox in sandboxes or [] if not is_sandbox_off(sandbox)]
-    names = [sandbox.name for sandbox in chosen]
-    if POSTGRES_SANDBOX_NAME in names:
-        raise ValueError(
-            "seed_trace cannot run the postgres sandbox: it answers queries "
-            "against the database branch a replay leases, and seeding leases none."
-        )
-    repeated = sorted({name for name in names if names.count(name) > 1})
-    if repeated:
-        raise ValueError(
-            f"sandboxes has more than one sandbox named {', '.join(repeated)}."
-        )
-    return chosen
-
-
 def _no_recorded_spans(_name: Any) -> list[Any]:
     return []
 
@@ -1708,7 +1690,7 @@ class Bitfab:
             env_vars: Environment variables for LLM provider API keys (only OPENAI_API_KEY is supported)
             capture_enabled: Whether traced calls are captured. When False,
                 decorated functions run without recording a span and nothing is
-                sent, except inside a replay item or the one call ``seed_trace``
+                sent, except inside a scenario run or the one call ``seed_trace``
                 runs, which always record their trace. None (default): read
                 ``BITFAB_CAPTURE_ENABLED`` (0 or 1) at first use, and capture
                 when it is unset.
@@ -1718,7 +1700,7 @@ class Bitfab:
                 missing key never crashes the host app; turn it on in standalone
                 scripts where an untraced run is a failure you want surfaced.
             trace_across_threads: Nest spans from worker threads and thread
-                pools under the trace that submitted the work, so replay mocks
+                pools under the trace that submitted the work, so mocking covers
                 fire there (see ``bitfab/thread_propagation.py``).
                 True: on. False: off. None (default): on only when
                 ``BITFAB_TRACE_ACROSS_THREADS=1`` is set, otherwise off.
@@ -1745,13 +1727,13 @@ class Bitfab:
                 inside a trace, by name. Model clients (``openai``,
                 ``openrouter``, ``anthropic``, ``gemini``) are on by default;
                 False turns one off, so its calls run untouched, record no
-                span, and replay cannot mock them, and a model client no
+                span, and a scenario run cannot mock them, and a model client no
                 Bitfab client has on is never patched. ``gmail`` (Google's
                 Python client) is off by default because mail is sensitive;
                 True, or ``BITFAB_ENABLED_INTEGRATIONS=gmail``, records each
                 Gmail API call as a span named for its method, which the Gmail
-                sandbox builds its starting mailbox from on replay. While it is
-                off only by default, the first Gmail call inside a trace warns
+                sandbox builds its starting mailbox from during a scenario run. While it
+                is off only by default, the first Gmail call inside a trace warns
                 once with how to turn it on; turning it off by name silences
                 that. ``github`` (calls to ``api.github.com`` through
                 ``requests``) is off by default because repos hold private
@@ -1762,12 +1744,12 @@ class Bitfab:
                 records as True does, and the first time a traced run reads
                 any part of a pull request it also reads the whole pull
                 request and saves it, with the GitHub snapshot, as the
-                trace's GitHub sandbox state; every replay of the trace starts
+                trace's GitHub sandbox state; every scenario run of the trace starts
                 from that state, so the GitHub sandbox's
                 ``"test-read-whole-object"`` mode answers any read of it
                 without reaching GitHub. It is a test mode and may change or
                 be removed. Whatever this says, a Gmail or GitHub call made
-                during a replay never reaches the service's live state: its
+                during a scenario run never reaches the service's live state: its
                 sandbox answers it. None
                 (default) or a name left out: off when
                 ``BITFAB_DISABLED_INTEGRATIONS`` lists it, on when
@@ -1783,8 +1765,8 @@ class Bitfab:
                 code is recorded, not the packages it depends on. Raises
                 ValueError for a Bitfab package and TypeError for a single
                 string.
-            sandboxes: The sandbox mode each outside service replays in, keyed
-                by service (``"gmail"``, ``"github"``, ``"slack"``,
+            sandboxes: The sandbox mode each outside service runs in during a scenario
+                run, keyed by service (``"gmail"``, ``"github"``, ``"slack"``,
                 ``"linear"``, ``"postgres"``). Setting a mode also turns that
                 service's recording on and records only what the mode needs
                 on the original run: ``{"gmail": "recorded"}`` records every
@@ -1796,19 +1778,19 @@ class Bitfab:
                 (Gmail ``"recorded"``, GitHub and Slack
                 ``"read-real-write-fake"``, Linear ``"test-read-whole-object"``,
                 Postgres ``"neon-branch"``); ``False`` to record nothing for
-                it (a replay still runs its sandbox; only the replay's own
+                it (a scenario run still runs its sandbox; only the run's own
                 ``False`` turns it off); a built sandbox such as
                 ``slack_sandbox(token=...)``; or ``{"mode": ..., "record":
                 "every-mode"}`` to record what every mode of the service
-                needs, so a replay can pick any of them. A replay runs each
+                needs, so a scenario run can pick any of them. It runs each
                 service in the mode its own ``sandboxes`` names, else the
                 mode the trace recorded, else this mode, else the service's
                 default. Each trace notes the modes its recording
-                supports, and a replay item asking for another mode fails
+                supports, and a scenario run asking for another mode fails
                 before it runs. None (default) or a service left out: read
                 ``BITFAB_SANDBOXES`` (``gmail=recorded,slack=read-real-write-fake``)
                 for it, and otherwise record only what ``integrations`` turns
-                on and replay in the built-in default. Raises ValueError for
+                on and run in the built-in default. Raises ValueError for
                 an unknown service or mode, and when ``integrations`` turns a
                 service off that this sets a mode for.
         """
@@ -1870,10 +1852,10 @@ class Bitfab:
         self.invariants = InvariantsClient(self.http_client)
         self.organization_members = OrganizationMembersClient(self.http_client)
         self.traces = TracesClient(self.http_client)
+        self.assertions = AssertionsClient(self.http_client)
         self.properties = PropertiesClient(self.http_client)
         self.spans = SpansClient(self.http_client)
         self.verdicts = VerdictsClient(self.http_client)
-        self.graders = GradersClient(self.http_client)
         self.experiments = ExperimentsClient(self.http_client)
         self.sandbox_stores = SandboxStoresClient(self.http_client)
         # Overrides registered via register_mock_override(); applied to every
@@ -1979,10 +1961,10 @@ class Bitfab:
         match_or_override: Union[str, NodeMatcher, MockOverride, MockOverrideResolver],
         value: MockValue = _REGISTER_VALUE_UNSET,
     ) -> None:
-        """Register a mock override applied to every subsequent replay.
+        """Register a mock override applied to every later scenario run.
 
         A mock override injects a custom value into the spans its ``match``
-        predicate selects during replay (full replacement of that span's
+        predicate selects during a scenario run (full replacement of that span's
         output), so downstream real code runs against the substituted value.
         The ``value`` is either a flat value injected directly, or a callable
         invoked with a :class:`~bitfab.mock_override.MockOverrideCtx`. See
@@ -1998,7 +1980,7 @@ class Bitfab:
           decline the current span
 
         Registered overrides apply after any per-call ``mock_override`` passed
-        to :meth:`replay` (per-call wins for the same span), and both take
+        to :meth:`run_scenarios` (per-call wins for the same span), and both take
         precedence over the base ``mock`` strategy. Registrations accumulate;
         call :meth:`clear_mock_overrides` to reset.
         """
@@ -2161,7 +2143,7 @@ class Bitfab:
 
     def _should_record(self) -> bool:
         """Whether a traced call records a span right now: capture is on, or
-        the call runs inside a replay item or a ``seed_trace`` call, which
+        the call runs inside a scenario run or a ``seed_trace`` call, which
         record regardless of the capture flag. Either way a key must resolve."""
         if (
             not self._capture_configured()
@@ -2186,7 +2168,7 @@ class Bitfab:
         """Effective capture state, evaluated lazily: on only when not
         explicitly disabled AND an API key resolves. Reading this resolves the
         key (and may emit the one-time empty-key warning) exactly as the first
-        traced call would. Replay records inside its items, and ``seed_trace``
+        traced call would. A scenario run always records, and ``seed_trace``
         records its one call, even when this is False."""
         return self._is_capture_enabled()
 
@@ -2347,12 +2329,12 @@ class Bitfab:
         )
 
     def get_openai_agent_handler(self, trace_function_key: str):
-        """Get an OpenAI Agents SDK handler that records a replayable root span.
+        """Get an OpenAI Agents SDK handler that records a runnable root span.
 
         The processor from :meth:`get_openai_tracing_processor` captures
         everything inside a run (LLM calls, tools, handoffs) but never sees the
         caller's input, so a processor-only run records an empty-input root and
-        is not replayable. This handler's ``wrap_run`` is a drop-in for
+        is not runnable. This handler's ``wrap_run`` is a drop-in for
         ``Runner.run`` that opens a ``@bitfab.span`` root carrying the input and
         final output; the processor's spans nest beneath it. Register the
         processor once at startup, then call ``await handler.wrap_run(agent,
@@ -2388,13 +2370,13 @@ class Bitfab:
         mock_tools_on_replay: MockToolsOnReplay = False,
         trace_each_turn: bool = False,
     ):
-        """Get experimental recording and per-turn replay for Retell.ai voice agents.
+        """Get experimental recording and running single turns again for Retell.ai voice agents.
 
         Retell runs a Retell LLM or conversation flow agent on its own
         servers, so a call is recorded once it ends:
         ``integration.record_call(call)`` records the call as one trace under
         this key with ``.call`` added, holding a span for each agent turn, and
-        ``integration.run_call()`` returns the function that replays it. With
+        ``integration.run_call()`` returns the function that runs it. With
         ``trace_each_turn=True`` each turn is also a trace of its own under this
         key, and ``integration.run_turn(agent_version=...)`` returns the
         function that produces one recorded turn again through Retell's
@@ -2410,7 +2392,7 @@ class Bitfab:
             )
             integration.record_call(retell.call.retrieve(call_id))
 
-            client.replay(
+            client.run_scenarios(
                 "retell-turn",
                 integration.run_turn(agent_version=12),
                 code_change="skip",
@@ -2419,22 +2401,22 @@ class Bitfab:
         Args:
             trace_function_key: Groups traces under this key in Bitfab
             retell_client: The ``retell.Retell`` or ``retell.AsyncRetell``
-                client replay calls. Omitted, one is built from
-                ``RETELL_API_KEY`` on first replay (``pip install
+                client your scenario runs call. Omitted, one is built from
+                ``RETELL_API_KEY`` on the first scenario run (``pip install
                 'bitfab-py[retell]'``). Recording never calls Retell.
             mock_tools_on_replay: ``False`` (the default) lets every tool call
-                on replay reach the real tool, ``True`` answers them all with
-                their recorded results without reaching it, and a list or
+                during a scenario run reach the real tool, ``True`` answers them all
+                with their recorded results without reaching it, and a list or
                 tuple of tool names mocks only those tools. A mocked tool call
-                with no recorded result fails the replay item, except under
+                with no recorded result fails the scenario run, except under
                 ``"recorded-or-placeholder"``, which mocks every tool and
                 answers such a call with a placeholder result
                 (``{"status":"ok","mocked":true}``), never reaching the tool,
-                naming it in the replay trace's ``bitfab.unrecorded_tools``
+                naming it in the run trace's ``bitfab.unrecorded_tools``
                 metadata, and marking its span with ``bitfab.placeholder``
                 metadata.
                 Under ``"recorded-or-live"`` such a call runs the tool live,
-                real effects included, on every replay. The replay trace names
+                real effects included, on every scenario run. The run's trace names
                 those tools in its ``bitfab.live_tools`` metadata, and their
                 spans carry ``bitfab.live_tool`` metadata. With ``mock="all"``
                 nothing runs live, so such a call fails the item.
@@ -2446,7 +2428,7 @@ class Bitfab:
                 left, ``"recorded-or-placeholder"`` answers with the
                 placeholder result, and ``{"placeholder": result}`` answers
                 with your own JSON result. A named tool does not run live
-                because its arguments are new. A replay with ``mock="none"``
+                because its arguments are new. A scenario run with ``mock="none"``
                 still runs every tool live.
                 Retell answers mocked tools itself and can hold one next
                 recorded result per tool at a time: one per reply, or one per
@@ -2454,7 +2436,7 @@ class Bitfab:
             trace_each_turn: Whether each turn of a recorded call is also a trace
                 of its own. ``False`` (the default) records one trace for the
                 call, with its turns as spans in it, so a turn cannot be
-                replayed on its own: replay the call with ``run_call``.
+                run again on its own: run the call with ``run_call``.
                 ``True`` records both, which ``run_turn`` needs.
         """
         from bitfab.retell import BitfabRetellIntegration
@@ -2483,14 +2465,14 @@ class Bitfab:
         capture_timeout: float | None = None,
         request_body_key: str | bytes | None = None,
     ) -> BitfabBrowserbaseIntegration:
-        """Get experimental recording and per-step replay for Browserbase.
+        """Get experimental recording and running single steps again for Browserbase.
 
         ``integration.instrument(page, session=session)`` traces what drives a
         Browserbase session: a Playwright page, a Stagehand session, or an MCP
         server connected to Browserbase's hosted MCP server. Each step records
-        one replayable trace under this key, with the page it ran on and what
+        one runnable trace under this key, with the page it ran on and what
         the site answered kept on its root.
-        ``integration.run_step(build_browser=...)`` is the replay registry
+        ``integration.run_step(build_browser=...)`` is the scenario registry
         entry point that runs one recorded step again in a new Browserbase
         session that only sees the recorded web data. Requires ``websockets``
         (``pip install 'bitfab-py[browserbase]'``). This API may change before
@@ -2513,7 +2495,7 @@ class Bitfab:
             trace_function_key: Groups traces under this key in Bitfab
             browserbase_client: The ``browserbase.Browserbase`` or
                 ``browserbase.AsyncBrowserbase`` client that looks up a session
-                given by ID and creates the sessions replays run in. Omitted,
+                given by ID and creates the sessions scenario runs run in. Omitted,
                 Bitfab calls Browserbase's API itself with
                 ``BROWSERBASE_API_KEY``. Any object works that has a
                 ``sessions`` attribute with these three methods, each sync or
@@ -2524,23 +2506,23 @@ class Bitfab:
                 ``sessions.create(**settings)`` creates a session and returns
                 it with its ``id`` (or ``session_id``) and, when it has one,
                 ``connect_url``, called with ``browser_settings={"viewport":
-                ...}`` during a replay; and
+                ...}`` during a scenario run; and
                 ``sessions.update(session_id, status="REQUEST_RELEASE")`` ends
                 it. A session may be an object or a dict.
             mock_steps_on_replay: ``False`` (the default) runs each step live,
                 in a real browser session, when a function that takes browser
-                steps is itself replayed, such as your agent. ``True`` gives
-                each step its recorded result without running it. Replaying
+                steps is itself run again, such as your agent. ``True`` gives
+                each step its recorded result without running it. Running
                 one step with ``run_step`` always runs it.
             trace_each_step: Also saves each step as its own trace, so
-                ``run_step`` can replay it alone. A step that runs inside
+                ``run_step`` can run it alone. A step that runs inside
                 another trace, such as your agent's, is always recorded as a
                 span there; with ``False`` (the default) that is its only
                 record. Outside any trace, a step always creates one. Needs Python 3.12 or later; earlier
                 versions always record it in the trace around it.
             redact: Called with each text a step records before it is sent: its
                 arguments, result, and error, the page, and the site's
-                responses and addresses. Returns the text to record. A replay
+                responses and addresses. Returns the text to record. A scenario run
                 runs the step with the redacted arguments. What your own spans
                 around a step record does not pass through it. Passwords typed
                 into password fields, cookies, request headers, and request
@@ -2550,8 +2532,8 @@ class Bitfab:
                 second argument is also given a ``BrowserbaseStepContext``
                 naming the step, its session, the trace it was called from
                 (``trace_id``), its own trace (``step_trace_id``), and the
-                ``replay_context`` it was given. A replay of one step calls it
-                with that replay's trace and the recorded ``replay_context``.
+                ``replay_context`` it was given. A scenario run of one step calls it
+                with that run's trace and the recorded ``replay_context``.
             metadata: Metadata set on each step's own trace, as
                 ``get_current_trace().set_metadata()`` would: a dict, or a
                 function called with each step's ``BrowserbaseStepContext``
@@ -2562,14 +2544,14 @@ class Bitfab:
                 ``BrowserbaseStepContext`` before the page is read. Return
                 False to record the step without its page and the site's
                 responses: the step still runs and its trace still has its
-                arguments and result, but it cannot be replayed on its own.
+                arguments and result, but it cannot be run again on its own.
                 Its span carries ``browserbase.capture_skipped`` metadata.
             capture_bodies_from: Domains whose response bodies are recorded,
                 such as ``["example.com"]``, which also covers its subdomains.
                 Omitted, every domain's are. Other responses are recorded with
                 their address, status, and headers and marked
                 ``bodySkipped``, their bodies never read from the browser. A
-                replay refuses them and lists them in ``unrecordedRequests``.
+                scenario run refuses them and lists them in ``unrecordedRequests``.
             skip_bodies_from: Domains whose response bodies are never
                 recorded, marked the same way. Takes precedence over
                 ``capture_bodies_from``.
@@ -2583,18 +2565,18 @@ class Bitfab:
                 recorded once it is. A step that runs out of time is recorded
                 without its page, with ``browserbase.capture_skipped``
                 metadata on its span saying why (``connecting`` or
-                ``timeout``), and cannot be replayed on its own.
+                ``timeout``), and cannot be run again on its own.
             request_body_key: Optional, and most people don't need it. Each
                 request body the page sends is passed through ``redact`` with
                 its step's ``BrowserbaseStepContext`` and kept only as a hash,
-                so a replay can tell which recorded answer to give it. Omitted,
-                the hash is a plain SHA-256, and a replay matches by body with
+                so a scenario run can tell which recorded answer to give it. Omitted,
+                the hash is a plain SHA-256, and a scenario run matches by body with
                 no setup. Someone who can read the trace could check a guess at
                 a short body against it, but the same text is usually in the
                 step's arguments, page, and responses too, which only
                 ``redact`` protects. Given, the hash is keyed with this secret
                 (HMAC-SHA256), so a body cannot be guessed from it; use the
-                same key everywhere steps are recorded and replayed. A replay
+                same key everywhere steps are recorded and run again. A scenario run
                 of a step hashed with a key it does not have warns, ignores
                 that step's hashes, answers requests to the same address in
                 the order they were recorded, and sets
@@ -2706,34 +2688,34 @@ class Bitfab:
         *,
         mock_tools_on_replay: MockToolsOnReplay = False,
     ) -> BitfabLangGraphIntegration:
-        """Get experimental LangGraph callbacks and replayable tool calls.
+        """Get experimental LangGraph callbacks and runnable tool calls.
 
         The returned integration combines native ``wrap_tool_call`` /
         ``awrap_tool_call`` hooks for a ``ToolNode``, a ``middleware`` for
         LangChain's ``create_agent`` and Deep Agents' ``create_deep_agent``
         (or the ``create_agent()`` / ``create_deep_agent()`` builders that add
-        it), and ``instrument()`` for a callback-configured replayable graph
+        it), and ``instrument()`` for a callback-configured runnable graph
         entry point. Tool calls that do
         not pass through the hooks or the middleware are still recorded by the
-        callback handler, but cannot be mocked on replay. Lower-level callback
-        and root wrappers remain available. This API may change before it is
+        callback handler, but cannot be mocked during a scenario run. Lower-level
+        callback and root wrappers remain available. This API may change before it is
         stable.
 
         Args:
             trace_function_key: Groups traces under this key in Bitfab
             mock_tools_on_replay: ``False`` (the default) runs every tool call
-                live on replay, ``True`` mocks every one that passes through
+                live during a scenario run, ``True`` mocks every one that passes through
                 the hooks or the middleware, and a list or tuple of tool names
                 mocks only those tools. A mocked tool call the recorded run never made
-                fails the replay item, except under
+                fails the scenario run, except under
                 ``"recorded-or-placeholder"``, which mocks every tool and
                 answers such a call with a placeholder result
                 (``{"status":"ok","mocked":true}``), never running the tool,
-                naming it in the replay trace's ``bitfab.unrecorded_tools``
+                naming it in the run trace's ``bitfab.unrecorded_tools``
                 metadata, and marking its span with ``bitfab.placeholder``
                 metadata.
                 Under ``"recorded-or-live"`` such a call runs the tool live,
-                real effects included, on every replay. The replay trace names
+                real effects included, on every scenario run. The run's trace names
                 those tools in its ``bitfab.live_tools`` metadata, and their
                 spans carry ``bitfab.live_tool`` metadata. With ``mock="all"``
                 nothing runs live, so such a call fails the item.
@@ -2745,7 +2727,7 @@ class Bitfab:
                 left, ``"recorded-or-placeholder"`` answers with the
                 placeholder result, and ``{"placeholder": result}`` answers
                 with your own JSON result. A named tool does not run live
-                because its arguments are new. A replay with ``mock="none"``
+                because its arguments are new. A scenario run with ``mock="none"``
                 still runs every tool live.
         """
         from bitfab.langgraph import BitfabLangGraphCallbackHandler
@@ -2776,13 +2758,13 @@ class Bitfab:
         trace_each_turn: bool = False,
         redact: Callable[..., str] | None = None,
     ) -> BitfabLiveKitIntegration:
-        """Get experimental tracing and per-turn replay for LiveKit Agents.
+        """Get experimental tracing and running single turns again for LiveKit Agents.
 
         ``integration.instrument(session)`` traces an ``AgentSession``: each
-        user turn records one replayable trace under this key, with the
+        user turn records one runnable trace under this key, with the
         agent's LLM calls and tool calls beneath it and the conversation
         before the turn kept on its root. ``integration.run_turn(build_session=...,
-        build_agent=...)`` is the replay registry entry point that runs one
+        build_agent=...)`` is the scenario registry entry point that runs one
         recorded turn again through your own session and agent, and
         ``integration.run_call(...)`` is the one that runs a whole call from a
         LiveKit scenario with an LLM playing the other person. Turns recorded
@@ -2794,18 +2776,18 @@ class Bitfab:
         Args:
             trace_function_key: Groups traces under this key in Bitfab
             mock_tools_on_replay: ``False`` (the default) runs every tool call
-                live on replay, ``True`` returns their recorded results without
-                running the tools, and a list or tuple of tool names mocks only
+                live during a scenario run, ``True`` returns their recorded results
+                without running the tools, and a list or tuple of tool names mocks only
                 those tools. A mocked tool call the recorded run never made fails
-                the replay item, except under
+                the scenario run, except under
                 ``"recorded-or-placeholder"``, which mocks every tool and
                 answers such a call with a placeholder result
                 (``{"status":"ok","mocked":true}``), never running the tool,
-                naming it in the replay trace's ``bitfab.unrecorded_tools``
+                naming it in the run trace's ``bitfab.unrecorded_tools``
                 metadata, and marking its span with ``bitfab.placeholder``
                 metadata.
                 Under ``"recorded-or-live"`` such a call runs the tool live,
-                real effects included, on every replay. The replay trace names
+                real effects included, on every scenario run. The run's trace names
                 those tools in its ``bitfab.live_tools`` metadata, and their
                 spans carry ``bitfab.live_tool`` metadata. With ``mock="all"``
                 nothing runs live, so such a call fails the item.
@@ -2817,7 +2799,7 @@ class Bitfab:
                 left, ``"recorded-or-placeholder"`` answers with the
                 placeholder result, and ``{"placeholder": result}`` answers
                 with your own JSON result. A named tool does not run live
-                because its arguments are new. A replay with ``mock="none"``
+                because its arguments are new. A scenario run with ``mock="none"``
                 still runs every tool live.
                 A LiveKit tool whose recorded result hands off to another agent
                 always runs.
@@ -2827,7 +2809,7 @@ class Bitfab:
                 call's trace, and also a trace of its own with ``trace_each_turn``.
                 ``run_call`` records under this key when it is set
             trace_each_turn: Also saves each turn as its own trace, so
-                ``run_turn`` can replay it alone. A turn that runs inside
+                ``run_turn`` can run it alone. A turn that runs inside
                 another trace, yours or its whole call's, is always recorded
                 as a span there; with ``False`` (the default) that is its only
                 record. Outside any trace, a turn always creates one. A whole
@@ -2839,14 +2821,14 @@ class Bitfab:
                 say, the conversation sent to the LLM and its replies, tool
                 arguments, results, and errors, the job's dispatch metadata,
                 room name, and ``replay_userdata``, and the LiveKit scenario.
-                It covers live recording, ``import_call``, and replays alike.
+                It covers live recording, ``import_call``, and runs alike.
                 Your agent, its LLM, and its tools still get the text as it
                 was. Take a second argument to get a
                 :class:`LiveKitRedactContext` naming where the text is from.
                 Numbers, dict keys, and IDs are not passed to it. Text it
                 raises on is recorded as ``"[redact failed]"``. Give the same
                 text the same result every time, and leave text it already
-                redacted as it is, since a replay runs from the redacted
+                redacted as it is, since a scenario run starts from the redacted
                 recording and matches its tool calls on their redacted
                 arguments. What your own traced functions record is not
                 passed to it
@@ -2878,33 +2860,33 @@ class Bitfab:
         *,
         mock_tools_on_replay: MockToolsOnReplay = False,
     ) -> BitfabLangGraphIntegration:
-        """Get experimental tracing and replay for LangChain Deep Agents.
+        """Get experimental tracing and scenario runs for LangChain Deep Agents.
 
         Alias of :meth:`get_langgraph_integration`, named for Deep Agents.
         Build the agent with ``integration.create_deep_agent(...)``, which
-        takes Deep Agents' own arguments. Each run records one replayable root with
+        takes Deep Agents' own arguments. Each run records one runnable root with
         the agent, its model calls, every subagent the ``task`` tool hands work
         to, and every tool call nested beneath them, including ``write_todos``
-        and the built-in file tools. On replay, the tool calls of the agent and
-        its subagents, including ``task``, run live unless you mock them with
+        and the built-in file tools. During a scenario run, the tool calls of the agent
+        and its subagents, including ``task``, run live unless you mock them with
         ``mock_tools_on_replay``. A mocked ``task`` call does not re-run its
         subagent, and file changes recorded with a mocked file tool call are
-        applied to the replayed agent's files.
+        applied to the agent's files in that run.
 
         Args:
             trace_function_key: Groups traces under this key in Bitfab
             mock_tools_on_replay: ``False`` (the default) runs every tool call
-                live on replay, ``True`` mocks them all, and a list or tuple of
-                tool names mocks only those tools. A mocked tool call the
-                recorded run never made fails the replay item, except under
+                live during a scenario run, ``True`` mocks them all, and a list or tuple
+                of tool names mocks only those tools. A mocked tool call the
+                recorded run never made fails the scenario run, except under
                 ``"recorded-or-placeholder"``, which mocks every tool and
                 answers such a call with a placeholder result
                 (``{"status":"ok","mocked":true}``), never running the tool,
-                naming it in the replay trace's ``bitfab.unrecorded_tools``
+                naming it in the run trace's ``bitfab.unrecorded_tools``
                 metadata, and marking its span with ``bitfab.placeholder``
                 metadata.
                 Under ``"recorded-or-live"`` such a call runs the tool live,
-                real effects included, on every replay. The replay trace names
+                real effects included, on every scenario run. The run's trace names
                 those tools in its ``bitfab.live_tools`` metadata, and their
                 spans carry ``bitfab.live_tool`` metadata. With ``mock="all"``
                 nothing runs live, so such a call fails the item.
@@ -2916,7 +2898,7 @@ class Bitfab:
                 left, ``"recorded-or-placeholder"`` answers with the
                 placeholder result, and ``{"placeholder": result}`` answers
                 with your own JSON result. A named tool does not run live
-                because its arguments are new. A replay with ``mock="none"``
+                because its arguments are new. A scenario run with ``mock="none"``
                 still runs every tool live.
 
         This API may change before it is stable.
@@ -2979,19 +2961,19 @@ class Bitfab:
         metadata: Mapping[str, Any] | None = None,
         session_id: str | None = None,
         name: str | None = None,
-        sandboxes: Sequence[Sandbox] | None = None,
+        sandboxes: Sequence[Sandbox] | Mapping[str, SandboxSetting] | None = None,
     ) -> str:
         """Run ``fn`` once and record the execution as an original trace.
 
         Capture stays off: this records exactly one call, with the same
         semantics capture-on would give it (root span, first-party subtree
         under the ``trace`` decorator's bounds, no mocking). The result is an
-        original under ``trace_function_key``: ``replay`` selects it, and each
-        replay of it links back as ``original_trace_id``. ``metadata`` is
-        stored on the trace and handed to the replay's ``adapt_inputs`` hook
+        original under ``trace_function_key``: ``run_scenarios`` selects it, and each
+        scenario run of it links back as ``original_trace_id``. ``metadata`` is
+        stored on the trace and handed to the run's ``adapt_inputs`` hook
         as ``ctx["metadata"]``.
 
-        ``fn`` is resolved exactly as ``replay`` resolves it: a decorated
+        ``fn`` is resolved exactly as ``run_scenarios`` resolves it: a decorated
         function records under its own key (which must match), and a plain
         callable is wrapped under ``trace_function_key`` here. The recorded
         input is the real call and the output is what the run produced. An
@@ -3002,7 +2984,7 @@ class Bitfab:
         on a fresh event loop; calling from inside a running loop raises.
 
         Args:
-            trace_function_key: The key ``replay`` will select this trace by.
+            trace_function_key: The key ``run_scenarios`` will select this trace by.
             fn: The function to run once.
             args: Positional arguments for the call.
             kwargs: Keyword arguments for the call.
@@ -3014,29 +2996,34 @@ class Bitfab:
                 name) so the seeded trace is findable by it. Defaults to the
                 trace function key.
             sandboxes: Sandboxes that answer the run's calls to their service
-                instead of the real one, as they do in a replay: the Gmail,
-                Slack, GitHub and Linear sandboxes, and sandboxes of your own.
-                The postgres sandbox is refused, since it needs the database
-                branch only a replay leases. Each sandbox starts from its ``start``, given a
-                ``SandboxStartCtx`` whose ``trace_started_at`` is when this
-                run started, and its starting state (taken even when the run
+                instead of the real one, as they do in a scenario run: the Gmail,
+                Slack, GitHub, Linear, Jira and Notion sandboxes, and
+                sandboxes of your own. Takes a list, or settings keyed by
+                service, such as ``{"slack": True, "gmail": False}``. A
+                service left out uses the client's own ``sandboxes`` setting,
+                and one the client does not name either reaches the real
+                service. The postgres sandbox is refused, also when the client
+                turns it on, since it needs the database branch only a scenario run
+                leases: turn it off for the seed with ``{"postgres": False}``.
+                Each sandbox starts from its
+                ``start``, given a ``SandboxStartCtx`` whose ``trace_started_at`` is
+                when this run started, and its starting state (taken even when the run
                 never calls it) is saved as the trace's sandbox store, so
-                every replay of the trace with that sandbox on starts from
+                every scenario run of the trace with that sandbox on starts from
                 the same state. Writes the run makes stay in the sandbox and
                 are not saved. ``sandbox_active`` is true for these sandboxes
                 inside the run. A call the sandbox refuses raises after the
-                trace is recorded, even when ``fn`` caught it. ``None``
-                (default) runs with no sandbox, and calls reach the real
-                services. ``browserbase_sandbox(recording_trace_id=...)``
+                trace is recorded, even when ``fn`` caught it.
+                ``browserbase_sandbox(recording_trace_id=...)``
                 serves the run's browser pages from the recording on that
-                trace and links the new trace to it, so every replay serves
+                trace and links the new trace to it, so every scenario run serves
                 them too. The linked trace is read before ``fn`` runs, and a
                 missing one or one with no browser recording raises then.
                 Without ``recording_trace_id`` the Browserbase sandbox serves
                 nothing in a seed, and the browser uses the live web.
 
         Returns:
-            The trace ID, usable with ``replay(trace_ids=[...])``.
+            The trace ID, usable with ``run_scenarios(trace_ids=[...])``.
         """
         return self._seed_trace(
             trace_function_key,
@@ -3046,7 +3033,7 @@ class Bitfab:
             metadata=metadata,
             session_id=session_id,
             name=name,
-            sandboxes=sandboxes,
+            sandboxes=seed_sandboxes(sandboxes, self._sandboxes),
             trace_id=str(uuid.uuid4()),
         )
 
@@ -3063,7 +3050,7 @@ class Bitfab:
         sandboxes: Sequence[Sandbox] | None,
         trace_id: str,
     ) -> str:
-        chosen = _seed_sandboxes(sandboxes)
+        chosen = list(sandboxes or [])
         target, _, _ = _resolve_replay_fn(self, fn, trace_function_key)
         call_args = tuple(args)
         call_kwargs = dict(kwargs or {})
@@ -3110,6 +3097,7 @@ class Bitfab:
         try:
             if sandbox_session is not None:
                 sandbox_session.load_linked_recordings()
+                sandbox_session.start_clock()
             result = target(*call_args, **call_kwargs)
             if inspect.isawaitable(result):
                 if _event_loop_is_running():
@@ -3149,6 +3137,7 @@ class Bitfab:
         fn: Callable,
         *,
         trace_id: str,
+        sandboxes: Sequence[Sandbox] | Mapping[str, SandboxSetting] | None = None,
     ) -> ReseedResult:
         source = self.http_client.get_reseed_source(trace_id)
         source_key = source.get("traceFunctionKey")
@@ -3173,6 +3162,7 @@ class Bitfab:
             metadata=source.get("metadata") or None,
             session_id=source.get("sessionId"),
             name=source.get("name"),
+            sandboxes=sandboxes,
         )
         adopted = self.http_client.reseed_trace(trace_id, run_trace_id)
         return {
@@ -3197,19 +3187,19 @@ class Bitfab:
         """Save a scenario with no trace behind it, from a description alone or with an input.
 
         Nothing runs. With an input, it is recorded exactly as a traced call
-        to the function would record it, and ``replay(scenario_ids=[...])``
+        to the function would record it, and ``run_scenarios(scenario_ids=[...])``
         later calls the function with it. Without one, the scenario waits for
         an input to be written (by hand, or by Bitfab from the function's
-        parameters) and replay leaves it out until then. Use it for a case
+        parameters) and is left out of runs until then. Use it for a case
         that never happened in production, where ``seed_trace`` would need a
         real run. A function nothing has traced yet is created, with one
         warning naming it so a mistyped key is noticed.
 
         Args:
-            trace_function_key: The function the scenario replays through.
+            trace_function_key: The function the scenario runs through.
             description: Only the situation the run starts in, in a sentence
                 or two. Never what the agent did or should do, and never the
-                names of graders or checks: what should happen goes in an
+                names of checks: what should happen goes in an
                 invariant or an assertion. Required, and must not be blank.
             name: The scenario's title. Omitted lets Bitfab name it. Must not
                 be blank when passed.
@@ -3219,7 +3209,7 @@ class Bitfab:
                 versions of the SDK read that as a call with no arguments,
                 which is now written ``args=[]`` or ``kwargs={}``.
             sandboxes: The state each sandbox starts from when the scenario
-                is replayed, by sandbox name, in the shape that sandbox's
+                is run again, by sandbox name, in the shape that sandbox's
                 ``start`` returns. It must be JSON. Omitted means sandboxes
                 start as they would for any input.
             trigger: What sets the case off, stored on the scenario.
@@ -3235,7 +3225,7 @@ class Bitfab:
                 Must not be blank when passed.
 
         Returns:
-            The scenario ID, usable with ``replay(scenario_ids=[...])``.
+            The scenario ID, usable with ``run_scenarios(scenario_ids=[...])``.
 
         Raises:
             ValueError: When ``description`` is blank, ``name`` or
@@ -3344,7 +3334,7 @@ class Bitfab:
             fields["inputMeta"] = input_meta
         return fields
 
-    def replay(
+    def run_scenarios(
         self,
         fn_or_key: Union[Callable, str] | None = None,
         fn: Callable | None = None,
@@ -3367,7 +3357,6 @@ class Bitfab:
         agent_session_id: str | None = None,
         dataset_id: str | None = None,
         dataset_ids: list[str] | None = None,
-        grader_ids: list[str] | None = None,
         only_with_assertions: bool = False,
         only_drafts: bool = False,
         category_ids: list[str] | None = None,
@@ -3396,17 +3385,23 @@ class Bitfab:
         retry_errored: bool = False,
         on_interrupt: Callable[[ReplayInterrupt], None] | None = None,
     ) -> ReplayResult:
-        """Replay historical traces through a function and create an experiment.
+        """Run scenarios through a function and create an experiment.
 
-        Fetches the last N traces for the given trace function key, re-runs each
-        through the provided function (wrapped with span decorator for tracing),
-        and returns comparison data.
+        Fetches the last N traces for the given trace function key (or the
+        traces, scenarios, or datasets you select), re-runs each through the
+        provided function (wrapped with span decorator for tracing), and
+        returns comparison data.
+
+        Deprecated: ``replay`` is the deprecated name of this same call. Use
+        ``run_scenarios``, which takes the same arguments, returns the same
+        result, and raises the same errors. ``replay`` keeps working and
+        nothing warns at runtime.
 
         Two call forms:
 
-        * ``client.replay(decorated_fn, ...)``: the trace function key is read
-          from the ``@span`` decorator on the function.
-        * ``client.replay("key", fn, ...)``: explicit key with any plain
+        * ``client.run_scenarios(decorated_fn, ...)``: the trace function key
+          is read from the ``@span`` decorator on the function.
+        * ``client.run_scenarios("key", fn, ...)``: explicit key with any plain
           callable. Use this for handler-instrumented workflows
           (LangGraph/LangChain, Claude Agent SDK, OpenAI Agents), which record
           traces under a key with no decorated root function in the app. The
@@ -3417,21 +3412,21 @@ class Bitfab:
           key is also passed.)
 
         Args:
-            fn_or_key: The decorated function to replay, or an explicit trace
+            fn_or_key: The decorated function to run, or an explicit trace
                 function key string (with the callable as the next argument).
-            fn: The callable to replay when ``fn_or_key`` is a key string.
-            limit: Maximum number of traces to replay (default: 5; maximum:
+            fn: The callable to run when ``fn_or_key`` is a key string.
+            limit: Maximum number of traces to run (default: 5; maximum:
                 5,000). Ignored when ``trace_ids`` or a dataset is passed
                 because either source already determines how many traces
-                replay. Supplying ``trace_ids`` also emits a warning.
-            trace_ids: Optional list of trace IDs to replay (max 100)
-            scenario_ids: Optional list of scenario IDs to replay (max 100).
-                A scenario replays its trace, or, when it was saved with an
+                run. Supplying ``trace_ids`` also emits a warning.
+            trace_ids: Optional list of trace IDs to run (max 100)
+            scenario_ids: Optional list of scenario IDs to run (max 100).
+                A scenario runs its trace, or, when it was saved with an
                 input of its own, calls ``fn`` with that input as positional
                 arguments; a scenario with no trace behind it runs with
                 ``mock="marked"`` or ``mock="none"`` only. Cannot be combined
                 with ``trace_ids``, ``dataset_id`` or ``dataset_ids``.
-                Scenarios this SDK cannot replay are left out with a warning
+                Scenarios this SDK cannot run are left out with a warning
                 and listed on the result's ``skipped_scenarios``.
             name: What this run changes, in a few words, such as
                 'baseline' or 'shorter system prompt'. Bitfab records the
@@ -3445,9 +3440,9 @@ class Bitfab:
                 ``client.experiments``.
             max_concurrency: Maximum number of items to process in parallel.
                 Set to 1 for sequential execution, or None for unlimited. Defaults to 10.
-            code_change: Required. Which code change this replay tests, stored
+            code_change: Required. Which code change this run tests, stored
                 on the resulting experiment so it can be reviewed alongside the
-                results. A replay without it is refused before any request is
+                results. A run without it is refused before any request is
                 sent.
 
                 - ``"working-tree"``: the uncommitted changes in the git
@@ -3467,7 +3462,7 @@ class Bitfab:
                 files, and warn and attach nothing when they find no changed
                 files.
             code_change_description: Description of the code change being
-                tested in this replay. Defaults to one generated from the
+                tested in this run. Defaults to one generated from the
                 captured files. Not accepted with ``"skip"``.
             code_change_files: The edited files when ``code_change`` is
                 ``"manual"``, and only then. Each entry is
@@ -3483,11 +3478,11 @@ class Bitfab:
                 testing one thing. Required, except for a dry run, a resume, or
                 with ``skip_experiment_group``: reuse the ID of the group whose
                 runs test the same thing, or pass a new UUID with
-                ``experiment_group_name`` to start a group. A replay without it
+                ``experiment_group_name`` to start a group. A run without it
                 is refused before any request is sent.
             experiment_group_name: Name for the experiment group, 1 to 120
                 characters, named after what this run tests. Applied when this
-                replay creates the group or the group has no name yet. A group
+                run creates the group or the group has no name yet. A group
                 that already has a name keeps it. Requires
                 ``experiment_group_id``.
             baseline_experiment_id: Optional UUID of an earlier experiment to
@@ -3505,50 +3500,43 @@ class Bitfab:
                 this run, 1 to 255 characters, stored on the experiment. When
                 not given, the first non-empty of ``CLAUDE_CODE_SESSION_ID``,
                 ``CODEX_THREAD_ID`` and ``AGENT_SESSION_ID`` is used.
-            dataset_id: Optional UUID of the dataset this replay runs against.
+            dataset_id: Optional UUID of the dataset this run is for.
                 Mutually exclusive with ``dataset_ids``. Stored on the resulting
                 experiment for durable dataset attribution; validated
                 server-side against the org.
-            dataset_ids: Optional dataset UUIDs this replay runs against, for
+            dataset_ids: Optional dataset UUIDs this run is for, for
                 benchmarking one function against several corpora in a single
-                run. Mutually exclusive with ``dataset_id``. The run replays the
-                union of their traces, graded by the union of their graders, and
-                is attributed to every one of them.
-            grader_ids: Optional list of grader UUIDs attached directly to this
-                experiment (max 100). At completion they are graded as the union
-                with the dataset's runnable graders. Use it to grade a single run
-                with a check you don't want to add permanently. Each must be an
-                active/live grader in the same org and trace function, or the
-                server rejects the replay.
-            only_with_assertions: Replay only the selected traces that carry at
+                run. Mutually exclusive with ``dataset_id``. It runs the
+                union of their traces and is attributed to every one of them.
+            only_with_assertions: Run only the selected traces that carry at
                 least one confirmed assertion. Narrows whatever ``limit``,
                 ``trace_ids`` or ``dataset_ids`` chose, so a run that measures
                 assertion outcomes doesn't pay to re-execute traces nothing can
                 grade. With ``limit`` it selects the N most recent traces that
                 HAVE confirmed assertions, rather than filtering the N most
                 recent down to however few do. A draft assertion doesn't
-                count, because a replay is only judged against assertions a
+                count, because a scenario run is only judged against assertions a
                 person has confirmed.
-            only_drafts: Replay only the selected traces that carry at least
+            only_drafts: Run only the selected traces that carry at least
                 one draft assertion: not confirmed, not rejected, and not
                 archived. Narrows whatever ``limit``, ``trace_ids`` or
                 ``dataset_ids`` chose, the way ``only_with_assertions`` does. With
-                ``dataset_ids`` it replays the part of the dataset with a draft
+                ``dataset_ids`` it runs the part of the dataset with a draft
                 assertion, and the experiment shows as a subset of that
-                dataset. A selection that narrows to nothing replays nothing.
-            category_ids: Replay only the selected traces that carry a
+                dataset. A selection that narrows to nothing runs nothing.
+            category_ids: Run only the selected traces that carry a
                 confirmed assertion in one of these categories. Narrows a ``trace_ids`` or ``dataset_ids`` selection the way
                 ``only_with_assertions`` does, but counts only assertions filed
-                under a named category. It changes which traces replay, not
-                which assertions are judged on each replay. Passing it without
+                under a named category. It changes which traces run, not
+                which assertions are judged on each scenario run. Passing it without
                 ``trace_ids``, ``dataset_id`` or ``dataset_ids`` raises
-                ``ValueError``. A selection that narrows to nothing replays
+                ``ValueError``. A selection that narrows to nothing runs
                 nothing.
             skip_assertion_judging: Don't judge confirmed assertions on each
-                replay. Judging is on by default: every confirmed assertion is
-                judged as its replay finishes and the verdict is saved as that
+                run. Judging is on by default: every confirmed assertion is
+                judged as its scenario run finishes and the verdict is saved as that
                 assertion's agent verdict, and each judgement costs model calls.
-            mock: Mock strategy for child spans during replay.
+            mock: Mock strategy for child spans during a scenario run.
                 ``"marked"`` (default) only mocks child spans declared with
                 ``mock_on_replay=True`` on ``@client.span(...)``; ``"none"``
                 runs everything real; ``"all"`` returns every matched recorded
@@ -3573,10 +3561,10 @@ class Bitfab:
                 takes (a mode name, ``True``, ``False``, a built sandbox, or
                 ``{"mode": ...}``), or a list of sandboxes, which is how a
                 sandbox of your own is passed. A service named here runs as
-                set here for this replay; one left out runs in the client's
+                set here for this run; one left out runs in the client's
                 ``sandboxes`` mode, then in its built-in default (the Gmail,
                 GitHub and Linear sandboxes are on by default). A list entry
-                with a built-in sandbox's name replaces it. A replay item
+                with a built-in sandbox's name replaces it. A scenario run
                 whose original trace recorded the service for other modes
                 only fails before it runs, naming the mode to use instead.
             sandbox_modes: Deprecated alias for the dict form of
@@ -3587,7 +3575,7 @@ class Bitfab:
                 server protects required subtrees and ancestors, combining them
                 with each trace's assertions and recorded
                 replay_reusable declarations. Requires mock="marked" without
-                overrides and in-process replay. Item selective_replay reports
+                overrides and running in this process. Item selective_replay reports
                 execution coverage, not assertion verdicts.
             adapt_inputs: Optional hook to reshape recorded inputs onto the
                 current signature when the function's shape changed since the
@@ -3599,7 +3587,7 @@ class Bitfab:
                 warmup_sql=...)]`` to size and warm it. ``True`` and a
                 :class:`DbBranchOptions` mapping still turn it on the same
                 way, and ``False`` and omission still leave it off.
-            attempts: How many times each source trace is replayed in this
+            attempts: How many times each source trace is run in this
                 run (1 to 100, default 1). Superseded by ``concurrency``.
             concurrency: Optional :class:`ReplayConcurrency` carrying
                 ``attempts``, ``max_concurrency`` and the ``primitive`` that
@@ -3608,7 +3596,7 @@ class Bitfab:
             on_item_finish: Optional callback invoked once per item as it
                 finishes, always with that item and running totals (a
                 :class:`ReplayItemFinishProgress`). It never receives a
-                whole-run completion event. Use it to render replay progress,
+                whole-run completion event. Use it to render the run's progress,
                 for example a terminal progress bar. A raising callback never
                 crashes the run.
             on_progress: Deprecated compatibility callback. It receives the
@@ -3623,12 +3611,12 @@ class Bitfab:
                 with its ``experiment_id`` and ``experiment_url``. Use it to
                 show the experiment link even if the run later fails. A raising
                 callback never crashes the run.
-            resume: Experiment ID of a replay that stopped before every item
-                finished. Runs only the traces and attempts that did not
+            resume: Experiment ID of the run to continue, one that stopped before every
+                item finished. Runs only the traces and attempts that did not
                 finish, in the same experiment, and returns the finished ones
                 with ``carried_over=True`` and no payloads. Passing
                 ``trace_ids``, ``scenario_ids``, ``limit``, ``dataset_id``,
-                ``dataset_ids``, ``attempts``, ``grader_ids``, ``only_with_assertions``,
+                ``dataset_ids``, ``attempts``, ``only_with_assertions``,
                 ``only_drafts``, ``category_ids`` or ``dry_run`` with it is
                 an error, because the experiment already fixed them. Database
                 branching and its settings also come from the experiment, so
@@ -3646,8 +3634,8 @@ class Bitfab:
                 SIGTERM stops the run after the experiment started, once the
                 experiment is marked interrupted. It receives
                 ``experiment_id``, ``experiment_url`` and ``signal``
-                (``"SIGINT"`` or ``"SIGTERM"``). When it is set, replay prints
-                nothing itself. Without it, replay prints
+                (``"SIGINT"`` or ``"SIGTERM"``). When it is set, the SDK prints
+                nothing itself. Without it, the SDK prints
                 ``[replay] Experiment <id> interrupted.``. Either way the
                 signal then goes on to any handler installed before the run,
                 or ends the process as it normally would.
@@ -3660,7 +3648,7 @@ class Bitfab:
         if isinstance(fn_or_key, str):
             if fn is None:
                 raise ValueError(
-                    'replay("key", fn) requires a callable as the second argument.'
+                    'run_scenarios("key", fn) requires a callable as the second argument.'
                 )
             trace_function_key: str | None = fn_or_key
             replay_fn = fn
@@ -3670,15 +3658,15 @@ class Bitfab:
             # working.
             if fn is None:
                 raise ValueError(
-                    "replay requires a function: replay(decorated_fn) or "
-                    'replay("key", fn).'
+                    "run_scenarios requires a function: run_scenarios(decorated_fn) or "
+                    'run_scenarios("key", fn).'
                 )
             trace_function_key = None
             replay_fn = fn
         else:
             if fn is not None:
                 raise ValueError(
-                    "Pass either replay(decorated_fn) or replay('key', fn), "
+                    "Pass either run_scenarios(decorated_fn) or run_scenarios('key', fn), "
                     "not two callables."
                 )
             trace_function_key = None
@@ -3705,7 +3693,6 @@ class Bitfab:
             agent_session_id=agent_session_id,
             dataset_id=dataset_id,
             dataset_ids=dataset_ids,
-            grader_ids=grader_ids,
             only_with_assertions=only_with_assertions,
             only_drafts=only_drafts,
             category_ids=category_ids,
@@ -3732,7 +3719,7 @@ class Bitfab:
             on_interrupt=on_interrupt,
         )
 
-    run_scenarios = replay
+    replay = run_scenarios
 
     def span(
         self,
@@ -3750,7 +3737,7 @@ class Bitfab:
         """Decorator to wrap a function and automatically create a span for its inputs and outputs.
 
         Deprecated: use :meth:`trace` to instrument a workflow, with
-        :meth:`node` for a call that needs its own name, type, or replay
+        :meth:`node` for a call that needs its own name, type, or mocking
         policy. ``span`` keeps working and nothing warns at runtime. On Python
         before 3.12, ``trace`` records only its root, so ``span`` is still the
         way to record nested calls there.
@@ -3812,12 +3799,13 @@ class Bitfab:
             replay_reusable: Experimental output-only reuse of this entire subtree.
                 Requires lossless JSON inputs/output, no hidden mutable reads,
                 input mutation, identity dependence, or effects needed later.
-                Declare at capture and replay; include all relevant changes in
-                must_run. Ordinary replay is unaffected. Not a safety mock.
-            mock_on_replay: When True, replay will reuse this span's historical output instead of
-                executing the wrapped function under the default ``mock="marked"`` replay
-                strategy; ignored outside replay and under the ``mock="all"``/``mock="none"``
-                strategies.
+                Declare when recording and when running scenarios; include all relevant
+                changes in must_run. Ordinary scenario runs are unaffected. Not a safety
+                mock.
+            mock_on_replay: When True, a scenario run will reuse this span's historical
+                output instead of executing the wrapped function under the default
+                ``mock="marked"`` strategy; ignored outside a scenario run and under the
+                ``mock="all"``/``mock="none"`` strategies.
                 Use this for child spans that are expensive (paid LLM/API calls), slow, or
                 non-deterministic - the root function still runs real code, only the marked
                 descendants return their recorded output. A selected occurrence that is
@@ -4053,6 +4041,10 @@ class Bitfab:
                             )
                         }
                     ]
+                sandbox_session = current_session() if is_root_span else None
+                clock_report = sandbox_session and sandbox_session.clock_report()
+                if clock_report:
+                    new_context.setdefault("contexts", []).append(clock_report)
                 if surface is not None:
                     new_context["surface"] = surface
                 if variant_chain:
@@ -4425,7 +4417,7 @@ class Bitfab:
                 Advances the per-(key, name) call counter and runs the override
                 match / base-strategy eligibility check, all synchronously. The
                 counter advance MUST stay on the caller's thread (the event loop
-                for async roots): replay runs sibling spans concurrently via
+                for async roots): a scenario run executes sibling spans concurrently via
                 ``asyncio.gather``, and moving the read-modify-write off the loop
                 would let two same-(key, name) children reuse one mock index. The
                 actual output fetch and any override value function (both of which
@@ -4692,7 +4684,7 @@ class Bitfab:
                                 "mock_override.get_original_output() has no "
                                 f"recorded output for span '{trace_function_key}'"
                                 f":'{span_name}': the live span has no "
-                                "counterpart in the replayed trace."
+                                "counterpart in the original trace."
                             )
                         return _resolve_recorded_output(mock_entry, fetch_span_output)
 
@@ -4759,7 +4751,7 @@ class Bitfab:
                 args: tuple[Any, ...],
                 kwargs: dict[str, Any],
             ) -> tuple[bool, Any]:
-                """Short-circuit a child span during replay (synchronous path).
+                """Short-circuit a child span during a scenario run (synchronous path).
 
                 Plans and executes in one call. Returns ``(True, output)`` when
                 this span is mocked, ``(False, None)`` otherwise. When mocked,
@@ -4848,12 +4840,12 @@ class Bitfab:
             ) -> tuple[bool, Any]:
                 """Run ``_check_mock_replay`` fail-open in production.
 
-                In production this never runs a mock (no replay context), so the
-                guard only matters under replay. There a malformed mock tree must
-                surface, not silently run the real function: swallowing it would
-                produce real side effects and skew the mock call counter,
-                defeating the replay. So we re-raise during replay and only
-                degrade to "unmocked" if somehow reached outside it.
+                In production this never runs a mock (no scenario run in progress), so
+                the guard only matters during a scenario run. There a malformed mock
+                tree must surface, not silently run the real function: swallowing it
+                would produce real side effects and skew the mock call counter,
+                defeating the scenario run. So we re-raise during a scenario run and
+                only degrade to "unmocked" if somehow reached outside it.
                 """
                 try:
                     return _check_mock_replay(
@@ -4869,7 +4861,7 @@ class Bitfab:
                         raise
                     warn_once(
                         f"mock-replay:{trace_function_key}",
-                        f"replay mock lookup failed for '{trace_function_key}'; "
+                        f"mock lookup failed during a scenario run for '{trace_function_key}'; "
                         "running the real function instead of a recorded output.",
                     )
                     return False, None
@@ -4930,7 +4922,7 @@ class Bitfab:
                                 "mock_override.get_original_output() has no "
                                 f"recorded output for span '{trace_function_key}'"
                                 f":'{span_name}': the live span has no "
-                                "counterpart in the replayed trace."
+                                "counterpart in the original trace."
                             )
                         return _resolve_recorded_output(
                             mock_entry, replay_ctx.get("fetch_span_output")
@@ -4960,7 +4952,7 @@ class Bitfab:
                         span_ctx["traceId"], span_ctx["spanId"]
                     )
                     raise RuntimeError(
-                        f"Replay selected {kind} span "
+                        f"The mock strategy selected {kind} span "
                         f"'{trace_function_key}:{span_name}' for mocking, but "
                         f"{kind} spans cannot be mocked. The real span "
                         "was not executed; move unsafe work to a mockable sync "
@@ -5458,7 +5450,7 @@ class Bitfab:
         ``node`` mirrors the applicable :meth:`span` options, but never creates
         a span or trace on its own. Outside an active ``trace`` call the
         decorated function runs exactly as written. Inside one, the enclosing
-        trace owns capture, parenting, and replay behavior for the node.
+        trace owns capture, parenting, and mocking behavior for the node.
         ``node`` belongs to the opt-out surface with ``trace``; entering it
         beneath an active ``span`` raises :class:`MixedTracingError`.
 
@@ -5489,7 +5481,7 @@ class Bitfab:
                 non-empty string, or a function that receives the call's
                 arguments and returns one (or ``None`` for no variant). It is
                 computed before the call runs, only inside an active trace.
-                Replay matches recordings by name and variant before call
+                A scenario run matches recordings by name and variant before call
                 order, and calls beneath the node only match recordings beneath
                 the same name and variant.
             experiment_id: Optional experiment ID included on the captured node.
@@ -6280,7 +6272,7 @@ class Bitfab:
         ``nested_root_span_id``, and the nested root span carries
         ``enclosing_trace_id``, ``enclosing_trace_function_key``, and
         ``enclosing_span_id``, so the two traces point at each other. Inside a
-        replay item or ``seed_trace`` a nested root starts no trace of its
+        scenario run or ``seed_trace`` a nested root starts no trace of its
         own: the item's trace records it as an ordinary descendant.
         Async-generator capture is released between yielded items.
 
@@ -6291,7 +6283,7 @@ class Bitfab:
         caller and the function it meant to call.
 
         Use :meth:`node` on a discovered function that needs a custom name,
-        type, finalizer, capture decision, or replay-mocking policy. The node
+        type, finalizer, capture decision, or mocking policy. The node
         configuration is consumed only by this enclosing trace and never
         creates a span by itself.
 
@@ -6303,11 +6295,11 @@ class Bitfab:
             trace_function_key: Identifier grouping spans, as in ``span``.
             name: Root span name. Defaults to the function name.
             type: Root span type. Descendant spans are typed ``"function"``.
-            mock_on_replay_default: Replay-mocking default for configured
+            mock_on_replay_default: Mocking default for configured
                 descendants. When True, configured nodes are mocked by the
                 default ``mock="marked"`` strategy unless they explicitly set
                 ``mock_on_replay=False``. Automatically discovered unconfigured
-                descendants are not replay boundaries.
+                descendants are not mocking boundaries.
             max_captured_subtree_spans: Cap on discovered calls sent with
                 their inputs and outputs (default 500), so a hot loop cannot
                 produce an unbounded trace. It does not count declared nodes,
@@ -7550,17 +7542,19 @@ class Bitfab:
             session_id: Optional session ID (stored in DB column)
             metadata: Optional metadata (stored in raw trace data)
             contexts: Optional context entries (stored in raw trace data)
-            experiment_id: Optional experiment ID, set during replay so the server
-                can backfill the trace's experimentId if the trace row was first
+            experiment_id: Optional experiment ID, set during a scenario run so the
+                server can backfill the trace's experimentId if the trace row was first
                 created by this completion request rather than by an earlier span.
             db_snapshot_usage: How the DB branch lease was used during this
-                replay item (neon_branch_id, optional snapshot_timestamp and
+                scenario run (neon_branch_id, optional snapshot_timestamp and
                 original_trace_id with its deprecated source_trace_id alias,
                 and the accessed flag). Only sent when a DB branch lease was
                 attached; None omits the object entirely so the server can
                 distinguish "no branch" from "branch ignored".
-            replay_attempt: 0-based attempt index of this replay trace within its experiment, or None outside replay.
-            replay_scenario_id: The scenario this replay trace replayed, or None when it replayed a trace or ran outside replay.
+            replay_attempt: 0-based attempt index of this run's trace within its
+                experiment, or None outside a scenario run.
+            replay_scenario_id: The scenario this trace is a run of, or None when it is
+                a run of a trace or was recorded outside a scenario run.
         """
         raw_trace: dict[str, Any] = {
             "id": trace_id,
@@ -7783,7 +7777,7 @@ class Bitfab:
             experiment_id: Optional experiment ID to include in the payload.
             is_root_span: Whether this is a root span (no parent).
             mocked: True when this span was served from the original trace's
-                recorded output during a replay instead of re-executing, so the
+                recorded output during a scenario run instead of re-executing, so the
                 trace view can mark it.
             mock_target: What the mock replaced ("output" for every mock today,
                 since both paths short-circuit the call).
@@ -8061,7 +8055,7 @@ class BitfabFunction:
         """Decorator to wrap a function and automatically create a span.
 
         Deprecated: use :meth:`trace` on this function's key instead, with
-        ``client.node`` for a call that needs its own name, type, or replay
+        ``client.node`` for a call that needs its own name, type, or mocking
         policy. ``span`` keeps working and nothing warns at runtime. On Python
         before 3.12, ``trace`` records only its root, so ``span`` is still the
         way to record nested calls there.
@@ -8089,8 +8083,9 @@ class BitfabFunction:
             capture_when: Controls whether the span may start a new trace. See
                 ``Bitfab.span`` for details.
             test_run_id: Deprecated alias for ``experiment_id``.
-            mock_on_replay: When True, replay reuses this span's recorded output under the
-                default ``mock="marked"`` strategy. See ``Bitfab.span`` for details.
+            mock_on_replay: When True, a scenario run reuses this span's recorded output
+                under the default ``mock="marked"`` strategy. See ``Bitfab.span`` for
+                details.
             replay_reusable: Experimental output-only subtree reuse. See
                 ``Bitfab.span`` for the lossless JSON and no-hidden-effects contract.
             finalize: Optional callable to record a serializable view of a streaming
@@ -8130,12 +8125,12 @@ class BitfabFunction:
         """Create a trace decorator bound to this function's key.
 
         This is equivalent to ``client.trace(key, ...)`` and supports the same
-        subtree capture, node configuration, and replay behavior.
+        subtree capture, node configuration, and mocking behavior.
 
         Args:
             name: Root span name. Defaults to the decorated function name.
             type: Root span type. Descendants are typed ``"function"``.
-            mock_on_replay_default: Replay-mocking default for configured nodes.
+            mock_on_replay_default: Mocking default for configured nodes.
             max_captured_subtree_spans: Cap on discovered calls sent with
                 their inputs and outputs (default 500), so a hot loop cannot
                 produce an unbounded trace. It does not count declared nodes,
@@ -8188,7 +8183,7 @@ class BitfabFunction:
         Equivalent to ``Bitfab.get_claude_agent_handler(key)`` but reuses the
         key bound on this handle, so an outer ``span`` root and the handler
         share one key without repeating the string. With a matching key, the
-        outer span is the replayable root and every handler span nests beneath
+        outer span is the runnable root and every handler span nests beneath
         it.
 
         Use the handler inside this handle's ``span`` body so its spans capture
@@ -8217,7 +8212,7 @@ class BitfabFunction:
         Equivalent to ``Bitfab.get_langgraph_callback_handler(key)`` but reuses
         the key bound on this handle, so an outer ``span`` root and the handler
         share one key without repeating the string. With a matching key, the
-        outer span is the replayable root and the LangGraph spans nest beneath
+        outer span is the runnable root and the LangGraph spans nest beneath
         it.
 
         Use the handler inside this handle's ``span`` body so its spans capture
@@ -8263,13 +8258,13 @@ class BitfabFunction:
         This API may change before it is stable.
 
         Args:
-            mock_tools_on_replay: Which tool calls replay answers with the
+            mock_tools_on_replay: Which tool calls a scenario run answers with the
                 recorded result instead of running the tool: ``False`` (the
                 default) none, so every tool runs live, ``True`` every tool, a
                 list or tuple of tool names only those,
                 ``"recorded-or-placeholder"`` every tool, with a placeholder
                 result for a tool call the recorded run never made instead of
-                failing the replay item, and ``"recorded-or-live"`` every tool
+                failing the scenario item, and ``"recorded-or-live"`` every tool
                 call the recording made with the same arguments, running the
                 live tool, real effects included, for any other.
                 A mapping of tool names mocks only those tools and picks, for
@@ -8280,7 +8275,7 @@ class BitfabFunction:
                 left, ``"recorded-or-placeholder"`` answers with the
                 placeholder result, and ``{"placeholder": result}`` answers
                 with your own JSON result. A named tool does not run live
-                because its arguments are new. A replay with ``mock="none"``
+                because its arguments are new. A scenario run with ``mock="none"``
                 still runs every tool live.
         """
         return self._client.get_langgraph_integration(
@@ -8299,17 +8294,17 @@ class BitfabFunction:
         """Get the experimental LiveKit Agents integration bound to this key.
 
         Equivalent to ``Bitfab.get_livekit_integration(key)``; see that method
-        for what it records and replays. This API may change before it is
+        for what it records and runs. This API may change before it is
         stable.
 
         Args:
-            mock_tools_on_replay: Which tool calls replay answers with the
+            mock_tools_on_replay: Which tool calls a scenario run answers with the
                 recorded result instead of running the tool: ``False`` (the
                 default) none, so every tool runs live, ``True`` every tool, a
                 list or tuple of tool names only those,
                 ``"recorded-or-placeholder"`` every tool, with a placeholder
                 result for a tool call the recorded run never made instead of
-                failing the replay item, and ``"recorded-or-live"`` every tool
+                failing the scenario item, and ``"recorded-or-live"`` every tool
                 call the recording made with the same arguments, running the
                 live tool, real effects included, for any other.
                 A mapping of tool names mocks only those tools and picks, for
@@ -8320,14 +8315,14 @@ class BitfabFunction:
                 left, ``"recorded-or-placeholder"`` answers with the
                 placeholder result, and ``{"placeholder": result}`` answers
                 with your own JSON result. A named tool does not run live
-                because its arguments are new. A replay with ``mock="none"``
+                because its arguments are new. A scenario run with ``mock="none"``
                 still runs every tool live.
                 A LiveKit tool whose recorded result hands off to another agent
                 always runs.
             call_trace_function_key: Also records each whole call as one trace
                 under this key.
             trace_each_turn: Also saves each turn as its own trace, so
-                ``run_turn`` can replay it alone, when it runs inside another
+                ``run_turn`` can run it alone, when it runs inside another
                 trace, such as its whole call's. Defaults to ``False``.
             redact: Called with each piece of text before it is recorded,
                 returning the text to record.
@@ -8350,17 +8345,17 @@ class BitfabFunction:
         """Get the experimental Retell.ai integration bound to this key.
 
         Equivalent to ``Bitfab.get_retell_integration(key)``; see that method
-        for what it records and replays. This API may change before it is
+        for what it records and runs. This API may change before it is
         stable.
 
         Args:
-            mock_tools_on_replay: Which tool calls replay answers with the
+            mock_tools_on_replay: Which tool calls a scenario run answers with the
                 recorded result instead of running the tool: ``False`` (the
                 default) none, so every tool runs live, ``True`` every tool, a
                 list or tuple of tool names only those,
                 ``"recorded-or-placeholder"`` every tool, with a placeholder
                 result for a tool call the recorded run never made instead of
-                failing the replay item, and ``"recorded-or-live"`` every tool
+                failing the scenario item, and ``"recorded-or-live"`` every tool
                 call the recording made with the same arguments, running the
                 live tool, real effects included, for any other.
                 A mapping of tool names mocks only those tools and picks, for
@@ -8371,7 +8366,7 @@ class BitfabFunction:
                 left, ``"recorded-or-placeholder"`` answers with the
                 placeholder result, and ``{"placeholder": result}`` answers
                 with your own JSON result. A named tool does not run live
-                because its arguments are new. A replay with ``mock="none"``
+                because its arguments are new. A scenario run with ``mock="none"``
                 still runs every tool live.
                 Retell answers mocked tools itself and can hold one next
                 recorded result per tool at a time: one per reply, or one per
@@ -8404,7 +8399,7 @@ class BitfabFunction:
         """Get the experimental Browserbase integration bound to this key.
 
         Equivalent to ``Bitfab.get_browserbase_integration(key)``; see that
-        method for what it records and replays. This API may change before it
+        method for what it records and runs. This API may change before it
         is stable.
         """
         return self._client.get_browserbase_integration(
@@ -8429,7 +8424,7 @@ class BitfabFunction:
         """Get the experimental LangChain Deep Agents integration bound to this key.
 
         Equivalent to ``Bitfab.get_deep_agents_integration(key)``; see that
-        method for what it records and replays. This API may change before it
+        method for what it records and runs. This API may change before it
         is stable.
 
         Example::
@@ -8443,13 +8438,13 @@ class BitfabFunction:
             result = agent.invoke({"messages": [{"role": "user", "content": "..."}]})
 
         Args:
-            mock_tools_on_replay: Which tool calls replay answers with the
+            mock_tools_on_replay: Which tool calls a scenario run answers with the
                 recorded result instead of running the tool: ``False`` (the
                 default) none, so every tool runs live, ``True`` every tool, a
                 list or tuple of tool names only those,
                 ``"recorded-or-placeholder"`` every tool, with a placeholder
                 result for a tool call the recorded run never made instead of
-                failing the replay item, and ``"recorded-or-live"`` every tool
+                failing the scenario item, and ``"recorded-or-live"`` every tool
                 call the recording made with the same arguments, running the
                 live tool, real effects included, for any other.
                 A mapping of tool names mocks only those tools and picks, for
@@ -8460,7 +8455,7 @@ class BitfabFunction:
                 left, ``"recorded-or-placeholder"`` answers with the
                 placeholder result, and ``{"placeholder": result}`` answers
                 with your own JSON result. A named tool does not run live
-                because its arguments are new. A replay with ``mock="none"``
+                because its arguments are new. A scenario run with ``mock="none"``
                 still runs every tool live.
         """
         return self._client.get_deep_agents_integration(

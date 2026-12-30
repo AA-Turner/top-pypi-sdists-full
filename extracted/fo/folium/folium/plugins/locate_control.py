@@ -3,11 +3,13 @@
 Based on leaflet plugin: https://github.com/domoritz/leaflet-locatecontrol
 """
 
+from typing import Any
+
 from branca.element import MacroElement
 
 from folium.elements import JSCSSMixin
 from folium.template import Template
-from folium.utilities import remove_empty
+from folium.utilities import JsCode, TypeJsonValue, remove_empty
 
 
 class LocateControl(JSCSSMixin, MacroElement):
@@ -26,6 +28,8 @@ class LocateControl(JSCSSMixin, MacroElement):
         Once user location is founded, the map will automatically centered in using user coordinates.
     **kwargs
         For possible options, see https://github.com/domoritz/leaflet-locatecontrol
+        Options can be given in snake_case or lowerCamelCase, for example
+        ``fly_to=True`` or ``flyTo=True``.
 
     Examples
     --------
@@ -47,7 +51,7 @@ class LocateControl(JSCSSMixin, MacroElement):
     _template = Template("""
         {% macro script(this, kwargs) %}
             var {{this.get_name()}} = L.control.locate(
-                {{this.options | tojson}}
+                {{this.options | tojavascript}}
             ).addTo({{this._parent.get_name()}});
             {% if this.auto_start %}
                 {{this.get_name()}}.start();
@@ -68,7 +72,10 @@ class LocateControl(JSCSSMixin, MacroElement):
         )
     ]
 
-    def __init__(self, auto_start=False, **kwargs):
+    auto_start: bool
+    options: dict[str, Any]
+
+    def __init__(self, auto_start: bool = False, **kwargs: TypeJsonValue | JsCode):
         super().__init__()
         self._name = "LocateControl"
         self.auto_start = auto_start

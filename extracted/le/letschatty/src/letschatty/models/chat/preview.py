@@ -133,6 +133,7 @@ class ChatPreview(BaseModel):
             self.channel,
             free_seconds=(free_conversation - datetime.now(tz=ZoneInfo("UTC"))).total_seconds(),
             ad_seconds=(free_template_window - datetime.now(tz=ZoneInfo("UTC"))).total_seconds(),
+            never_wrote=self.free_conversation_expire_date is None,
         ).model_dump()
         logger.debug(f"dump['time_left']: {dump['time_left']}")
         return dump

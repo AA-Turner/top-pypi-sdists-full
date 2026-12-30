@@ -248,6 +248,104 @@ def test_extract_bindings_requires_string_values() -> None:
         build_playbook.extract_bindings(config)
 
 
+SUITE_LANE = "owner/repo/.github/workflows/test-suite.yml@refs/tags/v1.2.3"
+
+
+@pytest.mark.parametrize(
+    ("mode", "folder", "lane", "expected_mode"),
+    [
+        ("", "", "", "off"),
+        ("", "TEST_FOLDER: specs/features\n", "", "off"),
+        ("", "", f"RUNWAY_SUITE_LANE: {SUITE_LANE}\n", "off"),
+        ('TEST_STORY_MODE: "off"\n', "", "", "off"),
+        (
+            'TEST_STORY_MODE: "off"\n',
+            "TEST_FOLDER: specs/features\n",
+            f"RUNWAY_SUITE_LANE: {SUITE_LANE}\n",
+            "off",
+        ),
+        ("TEST_STORY_MODE: rules\n", "TEST_FOLDER: specs/features\n", "", "rules"),
+        (
+            "TEST_STORY_MODE: run\n",
+            "TEST_FOLDER: specs/features\n",
+            f"RUNWAY_SUITE_LANE: {SUITE_LANE}\n",
+            "run",
+        ),
+    ],
+)
+def test_extract_test_story_config(mode: str, folder: str, lane: str, expected_mode: str) -> None:
+    config = f"playbook_bindings:\n  PROJECT_KEY: METH\n{mode}{folder}{lane}"
+
+    settings = build_playbook.extract_test_story_config(config)
+
+    assert settings.mode == expected_mode
+    assert settings.test_folder == ("specs/features" if folder else None)
+    assert settings.runway_suite_lane == (SUITE_LANE if lane else None)
+    assert build_playbook.extract_bindings(config) == {"PROJECT_KEY": "METH"}
+
+
+@pytest.mark.parametrize("mode", ["off", "unknown", "null", "[]"])
+def test_extract_test_story_config_rejects_invalid_mode(mode: str) -> None:
+    with pytest.raises(build_playbook.BindingConfigError, match='TEST_STORY_MODE.*quote "off"'):
+        build_playbook.extract_test_story_config(f"TEST_STORY_MODE: {mode}\n")
+
+
+@pytest.mark.parametrize(
+    "folder",
+    [
+        "null",
+        "123",
+        '""',
+        '"  "',
+        "/specs",
+        r"'\specs'",
+        "C:specs",
+        r"'C:\specs'",
+        "specs/../outside",
+        r"'specs\..\outside'",
+    ],
+)
+def test_extract_test_story_config_rejects_invalid_folder(folder: str) -> None:
+    with pytest.raises(build_playbook.BindingConfigError, match="TEST_FOLDER"):
+        build_playbook.extract_test_story_config(f"TEST_FOLDER: {folder}\n")
+
+
+@pytest.mark.parametrize("mode", ["rules", "run"])
+def test_extract_test_story_config_requires_folder_when_enabled(mode: str) -> None:
+    with pytest.raises(build_playbook.BindingConfigError, match="TEST_FOLDER"):
+        build_playbook.extract_test_story_config(f"TEST_STORY_MODE: {mode}\n")
+
+
+def test_extract_test_story_config_requires_lane_for_run() -> None:
+    with pytest.raises(build_playbook.BindingConfigError, match="RUNWAY_SUITE_LANE"):
+        build_playbook.extract_test_story_config("TEST_STORY_MODE: run\nTEST_FOLDER: tests\n")
+
+
+@pytest.mark.parametrize(
+    "mode", ["", 'TEST_STORY_MODE: "off"\n', "TEST_STORY_MODE: rules\n", "TEST_STORY_MODE: run\n"]
+)
+@pytest.mark.parametrize(
+    "lane",
+    [
+        "null",
+        '""',
+        f"[{SUITE_LANE}]",
+        "owner/repo/.github/workflows/test-suite.yml",
+        "owner/repo/.github/workflows/test-suite.yml@",
+        "owner/repo/.github/workflows/nested/test-suite.yml@v1",
+        "owner/repo/workflows/test-suite.yml@v1",
+        f"'{SUITE_LANE} {SUITE_LANE}'",
+        f"'{SUITE_LANE},{SUITE_LANE}'",
+        "owner/repo/.github/workflows/test-suite.yml@refs//v1",
+    ],
+)
+def test_extract_test_story_config_rejects_invalid_supplied_lane(mode: str, lane: str) -> None:
+    with pytest.raises(build_playbook.BindingConfigError, match="RUNWAY_SUITE_LANE"):
+        build_playbook.extract_test_story_config(
+            f"{mode}TEST_FOLDER: tests\nRUNWAY_SUITE_LANE: {lane}\n"
+        )
+
+
 def test_main_uses_default_structured_bindings_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -329,8 +427,8 @@ def router_body_after_frontmatter(router_body: str) -> str:
 
 
 def test_router_body_version_is_current(router_body: str) -> None:
-    assert build_playbook.extract_version(router_body) == "1.24.0"
-    assert '- "1.24.0 (' in router_body
+    assert build_playbook.extract_version(router_body) == "1.26.1"
+    assert '- "1.26.1 (' in router_body
 
 
 def test_router_body_makes_transitions_by_name(router_body_after_frontmatter: str) -> None:
@@ -638,3 +736,108 @@ def test_router_body_says_where_the_methodology_docs_are(
     required = lines.index("**Required reading before you start, in order:**")
     assert where < required
     assert ".flywheel/version" in lines[where]
+
+
+def _step_slice(body: str, start_prefix: str, end_prefix: str) -> str:
+    procedure = body.split("## Procedure", 1)[1]
+    lines = procedure.splitlines()
+    start = next(i for i, line in enumerate(lines) if line.startswith(start_prefix))
+    end = next(i for i in range(start + 1, len(lines)) if lines[i].startswith(end_prefix))
+    return "\n".join(lines[start:end])
+
+
+def test_router_body_reads_test_story_settings_at_session_start(
+    router_body: str, router_body_after_frontmatter: str
+) -> None:
+    for key in ("TEST_STORY_MODE", "TEST_FOLDER", "RUNWAY_SUITE_LANE"):
+        assert f"{{{{{key}}}}}" not in router_body
+
+    step_2 = _step_slice(router_body_after_frontmatter, "2. ", "3. ")
+    for phrase in (
+        "`{{CONFIG_DOC_PATH}}`",
+        "`TEST_STORY_MODE`",
+        "`TEST_FOLDER`",
+        "`RUNWAY_SUITE_LANE`",
+        "not render-time substitution tokens",
+        "never from Jira labels, the test folder's existence, or any other file",
+        "log once that test-story rules are off",
+        "only the unit-test case of `regression_test:` discipline",
+        "Do not require a managed PR suite result.",
+        "Apply the same scenario rules as `rules` and require a passing managed PR suite result",
+        "flag any invalid `run` combination by naming the missing or invalid setting",
+    ):
+        assert phrase in step_2, phrase
+
+
+def test_router_body_applies_test_story_classification_and_execution(
+    router_body_after_frontmatter: str,
+) -> None:
+    step_16 = _step_slice(router_body_after_frontmatter, "16. ", "17. ")
+    for phrase in (
+        "whether its `## Files` section names a path under `TEST_FOLDER`",
+        "never by Jira label or `type`",
+        "`<TEST_FOLDER>/AGENTS.md` and the document it points to",
+        "Write or change the scenario first and validate through the suite",
+        "record the failing run in the test story's `regression_evidence.base_run`",
+        "plain `@blocked` tag alongside `@story:<slug>`",
+        "`@REQ-<id>`",
+        "cannot install or start the suite",
+        "transition the ticket to **Blocked**",
+        "Never land an unrun scenario",
+    ):
+        assert phrase in step_16, phrase
+
+
+def test_router_body_enforces_pre_pr_test_folder_hard_stops(
+    router_body_after_frontmatter: str,
+) -> None:
+    step_18 = _step_slice(router_body_after_frontmatter, "18. ", "19. ")
+    for phrase in (
+        "**Pre-PR test-folder hard stop",
+        "do **not** open a PR",
+        "naming the affected files",
+        "transition the ticket to **Blocked**",
+        "undeclared in the story's `## Files`",
+        "**Exception A**",
+        "deleting only the plain `@blocked` tag",
+        "`@story:<slug>`",
+        "never land an unrun scenario",
+    ):
+        assert phrase in step_18, phrase
+    assert "Do NOT open a PR with an undeclared change under `TEST_FOLDER`" in (
+        router_body_after_frontmatter
+    )
+
+
+def test_router_body_keys_regression_ordering_on_frontmatter(
+    router_body_after_frontmatter: str,
+) -> None:
+    assert "For a story labeled `bug-fix`" not in router_body_after_frontmatter
+    advice = router_body_after_frontmatter.split("## Advice and Pointers", 1)[1].split(
+        "## Forbidden Actions", 1
+    )[0]
+    for phrase in (
+        "keyed on the `regression_test:` frontmatter field, never on the `bug-fix` label",
+        "Unit tests (`kind: unit`, active regardless of `TEST_STORY_MODE`)",
+        "write the regression test first",
+        "record `base_run` in the story",
+        "record `passing_run` in the same story",
+        "Record `regression_evidence:` in the story's `## Post-execution notes`",
+        "the quoted failing assertion or summary",
+        "the command from the passing run and its quoted assertion or summary",
+        "Empty values count as absent.",
+        "Paired scenario (`kind: scenario`",
+        "record `base_run` in the test story and `passing_run` in the dependent code story",
+        (
+            "A code story whose `regression_test:` is `kind: scenario` deletes the plain "
+            "`@blocked` tag from that scenario (Exception A), runs that scenario, and records "
+            "that passing run."
+        ),
+        "A run in which the scenario was still excluded is not evidence.",
+        "Already-red existing scenario",
+        "record both `base_run` and `passing_run` in the code story",
+        "without editing anything under `TEST_FOLDER`",
+        '§ "Bug-fix stories: red at base"',
+        '§ "Test stories"',
+    ):
+        assert phrase in advice, phrase

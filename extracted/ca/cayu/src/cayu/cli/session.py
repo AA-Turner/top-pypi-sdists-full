@@ -347,7 +347,7 @@ def add_session_parser(subparsers: Any) -> None:
         description=(
             "Walk the session's event chain and report that it holds, or the first event "
             "sequence where it breaks. Exits 5 when it does not hold. See "
-            "docs/event-chain.md for what the chain shows."
+            "docs/event-chain.md (`cayu guide docs/event-chain`) for what the chain shows."
         ),
     )
     chain_parser.add_argument("session_id")
@@ -365,7 +365,8 @@ def add_session_parser(subparsers: Any) -> None:
         description=(
             "Show the session's latest event-chain hash, its event sequence and where its "
             "chain starts. Keep the hash outside the session's database, then check it later "
-            "with `cayu session verify-chain --through-sequence`. See docs/event-chain.md."
+            "with `cayu session verify-chain --through-sequence`. See docs/event-chain.md "
+            "(`cayu guide docs/event-chain`)."
         ),
     )
     head_parser.add_argument("session_id")
@@ -377,7 +378,7 @@ def add_session_parser(subparsers: Any) -> None:
         description=(
             "List the sessions whose latest event-chain hash changed after --after, oldest "
             "change first, each once with its latest hash. Pass next_cursor as --after to "
-            "continue. See docs/event-chain.md."
+            "continue. See docs/event-chain.md (`cayu guide docs/event-chain`)."
         ),
     )
     _add_target_options(heads_parser)
@@ -613,11 +614,20 @@ def add_session_parser(subparsers: Any) -> None:
     )
     add_output_options(close_parser, formats=("json", "table"))
 
+    from cayu.cli._session_discard import add_discard_sandbox_parser
+
+    add_discard_sandbox_parser(commands)
+
+    from cayu.cli._session_free_workspace import add_free_workspace_parser
+
+    add_free_workspace_parser(commands)
+
     rollover_parser = commands.add_parser(
         "rollover",
-        help="Continue a completed long-lived session in a fresh successor.",
+        help="Continue a long-lived session that has ended in a fresh successor.",
         description=(
-            "Start a successor of a completed session from its context summary: a fork "
+            "Start a successor of a session that has ended, also in a failure or an "
+            "interruption, from its context summary: a fork "
             "that keeps only the system prompt and starts from the session's compaction "
             "summary followed by the messages after it. The agent must use "
             "AdaptiveCompactionContextPolicy or CheckpointCompactionContextPolicy and the "
@@ -626,7 +636,10 @@ def add_session_parser(subparsers: Any) -> None:
             "one it works out from the model's context window); when it doesn't, the "
             "session is compacted first, and when it still doesn't, the rollover is "
             "refused naming the bound. A session waiting on an approval, an answer, a tool "
-            "round or a sleep, or holding peer content, is refused. Apart from that "
+            "round or a sleep, or holding peer content, is refused, and so is one that didn't "
+            "complete and has a model request or a session below it open, or was interrupted "
+            "and still keeps a sandbox: close that one first (cayu session close). One that "
+            "didn't complete is closed for good and gets this one successor. Apart from that "
             "compaction the source is left as it was; continue the successor instead. With "
             "--application NAME it rolls over a Cayu Cloud Agent's session through the "
             "Agent's API (developer or admin). Without it, it opens the project's "
@@ -696,7 +709,9 @@ def add_session_parser(subparsers: Any) -> None:
             "is required, and at most 1,000 sessions go per run (has_more says to run it "
             "again). With --application NAME it deletes a Cayu Cloud Agent's sessions "
             "through the Agent's API; without it, it opens the project's application in "
-            "this process, as `cayu session close` does."
+            "this process, as `cayu session close` does. Deleting an external-agent "
+            "session does not remove worker-local `keep_in` directories on disk; inspect "
+            "and drop them with `cayu kept-runs`."
         ),
     )
     delete_parser.add_argument(
@@ -799,7 +814,7 @@ def run_session(args: argparse.Namespace) -> int:
             _render_session_error(conflict, getattr(args, "output_format", "table"), code=code)
             return 1
     try:
-        with output_destination(args.output):
+        with output_destination(args.output, database=getattr(args, "sqlite", None)):
             return _run_session(args)
     except OSError as exc:
         print(f"error: could not write output: {exc}", file=sys.stderr)
@@ -828,6 +843,18 @@ def _run_session(args: argparse.Namespace) -> int:
             return _close_session(args)
         except (ValueError, OSError, RuntimeError) as exc:
             _render_session_error(str(exc), args.output_format, code="SESSION_CLOSE_FAILED")
+            return 1
+    if args.session_command == "discard-sandbox":
+        try:
+            return _discard_session_sandbox(args)
+        except (ValueError, OSError, RuntimeError) as exc:
+            _render_session_error(str(exc), args.output_format, code="SESSION_DISCARD_FAILED")
+            return 1
+    if args.session_command == "free-workspace":
+        try:
+            return _free_session_workspace(args)
+        except (ValueError, OSError, RuntimeError) as exc:
+            _render_session_error(str(exc), args.output_format, code="SESSION_FREE_FAILED")
             return 1
     if args.session_command == "rollover":
         try:
@@ -913,6 +940,28 @@ def _close_session(args: argparse.Namespace) -> int:
     return 0
 
 
+def _discard_session_sandbox(args: argparse.Namespace) -> int:
+    from cayu.cli._session_discard import run_discard_sandbox
+
+    answer = run_discard_sandbox(args)
+    if args.output_format == "json":
+        _render_detail("json", {"schema_version": CLI_SCHEMA_VERSION, **answer})
+    else:
+        print(terminal_safe(answer["message"]))
+    return 0 if answer["discarded"] or answer["saved"] else 1
+
+
+def _free_session_workspace(args: argparse.Namespace) -> int:
+    from cayu.cli._session_free_workspace import run_free_workspace
+
+    answer = run_free_workspace(args)
+    if args.output_format == "json":
+        _render_detail("json", {"schema_version": CLI_SCHEMA_VERSION, **answer})
+    else:
+        print(f"Freed the workspace of session {terminal_safe(answer['session_id'])}.")
+    return 0
+
+
 def _roll_over_session(args: argparse.Namespace) -> int:
     args.seed = None
     if args.seed_file is not None:
@@ -940,6 +989,16 @@ def _roll_over_session(args: argparse.Namespace) -> int:
             f"{'summary' if rollover.seed_source == 'summary' else 'seed'} is "
             f"{rollover.summary_chars} characters."
             + (" The session was compacted first." if rollover.compacted_source else "")
+            + (
+                " Nobody knows whether these calls took effect: "
+                + ", ".join(
+                    terminal_safe(f"{call.tool_name} ({call.tool_call_id})")
+                    for call in rollover.unknown_tool_calls
+                )
+                + "."
+                if rollover.unknown_tool_calls
+                else ""
+            )
             + (
                 " Its policy sets no size bound."
                 if rollover.context_bound_tokens is None
@@ -1073,6 +1132,11 @@ def _delete_sessions(args: argparse.Namespace) -> int:
                 f"  {terminal_safe(str(refusal.get('session_id')))}: "
                 f"{terminal_safe(str(refusal.get('reason')))}"
             )
+        if answer.get("deleted_external_agent") is True:
+            print(
+                "Note: deleting external-agent sessions does not remove worker-local keep_in "
+                "directories on disk; list and drop them with `cayu kept-runs`."
+            )
         if has_more:
             print("More sessions match; run it again for the rest.")
     return 0 if not refused and not has_more else 1
@@ -1172,6 +1236,8 @@ async def _delete_local_sessions(args: argparse.Namespace, body: dict[str, Any])
                 page = result.model_dump(mode="json")
                 for key in ("deleted", "closed", "refused"):
                     answer[key].extend(page[key])
+                if result._deleted_external_agent:
+                    answer["deleted_external_agent"] = True
                 after = result.next_after
                 if not result.has_more or after is None:
                     break

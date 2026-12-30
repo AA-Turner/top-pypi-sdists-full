@@ -8,7 +8,7 @@ from ...analytics.sources.utms.referer_info import RefererInfo
 from ...analytics.sources.utms.referer_info import DeviceType
 from ...analytics.sources.utms.pixel_attribution import PixelAttribution
 from ...analytics.sources.ad_creative import AdCreative
-from ...utils.types.source_types import SourceCheckerType
+from ...utils.types.source_types import SourceCheckerTypeTolerante
 from .inferred_attribution import InferredAttribution
 
 class ContactPoint(CompanyAssetModel):
@@ -22,7 +22,7 @@ class ContactPoint(CompanyAssetModel):
             "another account. Absent = the default account's (touchpoints from before accounts)."
         ),
     )
-    source_checker_method : Optional[SourceCheckerType] = Field(default=None)
+    source_checker_method : SourceCheckerTypeTolerante = Field(default=None)
     source_id: Optional[StrObjectId] = Field(default=None)
     template_name : Optional[str] = Field(default=None)
     match_timestamp: Optional[datetime] = Field(default=None)
@@ -31,6 +31,8 @@ class ContactPoint(CompanyAssetModel):
     topic_id : Optional[StrObjectId] = Field(default=None)
     chat_id : Optional[StrObjectId] = Field(default=None)
     message_id : Optional[str] = Field(default=None)
+    instagram_publication_id : Optional[str] = Field(default=None)
+    instagram_comment_id : Optional[str] = Field(default=None)
     ctwa_clid : Optional[str] = Field(default=None)
     fb_clid : Optional[str] = Field(default=None)
     gclid : Optional[str] = Field(default=None)

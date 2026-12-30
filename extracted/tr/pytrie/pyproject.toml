@@ -1,0 +1,90 @@
+[project]
+name = "PyTrie"
+version = "0.5.0"
+description = "A pure Python implementation of the trie data structure."
+readme = "README.md"
+license = "BSD-3-Clause"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+dependencies = ["sortedcontainers>=2.0.5"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+]
+
+[[project.authors]]
+name = "George Sakkis"
+email = "george.sakkis@gmail.com"
+
+[project.urls]
+Documentation = "https://pytrie.readthedocs.io/"
+Repository = "https://github.com/gsakkis/pytrie"
+
+[build-system]
+requires = ["uv_build>=0.14.0,<0.15"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "pytrie"
+module-root = ""
+source-include = ["tests/**"]
+
+[tool.ruff]
+fix = true
+output-format = "concise"
+extend-exclude = [
+    "docs/conf.py",
+    "tests/mapping_tests.py",
+]
+
+[tool.ruff.lint]
+select = ["ALL"]
+ignore = [
+    "D",
+    "EM101",
+    "COM812",
+    "CPY001",
+    "TRY003",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = [
+    "ANN",
+    "S101",
+    "PLR2004",
+]
+
+[tool.pytest]
+addopts = [
+    "--doctest-modules",
+    "--cov=pytrie",
+    "--cov-report=term-missing",
+]
+
+[tool.pyrefly]
+output-format = "min-text"
+strict-callable-subtyping = true
+treat-all-caps-as-final = true
+type-ignore-unknown-tag-behavior = "no-effect"
+project-excludes = ["tests/"]
+preset = "strict"
+
+[tool.pyrefly.errors]
+unused-type-ignore = "error"
+
+[dependency-groups]
+dev = [
+    "pre-commit>=4.6.2",
+    "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
+]
+docs = ["sphinx>=8.1.3"]

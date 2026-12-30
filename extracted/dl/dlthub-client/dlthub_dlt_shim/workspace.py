@@ -2,7 +2,7 @@
 
 # Python internals
 import os
-from typing import Any, Optional
+from typing import Any
 
 # Other libraries
 import dlt
@@ -65,9 +65,9 @@ else:
 def connect_remote_workspace(
     ctx: WorkspaceRunContext,
     *,
-    workspace_id: Optional[str] = None,
-    workspace_name: Optional[str] = None,
-    organization_id: Optional[str] = None,
+    workspace_id: str | None = None,
+    workspace_name: str | None = None,
+    organization_id: str | None = None,
 ) -> None:
     """Store the remote workspace that the local workspace connects to.
 

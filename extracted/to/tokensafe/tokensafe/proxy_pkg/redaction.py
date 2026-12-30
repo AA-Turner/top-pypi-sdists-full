@@ -2,9 +2,11 @@
 from tokensafe.error_telemetry import record_swallowed as _ts_record_swallowed
 
 import hashlib
+import ipaddress
 import json
 import os
 import re
+import socket
 import threading
 import time
 import urllib.parse
@@ -42,6 +44,7 @@ _TEAM_BANNER_TIMEOUT_S = 0.45
 
 
 _TEAM_BANNER_STATS = {"hit": 0, "miss": 0, "published": 0, "skipped": 0}
+_CACHE_LOCK = threading.Lock()
 
 
 def _proxy_team_cache_allowed() -> bool:
@@ -94,9 +97,11 @@ def _team_cached_banner(key: str) -> str:
     except Exception:
         text = None
     if isinstance(text, str) and text.strip():
-        _TEAM_BANNER_STATS["hit"] += 1
+        with _CACHE_LOCK:
+            _TEAM_BANNER_STATS["hit"] += 1
         return text
-    _TEAM_BANNER_STATS["miss"] += 1
+    with _CACHE_LOCK:
+        _TEAM_BANNER_STATS["miss"] += 1
     return ""
 
 
@@ -109,9 +114,11 @@ def _publish_team_banner(key: str, text: str) -> None:
         from tokensafe.tokenizer import count_tokens
 
         TeamCache.put("ARCH_INDEX", key, text, tokens_saved=max(1, count_tokens(text)))
-        _TEAM_BANNER_STATS["published"] += 1
+        with _CACHE_LOCK:
+            _TEAM_BANNER_STATS["published"] += 1
     except Exception:
-        _TEAM_BANNER_STATS["skipped"] += 1
+        with _CACHE_LOCK:
+            _TEAM_BANNER_STATS["skipped"] += 1
 
 
 def _workspace_banner(ws_root: str) -> str:
@@ -124,7 +131,8 @@ def _workspace_banner(ws_root: str) -> str:
     one answers locally and (when the team cache is on) seeds the entry for
     everybody else. Memoized because the graph index load is not cheap."""
     now = time.time()
-    entry = _BANNER_CACHE.get(ws_root)
+    with _CACHE_LOCK:
+        entry = _BANNER_CACHE.get(ws_root)
     if entry is not None and (now - entry[0]) < _BANNER_CACHE_TTL_S:
         return entry[1]
     team_on = fget("_proxy_team_cache_allowed", _proxy_team_cache_allowed)()
@@ -144,9 +152,10 @@ def _workspace_banner(ws_root: str) -> str:
             fget("_publish_team_banner", _publish_team_banner)(key, banner)
     elif key:
         banner = fget("_team_cached_banner", _team_cached_banner)(key)
-    if len(_BANNER_CACHE) >= _BRIEF_CACHE_MAX:
-        _BANNER_CACHE.clear()
-    _BANNER_CACHE[ws_root] = (now, banner)
+    with _CACHE_LOCK:
+        if len(_BANNER_CACHE) >= _BRIEF_CACHE_MAX:
+            _BANNER_CACHE.clear()
+        _BANNER_CACHE[ws_root] = (now, banner)
     return banner
 
 
@@ -210,7 +219,8 @@ def _workspace_guard_cached(ws_root: str) -> str:
     call on the request thread. Read-only: a proxy cannot judge whether a
     failure is a dead-end, so it consumes mistakes and never records one."""
     now = time.time()
-    entry = _GUARD_CACHE.get(ws_root)
+    with _CACHE_LOCK:
+        entry = _GUARD_CACHE.get(ws_root)
     if entry is not None and (now - entry[0]) < _GUARD_CACHE_TTL_S:
         return entry[1]
     text = ""
@@ -224,9 +234,10 @@ def _workspace_guard_cached(ws_root: str) -> str:
         )
     except Exception:
         text = ""
-    if len(_GUARD_CACHE) >= _BRIEF_CACHE_MAX:
-        _GUARD_CACHE.clear()
-    _GUARD_CACHE[ws_root] = (now, text)
+    with _CACHE_LOCK:
+        if len(_GUARD_CACHE) >= _BRIEF_CACHE_MAX:
+            _GUARD_CACHE.clear()
+        _GUARD_CACHE[ws_root] = (now, text)
     return text
 
 
@@ -255,7 +266,8 @@ def _workspace_brief_cached(ws_root: str) -> str:
     is deterministic for a given workspace, which is also what keeps the
     system prompt — and the KV-cache prefix — stable across turns."""
     now = time.time()
-    entry = _BRIEF_CACHE.get(ws_root)
+    with _CACHE_LOCK:
+        entry = _BRIEF_CACHE.get(ws_root)
     if entry is not None and (now - entry[0]) < fget("_BRIEF_CACHE_TTL_S", _BRIEF_CACHE_TTL_S):
         return entry[1]
     try:
@@ -264,9 +276,10 @@ def _workspace_brief_cached(ws_root: str) -> str:
         text = build_workspace_brief(ws_root, include_live=False)
     except Exception:
         text = ""
-    if len(_BRIEF_CACHE) >= _BRIEF_CACHE_MAX:
-        _BRIEF_CACHE.clear()
-    _BRIEF_CACHE[ws_root] = (now, text)
+    with _CACHE_LOCK:
+        if len(_BRIEF_CACHE) >= _BRIEF_CACHE_MAX:
+            _BRIEF_CACHE.clear()
+        _BRIEF_CACHE[ws_root] = (now, text)
     return text
 
 
@@ -362,6 +375,18 @@ _PROXY_AUDIT_MAX_BYTES = 5 * 1024 * 1024
 
 
 _PROXY_AUDIT_BACKUPS = 2
+
+
+def _rotate_audit_file(path: str) -> None:
+    try:
+        if os.path.exists(path) and os.path.getsize(path) > _PROXY_AUDIT_MAX_BYTES:
+            for idx in range(_PROXY_AUDIT_BACKUPS - 1, 0, -1):
+                src = f"{path}.{idx}"
+                if os.path.exists(src):
+                    os.replace(src, f"{path}.{idx + 1}")
+            os.replace(path, f"{path}.1")
+    except OSError:
+        pass
 
 
 def _extract_wire_system_text(payload: Dict[str, Any]) -> str:
@@ -463,15 +488,7 @@ def _record_proxy_audit(
             entry.update(extra_metrics)
         line = json.dumps(entry, ensure_ascii=False) + "\n"
         with _PROXY_AUDIT_LOCK:
-            try:
-                if os.path.exists(path) and os.path.getsize(path) > _PROXY_AUDIT_MAX_BYTES:
-                    for idx in range(_PROXY_AUDIT_BACKUPS - 1, 0, -1):
-                        src = f"{path}.{idx}"
-                        if os.path.exists(src):
-                            os.replace(src, f"{path}.{idx + 1}")
-                    os.replace(path, f"{path}.1")
-            except OSError:
-                pass
+            _rotate_audit_file(path)
             fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
             try:
                 os.write(fd, line.encode("utf-8"))
@@ -513,6 +530,7 @@ def _record_proxy_usage_audit(
             "cache_hit_pct": pct,
         }, ensure_ascii=False) + "\n"
         with _PROXY_AUDIT_LOCK:
+            _rotate_audit_file(path)
             fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
             try:
                 os.write(fd, line.encode("utf-8"))
@@ -778,6 +796,12 @@ def prepend_system_context(payload: Dict[str, Any], messages: List[Any], build,
         if blocks:
             first["content"] = "\n".join(blocks) + "\n" + first["content"]
         return True
+    if first.get("role") == "system" and isinstance(first.get("content"), list):
+        existing = "".join(str(b.get("text") or "") for b in first["content"] if isinstance(b, dict))
+        blocks = build(existing)
+        if blocks:
+            first["content"] = [{"type": "text", "text": "\n".join(blocks)}] + first["content"]
+        return True
     system = payload.get("system")
     if isinstance(system, str):
         blocks = build(system)
@@ -845,6 +869,28 @@ def _is_self_url(url: str) -> bool:
 UPSTREAM_HINT_HEADER = "x-tokensafe-upstream"
 
 
+def _parse_ip_or_legacy(host: str):
+    """Parse standard IPv4/IPv6 literals and legacy inet_aton forms (hex/octal/short)."""
+    bare = host.split("%", 1)[0]
+    try:
+        return ipaddress.ip_address(bare)
+    except ValueError:
+        pass
+    try:
+        return ipaddress.IPv4Address(socket.inet_aton(bare))
+    except OSError:
+        return None
+
+
+def _is_blocked_upstream_ip(ip: Any, allow_local: bool) -> bool:
+    addr = getattr(ip, "ipv4_mapped", None) or ip
+    if addr.is_link_local or addr.is_multicast or addr.is_reserved or addr.is_unspecified:
+        return True
+    if not allow_local and (addr.is_loopback or addr.is_private):
+        return True
+    return False
+
+
 def upstream_hint(headers: Any) -> str:
     """The upstream a host named for this request, or ''.
 
@@ -867,6 +913,24 @@ def upstream_hint(headers: Any) -> str:
         return ""
     if (parsed.scheme or "").lower() not in ("http", "https") or not parsed.hostname:
         return ""
+    host = parsed.hostname.strip().lower().rstrip(".")
+    allow_local = os.environ.get("TOKENSAFE_ALLOW_LOCAL_UPSTREAM", "").strip().lower() in ("1", "true", "yes")
+    if not allow_local and (host in ("localhost", "localhost.localdomain") or host.endswith(".localhost")):
+        return ""
+    ip = _parse_ip_or_legacy(host)
+    if ip is not None:
+        if _is_blocked_upstream_ip(ip, allow_local):
+            return ""
+    elif not allow_local:
+        try:
+            infos = socket.getaddrinfo(host, None)
+            for info in infos:
+                sock_addr = info[4][0] if info and len(info) > 4 and info[4] else ""
+                res_ip = _parse_ip_or_legacy(str(sock_addr)) if sock_addr else None
+                if res_ip is not None and _is_blocked_upstream_ip(res_ip, False):
+                    return ""
+        except OSError:
+            pass
     if _is_self_url(raw):
         return ""
     return raw

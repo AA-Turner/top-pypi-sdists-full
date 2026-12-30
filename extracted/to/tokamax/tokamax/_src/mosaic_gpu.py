@@ -143,6 +143,7 @@ def warp_map_when(
 
 
 warpgroup_barrier = plgpu.inline_mgpu()(lambda _: mgpu.warpgroup_barrier())
+warp_barrier = plgpu.inline_mgpu()(lambda _: mgpu.utils.warp_barrier())
 
 
 @plgpu.inline_mgpu()
@@ -196,7 +197,10 @@ def _bar_operation(
     args = [a.registers[()] for a in args]
     pred = None if predicate is None else args.pop()
     mgpu.utils.inline_ptx(
-        f"bar.{operation} {bar_id}, {num_threads};", *args, predicate=pred
+        f"bar.{operation} {bar_id}, {num_threads};",
+        *args,
+        predicate=pred,
+        convergent=True,
     )
 
   bar_op(*args)

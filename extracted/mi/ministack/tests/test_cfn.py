@@ -650,7 +650,7 @@ def _zip_bytes(files):
 
 
 @pytest.fixture
-def cross_account_bucket(sts):
+def cross_account_bucket(sts, iam):
     """A bucket in another account, with the files and policy of the AWS run (us-east-1, 2026-11-03). Its policy
     lets the test account read the keys under allowed/, but not the keys under denied/. Yields the bucket and
     its files."""
@@ -668,6 +668,9 @@ def cross_account_bucket(sts):
         "layer.zip": _zip_bytes({"python/proof_layer.py": "VALUE = 1\n"}),
     }
     keys = [f"{prefix}/{name}" for prefix in ("allowed", "denied") for name in files]
+    # CreateFunction needs an execution role that exists; it is named after the bucket.
+    iam.create_role(RoleName=bucket, AssumeRolePolicyDocument=json.dumps({"Version": "2012-10-17", "Statement": [{
+        "Effect": "Allow", "Principal": {"Service": "lambda.amazonaws.com"}, "Action": "sts:AssumeRole"}]}))
     owner.create_bucket(Bucket=bucket)
     try:
         owner.put_bucket_policy(Bucket=bucket, Policy=json.dumps({"Version": "2012-10-17", "Statement": [{
@@ -681,6 +684,7 @@ def cross_account_bucket(sts):
             owner.delete_object(Bucket=bucket, Key=key)
         owner.delete_bucket(Bucket=bucket)
         owner.close()
+        iam.delete_role(RoleName=bucket)
 
 
 def _cross_account_stack_source(sts, bucket, prefix, case):
@@ -689,7 +693,7 @@ def _cross_account_stack_source(sts, bucket, prefix, case):
     url = f"https://s3.amazonaws.com/{bucket}/{prefix}"
     if case == "root":
         return {"TemplateURL": f"{url}/root.yaml"}
-    role = f"arn:aws:iam::{sts.get_caller_identity()['Account']}:role/r"
+    role = f"arn:aws:iam::{sts.get_caller_identity()['Account']}:role/{bucket}"
     resources = {
         "nested": {"Child": {"Type": "AWS::CloudFormation::Stack", "Properties": {
             "TemplateURL": f"{url}/nested.yaml"}}},
@@ -6105,6 +6109,67 @@ def test_cfn_lambda_url_uses_function_url_state(cfn, lam):
     assert lam.list_function_url_configs(
         FunctionName=function_name
     )["FunctionUrlConfigs"] == []
+
+
+def test_cfn_lambda_vpc_config(cfn, lam):
+    """A template's VpcConfig reaches the function on create, change and removal."""
+    name = f"cfn-lambda-vpc-{_uuid_mod.uuid4().hex[:8]}"
+
+    def template(groups):
+        function = {"FunctionName": name, "Runtime": "python3.12", "Handler": "index.handler",
+                    "Role": "arn:aws:iam::000000000000:role/lambda-role",
+                    "Code": {"ZipFile": "def handler(event, context):\n    return 1\n"}}
+        if groups:
+            function["VpcConfig"] = {"SubnetIds": [{"Ref": "Subnet"}],
+                                     "SecurityGroupIds": [{"Fn::GetAtt": [g, "GroupId"]} for g in groups]}
+        group = {"Type": "AWS::EC2::SecurityGroup",
+                 "Properties": {"GroupDescription": "test", "VpcId": {"Ref": "Vpc"}}}
+        return json.dumps({
+            "Resources": {
+                "Vpc": {"Type": "AWS::EC2::VPC", "Properties": {"CidrBlock": "10.61.0.0/16"}},
+                "Subnet": {"Type": "AWS::EC2::Subnet",
+                           "Properties": {"VpcId": {"Ref": "Vpc"}, "CidrBlock": "10.61.1.0/24"}},
+                "One": group, "Two": group,
+                "Function": {"Type": "AWS::Lambda::Function", "Properties": function},
+            },
+            "Outputs": {"Vpc": {"Value": {"Ref": "Vpc"}}, "Subnet": {"Value": {"Ref": "Subnet"}},
+                        "One": {"Value": {"Fn::GetAtt": ["One", "GroupId"]}},
+                        "Two": {"Value": {"Fn::GetAtt": ["Two", "GroupId"]}}},
+        })
+
+    def check(stack, groups):
+        assert stack["StackStatus"].endswith("_COMPLETE"), stack.get("StackStatusReason")
+        ids = {o["OutputKey"]: o["OutputValue"] for o in stack["Outputs"]}
+        vpc = lam.get_function_configuration(FunctionName=name)["VpcConfig"]
+        assert vpc["SecurityGroupIds"] == [ids[g] for g in groups]
+        assert vpc["SubnetIds"] == ([ids["Subnet"]] if groups else [])
+        assert vpc["VpcId"] == (ids["Vpc"] if groups else "")
+        assert vpc["Ipv6AllowedForDualStack"] is False
+
+    cfn.create_stack(StackName=name, TemplateBody=template(["One"]))
+    try:
+        check(_wait_stack(cfn, name), ["One"])
+        for groups in (["One", "Two"], []):
+            cfn.update_stack(StackName=name, TemplateBody=template(groups))
+            check(_wait_stack(cfn, name), groups)
+    finally:
+        cfn.delete_stack(StackName=name)
+        _wait_stack(cfn, name)
+
+
+def test_cfn_lambda_delete_stops_its_containers(monkeypatch):
+    from ministack.core.responses import get_account_id
+    from ministack.services import lambda_svc as _lam
+    from ministack.services.cloudformation import provisioners
+
+    monkeypatch.setattr(_lam, "_functions", _lam.AccountRegionScopedDict())
+    killed = []
+    monkeypatch.setattr(_lam, "_pool_kill_function", lambda account, name, *a: killed.append((account, name)))
+    props = {"FunctionName": "gone", "Code": {"ZipFile": "def handler(event, context):\n    return 1\n"}}
+    provisioners._lambda_create("gone", props, "stack")
+    killed.clear()
+    provisioners._lambda_delete("gone", props)
+    assert killed == [(get_account_id(), "gone")]
 
 
 def test_cfn_lambda_image_package_type(cfn, lam):
@@ -12751,6 +12816,244 @@ def test_cfn_scheduler_schedule_start_and_end_dates(cfn, scheduler):
         _delete_cfn_test_stack(cfn, stack_name)
 
 
+class _ScheduleStack:
+    """A stack with one AWS::Scheduler::Schedule, R, and what became of it."""
+
+    def __init__(self, cfn, scheduler, name):
+        self.cfn, self.scheduler, self.name, self.seen = cfn, scheduler, name, set()
+
+    def deploy(self, **changes):
+        """Create or update the stack. Returns its status and the failure reason of the resource or, if none
+        failed, of the stack. A property set to None is left out of the template."""
+        props = {"Name": self.name, "ScheduleExpression": "rate(1 hour)", "FlexibleTimeWindow": {"Mode": "OFF"},
+                 "State": "DISABLED", "Target": {"Arn": "arn:aws:sqs:us-east-1:000000000000:none",
+                                                 "RoleArn": "arn:aws:iam::000000000000:role/test"}, **changes}
+        resource = {"Type": "AWS::Scheduler::Schedule", "Properties": {k: v for k, v in props.items() if v is not None}}
+        return self.deploy_resource(resource)
+
+    def deploy_resource(self, resource):
+        operation = self.cfn.update_stack if self.seen else self.cfn.create_stack
+        operation(StackName=self.name, TemplateBody=json.dumps({"Resources": {"R": resource}}))
+        status = _wait_stack(self.cfn, self.name)["StackStatus"]
+        events = [e for e in self.cfn.describe_stack_events(StackName=self.name)["StackEvents"]
+                  if e["EventId"] not in self.seen]
+        self.seen.update(e["EventId"] for e in events)
+        failed = {e["LogicalResourceId"]: e["ResourceStatusReason"] for e in events
+                  if e["ResourceStatus"] in ("CREATE_FAILED", "UPDATE_FAILED")}
+        return status, failed.get("R") or failed.get(self.name)
+
+    def schedule(self, name=None, group="default"):
+        try:
+            return self.scheduler.get_schedule(Name=name or self.name, GroupName=group)
+        except self.scheduler.exceptions.ResourceNotFoundException:
+            return None
+
+
+@pytest.fixture
+def schedule_stack(cfn, scheduler):
+    stack = _ScheduleStack(cfn, scheduler, f"cfn-sched-{_uuid_mod.uuid4().hex[:8]}")
+    yield stack
+    _delete_cfn_test_stack(cfn, stack.name)
+    for schedule in scheduler.list_schedules(NamePrefix=stack.name)["Schedules"]:
+        scheduler.delete_schedule(Name=schedule["Name"], GroupName=schedule["GroupName"])
+
+
+@pytest.fixture
+def schedule_group(scheduler):
+    name = f"cfn-sched-group-{_uuid_mod.uuid4().hex[:8]}"
+    scheduler.create_schedule_group(Name=name)
+    yield name
+    scheduler.delete_schedule_group(Name=name)
+
+
+def _schedule_handler_reason(message, code):
+    return re.compile(r'Resource handler returned message: "' + message
+                      + rf'" \(RequestToken: [0-9a-f-]{{36}}, HandlerErrorCode: {code}\)')
+
+
+def _schedule_not_found(name):
+    return _schedule_handler_reason(
+        rf"Resource of type 'AWS::Scheduler::Schedule' with identifier '{name}' was not found\.", "NotFound")
+
+
+_SCHEDULE_AT_YESTERDAY = _schedule_handler_reason(
+    r"Invalid request provided: Invalid Schedule Expression at\(yesterday\)\. \(Service: Scheduler, "
+    r"Status Code: 400, Request ID: [0-9a-f-]{36}\) \(SDK Attempt Count: 1\)", "InvalidRequest")
+
+
+def _create_schedule_outside(scheduler, name, group="default"):
+    scheduler.create_schedule(
+        Name=name, GroupName=group, Description="not from the stack", ScheduleExpression="rate(1 hour)",
+        FlexibleTimeWindow={"Mode": "OFF"}, State="DISABLED",
+        Target={"Arn": "arn:aws:sqs:us-east-1:000000000000:none", "RoleArn": "arn:aws:iam::000000000000:role/test"})
+
+
+# The stack results in the tests below were observed on AWS (us-east-1, 2026-12-28).
+
+
+def test_cfn_scheduler_schedule_the_service_refuses_fails_the_stack(schedule_stack):
+    status, reason = schedule_stack.deploy(GroupName="cfn-sched-missing")
+    assert status == "ROLLBACK_COMPLETE"
+    assert _schedule_not_found(schedule_stack.name).fullmatch(reason)
+
+
+def test_cfn_scheduler_schedule_invalid_expression_fails_create_and_update(cfn, scheduler, schedule_stack):
+    assert schedule_stack.deploy()[0] == "CREATE_COMPLETE"
+    status, reason = schedule_stack.deploy(ScheduleExpression="at(yesterday)")
+    assert status == "UPDATE_ROLLBACK_COMPLETE"
+    assert _SCHEDULE_AT_YESTERDAY.fullmatch(reason)
+    assert schedule_stack.schedule()["ScheduleExpression"] == "rate(1 hour)"
+    other = _ScheduleStack(cfn, scheduler, f"{schedule_stack.name}-new")
+    try:
+        status, reason = other.deploy(ScheduleExpression="at(yesterday)")
+        assert status == "ROLLBACK_COMPLETE"
+        assert _SCHEDULE_AT_YESTERDAY.fullmatch(reason)
+    finally:
+        _delete_cfn_test_stack(cfn, other.name)
+
+
+@pytest.mark.parametrize("change, path, reason", [
+    ({"Target": {"Arn": "arn:aws:sqs:us-east-1:000000000000:none"}}, "/Target", "Required property [RoleArn] not found"),
+    ({"Target": None}, "", "Required property [Target] not found"),
+    ({"ScheduleExpression": None}, "", "Required property [ScheduleExpression] not found"),
+    ({"FlexibleTimeWindow": None}, "", "Required property [FlexibleTimeWindow] not found"),
+    ({"ActionAfterCompletion": "DELETE"}, "/ActionAfterCompletion", "Unsupported property [ActionAfterCompletion]"),
+])
+def test_cfn_scheduler_schedule_early_validation_fails_create_stack(cfn, schedule_stack, change, path, reason):
+    """AWS's validation errors themselves were not captured; the reasons follow AWS::Events::Archive's."""
+    assert schedule_stack.deploy(**change) == ("ROLLBACK_COMPLETE", _VALIDATION_FAILED_ONE)
+    assert _cfn_validation_events(cfn, StackName=schedule_stack.name) == [
+        ("CREATE_STACK", "R", "PROPERTY_VALIDATION", f"/Resources/R/Properties{path}", reason)]
+    assert schedule_stack.schedule() is None
+
+
+def test_cfn_scheduler_schedule_update_refuses_schema_errors(schedule_stack):
+    """An update checks a missing property before it starts, and an unsupported one at the resource."""
+    assert schedule_stack.deploy()[0] == "CREATE_COMPLETE"
+    assert schedule_stack.deploy(Target={"Arn": "arn:aws:sqs:us-east-1:000000000000:none"}) == (
+        "UPDATE_ROLLBACK_COMPLETE", _VALIDATION_FAILED_ONE)
+    assert schedule_stack.deploy(ActionAfterCompletion="DELETE") == (
+        "UPDATE_ROLLBACK_COMPLETE", "Properties validation failed for resource R with message:\n"
+                                    "#: extraneous key [ActionAfterCompletion] is not permitted")
+    assert schedule_stack.schedule()["Target"]["RoleArn"] == "arn:aws:iam::000000000000:role/test"
+
+
+def test_cfn_scheduler_schedule_leaves_an_existing_schedule_alone(cfn, scheduler, schedule_stack):
+    """Neither the failed create nor deleting its stack touches the schedule that has the name."""
+    _create_schedule_outside(scheduler, schedule_stack.name)
+    assert schedule_stack.deploy() == ("ROLLBACK_COMPLETE", _VALIDATION_FAILED_ONE)
+    assert _cfn_validation_events(cfn, StackName=schedule_stack.name) == [
+        ("CREATE_STACK", "R", "NAME_CONFLICT_VALIDATION", "/Resources/R",
+         f"Resource of type 'AWS::Scheduler::Schedule' with identifier '{schedule_stack.name}' already exists.")]
+    _delete_cfn_test_stack(cfn, schedule_stack.name)
+    assert schedule_stack.schedule()["Description"] == "not from the stack"
+
+
+def test_cfn_scheduler_schedule_without_a_name_has_no_name_conflict(scheduler, schedule_stack):
+    _create_schedule_outside(scheduler, "None")
+    try:
+        assert schedule_stack.deploy(Name=None)[0] == "CREATE_COMPLETE"
+    finally:
+        scheduler.delete_schedule(Name="None")
+
+
+def test_cfn_scheduler_schedule_needs_a_role_for_a_target_in_the_stack(cfn, schedule_stack):
+    """A reference in Target.Arn doesn't hide the missing RoleArn, on create or update."""
+    def template(**target):
+        return json.dumps({"Resources": {
+            "Q": {"Type": "AWS::SQS::Queue"},
+            "R": {"Type": "AWS::Scheduler::Schedule", "Properties": {
+                "Name": schedule_stack.name, "ScheduleExpression": "rate(1 hour)", "State": "DISABLED",
+                "FlexibleTimeWindow": {"Mode": "OFF"},
+                "Target": {"Arn": {"Fn::GetAtt": ["Q", "Arn"]}, **target}}}}})
+
+    role = "arn:aws:iam::000000000000:role/test"
+    cfn.create_stack(StackName=schedule_stack.name, TemplateBody=template(RoleArn=role))
+    assert _wait_stack(cfn, schedule_stack.name)["StackStatus"] == "CREATE_COMPLETE"
+    cfn.update_stack(StackName=schedule_stack.name, TemplateBody=template())
+    assert _wait_stack(cfn, schedule_stack.name)["StackStatus"] == "UPDATE_ROLLBACK_COMPLETE"
+    assert schedule_stack.schedule()["Target"]["RoleArn"] == role
+    _delete_cfn_test_stack(cfn, schedule_stack.name)
+    cfn.create_stack(StackName=schedule_stack.name, TemplateBody=template())
+    assert _wait_stack(cfn, schedule_stack.name)["StackStatus"] == "ROLLBACK_COMPLETE"
+    assert _cfn_validation_events(cfn, StackName=schedule_stack.name) == [
+        ("CREATE_STACK", "R", "PROPERTY_VALIDATION", "/Resources/R/Properties/Target",
+         "Required property [RoleArn] not found")]
+
+
+def test_cfn_scheduler_schedule_renamed_to_an_existing_schedule(cfn, scheduler, schedule_stack):
+    taken = f"{schedule_stack.name}-taken"
+    _create_schedule_outside(scheduler, taken)
+    assert schedule_stack.deploy()[0] == "CREATE_COMPLETE"
+    status, reason = schedule_stack.deploy(Name=taken)
+    assert status == "UPDATE_ROLLBACK_COMPLETE"
+    assert _schedule_handler_reason(
+        rf"Resource of type 'AWS::Scheduler::Schedule' with identifier '{taken}' already exists\.",
+        "AlreadyExists").fullmatch(reason)
+    assert schedule_stack.schedule()
+    _delete_cfn_test_stack(cfn, schedule_stack.name)
+    assert schedule_stack.schedule() is None
+    assert schedule_stack.schedule(taken)["Description"] == "not from the stack"
+
+
+def test_cfn_scheduler_group_leaves_an_existing_group_alone(cfn, scheduler, schedule_stack, schedule_group):
+    status, reason = schedule_stack.deploy_resource(
+        {"Type": "AWS::Scheduler::ScheduleGroup", "Properties": {"Name": schedule_group}})
+    assert status == "ROLLBACK_COMPLETE"
+    assert _schedule_handler_reason(
+        rf"Resource of type 'AWS::Scheduler::ScheduleGroup' with identifier '{schedule_group}' already exists\.",
+        "AlreadyExists").fullmatch(reason)
+    _delete_cfn_test_stack(cfn, schedule_stack.name)
+    assert scheduler.get_schedule_group(Name=schedule_group)["State"] == "ACTIVE"
+
+
+def test_cfn_scheduler_schedule_update_resets_what_the_template_drops(schedule_stack):
+    key = "arn:aws:kms:us-east-1:000000000000:key/00000000-0000-0000-0000-000000000000"
+    assert schedule_stack.deploy(KmsKeyArn=key, Description="x")[0] == "CREATE_COMPLETE"
+    created = schedule_stack.schedule()
+    assert (created["KmsKeyArn"], created["Description"]) == (key, "x")
+    assert schedule_stack.deploy()[0] == "UPDATE_COMPLETE"
+    updated = schedule_stack.schedule()
+    assert (updated.get("KmsKeyArn"), updated.get("Description") or None) == (None, None)
+    assert schedule_stack.deploy(KmsKeyArn=key)[0] == "UPDATE_COMPLETE"
+    assert schedule_stack.schedule()["KmsKeyArn"] == key
+
+
+@pytest.mark.parametrize("move", ["to a group", "to a missing group", "out of the group"])
+def test_cfn_scheduler_schedule_does_not_move_to_another_group(cfn, schedule_stack, schedule_group, move):
+    old, new = {"to a group": (None, schedule_group), "to a missing group": (None, "cfn-sched-missing"),
+                "out of the group": (schedule_group, None)}[move]
+    assert schedule_stack.deploy(GroupName=old)[0] == "CREATE_COMPLETE"
+    status, reason = schedule_stack.deploy(GroupName=new)
+    assert status == "UPDATE_ROLLBACK_COMPLETE"
+    assert _schedule_not_found(schedule_stack.name).fullmatch(reason)
+    assert schedule_stack.schedule(group=old or "default")
+    assert schedule_stack.schedule(group=new or "default") is None
+    _delete_cfn_test_stack(cfn, schedule_stack.name)
+    assert schedule_stack.schedule(group=old or "default") is None
+
+
+def test_cfn_scheduler_schedule_update_uses_the_schedule_in_the_new_group(
+        cfn, scheduler, schedule_stack, schedule_group):
+    """With a schedule of that name in the new group, the update changes that one and the stack deletes it."""
+    assert schedule_stack.deploy()[0] == "CREATE_COMPLETE"
+    _create_schedule_outside(scheduler, schedule_stack.name, schedule_group)
+    assert schedule_stack.deploy(GroupName=schedule_group, Description="changed")[0] == "UPDATE_COMPLETE"
+    assert schedule_stack.schedule(group=schedule_group)["Description"] == "changed"
+    _delete_cfn_test_stack(cfn, schedule_stack.name)
+    assert schedule_stack.schedule(group=schedule_group) is None
+    assert schedule_stack.schedule()
+
+
+def test_cfn_scheduler_schedule_deleted_outside_the_stack_fails_its_update(scheduler, schedule_stack):
+    assert schedule_stack.deploy()[0] == "CREATE_COMPLETE"
+    scheduler.delete_schedule(Name=schedule_stack.name)
+    status, reason = schedule_stack.deploy(Description="changed")
+    assert status == "UPDATE_ROLLBACK_COMPLETE"
+    assert _schedule_not_found(schedule_stack.name).fullmatch(reason)
+    assert schedule_stack.schedule() is None
+
+
 def test_cfn_update_schedule_group_tags_in_place(cfn, scheduler):
     """A schedule group's template and stack tags change in place and TagResource tags stay."""
     name = f"cfn-sched-group-{_uuid_mod.uuid4().hex[:8]}"
@@ -14591,6 +14894,71 @@ Outputs:
     if first:
         with pytest.raises(ClientError):
             cognito_idp.describe_user_pool(UserPoolId=first["PoolB"])
+
+
+def test_cfn_cognito_cimd_policy(cfn, cognito_idp):
+    """Ref is "{UserPoolId}|{CIMDPolicyId}" and GetAtt CIMDPolicyId the id. The app client, name, patterns and cache
+    duration update in place, a removed CacheDuration goes back to the default, a new UserPoolId replaces the policy,
+    and a pattern another policy has fails the stack (measured on AWS, eu-west-2, 2026-12-28)."""
+    suffix = _uuid_mod.uuid4().hex[:8]
+    stack_name = f"cfn-cimd-{suffix}"
+
+    def template(**policies):
+        resources = {"PoolA": {"Type": "AWS::Cognito::UserPool", "Properties": {"UserPoolName": f"cfn-cimd-a-{suffix}"}},
+                     "PoolB": {"Type": "AWS::Cognito::UserPool", "Properties": {"UserPoolName": f"cfn-cimd-b-{suffix}"}}}
+        for client, pool in (("ClientA", "PoolA"), ("OtherA", "PoolA"), ("ClientB", "PoolB")):
+            resources[client] = {"Type": "AWS::Cognito::UserPoolClient", "Properties": {"UserPoolId": {"Ref": pool}}}
+        outputs = {name: {"Value": {"Ref": name}} for name in resources}
+        for name, (pool, client, properties) in policies.items():
+            resources[name] = {"Type": "AWS::Cognito::CIMDPolicy", "Properties": {
+                "UserPoolId": {"Ref": pool}, "ClientId": {"Ref": client}, "PolicyName": "claude",
+                "URLPatterns": ["https://a.example.com/client.json"], **properties}}
+            outputs[f"{name}Ref"] = {"Value": {"Ref": name}}
+            outputs[f"{name}Id"] = {"Value": {"Fn::GetAtt": [name, "CIMDPolicyId"]}}
+        return json.dumps({"Resources": resources, "Outputs": outputs})
+
+    def settle(status):
+        stack = _wait_stack(cfn, stack_name)
+        assert stack["StackStatus"] == status, stack.get("StackStatusReason")
+        return {o["OutputKey"]: o["OutputValue"] for o in stack["Outputs"]}
+
+    def update(status="UPDATE_COMPLETE", **policies):
+        cfn.update_stack(StackName=stack_name, TemplateBody=template(**policies))
+        return settle(status)
+
+    def policy(outputs, pool="PoolA"):
+        return cognito_idp.describe_cimd_policy(
+            UserPoolId=outputs[pool], CIMDPolicyId=outputs["PolicyId"])["CIMDPolicy"]
+
+    cfn.create_stack(StackName=stack_name, TemplateBody=template(Policy=("PoolA", "ClientA", {"CacheDuration": "90000"})))
+    try:
+        first = settle("CREATE_COMPLETE")
+        assert first["PolicyRef"] == f"{first['PoolA']}|{first['PolicyId']}"
+        created = policy(first)
+        assert (created["ClientId"], created["CacheDuration"]) == (first["ClientA"], 90000)
+
+        patterns = ["https://a.example.com/client.json", "https://b.example.com/*"]
+        changed = ("PoolA", "OtherA", {"PolicyName": "renamed", "URLPatterns": patterns})
+        second = update(Policy=changed)
+        assert second["PolicyRef"] == first["PolicyRef"]
+        updated = policy(second)
+        assert (updated["ClientId"], updated["PolicyName"], updated["CacheDuration"], updated["URLPatterns"]) == (
+            first["OtherA"], "renamed", 86400, patterns)
+
+        update("UPDATE_ROLLBACK_COMPLETE", Policy=changed, Clash=("PoolA", "ClientA", {"URLPatterns": patterns[1:]}))
+        reasons = [e.get("ResourceStatusReason", "") for e in cfn.describe_stack_events(StackName=stack_name)["StackEvents"]]
+        assert any(f"CIMD policy {first['PolicyId']} already uses one or more of these URL patterns" in r for r in reasons)
+
+        moved = update(Policy=("PoolB", "ClientB", {}))
+        assert moved["PolicyId"] != first["PolicyId"]
+        assert policy(moved, "PoolB")["ClientId"] == moved["ClientB"]
+        assert cognito_idp.list_cimd_policies(UserPoolId=first["PoolA"])["CIMDPolicies"] == []
+
+        update()
+        assert cognito_idp.list_cimd_policies(UserPoolId=first["PoolB"])["CIMDPolicies"] == []
+    finally:
+        cfn.delete_stack(StackName=stack_name)
+        _wait_stack(cfn, stack_name)
 
 
 def test_cfn_cognito_user_pool_group(cfn, cognito_idp):
@@ -33550,7 +33918,10 @@ def test_cfn_update_rds_cluster_and_member_in_place(cfn, rds):
         ids = _rds_physical_ids(cfn, stack_name)
         cluster, member = _rds_ids(ids, rds)
         assert _output(created, "ResourceId") == cluster["DbClusterResourceId"]
-        assert _output(created, "Endpoint") == cluster["Endpoint"]
+        # With the member's database running, CreateDBInstance points the cluster at it, so the
+        # endpoint the output resolved at cluster creation is the cluster's DNS name, not the record's.
+        assert _output(created, "Endpoint").startswith(f"{ids['Cluster']}.cluster-")
+        assert _output(created, "Endpoint").endswith(".rds.amazonaws.com")
 
         cfn.update_stack(StackName=stack_name, TemplateBody=json.dumps(_rds_cluster_stack(retention=2)))
         updated = _wait_stack(cfn, stack_name)
@@ -33764,6 +34135,92 @@ def test_cfn_update_rds_cluster_saved_without_its_resource_id():
         assert record["LatestRestorableTime"] == record["ClusterCreateTime"]
     finally:
         handler["delete"](cluster_id, new)
+
+
+def test_cfn_aurora_serverless_v2_member_gets_its_database_and_answers_the_data_api(monkeypatch):
+    """A db.serverless writer in an Aurora cluster starts the cluster's database, as CreateDBInstance
+    does, so the Data API runs SQL against it instead of answering in stub mode; deleting the
+    writer stops the database."""
+    from ministack.services import rds as _rds_store
+    from ministack.services import rds_data
+
+    runs = []
+    containers = {}
+
+    class FakeContainer:
+        def __init__(self, name):
+            self.id = f"container-{name}"
+            self.name = name
+            self.status = "running"
+            self.attrs = {"NetworkSettings": {"Networks": {}}}
+            self.stop_calls = 0
+            self.remove_calls = 0
+
+        def reload(self):
+            pass
+
+        def stop(self, timeout=5):
+            self.stop_calls += 1
+            self.status = "exited"
+
+        def remove(self, v=False, force=False):
+            self.remove_calls += 1
+
+    class FakeContainers:
+        def run(self, **kwargs):
+            runs.append(kwargs)
+            container = FakeContainer(kwargs["name"])
+            containers[container.id] = containers[container.name] = container
+            return container
+
+        def get(self, identifier):
+            if identifier not in containers:
+                raise Exception("not found")
+            return containers[identifier]
+
+    class FakeDocker:
+        containers = FakeContainers()
+
+    monkeypatch.setattr(_rds_store, "_get_docker", lambda: FakeDocker())
+    monkeypatch.setattr(_rds_store, "_get_ministack_network", lambda _client: None)
+    monkeypatch.setattr(_rds_store, "_wait_for_database_ready", lambda *_args: True)
+
+    suffix = _uuid_mod.uuid4().hex[:8]
+    stack_name = f"cfn-aurora-v2-{suffix}"
+    cluster_props = {
+        "Engine": "aurora-postgresql", "EngineVersion": "17.7", "MasterUsername": "admin",
+        "MasterUserPassword": "password123", "DatabaseName": "portal", "EnableHttpEndpoint": True,
+        "ServerlessV2ScalingConfiguration": {"MinCapacity": 0, "MaxCapacity": 2},
+    }
+    member_props = {"Engine": "aurora-postgresql", "DBInstanceClass": "db.serverless"}
+    cluster_handler = _RESOURCE_HANDLERS["AWS::RDS::DBCluster"]
+    instance_handler = _RESOURCE_HANDLERS["AWS::RDS::DBInstance"]
+    cluster_id, _ = cluster_handler["create"]("Cluster", cluster_props, stack_name)
+    instance_id = None
+    try:
+        instance_id, attrs = instance_handler["create"](
+            "Writer", dict(member_props, DBClusterIdentifier=cluster_id), stack_name)
+        instance = _rds_store._instances[instance_id]
+        cluster = _rds_store._clusters[cluster_id]
+        assert instance["DBInstanceStatus"] == "available"
+        assert instance["DBInstanceClass"] == "db.serverless"
+        assert len(runs) == 1
+        assert runs[0]["name"] == _rds_store._rds_cluster_docker_name(cluster_id)
+        assert instance["_docker_container_id"] == cluster["_shared_container_id"]
+        assert attrs["Endpoint.Address"] == instance["Endpoint"]["Address"]
+
+        target, engine, found = rds_data._resolve_target(cluster["DBClusterArn"])
+        assert target is instance and found is cluster
+        assert rds_data._has_real_endpoint(instance)
+
+        instance_handler["delete"](instance_id, dict(member_props, DBClusterIdentifier=cluster_id))
+        assert instance_id not in _rds_store._instances
+        assert cluster["DBClusterMembers"] == []
+        assert containers[f"container-{runs[0]['name']}"].stop_calls == 1
+    finally:
+        if instance_id in _rds_store._instances:
+            _rds_store._delete_db_instance({"DBInstanceIdentifier": instance_id, "SkipFinalSnapshot": "true"})
+        cluster_handler["delete"](cluster_id, cluster_props)
 
 def _template(resource_type, properties):
     return {"Resources": {"R": {"Type": resource_type, "Properties": properties}}}
@@ -40453,6 +40910,62 @@ def _cfn_iam_user_template(group_names, policy_doc, login, tags, path="/", user_
     })
 
 
+def test_cfn_iam_role_permissions_boundary(cfn, iam):
+    uid = _uuid_mod.uuid4().hex[:8]
+    stack_name, name = f"cfn-boundary-{uid}", f"bounded-{uid}"
+    trust = {"Version": "2012-10-17", "Statement": [
+        {"Effect": "Allow", "Principal": {"Service": "ec2.amazonaws.com"}, "Action": "sts:AssumeRole"}]}
+
+    def template(boundary):
+        role = {"RoleName": name, "AssumeRolePolicyDocument": trust}
+        if boundary:
+            role["PermissionsBoundary"] = boundary
+        return json.dumps({"Resources": {"Role": {"Type": "AWS::IAM::Role", "Properties": role}}})
+
+    first, second = (f"arn:aws:iam::aws:policy/{p}" for p in ("PowerUserAccess", "ReadOnlyAccess"))
+    try:
+        for boundary in (first, second, None):
+            call = cfn.create_stack if boundary == first else cfn.update_stack
+            call(StackName=stack_name, TemplateBody=template(boundary), Capabilities=["CAPABILITY_NAMED_IAM"])
+            stack = _wait_stack(cfn, stack_name)
+            assert stack["StackStatus"] in ("CREATE_COMPLETE", "UPDATE_COMPLETE"), stack.get("StackStatusReason")
+            role = iam.get_role(RoleName=name)["Role"]
+            assert role.get("PermissionsBoundary", {}).get("PermissionsBoundaryArn") == boundary
+    finally:
+        cfn.delete_stack(StackName=stack_name)
+        _wait_stack(cfn, stack_name)
+
+
+@pytest.mark.parametrize("operation", ["create", "update"])
+def test_cfn_iam_role_missing_permissions_boundary_is_refused_under_auth(monkeypatch, operation):
+    """As captured on AWS: the resource fails with IAM's message, and a refused update leaves the role as it was."""
+    from ministack import app
+    from ministack.services import iam as _iam
+
+    monkeypatch.setattr(app, "AUTH", True)
+    handler = _RESOURCE_HANDLERS["AWS::IAM::Role"]
+    name = f"bounded-{_uuid_mod.uuid4().hex[:8]}"
+    missing = f"arn:aws:iam::000000000000:policy/{name}"
+    before = {"RoleName": name, "Description": "one", "AssumeRolePolicyDocument": {},
+              "PermissionsBoundary": "arn:aws:iam::aws:policy/ReadOnlyAccess"}
+    after = {**before, "Description": "two", "PermissionsBoundary": missing}
+    try:
+        if operation == "update":
+            handler["create"]("Role", before, "stack")
+        with pytest.raises(ValueError, match=f"Scope ARN: {missing} does not exist or is not attachable."):
+            if operation == "create":
+                handler["create"]("Role", after, "stack")
+            else:
+                handler["update"](name, before, after, "stack", "Role")
+        role = _iam._roles.get(name)
+        if operation == "create":
+            assert role is None
+        else:
+            assert (role["Description"], role["PermissionsBoundary"]) == ("one", before["PermissionsBoundary"])
+    finally:
+        _iam._roles.pop(name, None)
+
+
 def test_cfn_iam_user_lifecycle(cfn, iam):
     uid = _uuid_mod.uuid4().hex[:8]
     stack_name = f"cfn-user-{uid}"
@@ -42060,3 +42573,45 @@ def test_cfn_budgets_budget_time_period_accepts_epoch_seconds_and_dates(cfn):
         assert period["End"].year == 2087
     finally:
         _delete_cfn_test_stack(cfn, stack_name)
+
+
+def test_cfn_updates_a_cognito_pool_with_required_mfa(cognito_idp, cfn):
+    """A stack still turns required MFA on, and updates such a pool whatever its first factors are."""
+    name = "cfn-required-mfa"
+    totp = {"Enabled": True}
+    first_factors = {"PasswordPolicy": {"MinimumLength": 8},
+                     "SignInPolicy": {"AllowedFirstAuthFactors": ["PASSWORD", "WEB_AUTHN"]}}
+
+    def template(**props):
+        return json.dumps({"AWSTemplateFormatVersion": "2010-09-09", "Resources": {
+            "Pool": {"Type": "AWS::Cognito::UserPool", "Properties": {"UserPoolName": name, **props}}},
+            "Outputs": {"Id": {"Value": {"Ref": "Pool"}}}})
+
+    def update(**props):
+        cfn.update_stack(StackName=name, TemplateBody=template(**props))
+        return _wait_stack(cfn, name)["StackStatus"]
+
+    required = {"MfaConfiguration": "ON", "EnabledMfas": ["SOFTWARE_TOKEN_MFA"],
+                "Policies": first_factors}
+    cfn.create_stack(StackName=name, TemplateBody=template(Policies=first_factors))
+    try:
+        stack = _wait_stack(cfn, name)
+        assert stack["StackStatus"] == "CREATE_COMPLETE"
+        pid = stack["Outputs"][0]["OutputValue"]
+        # Single factor passkeys, which the API refuses here. They stay when a stack changes EnabledMfas.
+        webauthn = {"RelyingPartyId": "localhost", "FactorConfiguration": "SINGLE_FACTOR"}
+        cognito_idp.set_user_pool_mfa_config(UserPoolId=pid, WebAuthnConfiguration=webauthn)
+        assert update(**required) == "UPDATE_COMPLETE"
+        config = cognito_idp.get_user_pool_mfa_config(UserPoolId=pid)
+        config.pop("ResponseMetadata")
+        assert config == {
+            "MfaConfiguration": "ON", "SoftwareTokenMfaConfiguration": totp, "WebAuthnConfiguration": webauthn}
+        assert update(**required, UserPoolTags={"a": "b"}) == "UPDATE_COMPLETE"
+        for policies in ({"PasswordPolicy": {"MinimumLength": 9}}, {}, None):
+            assert update(Policies=first_factors) == "UPDATE_COMPLETE"
+            assert update(**({} if policies is None else {"Policies": policies})) == "UPDATE_COMPLETE"
+            described = cognito_idp.describe_user_pool(UserPoolId=pid)["UserPool"]["Policies"]
+            assert described["SignInPolicy"] == {"AllowedFirstAuthFactors": ["PASSWORD"]}
+    finally:
+        cfn.delete_stack(StackName=name)
+        _wait_stack(cfn, name)

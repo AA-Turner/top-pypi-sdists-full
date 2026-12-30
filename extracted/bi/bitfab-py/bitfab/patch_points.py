@@ -29,11 +29,11 @@ def _required(point: PatchPoint) -> bool:
 
 
 class SandboxPatchMissingError(RuntimeError):
-    """Raised when a replay starts with a sandbox on that cannot hold its calls back.
+    """Raised when a run starts with a sandbox on that cannot hold its calls back.
 
     A library the sandbox watches is loaded, but the method Bitfab hooks to
     keep that library's calls off the real service is missing, usually after
-    the library renamed it in a new release. No replay item runs.
+    the library renamed it in a new release. No scenario runs.
     """
 
 
@@ -93,7 +93,7 @@ def _missing(sandbox: str) -> PatchPoint | None:
     )
 
 
-def check_sandboxes(sandboxes: Iterable[str], run: str = "replay") -> None:
+def check_sandboxes(sandboxes: Iterable[str], run: str = "scenario run") -> None:
     for sandbox in sandboxes:
         point = _missing(sandbox)
         if point is None:

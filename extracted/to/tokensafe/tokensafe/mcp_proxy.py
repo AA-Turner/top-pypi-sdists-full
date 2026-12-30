@@ -46,8 +46,18 @@ COMPACT_PROFILE_TOOLS = frozenset({
 
 def _looks_like_tokensafe(cmd: List[str]) -> bool:
     """Only our own server may have its tools/list filtered."""
-    joined = " ".join(str(part) for part in cmd).lower()
-    return "tokensafe" in joined or "mcp_server.py" in joined
+    parts = [str(p).lower().replace("\\", "/") for p in cmd if str(p).strip()]
+    if not parts:
+        return False
+    exe = os.path.basename(parts[0])
+    if exe in ("tokensafe", "tokensafe.exe", "tokensafe-mcp", "tokensafe-mcp.exe"):
+        return True
+    for idx, p in enumerate(parts):
+        if p.endswith("/tokensafe/mcp_server.py") or p == "mcp_server.py" and idx == 1:
+            return True
+        if p == "-m" and idx + 1 < len(parts) and parts[idx + 1] in ("tokensafe", "tokensafe.mcp_server"):
+            return True
+    return False
 
 
 def _filter_tools_list(tools: List[Any], profile: str) -> List[Any]:
@@ -85,13 +95,16 @@ def fold_tool_text(text: str, tool_name: str = "mcp_tool") -> Tuple[str, bool]:
     if raw_bytes <= MAX_UNFOLDED_BYTES and len(text) <= MAX_UNFOLDED_CHARS and len(lines) <= MAX_UNFOLDED_LINES:
         return text, False
 
+    def _fits_budget(candidate: str) -> bool:
+        return len(candidate.encode("utf-8")) <= MAX_UNFOLDED_BYTES
+
     # A string catalog (i18n messages) is 100% payload: head/tail keeps the
     # boilerplate and drops the middle, while a digest says what is inside.
     try:
         from tokensafe.format_parsers.i18n_strings import StringCatalogReducer, sniff
         if sniff(text):
             digest, was_reduced = StringCatalogReducer.reduce(text, "catalog.ts")
-            if was_reduced:
+            if was_reduced and _fits_budget(digest):
                 return digest, True
     except Exception as _ts_exc:
         _ts_record_swallowed('mcp_proxy', _ts_exc)
@@ -100,7 +113,7 @@ def fold_tool_text(text: str, tool_name: str = "mcp_tool") -> Tuple[str, bool]:
         from tokensafe.format_parsers.blender import BlenderLogReducer
         if BlenderLogReducer.detect("", text):
             compacted_blender, was_blender = BlenderLogReducer.reduce(text, 0)
-            if was_blender:
+            if was_blender and _fits_budget(compacted_blender):
                 return compacted_blender, True
     except Exception as _ts_exc:
         _ts_record_swallowed('mcp_proxy', _ts_exc)
@@ -110,7 +123,7 @@ def fold_tool_text(text: str, tool_name: str = "mcp_tool") -> Tuple[str, bool]:
     try:
         from tokensafe.format_parsers.json_tabular import JsonTabularReducer
         compacted_json, was_json = JsonTabularReducer.reduce(text)
-        if was_json:
+        if was_json and _fits_budget(compacted_json):
             return compacted_json, True
     except Exception as _ts_exc:
         _ts_record_swallowed('mcp_proxy', _ts_exc)
@@ -118,7 +131,7 @@ def fold_tool_text(text: str, tool_name: str = "mcp_tool") -> Tuple[str, bool]:
     try:
         from tokensafe.format_parsers.dom_compactor import DomCompactor
         compacted_dom, was_dom = DomCompactor.reduce(text)
-        if was_dom:
+        if was_dom and _fits_budget(compacted_dom):
             return compacted_dom, True
     except Exception as _ts_exc:
         _ts_record_swallowed('mcp_proxy', _ts_exc)
@@ -126,7 +139,7 @@ def fold_tool_text(text: str, tool_name: str = "mcp_tool") -> Tuple[str, bool]:
     try:
         from tokensafe.format_parsers.compiler_errors import CompilerErrorCompactor
         compacted_lint, was_lint = CompilerErrorCompactor.compact_linter_and_build(text)
-        if was_lint:
+        if was_lint and _fits_budget(compacted_lint):
             return compacted_lint, True
     except Exception as _ts_exc:
         _ts_record_swallowed('mcp_proxy', _ts_exc)
@@ -135,7 +148,7 @@ def fold_tool_text(text: str, tool_name: str = "mcp_tool") -> Tuple[str, bool]:
         from tokensafe.format_parsers.tabular import TabularReducer
         if any(marker in text[:500].upper() for marker in ("INSERT INTO", "CREATE TABLE")) or (text.count(",") > 80 and "\n" in text):
             reduced_tab, was_tab = TabularReducer.reduce_sql_dump(text) if "INSERT INTO" in text.upper() else TabularReducer.reduce_csv(text)
-            if was_tab:
+            if was_tab and _fits_budget(reduced_tab):
                 return reduced_tab, True
     except Exception as _ts_exc:
         _ts_record_swallowed('mcp_proxy', _ts_exc)
@@ -143,7 +156,7 @@ def fold_tool_text(text: str, tool_name: str = "mcp_tool") -> Tuple[str, bool]:
     try:
         from tokensafe.format_parsers.structured_data import StructuredDataReducer
         reduced_sd, was_sd = StructuredDataReducer.reduce(text)
-        if was_sd:
+        if was_sd and _fits_budget(reduced_sd):
             return reduced_sd, True
     except Exception as _ts_exc:
         _ts_record_swallowed('mcp_proxy', _ts_exc)
@@ -242,7 +255,7 @@ def _remember_call(msg: Any) -> None:
     The response carries no tool name; without this map the proxy cannot know
     that an oversized payload is an expand_ref restore and must not be folded.
     """
-    if not isinstance(msg, dict) or msg.get("method") != "tools/call":
+    if not isinstance(msg, dict) or msg.get("method") != "tools/call" or msg.get("id") is None:
         return
     params = msg.get("params") or {}
     name = params.get("name")
@@ -332,7 +345,18 @@ def run_proxy(target_cmd: List[str]):
     except Exception as _ts_exc:
         _ts_record_swallowed('mcp_proxy', _ts_exc)
     finally:
-        proc.wait()
+        try:
+            proc.wait(timeout=3.0)
+        except Exception:
+            try:
+                proc.terminate()
+                proc.wait(timeout=2.0)
+            except Exception:
+                try:
+                    proc.kill()
+                    proc.wait(timeout=1.0)
+                except Exception:
+                    pass
         sys.exit(proc.returncode or 0)
 
 

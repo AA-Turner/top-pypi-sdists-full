@@ -400,6 +400,24 @@ def test_check_and_upload_local_uploads_a_file_uri(tmp_path, monkeypatch):
     assert calls[0].headers.get("Authorization") == "Bearer sk-override"
 
 
+def test_file_uri_upload_keeps_literal_plus_in_filename(tmp_path, monkeypatch):
+    seen = _capture_oss(monkeypatch)
+    client, _ = _policy_client()
+    (tmp_path / "a+b.png").write_bytes(b"plus-file-content")
+    (tmp_path / "a b.png").write_bytes(b"space-file-content")
+
+    _, url, _ = _oss_upload.check_and_upload_local(
+        client,
+        "qwen-vl-max",
+        tmp_path.as_uri() + "/a+b.png",
+    )
+
+    assert url == f"oss://{_CERT['upload_dir']}/a+b.png"
+    assert seen["file_name"] == "a+b.png"
+    assert "plus-file-content" in seen["body"]
+    assert "space-file-content" not in seen["body"]
+
+
 def test_check_and_upload_local_uploads_a_bare_path(tmp_path, monkeypatch):
     _capture_oss(monkeypatch)
     client, _ = _policy_client()
@@ -442,9 +460,88 @@ def test_missing_file_uri_raises_value_error(tmp_path):
     "uri,expected",
     [
         ("file:///tmp/a%20b.png", "/tmp/a b.png"),
+        ("file:///tmp/C++%20notes%23%2B.png", "/tmp/C++ notes#+.png"),
+        ("file://images/a+b.png", "images/a+b.png"),
         ("file://localhost/tmp/a.png", "localhost/tmp/a.png"),
         ("file:///C:/Users/me/a.png", "C:/Users/me/a.png"),
     ],
 )
 def test_resolve_file_uri_path(uri, expected):
     assert _oss_upload._resolve_file_uri_path(uri) == expected
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+@pytest.mark.asyncio
+async def test_public_media_upload_returns_only_oss_url(
+    asynchronous,
+    tmp_path,
+    monkeypatch,
+):
+    media = tmp_path / "photo.png"
+    media.write_bytes(b"offline-model-input")
+    posted = _capture_oss(monkeypatch)
+    requests = []
+
+    def handler(request):
+        assert request.method == "GET"
+        assert request.url.path == "/api/v1/uploads"
+        assert request.url.params["action"] == "getPolicy"
+        assert request.url.params["model"] == "qwen-image-3.0-pro"
+        assert request.headers["authorization"] == "Bearer local-test"
+        assert request.headers["x-dashscope-workspace"] == "media-test"
+        requests.append(request)
+        return httpx.Response(200, json={"data": _CERT})
+
+    kwargs = {
+        "api_key": "local-test",
+        "workspace": "media-test",
+        "model": "qwen-image-3.0-pro",
+        "file": media,
+    }
+    if asynchronous:
+        async with _make_async_client(handler) as client:
+            url = await client.uploads.upload(**kwargs)
+    else:
+        with _make_client(handler) as client:
+            url = client.uploads.upload(**kwargs)
+    assert len(requests) == 1
+    assert url == "oss://upload/2026/abc/photo.png"
+    assert "authorization" not in posted["headers"]
+    assert "offline-model-input" in posted["body"]
+
+
+def test_public_media_upload_validates_local_path_before_getting_policy(
+    tmp_path,
+):
+    def unexpected_request(request):
+        pytest.fail(f"unexpected request: {request.url.path}")
+
+    with _make_client(unexpected_request) as client:
+        with pytest.raises(ValueError, match="existing local file"):
+            client.uploads.upload(
+                file=tmp_path / "missing",
+                model="qwen-vl-max",
+            )
+        with pytest.raises(ValueError, match="model must not be empty"):
+            client.uploads.upload(file=tmp_path, model=" ")
+
+
+@pytest.mark.parametrize(
+    "host",
+    ["http://oss.test", "https://user:pass@oss.test", "/relative"],
+)
+def test_upload_rejects_unsafe_policy_destination(tmp_path, monkeypatch, host):
+    media = tmp_path / "photo.png"
+    media.touch()
+    posted = _capture_oss(monkeypatch)
+
+    def handler(_request):
+        return httpx.Response(
+            200,
+            json={"data": {**_CERT, "upload_host": host}},
+        )
+
+    with _make_client(handler) as client:
+        with pytest.raises(ValueError, match="OSS upload URL must be HTTPS"):
+            client.uploads.upload(file=media, model="qwen-vl-max")
+    assert "url" not in posted

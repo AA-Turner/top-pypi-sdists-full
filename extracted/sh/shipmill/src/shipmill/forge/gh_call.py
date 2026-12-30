@@ -12,16 +12,13 @@ GitHub refused for a rate limit (403 or 429) waits as `Retry-After` says, or unt
 less, and runs once more; a longer wait, or a second refusal, ends its stderr naming it
 (`rate limited: resets in <n> s`).
 
-Moved from skills/github-ship-watch/scripts/gh_call.py, as it was, into shipmill.scripts.gh_call
-(spec 148, S-148-4), and from there into forge, as it was (spec 166, F-6), its patterns into
-`forge.gh_output` (F-9). The skill's file keeps the guard and a shim, and so does
-shipmill.scripts.gh_call, which is this module: a skill script that loads it by its path,
-gets this module's names as the same objects, and the package reaches it through
-`forge.call`, so the rule and its tests live in one place.
+The package reaches it through `forge.call`, so the rule and its tests live in one place; its
+patterns are `forge.gh_output`'s (F-9).
 docs/retry-policy.md (D-174) is the policy its retries and waits follow.
 """
 
 import contextlib
+import datetime as dt
 import math
 import os
 import subprocess
@@ -31,11 +28,13 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 
+from shipmill.domain.errors import ShipmillError
 from shipmill.forge.gh_output import GH_BUDGET_WAITED as GH_BUDGET_WAITED
 from shipmill.forge.gh_output import GH_CLIENT_ERROR as GH_CLIENT_ERROR
 from shipmill.forge.gh_output import GH_LIMIT_NAMED as GH_LIMIT_NAMED
 from shipmill.forge.gh_output import GH_STATUS_LINE as GH_STATUS_LINE
 from shipmill.forge.gh_output import GH_TRANSIENT as GH_TRANSIENT
+from shipmill.host import git
 
 GH_FIELDS = ("-f", "-F", "--field", "--raw-field", "--input")  # make gh api POST unless -X says otherwise
 GH_PAUSE = 5.0  # seconds before the one rerun
@@ -47,6 +46,7 @@ GH_NO_INCLUDE = ("--paginate", "--include", "-i", "--silent", "--verbose")
 GH_LIMIT_STATUS = (403, 429)  # GitHub's answers for a rate limit (S-011-22)
 GH_LIMIT_WAIT = 60  # the longest wait, in seconds, a rate-limited read waits before its one rerun
 GH_LIMITED = "rate limited: resets in {} s"  # ends a rate-limited failure that is not run again
+WAIT_UNTIL_ENV = "SHIPMILL_GH_WAIT_UNTIL"  # when the waits of the `shipmill gh` call this gh runs in end (#3842)
 
 Execute = Callable[[list[str]], subprocess.CompletedProcess[str]]
 
@@ -262,6 +262,20 @@ def limit_wait(cmd: Sequence[str], proc: subprocess.CompletedProcess[str], now: 
     return None
 
 
+def wait_until(environ: Mapping[str, str]) -> dt.datetime | None:
+    """When the waits of the `shipmill gh` call these run in end (WAIT_UNTIL_ENV), None outside one"""
+    given = environ.get(WAIT_UNTIL_ENV, "")
+    if not given:
+        return None
+    try:
+        found = dt.datetime.fromisoformat(given)
+    except ValueError:
+        found = None
+    if found is None or found.tzinfo is None:
+        raise ShipmillError(f"{WAIT_UNTIL_ENV} must be an ISO 8601 time with its offset, got {given!r}")
+    return found
+
+
 def named(proc: subprocess.CompletedProcess[str], wait: int) -> subprocess.CompletedProcess[str]:
     """A rate-limited failure that is not run again, its stderr on one line naming the wait"""
     proc.stderr = f"{' '.join(proc.stderr.split())}; {GH_LIMITED.format(wait)}"
@@ -277,9 +291,13 @@ def spawn(
 ) -> subprocess.CompletedProcess[str]:
     """The command run once, its output read as UTF-8, as gh writes it whatever the locale. A
     single-page gh api read runs with --include and comes back a Response, its stdout the body
-    alone (S-011-21)"""
+    alone (S-011-21). git's network commands end after their limit, or timeout when given, as a
+    failure and never TimeoutExpired (#3799)"""
     words = list(cmd)
     given = placed(env)
+    if words[:1] == ["git"] and git.is_network(words[1:]):
+        limits = git.LIMITS if timeout is None else {words[1]: timeout}
+        return git.run_git_text((), words[1:], env=given, cwd=placed_cwd(cwd), limits=limits)
     proc = subprocess.run(
         included(words),
         cwd=placed_cwd(cwd),
@@ -322,9 +340,11 @@ def run(
     runs once more; a longer wait, or a second refusal, ends its stderr naming the wait.
     `execute` stands in for spawn (a test, a caller's own runner), else the one `executing`
     placed; `pause` waits, else the one `executing` placed, the real sleep outside it; `clock`
-    is the epoch time. Spec 155: a gh call with neither execute goes to `forge.call` with the
-    host's budget folder (F-5), which runs it through spec 114's budget once, its ledger line
-    naming caller when given; these rules are for a caller's own runner"""
+    is the epoch time. No wait goes past env's WAIT_UNTIL_ENV (#3842): a rate limit's is named
+    as a longer one is, and a transient failure ends with GH_RERUN, not run again. Spec 155: a
+    gh call with neither execute goes to `forge.call` with the host's budget folder (F-5), which
+    runs it through spec 114's budget once, its ledger line naming caller when given; these rules
+    are for a caller's own runner"""
     words = list(cmd)
     pause = _Place.pause if pause is None else pause
     if execute is None and _Place.execute is None and words and is_gh(words[0]):
@@ -336,10 +356,12 @@ def run(
             words, where, env, stdin, timeout, None, pause, caller=caller, folder=lambda e: host_records(e, Path.home())
         )
     once: Execute = execute or _Place.execute or (lambda c: spawn(c, cwd, env, stdin, timeout))
+    until = wait_until(env or {})
     proc = once(words)
+    left = math.inf if until is None else until.timestamp() - clock()
     wait = limit_wait(words, proc, clock())
     if wait is not None:
-        if wait > GH_LIMIT_WAIT:
+        if wait > min(GH_LIMIT_WAIT, left):
             return named(proc, wait)
         pause(wait)
         proc = once(words)
@@ -347,8 +369,9 @@ def run(
         return proc if again is None else named(proc, again)
     if not transient(words, proc):
         return proc
-    pause(GH_PAUSE)
-    proc = once(words)
+    if left >= GH_PAUSE:
+        pause(GH_PAUSE)
+        proc = once(words)
     if transient(words, proc):
         proc.stderr = f"{' '.join(proc.stderr.split())}; {GH_RERUN}"
     return proc
@@ -363,9 +386,3 @@ def script_caller(script: str, env: Mapping[str, str] | None = None) -> str:
     given = placed(env)
     named = (os.environ if given is None else given).get(CALLER_ENV, "").strip()
     return named or script
-
-
-def main(argv: Sequence[str] | None = None) -> int:
-    """`shipmill script gh-call`, and the script run as a program: gh_call.py has no command line
-    of its own, so, as the script did, it reads no argument in argv, prints nothing, and exits 0"""
-    return 0

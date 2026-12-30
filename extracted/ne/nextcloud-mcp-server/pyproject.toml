@@ -1,6 +1,6 @@
 [project]
 name = "nextcloud-mcp-server"
-version = "0.284.0"
+version = "0.301.1"
 description = "Model Context Protocol (MCP) server for Nextcloud integration - enables AI assistants to interact with Nextcloud data"
 readme = "README.md"
 requires-python = ">=3.11,<3.15"
@@ -16,7 +16,7 @@ keywords = [
     "carddav",
 ]
 dependencies = [
-    "nextcloud-client==0.284.0",
+    "nextcloud-client==0.301.1",
     "mcp[cli] (>=2.4,<2.5)",
     "httpx2>=2.5.0",
     "anyio>=4.0",
@@ -96,6 +96,15 @@ documents = [
     "python-docx>=1.2.0",
     "openpyxl>=3.1.5",
     "olefile>=0.47",
+]
+lance = [
+    "nextcloud-mcp-server[semantic]",
+    "pylance>=15.0.0,<16",
+    "pyarrow>=14",
+    "lance-namespace>=0.13.0,<0.14",
+    "lance-namespace-urllib3-client>=0.13.0,<0.14",
+    "boto3>=1.35.0",
+    "botocore>=1.35.2",
 ]
 postgres = [
     "procrastinate>=3.11,<3.12",
@@ -212,6 +221,7 @@ plugin-example = ["nextcloud-mcp-example"]
 plugin-sar = ["nextcloud-mcp-sar"]
 dev = [
     "nextcloud-mcp-server[semantic]",
+    "nextcloud-mcp-server[lance]",
     "nextcloud-mcp-sar",
     "commitizen>=4.8.2",
     "deptry>=0.20.0",
@@ -232,5 +242,6 @@ dev = [
     "pact-python>=3.4.0",
     "pyroscope-io>=0.8.0",
     "hypothesis>=6.179,<6.180",
+    "moto[server]>=5.2.7",
 ]
 lint = ["actionlint-py>=1.7.12.25"]

@@ -39,6 +39,11 @@ from cayu.sessions import _pending_tool_round as pending_rounds
 from cayu.sessions import _pending_tool_round_reader as pending_round_reader
 from cayu.sessions import _staged_tool_terminal_reader as staged_terminal_reader
 from cayu.sessions import _tool_call_evidence as tool_call_evidence
+from cayu.sessions._decided_approvals import (
+    DECIDED_APPROVAL_FLAG,
+    STORED_DECISION_KEY,
+    stored_decision,
+)
 from cayu.sessions._execution_profile_checkpoint import (
     active_invocation_execution_profile_from_checkpoint,
 )
@@ -49,6 +54,7 @@ from cayu.sessions.pending_action_contracts import (
     MAX_PENDING_ACTION_TOOL_CALLS,
     PENDING_ACTION_EVENT_TYPE_VALUES,
     DelegatedActionReference,
+    PendingActionDecision,
     PendingActionQuery,
     PendingActionRecord,
     PendingApprovalCall,
@@ -379,6 +385,8 @@ def project_pending_action_checkpoint(
         for key in PENDING_ACTION_CHECKPOINT_KEYS
         if checkpoint.get(key) is not None
     }
+    if projected and (decision := stored_decision(checkpoint)) is not None:
+        projected[STORED_DECISION_KEY] = decision
     return projected or None
 
 
@@ -432,7 +440,11 @@ def pending_action_checkpoint_metrics(
         | (8 if checkpoint.get("foreground_child_wait") is not None else 0)
         | (16 if wake else 0)
         # An approval whose decision is stored: a process that starts looks for these.
-        | (32 if checkpoint.get("pending_tool_approval") is not None and decided else 0)
+        | (
+            DECIDED_APPROVAL_FLAG
+            if checkpoint.get("pending_tool_approval") is not None and decided
+            else 0
+        )
     )
     projected = {
         key: checkpoint[key]
@@ -793,6 +805,10 @@ def _approval_event_matches_checkpoint(
             pending_call.pop("metadata", None)
             pending_call.pop("reason", None)
             pending_call.pop("arguments_state", None)
+            for run in pending_call.get("planned_runs", ()):
+                run.pop("reason", None)
+                if omit_arguments:
+                    run.pop("arguments", None)
             if omit_arguments:
                 pending_call.pop("arguments", None)
         return payload
@@ -998,7 +1014,9 @@ def _action_from_record(
     wake_id: str | None = None,
     wake_at: datetime | None = None,
     approval_context: ApprovalContext | None = None,
+    decision: PendingActionDecision | None = None,
     approval_calls: tuple[PendingApprovalCall, ...] | None = None,
+    question_calls: tuple[PendingApprovalCall, ...] | None = None,
 ) -> PendingActionRecord:
     # Pending actions are public control-plane projections. Their private
     # checkpoints retain executable arguments, but no invocation has yet
@@ -1036,7 +1054,9 @@ def _action_from_record(
         wake_id=wake_id,
         wake_at=wake_at,
         approval_context=approval_context,
+        decision=decision,
         approval_calls=approval_calls,
+        question_calls=question_calls,
     )
 
 
@@ -1133,6 +1153,7 @@ def _pending_user_input_checkpoint_call(
             "tool_round_id": pending.tool_round_id,
             "question": public_question,
             "options": public_options,
+            "question_calls": pending_approval_reader.question_calls(pending),
         }
     if gating_only and pending.tool_call_id != tool_call_id:
         return None
@@ -1147,6 +1168,7 @@ def _pending_user_input_checkpoint_call(
                     public_question if call.tool_call_id == pending.tool_call_id else None
                 ),
                 "options": (public_options if call.tool_call_id == pending.tool_call_id else []),
+                "question_calls": pending_approval_reader.question_calls(pending),
             }
     return None
 
@@ -1561,6 +1583,43 @@ def _paused_round_manual_recovery(
     )
 
 
+def _validated_stored_decision(
+    checkpoint: dict[str, Any] | None,
+) -> tuple[PendingActionDecision | None, bool]:
+    if checkpoint is None:
+        return None, True
+    raw = stored_decision(checkpoint, projected=True)
+    if raw is None:
+        return None, True
+    try:
+        return PendingActionDecision.model_validate(raw), True
+    except (TypeError, ValueError, ValidationError):
+        return None, False
+
+
+def _resumed_event_continues_decided_approval(
+    event: Event,
+    checkpoint: dict[str, Any] | None,
+    *,
+    decision: PendingActionDecision | None,
+    decision_valid: bool,
+) -> bool:
+    if not decision_valid or decision is None:
+        return False
+    try:
+        pending_approval = pending_approval_reader.pending_approval_from_checkpoint(checkpoint)
+    except (TypeError, ValueError, ValidationError):
+        return False
+    if pending_approval is None:
+        return False
+    payload = event.payload
+    return (
+        payload.get("model_step_id") == pending_approval.model_step_id
+        and payload.get("model_attempt_id") == pending_approval.model_attempt_id
+        and payload.get("tool_round_id") == pending_approval.tool_round_id
+    )
+
+
 def _current_action_from_records(
     session: PendingActionSession,
     records_desc: list[EventRecord],
@@ -1573,10 +1632,20 @@ def _current_action_from_records(
     if wake_id is not None and not woken_round_needs_manual_recovery(records_desc, wake_id):
         return _wake_action_from_records(session, records_desc, wake_id)
     if session.status == SessionStatus.INTERRUPTED:
+        decision, decision_valid = _validated_stored_decision(checkpoint)
         for record in records_desc:
             event = record.event
             event_type = str(event.type)
-            if event_type in {"session.resumed", "session.completed", "session.failed"}:
+            if event_type in {"session.completed", "session.failed"}:
+                break
+            if event_type == "session.resumed":
+                if _resumed_event_continues_decided_approval(
+                    event,
+                    checkpoint,
+                    decision=decision,
+                    decision_valid=decision_valid,
+                ):
+                    continue
                 break
 
             payload = event.payload
@@ -1614,6 +1683,8 @@ def _current_action_from_records(
                         gating_only=True,
                     )
                     if checkpoint_call is not None:
+                        if not decision_valid:
+                            return None
                         return _action_from_record(
                             session=session,
                             record=record,
@@ -1629,6 +1700,7 @@ def _current_action_from_records(
                             policy_evidence=checkpoint_call.get("policy_evidence"),
                             arguments=_object_payload(checkpoint_call.get("arguments")) or {},
                             approval_context=checkpoint_call.get("approval_context"),
+                            decision=decision,
                             approval_calls=checkpoint_call.get("approval_calls"),
                         )
 
@@ -1662,6 +1734,7 @@ def _current_action_from_records(
                             question=question,
                             options=_payload_string_list(checkpoint_call, "options"),
                             arguments=_object_payload(checkpoint_call.get("arguments")),
+                            question_calls=checkpoint_call.get("question_calls"),
                         )
 
             if event_type != "session.interrupted":
@@ -1741,6 +1814,8 @@ def _current_action_from_records(
                         identity_payload=payload,
                     )
                     if checkpoint_call is not None:
+                        if not decision_valid:
+                            return None
                         return _action_from_record(
                             session=session,
                             record=record,
@@ -1755,6 +1830,7 @@ def _current_action_from_records(
                             tool_call_id=_optional_payload_string(checkpoint_call, "tool_call_id"),
                             arguments=_object_payload(checkpoint_call.get("arguments")) or {},
                             approval_context=checkpoint_call.get("approval_context"),
+                            decision=decision,
                             approval_calls=checkpoint_call.get("approval_calls"),
                         )
 
@@ -1789,6 +1865,7 @@ def _current_action_from_records(
                             question=question,
                             options=_payload_string_list(checkpoint_call, "options"),
                             arguments=_object_payload(checkpoint_call.get("arguments")),
+                            question_calls=checkpoint_call.get("question_calls"),
                         )
 
     return _tool_round_manual_recovery_action(session, records_desc, checkpoint)
@@ -1880,6 +1957,9 @@ def pending_action_source_is_invalid(
     """
     if not checkpoint_has_pending_action_candidate(checkpoint):
         return False
+    _, decision_valid = _validated_stored_decision(checkpoint)
+    if not decision_valid:
+        return True
     if any(
         record.event.payload.get(tool_call_evidence.TOOL_EVIDENCE_CONFLICT_PAYLOAD_KEY) is True
         for record in records_desc

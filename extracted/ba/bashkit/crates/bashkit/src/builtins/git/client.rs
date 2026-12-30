@@ -10,12 +10,14 @@
 //!
 //! Future phases may integrate more deeply with gitoxide for full compatibility.
 
+use crate::shared_sort::SharedSort as _;
 use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use crate::error::{Error, Result};
 use crate::fs::FileSystem;
+use sha2::{Digest, Sha256};
 
 use super::config::GitConfig;
 use crate::fs::vfs_join;
@@ -403,6 +405,7 @@ impl GitClient {
         fs: &Arc<dyn FileSystem>,
         repo_path: &Path,
         message: &str,
+        when: chrono::DateTime<chrono::Utc>,
     ) -> Result<String> {
         let git_dir = vfs_join(repo_path, ".git");
         let index_path = vfs_join(&git_dir, "index");
@@ -431,9 +434,7 @@ impl GitClient {
             ));
         }
 
-        // Generate a commit hash (simplified - just use timestamp + random)
-        let timestamp = crate::time_compat::now_utc().timestamp();
-        let hash = format!("{:08x}", timestamp as u32 ^ 0xdeadbeef);
+        let timestamp = when.timestamp();
 
         // Load existing commits
         let mut commits = String::new();
@@ -441,6 +442,21 @@ impl GitClient {
             let content = fs.read_file(&commits_path).await?;
             commits = String::from_utf8_lossy(&content).to_string();
         }
+
+        // Like git, the id depends on the parent, the content and the message:
+        // the time alone repeats within a second and under a fixed clock.
+        let mut digest = Sha256::new();
+        for part in [
+            commits.as_str(),
+            &index_content,
+            &timestamp.to_string(),
+            message,
+        ] {
+            digest.update((part.len() as u64).to_le_bytes());
+            digest.update(part);
+        }
+        let id = digest.finalize();
+        let hash = format!("{:02x}{:02x}{:02x}{:02x}", id[0], id[1], id[2], id[3]);
 
         // Add new commit
         let commit_entry = format!(
@@ -562,9 +578,9 @@ impl GitClient {
             }
         }
 
-        status.staged.sort();
-        status.modified.sort();
-        status.untracked.sort();
+        status.staged.shared_sort();
+        status.modified.shared_sort();
+        status.untracked.shared_sort();
 
         Ok(status)
     }
@@ -1022,7 +1038,7 @@ impl GitClient {
         }
 
         // Sort branches, current first
-        branches.sort_by(|a, b| {
+        branches.shared_sort_by(|a, b| {
             if a.current && !b.current {
                 std::cmp::Ordering::Less
             } else if !a.current && b.current {
@@ -1452,7 +1468,7 @@ impl GitClient {
             }
         }
 
-        files.sort();
+        files.shared_sort();
         Ok(files)
     }
 
@@ -1848,7 +1864,12 @@ mod tests {
 
         // Commit
         let result = client
-            .commit(&fs, Path::new("/repo"), "Initial commit")
+            .commit(
+                &fs,
+                Path::new("/repo"),
+                "Initial commit",
+                chrono::DateTime::UNIX_EPOCH,
+            )
             .await
             .unwrap();
         assert!(result.contains("[master"));

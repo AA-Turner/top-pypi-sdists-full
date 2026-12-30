@@ -22,13 +22,14 @@ import os
 import re
 import subprocess
 import sys
+import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
 
 DEFAULT_EVAL_DIR = "tests/fixtures/review_evals"
-DEFAULT_CASE_COUNT = 11
+DEFAULT_CASE_COUNT = 16
 DEFAULT_THRESHOLD = 5 / 6
 RESULT_FILENAME = "review-eval-result.json"
 REPORT_FILENAME = "review-eval-report.html"
@@ -59,6 +60,7 @@ class CaseResult:
     score: float | None
     graders: tuple[GraderResult, ...] = ()
     error: str = ""
+    failed_trace_paths: tuple[Path, ...] = ()
 
     @property
     def passed(self) -> bool:
@@ -181,6 +183,15 @@ def _merge_graders(runs: tuple[Mapping[str, Any], ...]) -> tuple[GraderResult, .
     return tuple(merged.values())
 
 
+def _failed_trace_paths(runs: tuple[Mapping[str, Any], ...]) -> tuple[Path, ...]:
+    return tuple(
+        Path(trace)
+        for run in runs
+        if (trace := _as_str(run.get("tracePath")))
+        and any(not grader.passed for grader in _parse_graders(run.get("graders")))
+    )
+
+
 def _parse_case(item: Mapping[str, Any]) -> CaseResult:
     name = _as_str(item.get("name")) or "<unnamed>"
     runs = _graded_runs(item)
@@ -190,6 +201,7 @@ def _parse_case(item: Mapping[str, Any]) -> CaseResult:
             score=_as_float(item.get("score")),
             graders=_parse_graders(item.get("graders")),
             error=_as_str(item.get("error")),
+            failed_trace_paths=_failed_trace_paths((item,)),
         )
 
     aggregates_raw = item.get("aggregates")
@@ -205,6 +217,7 @@ def _parse_case(item: Mapping[str, Any]) -> CaseResult:
         score=_as_float(aggregates.get("score")) if aggregates else fallback,
         graders=_merge_graders(runs),
         error=next((_as_str(run.get("error")) for run in runs if _as_str(run.get("error"))), ""),
+        failed_trace_paths=_failed_trace_paths(runs),
     )
 
 
@@ -303,6 +316,53 @@ def grade(
     )
 
 
+def _read_last_message(path: Path) -> str | None:
+    """Match Claude's last_message grader: take the final assistant event with text."""
+    last_message = None
+    try:
+        with path.open(encoding="utf-8") as trace:
+            for line in trace:
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(event, dict) or event.get("type") != "assistant":
+                    continue
+                message = event.get("message")
+                content = message.get("content") if isinstance(message, dict) else None
+                if not isinstance(content, list):
+                    continue
+                texts = [
+                    _as_str(block.get("text"))
+                    for block in content
+                    if isinstance(block, dict) and block.get("type") == "text"
+                ]
+                if texts:
+                    last_message = "\n".join(texts)
+    except (OSError, UnicodeError):
+        return None
+    return last_message
+
+
+def _render_failed_messages(verdict: SuiteVerdict) -> str:
+    sections: list[str] = []
+    for case in verdict.cases:
+        if not case.failed_graders:
+            continue
+        messages = [
+            message
+            for path in case.failed_trace_paths
+            if (message := _read_last_message(path)) is not None
+        ]
+        if messages:
+            sections.append(f"### `{case.name}` — last_message\n\n")
+        for message in messages:
+            longest_run = max((len(run) for run in re.findall(r"`+", message)), default=0)
+            fence = "`" * max(3, longest_run + 1)
+            sections.append(f"{fence}text\n{message}\n{fence}\n\n")
+    return "".join(sections)
+
+
 def render_summary(verdict: SuiteVerdict) -> str:
     """Render the GitHub job summary: per-case results, pass rate, threshold verdict."""
 
@@ -374,8 +434,9 @@ def build_command(
 
     ``--ablation none`` keeps the deterministic graders scored (and halves the model spend);
     ``--threshold 0`` hands the pass/fail decision to :func:`grade`, which reports a suite pass
-    rate instead of the CLI's per-case 100%-or-red default; the tool grants mirror the read-only
-    set the consumer review workflow gives the skill.
+    rate instead of the CLI's per-case 100%-or-red default; ``--keep-temp`` retains the traces
+    long enough to report failing responses. The tool grants mirror the read-only set the
+    consumer review workflow gives the skill.
     """
 
     argv = [
@@ -387,6 +448,7 @@ def build_command(
         "--ablation",
         "none",
         "--scaffold",
+        "--keep-temp",
         "--no-publish",
         "--threshold",
         "0",
@@ -424,7 +486,14 @@ def load_result(path: Path) -> RunReport:
 
 def _emit(verdict: SuiteVerdict, summary_path: Path | None) -> None:
     summary = render_summary(verdict)
+    messages = _render_failed_messages(verdict)
     sys.stdout.write(summary)
+    if messages:
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            token = uuid.uuid4().hex
+            sys.stdout.write(f"::stop-commands::{token}\n\n{messages}::{token}::\n")
+        else:
+            sys.stdout.write("\n" + messages)
     target = summary_path
     if target is None:
         env_summary = os.environ.get("GITHUB_STEP_SUMMARY", "")
@@ -432,6 +501,8 @@ def _emit(verdict: SuiteVerdict, summary_path: Path | None) -> None:
     if target is not None:
         with target.open("a", encoding="utf-8") as handle:
             handle.write(summary)
+            if messages:
+                handle.write("\n" + messages)
 
 
 def main(argv: Sequence[str] | None = None) -> int:

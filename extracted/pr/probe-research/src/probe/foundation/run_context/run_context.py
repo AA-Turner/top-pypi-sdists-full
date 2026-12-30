@@ -37,6 +37,9 @@ import uuid
 from collections.abc import Callable, Iterator, MutableMapping
 from dataclasses import dataclass, field
 
+from probe.foundation.tls.server_ca import INLINE_PREFIX
+from probe.foundation.tls.tls import CA_ENV_NAMES
+
 
 @dataclass
 class Run:
@@ -188,7 +191,7 @@ def uninstall() -> None:
 #: Path-valued variables a session may set relative to its folder. A
 #: per-process worker entered the session's folder before reading them; a hosted
 #: run never changes directory, so they are made absolute against it (plan H2).
-RELATIVE_PATH_VARS = ("PROBE_CONFIG_PATH", "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE",
+RELATIVE_PATH_VARS = ("PROBE_CONFIG_PATH", *CA_ENV_NAMES,
                       "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "KIMI_CODE_HOME",
                       "PROBE_CURSOR_HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "PI_CODING_AGENT_DIR", "PROBE_OUTBOX_DIR", "PROBE_SPOOL_DIR",
                       "PROBE_READS_DIR", "PROBE_DEVICE_ID_PATH", "PROBE_BOX_DIR", "PROBE_WATCHER_DIR",
@@ -204,8 +207,8 @@ def absolute_paths(env: dict, cwd: str) -> dict:
         if not value:
             continue
         parts = value.split(os.pathsep) if name == "SSL_CERT_DIR" else [value]
-        # "~/x" is the reader's to expand, as it was before.
-        fixed = [p if not p or os.path.isabs(p) or p.startswith("~") else os.path.normpath(os.path.join(cwd, p))
+        # "~/x" is the reader's to expand, as it was before; a CA may be the certificates themselves.
+        fixed = [p if not p or os.path.isabs(p) or p.startswith(("~", INLINE_PREFIX)) else os.path.normpath(os.path.join(cwd, p))
                  for p in parts]
         out[name] = os.pathsep.join(fixed)
     return out

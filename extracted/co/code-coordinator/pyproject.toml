@@ -1,0 +1,319 @@
+[build-system]
+requires = ["setuptools>=68", "setuptools-scm>=8", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+# #2104 (R-2, epic #2096): the DISTRIBUTION renamed `claude-coordinator` ->
+# `code-coordinator` here. Nothing else moved: the import package is still
+# `coord/`, the console script is still `coord`, the venvs are still
+# `~/.coord-venv` / `~/.coord-cli-venv`, and the systemd units are still
+# `coord-*`. Only the name pip resolves against changed.
+#
+# This is the single source of the dist name for the release path —
+# `scripts/verify_release_published.py` reads `[project] name` straight out
+# of this file rather than hardcoding one, so `verify-published`'s simple-
+# index poll follows the rename automatically instead of quietly polling the
+# old index page forever (which would fail every release rather than catch a
+# broken one).
+#
+# `claude-coordinator` on PyPI is now a permanent tombstone: PyPI cannot
+# rename a project, so the old name keeps its existing releases and gains no
+# new ones. Already-deployed agents that still have it installed are handled
+# by `coord/dist_name.py` (#2103, R-1), which resolves `code-coordinator`
+# first and falls back to `claude-coordinator` — that fallback is deliberate
+# and must outlive this rename until every agent has been updated past it.
+name = "code-coordinator"
+dynamic = ["version"]
+description = "Coordinate Claude Code workers across multiple machines and repos."
+readme = "README.md"
+requires-python = ">=3.12"
+license = "LicenseRef-FSL-1.1-MIT"
+authors = [{ name = "John Donaghy", email = "johnfdonaghy@gmail.com" }]
+keywords = ["claude", "claude-code", "multi-agent", "coordinator", "automation"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Software Development :: Build Tools",
+]
+# #1237 (PKG-1): the BASE install is a *client*. It must stay small enough
+# that `pip install code-coordinator` gives a third party a working CLI for
+# driving a remote fleet without dragging in a web server. Anything only the
+# agent/serve/web/brain runtime needs belongs in the `server` extra below, and
+# must be imported function-locally (never at module scope on a path
+# `import coord.cli` can reach) — tests/test_client_base_install.py is the
+# regression gate for exactly that.
+dependencies = [
+    "click>=8.1",
+    "pyyaml>=6.0",
+    "httpx>=0.27",
+    # Cross-platform state-root resolution (#1156): OS-native app-data dirs on
+    # Windows/macOS while POSIX keeps the legacy ~/.coord path. Client-side —
+    # every command resolves the state root, so this stays in the base.
+    "platformdirs>=4.0",
+    # Windows ships no IANA time-zone database, so `zoneinfo` cannot
+    # resolve a named zone without this. NOT a test-only concern:
+    # coord/config.py, coord/models.py, coord/failure_class.py and
+    # coord/machine_pause.py all resolve named zones at runtime, so a
+    # Windows client hits ZoneInfoNotFoundError on ordinary use — which
+    # is why this belongs in the BASE deps and not in [dev] or [server].
+    # Found by the windows-latest job this issue adds: it died during
+    # collection on `America/Chicago` before running a single test.
+    "tzdata; sys_platform == 'win32'",
+]
+
+[project.urls]
+# #2104: deliberately still the OLD repo path. GitHub redirects a renamed
+# repo's old URL forever, so these keep resolving after the rename lands;
+# the reverse is not true — the new path 404s until it lands. A wheel is
+# immutable, so shipping a URL that is right only *after* an out-of-band
+# admin action would bake a dead link into a published release. Flip these
+# in the release that follows the repo rename, not the one that requests it.
+Homepage = "https://github.com/JDonaghy/claude-coordinator"
+Repository = "https://github.com/JDonaghy/claude-coordinator"
+Issues = "https://github.com/JDonaghy/claude-coordinator/issues"
+
+[project.optional-dependencies]
+# #1237 (PKG-1): the server runtime — `coord serve`, `coord web`, `coord
+# agent`. Every remote agent and the board daemon host need this; a pure
+# client does not. `pip install 'code-coordinator[server]'`.
+#
+# INVARIANT: every agent venv and the daemon host MUST install the extra —
+# `pip install 'code-coordinator[server]'`, not the bare name. install-agent.sh,
+# scripts/azure-workers/provision-worker.sh and `coord agent update`
+# (coord/agent_app.py) all carry the extra for this reason. A bare base
+# install on an agent still *imports* fine; it fails at `coord agent` with the
+# actionable message from `coord.commands._common.server_extra_guard`.
+server = [
+    "starlette>=0.37",
+    "uvicorn>=0.30",
+    # Required for uvicorn to perform a real WebSocket upgrade (101) rather
+    # than silently answering with a plain HTTP 200 (#1216). Pinned directly
+    # rather than via the `uvicorn[standard]` extra, which also pulls in
+    # httptools/uvloop that /ws/terminal doesn't need.
+    "websockets>=12.0",
+    # Agent-side process/host metrics behind GET /metrics (coord/agent_app.py).
+    "psutil>=5.9",
+]
+# #2886: the Postgres driver for `coord/sql.py`'s dialect seam (#2719+).
+# Optional and NEVER folded into `server`/`all`/`dev` below — every existing
+# deployment runs SQLite and must keep working without ever pulling this in;
+# adding it to a shared extra would make it a fleet-wide install change for
+# zero benefit to anyone still on SQLite. `pip install 'code-coordinator[postgres]'`
+# is the only way to get it. `coord/sql.py`'s Postgres call sites
+# (`connect`/`row_factory_for`/`driver_error`) guard the import through
+# `_import_psycopg()`, which names this extra in its error message rather
+# than surfacing a bare `ModuleNotFoundError`; `tests/backends.py` does the
+# same for the test suite's own `COORD_TEST_BACKEND=postgres` opt-in.
+postgres = ["psycopg[binary]>=3.1"]
+# #3472: the `xlsx` report-export writer. Optional, same reasoning as
+# `postgres` above but folded into `all`/`dev` (unlike postgres) because it
+# is pure-Python, has no C-extension/version-skew cost, and both `coord
+# report run --format xlsx` and the daemon's `GET /report/{id}?format=xlsx`
+# want it available out of the box on a full node. `coord/reports.py`'s
+# `result_to_xlsx` guards the import and raises `XlsxExtraMissingError`
+# naming this extra rather than a bare `ModuleNotFoundError` when it is
+# absent (a bare client install, or `server` without `reports-xlsx`).
+reports-xlsx = ["openpyxl>=3.1"]
+# #3483: the `tui-pty` acceptance driver — drives a real binary under a real
+# pty/ConPTY and reads its output through a VT emulator. `pyte` is pure
+# Python (no C-extension/version-skew cost, same reasoning as `reports-xlsx`
+# above), so it's folded into `dev`/`all` unconditionally. `pywinpty` is the
+# ConPTY backing on Windows only — the `sys_platform` marker means installing
+# this extra on Linux/macOS (every dev machine and CI runner today) pulls in
+# nothing platform-specific to resolve or build. `coord/tui_pty_driver.py`
+# guards both imports and raises a clear error naming this extra rather than
+# a bare `ModuleNotFoundError`, mirroring `reports.py`'s
+# `XlsxExtraMissingError` convention.
+tui-pty = [
+    "pyte>=0.8",
+    "pywinpty>=2.0; sys_platform == 'win32'",
+]
+# #3484: the `win-native` acceptance driver — probes a real Windows exe's
+# window with real Win32/UIA calls (GetMenu, WM_NCHITTEST, PrintWindow) and
+# the UI Automation tree. `comtypes` is the UI Automation client and is only
+# ever imported by `coord/win_native_driver.py`'s `Win32Calls` (Windows-only
+# at construction, same guard as `tui-pty`'s `WindowsConPtyChild`), so the
+# `sys_platform` marker means installing this extra on Linux/macOS pulls in
+# nothing. `coord/win_native_driver.py`'s `_import_uia` guards the import
+# and names this extra rather than a bare `ModuleNotFoundError`, mirroring
+# `tui_pty_driver.py`'s `_import_pyte` convention.
+#
+# #3515: a WSL-hosted `windows`-capability agent (dell64,
+# docs/WSL_WINDOWS_WORKER.md) is a Linux venv, so `pip install
+# 'code-coordinator[win-native]'` *there* correctly resolves this marker to
+# "skip it" — `comtypes` needs a real win32 interpreter, which that venv
+# structurally can't provide, no matter which extras it's given.
+# `coord/win_native_bridge.py` is the actual mechanism for that case: it
+# installs THIS SAME extra into a separate, real Windows-side Python found
+# through WSL's own interop instead, and `coord/acceptance_drivers.py`'s
+# `_run_win_native` runs the spec there. See that module's docstring.
+win-native = [
+    "comtypes>=1.2; sys_platform == 'win32'",
+]
+# #3485: the `mac-native` acceptance driver — probes a real macOS app's
+# window with real CGEvent input, the Accessibility (AX) tree, and
+# `screencapture -l <windowid>`. `pyobjc-framework-Quartz`/
+# `pyobjc-framework-ApplicationServices` are only ever imported by
+# `coord/mac_native_driver.py`'s `MacOSCalls` (macOS-only at construction,
+# same guard as `win-native`'s `Win32Calls`), so the `sys_platform` marker
+# means installing this extra on Linux/Windows pulls in nothing.
+# `coord/mac_native_driver.py`'s `_import_quartz`/`_import_ax` guard the
+# imports and name this extra rather than a bare `ModuleNotFoundError`,
+# mirroring `win_native_driver.py`'s `_import_uia` convention.
+mac-native = [
+    "pyobjc-framework-Quartz>=10.0; sys_platform == 'darwin'",
+    "pyobjc-framework-ApplicationServices>=10.0; sys_platform == 'darwin'",
+]
+# #3486/#3515: the `gtk-native` acceptance driver — probes a real Linux/GTK
+# binary's window with real `xdotool` input and the AT-SPI accessibility
+# tree, same tier as `win-native`/`mac-native` above. `PyGObject` is the
+# GObject-introspection binding `coord/gtk_native_driver.py`'s `_import_atspi`
+# imports (`gi.repository.Atspi`) — `sys_platform == 'linux'` means installing
+# this extra on Windows/macOS pulls in nothing, mirroring `win-native`'s/
+# `mac-native`'s own platform markers.
+#
+# NOT pip-installable on their own, and NOT expressed as a marker here
+# because there is no PEP 508 syntax for "a system package" — a host that
+# needs this extra ALSO needs, from its OS package manager:
+#   * `xdotool` — the input-driving CLI `coord/gtk_native_driver.py` shells
+#     out to for `key`/`click` steps;
+#   * `x11-apps` (for `xwd`) — the per-window capture attached to every
+#     failing step as evidence, the `gtk-native` analogue of `win-native`'s
+#     `PrintWindow`/`mac-native`'s `screencapture -l`;
+#   * `gir1.2-atspi-2.0` and `at-spi2-core` — the AT-SPI accessibility
+#     service and its introspection typelib, without which `PyGObject`
+#     imports fine but `Atspi.get_desktop(0)` finds no tree at all;
+#   * `libgirepository-2.0-dev libcairo2-dev pkg-config python3-dev` — the
+#     build headers `pip install PyGObject` itself needs when no prebuilt
+#     wheel matches the host (common on Debian/Ubuntu).
+# #3515's `coord doctor` lane check reports a missing one of these as a named
+# remedy rather than a stack trace — see `coord/commands/status.py`.
+gtk-native = [
+    "PyGObject>=3.46; sys_platform == 'linux'",
+]
+# Convenience alias: "give me everything a full node runs".
+all = ["code-coordinator[server]", "code-coordinator[reports-xlsx]", "code-coordinator[tui-pty]"]
+dev = [
+    # The test suite exercises serve_app/agent_app/dashboard end to end, so a
+    # dev install is necessarily a full-fat install. Self-referential extra
+    # (PEP 621) so there is exactly one list of server deps to keep current.
+    "code-coordinator[server]",
+    # Needed so the xlsx round-trip tests (tests/test_reports.py) run by
+    # default rather than skipping — #3472's acceptance bar is a real
+    # read-back through openpyxl, not just "the code path didn't crash".
+    "code-coordinator[reports-xlsx]",
+    # Needed so tests/test_tui_pty_driver.py's VT-screen assertions run by
+    # default rather than skipping (#3483) — same "read-back through the
+    # real library, not just a code-path-didn't-crash check" reasoning.
+    "code-coordinator[tui-pty]",
+    # pytest>=9.2's monkeypatch undo deletes PEP 562 lazy module attributes
+    # (e.g. `coord.state.COORD_DIR`) with delattr instead of setattr.
+    # `tests/conftest.py`'s `_no_frozen_coord_dir_constants` fixture scrubs
+    # those names only on setup, never on teardown, so it never collides with
+    # that delattr -- verified clean against both this floor and 9.2.0.
+    "pytest>=8.0",
+    "pytest-asyncio>=0.23",
+    # Parallel test execution. The suite is the dominant cost of the Test gate
+    # in an unattended run: 5m49s serial vs 1m36s-2m23s under `-n auto`, with
+    # identical results (4642 passed) across repeated runs. Not required —
+    # tooling that runs the suite should fall back to serial when it is absent.
+    "pytest-xdist>=3.5",
+    # #3785: a per-test wall-clock cap so a hung test FAULTS WITH ITS STACK
+    # named in the log, instead of pinning the CI runner to GitHub's 6h
+    # default (claude-coordinator#3777 sat ~16h on one). The job-level
+    # `timeout-minutes` in test.yml is the outer safety net; this names the
+    # culprit. Not required — tooling falls back cleanly when it is absent.
+    "pytest-timeout>=2.3",
+    # #1238: the build backend itself, mirrored out of `[build-system].requires`
+    # above. Those are installed into an ephemeral, discarded venv by PEP 517
+    # build isolation, so a plain `pip install -e ".[dev]"` leaves them
+    # *unimportable* in the dev/CI interpreter. tests/test_version_single_source.py
+    # builds a real wheel from a tagged clone to assert the tag-derived version,
+    # and does so with `--no-build-isolation` (no network, no per-test venv
+    # rebuild) — which needs these importable here. Keep in sync with
+    # `[build-system].requires`.
+    "setuptools>=68",
+    "setuptools-scm>=8",
+    "wheel",
+]
+
+[project.scripts]
+coord = "coord.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["coord*"]
+exclude = ["tests*"]
+
+# #1238: the git tag is now the ONLY version source — no more hand-maintained
+# `version = "X.Y.Z"` here plus a matching `__version__` literal in
+# coord/__init__.py (they drifted; that drift caused the real 0.4.70-vs-0.4.71
+# torn-install incident #1182 exists to detect). Tagging `vX.Y.Z` on main and
+# pushing it *is* the release version — see docs/AGENT_OPERATIONS.md for the
+# release flow. `coord/__init__.py` reads the resolved version back out of
+# installed package metadata (`importlib.metadata`) rather than duplicating
+# it.
+#
+# A checkout with no reachable tag (shallow CI clone, tagless fork) or a tree
+# with commits past the last tag builds as `X.Y.Z.devN+g<sha>` instead of
+# crashing — see `fallback_version` below for the "no scm info at all" case
+# (e.g. a git-archive tarball with no `.git`).
+[tool.setuptools_scm]
+fallback_version = "0.0.0.dev0"
+
+[tool.setuptools.package-data]
+coord = [
+    "skills/**/*",
+    # #2009: `dashboard/webapp/dist/**/*` was here until the webapp moved to
+    # the `coord-web` repo. Nothing builds into that path any more, so the
+    # entry could only ever match zero files — see MANIFEST.in.
+    "agents/**/*",
+    # #3092: the per-PR preview-lane deploy workflow(s) `coord repo add
+    # --with-preview` emits. Real `.yml` files rather than embedded Python
+    # string literals so they stay lintable/diffable as YAML — which only
+    # works if they actually ship in the wheel, since coord reaches worker
+    # machines as a PyPI install with no source checkout to read from.
+    "templates/*",
+    # #1927: the systemd units the `unit_drift` check diffs installed copies
+    # against. Shipped INSIDE the package so the reference is the released
+    # artifact for the installed version rather than whatever the host's git
+    # checkout happens to be parked on. Kept byte-identical to the top-level
+    # `deploy/` by tests/test_packaged_deploy_units.py.
+    "deploy/*",
+    # #4128: the canned tranche-workflow template, embedded verbatim into a
+    # tranche leg's system prompt (`coord.agent._tranche_leg_system_prompt_
+    # suffix`) by reading it relative to this installed module's own file —
+    # same "no source checkout on a worker machine" reasoning as `templates/*`
+    # above.
+    "tranche_template.js",
+    # #4356: the persisted failure-recipe cache `coord.failure_recipes.
+    # DEFAULT_RECIPES_PATH` reads relative to this installed module's own
+    # file — same "no source checkout on a worker machine" reasoning as
+    # `templates/*` above; the triage classifier runs wherever the Test
+    # stage's own Python process runs, not just from a repo checkout.
+    "docs/*.md",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+markers = [
+    # #1895: tests that exercise a genuinely POSIX-only mechanism (real
+    # `pty.fork()`, `fcntl.flock()`, tmux/interactive-session control) that
+    # has no Windows port yet. Use `@pytest.mark.skipif(sys.platform ==
+    # \"win32\", reason=\"...\")` with a specific reason naming the
+    # unportable dependency — this marker just registers the label so
+    # `pytest --strict-markers` (if ever enabled) doesn't choke on it, and
+    # so these tests are greppable as a single set. The set should shrink as
+    # CP-1/CP-5/CP-7 port each mechanism; see docs/CROSS_PLATFORM.md.
+    "posix_only: needs a POSIX-only OS primitive (pty.fork/fcntl.flock/tmux) not yet ported to Windows",
+    # #4312: opts a test back out of tests/conftest.py's autouse
+    # `_darwin_resolves_like_posix_for_tests` fixture, which excludes
+    # darwin from `coord.platform_paths._NATIVE_DIR_PLATFORMS` for every
+    # OTHER test so a `$HOME` monkeypatch isolates state on macOS the same
+    # way it already does on POSIX. tests/test_platform_paths.py's own
+    # darwin-vs-platformdirs assertions need the REAL behaviour intact to
+    # test it at all.
+    "real_native_dir_platforms: needs the real darwin/win32 native-dir resolution, not tests/conftest.py's test-only darwin override",
+]

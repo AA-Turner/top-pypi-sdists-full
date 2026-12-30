@@ -56,6 +56,8 @@ class Reader:
         ``PROBE_TOKEN``: it reads with the team key alone."""
         settings = resolve(base_url=base_url, service_token=service_token)
         if not settings.service_token:
+            if settings.foreign_key:
+                raise errors.AuthError(settings.foreign_key)
             raise errors.AuthError("no service token configured (set PROBE_SERVICE_TOKEN or pass service_token=)")
         settings.token = None
         settings.credential_conflict = None

@@ -1,5 +1,6 @@
 from __future__ import annotations
 from ..exceptions import *
+from ..helpers import _get_data
 
 from typing import TYPE_CHECKING, ClassVar, AsyncIterator, Optional
 
@@ -12,7 +13,7 @@ class Hashtag:
     """
     A TikTok Hashtag/Challenge.
 
-    Example Usage
+    Example:
         .. code-block:: python
 
             hashtag = api.hashtag(name='funny')
@@ -52,20 +53,19 @@ class Hashtag:
         """
         Returns all information sent by TikTok related to this hashtag.
 
-        Example Usage
+        Example:
             .. code-block:: python
 
                 hashtag = api.hashtag(name='funny')
                 hashtag_data = await hashtag.info()
         """
-        if not self.name:
+        if not getattr(self, "name", None):
             raise TypeError(
                 "You must provide the name when creating this class to use this method."
             )
 
         url_params = {
             "challengeName": self.name,
-            "msToken": kwargs.get("ms_token"),
         }
 
         resp = await self.parent.make_request(
@@ -78,6 +78,7 @@ class Hashtag:
         if resp is None:
             raise InvalidResponseException(resp, "TikTok returned an invalid response.")
 
+        _get_data(resp, "challengeInfo")
         self.as_dict = resp
         self.__extract_from_data()
         return resp
@@ -88,19 +89,21 @@ class Hashtag:
 
         Args:
             count (int): The amount of videos you want returned.
-            cursor (int): The the offset of videos from 0 you want to get.
+            cursor (int): TikTok's own value for the next page. The format depends on the
+                endpoint and can change. Most people should leave this alone and raise count.
 
         Returns:
             async iterator/generator: Yields TikTokApi.video objects.
 
         Raises:
+            EmptyResponseException: If TikTok refuses the request.
             InvalidResponseException: If TikTok returns an invalid response, or one we don't understand.
 
-        Example Usage:
+        Example:
             .. code-block:: python
 
                 async for video in api.hashtag(name='funny').videos():
-                    # do something
+                    print(video.id)
         """
 
         id = getattr(self, "id", None)
@@ -127,11 +130,13 @@ class Hashtag:
                     resp, "TikTok returned an invalid response."
                 )
 
-            for video in resp.get("itemList", []):
+            for video in _get_data(resp, "itemList", found) or []:
                 yield self.parent.video(data=video)
                 found += 1
+                if found >= count:
+                    return
 
-            if not resp.get("hasMore", False):
+            if not found or not resp.get("hasMore", False):
                 return
 
             cursor = resp.get("cursor")

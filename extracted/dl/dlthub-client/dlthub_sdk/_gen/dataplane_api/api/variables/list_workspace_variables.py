@@ -1,8 +1,10 @@
+# Python internals
 from http import HTTPStatus
 from typing import Any
 from urllib.parse import quote
 from uuid import UUID
 
+# Other libraries
 import httpx
 
 from ... import errors
@@ -18,6 +20,7 @@ def _get_kwargs(
     scope_profile: None | str | Unset = UNSET,
     is_workspace_scope: bool | None | Unset = UNSET,
 ) -> dict[str, Any]:
+
     params: dict[str, Any] = {}
 
     json_scope_profile: None | str | Unset

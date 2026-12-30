@@ -15,7 +15,7 @@
 """Base class and interface for Batched Ragged Paged Attention (bRPA)."""
 
 import dataclasses
-from typing import Any, ClassVar, TypeVar
+from typing import Any, TypeVar
 import jax
 import jax.numpy as jnp
 from jaxtyping import Array, Float, Int, Shaped, UInt  # pylint: disable=g-multiple-import,g-importing-member
@@ -32,6 +32,9 @@ from typing_extensions import override
 _Config = TypeVar("_Config")
 
 AbstractArray = jax.ShapeDtypeStruct | jax.core.ShapedArray | np.ndarray
+
+# Canonical sm_scale for the autotuning cache key and arg specs.
+SM_SCALE = 1.0
 
 
 def _validate_head_dims(
@@ -58,8 +61,6 @@ class BatchedRpa(op.Op[Any, Any, None, _Config, Any]):
   Supports batched multi-head and grouped-query attention for mixed prefill and
   decode workloads with ragged sequence lengths and paged KV cache.
   """
-
-  supports_batched_args_capture: ClassVar[bool] = False
 
   @jaxtyping.jaxtyped
   def bind(
@@ -273,3 +274,9 @@ class BatchedRpa(op.Op[Any, Any, None, _Config, Any]):
     if return_lse:
       return (ref_res[0], ref_res[1], ref_res[2]), None
     return (ref_res[0], ref_res[1]), None
+
+  @override
+  def _get_autotuning_cache_key(self, ba: op.BoundArguments) -> Any:
+    return super()._get_autotuning_cache_key(
+        ba.replace(arguments={**ba.arguments, "sm_scale": SM_SCALE})
+    )

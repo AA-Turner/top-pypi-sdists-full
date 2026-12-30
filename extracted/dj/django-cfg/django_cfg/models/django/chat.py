@@ -255,8 +255,11 @@ class ChatConfig(BaseModel):
     default_kind: str = Field(default="assistant", description="Kind name; a new chat that omits `kind` gets it")
     instructions: str = Field(default="You are a helpful, concise assistant.", description="System instructions of the default kind")
     about_user: Union[bool, List[Literal["first_name", "language", "member_since", "has_email", "has_phone"]]] = Field(default=True, description="Tell the model who it talks to. True = first name, language, month of joining and whether there is a phone; a list = only those; False = nothing. The facts go to the model's provider; the email and the phone themselves never do")
+    right_now: Union[bool, List[Literal["date", "country", "last_visit", "time"]]] = Field(default=True, description="Tell the model what day it is, in the person's time zone: a model takes the year of its training for the current one. True = the date, the country the connection comes from and when the person last wrote in this chat; a list = the date and only those (\"time\" adds the clock and gives up the provider's prompt cache); False = nothing")
     learn_user: Optional[bool] = Field(default=None, description="None = on, and off with about_user=False. What a signed-in person says about themselves in the chat (name, language, phone, company, job) is saved to their profile at once. The email is never touched, a phone only where there is none")
     answer_language: Union[bool, str] = Field(default=True, description='In which language a chat with tools speaks to the person. True = the language of their own words, named by code in the last line of the instructions; "en" = always that language; False = nothing is added')
+    steps: bool = Field(default=True, description='The line that shows what the agent does and where it goes ("Reading Delivery…"), live and after a reload. Recorded with the answer; sent only to a widget that asks for it. Only names that a tool declares are in it: a document of the knowledge folder, the host of a web page. False = nothing is recorded')
+    web: Optional[bool] = Field(default=None, description="May the agent open web pages that the person names, and follow their links? True = yes, for signed-in people, in chats without a file and with nothing private: a knowledge folder counts as private unless visitors may read it too (audience='public'). None = the default of django-cfg, off for now. False = never. Whatever is said in such a chat, the first name included, can be drawn out by a hostile page. Not with `spend`")
     task: Optional[str] = Field(default=None, description='A task of the LLM catalogue instead of `models`, e.g. "reply_chat": models, prices, data rules and model settings come with it (`manage.py llm_tasks` lists them). Not together with `models`, `fallback_prices` or `default_price`. With `spend` its first model alone answers, and the chat pauses when that model or a higher price is not what `spend.rate` approves')
     models: List[str] = Field(default_factory=lambda: ["openai/gpt-5.6-luna"], min_length=1, description="Model chain, primary first (OpenRouter slugs). Read only without `task`. With `spend` and nothing named: the model of `spend.rate`")
     provider: Optional[ChatProviderConfig] = Field(
@@ -349,6 +352,12 @@ class ChatConfig(BaseModel):
                 raise ValueError("visitor_daily_token_budget needs audience='public': there are no visitors otherwise.")
             if self.visitor_daily_token_budget > self.daily_token_budget:
                 raise ValueError("visitor_daily_token_budget must not exceed daily_token_budget: it is the visitors' share of it.")
+        return self
+
+    @model_validator(mode="after")
+    def web_is_not_in_an_approved_budget(self):
+        if self.web and self.spend is not None:
+            raise ValueError("web=True is not possible with spend: the text of web pages is not in the approved bounds of an answer.")
         return self
 
     @model_validator(mode="after")
@@ -450,6 +459,15 @@ class ChatConfig(BaseModel):
                     queue="default",
                     kwargs={"days": self.prune_days},
                     description=f"Delete chat threads idle for {self.prune_days} days",
+                )
+            )
+        if self.spend is not None:
+            out.append(
+                RQScheduleConfig(
+                    func="django_cfg.apps.tools.chat.tasks.watch_spend",
+                    cron="47 6 * * *",
+                    queue="default",
+                    description="Say in time that the chat's money ends or is nearly spent",
                 )
             )
         if self.vectors and self.vector_interval:

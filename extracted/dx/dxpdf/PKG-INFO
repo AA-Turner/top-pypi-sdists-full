@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: dxpdf
-Version: 0.8.1
+Version: 0.9.0
 Classifier: Development Status :: 4 - Beta
 Classifier: Intended Audience :: Developers
 Classifier: License :: OSI Approved :: MIT License
@@ -11,7 +11,6 @@ Classifier: Topic :: Text Processing
 License-File: LICENSE
 Summary: A fast DOCX-to-PDF converter powered by Skia, written in Rust
 Keywords: docx,pdf,converter,word,ooxml
-Home-Page: https://nerdy.pro
 License: MIT
 Requires-Python: >=3.8
 Description-Content-Type: text/markdown; charset=UTF-8; variant=GFM
@@ -62,8 +61,8 @@ Every [release](https://github.com/nerdy-pro/dxpdf/releases) ships a `.deb` for
 `amd64` and `arm64`:
 
 ```bash
-curl -LO https://github.com/nerdy-pro/dxpdf/releases/download/v0.8.1/dxpdf_0.8.1-1_amd64.deb
-sudo apt install ./dxpdf_0.8.1-1_amd64.deb
+curl -LO https://github.com/nerdy-pro/dxpdf/releases/download/v0.9.0/dxpdf_0.9.0-1_amd64.deb
+sudo apt install ./dxpdf_0.9.0-1_amd64.deb
 ```
 
 Installs `dxpdf` to `/usr/bin` with a `dxpdf(1)` man page, and recommends
@@ -81,7 +80,7 @@ Add to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-dxpdf = "0.8.1"
+dxpdf = "0.9.0"
 ```
 
 ### Python Package
@@ -309,7 +308,7 @@ Type-safe dimensions flow through the entire pipeline: OOXML units (`Twips`, `Em
 
 ## OOXML Feature Coverage
 
-Validated against ISO 29500 (Office Open XML). **75 entries fully implemented, 12 partial, 11 not yet supported.**
+Validated against ISO 29500 (Office Open XML). **82 entries fully implemented, 12 partial, 6 not yet supported.**
 
 <details>
 <summary>Full feature matrix (click to expand)</summary>
@@ -328,7 +327,7 @@ Validated against ISO 29500 (Office Open XML). **75 entries fully implemented, 1
 | Strikethrough | ⚠️ parsed, not yet rendered |
 | Highlighting | ✅ full ST_HighlightColor palette |
 | Caps, smallCaps | ⚠️ parsed, not applied at layout |
-| Shadow, outline, emboss, imprint | ❌ |
+| Shadow, outline, emboss, imprint | ✅ §17.3.2.31/.23/.13/.18 shadow as a hard offset copy (light gray under dark text, black otherwise), outline as stroked glyphs, emboss/imprint as a diagonal relief copy with black text lifted to white; shadow+outline — the one combination the spec permits — composes |
 | Hidden text (`w:vanish`) | ⚠️ a hidden run is removed before layout — its text, tabs and breaks take no space and the text either side closes up — resolved through the §17.7.2 cascade, so a character style can hide and `w:val="0"` can un-hide. Two gaps: a `w:sym`, `w:drawing` or `w:pict` in a hidden run still draws, and a hidden paragraph **mark** does not merge its paragraph into the next |
 | Run borders (`w:bdr`) | ✅ |
 
@@ -374,8 +373,8 @@ Validated against ISO 29500 (Office Open XML). **75 entries fully implemented, 1
 | Table borders (per-cell, per-table) | ✅ incl. §17.4.66 conflict resolution |
 | Border styles (single, double) | ✅ §17.4.38 double drawn as two sub-rules |
 | Border styles (the other 24) | ⚠️ approximated by a solid line of the declared width and colour; warned once per style |
-| Cell shading (solid) | ✅ |
-| Cell shading (patterns) | ❌ parsed, fill colour only |
+| Cell shading (solid) | ✅ §17.18.78 `solid` is the *pattern* colour, `auto` colours are ink-over-paper, `nil` and `clear`-over-`auto` paint nothing |
+| Cell shading (patterns) | ✅ §17.18.78 the 23 percentage tints blend flat (`pct12` = 12.5%), the 12 stripe/cross values draw Word 97's 3 pt-pitch stripe geometry |
 | Table styles, conditional formatting | ✅ §17.7.6 wholeTable, row/column bands, first/last row and column |
 | Floating tables (`tblpPr`) | ✅ §17.4.58 anchors, spillover, `tblOverlap` |
 | Vertical alignment (top / center / bottom) | ✅ incl. vMerge-aware bottom alignment |
@@ -423,7 +422,7 @@ Validated against ISO 29500 (Office Open XML). **75 entries fully implemented, 1
 | Bullet, decimal, letter, roman | ✅ |
 | Ordinal, cardinalText, ordinalText | ✅ §17.9.27 spelled out in English, German, French and Spanish (`Eins`, `Vingt et un`, `Veintiuno`, `Erste`, `1er`, `1.º`); other languages fall back to digits |
 | Non-Latin sequences | ✅ §17.18.59 — Cyrillic, full-width/Devanagari/Thai/ideographic digits, circled and parenthesised decimals, kana (`aiueo`, `iroha`, both widths), hangul (`ganada`, `chosung`), Hebrew/Arabic/Devanagari/Thai alphabets, Chicago footnote symbols, heavenly stems, earthly branches and the sexagenary cycle, Hebrew and abjad numerals. A level whose §17.9.3 `w:rPr` names a covering font, as Word writes, uses it; one that does not now falls back per glyph to a host face that covers the sequence (see below) |
-| Counting-system formats | ❌ §17.18.59 `chineseCounting`, `japaneseCounting`, `koreanCounting`, `thaiCounting`, `bahtText`, … render as decimal — each spells the number out in its own language rather than substituting digits |
+| Counting-system formats | ✅ §17.18.59 counting systems render in their own scripts — the Chinese readings and banker's numerals (`chineseCounting`/`-Thousand`/`-LegalSimplified`, `taiwaneseCounting`/`-Thousand`/`-Digital`, `ideographLegalTraditional`), Japanese (`japaneseCounting`, `japaneseLegal`, `japaneseDigitalTenThousand`), Korean (`koreanCounting`, `koreanLegal`, `koreanDigital`, `koreanDigital2`), `vietnameseCounting`, `hindiCounting`, `thaiCounting`, and the currency spellouts `bahtText`/`dollarText`; the latter two deliberately diverge from Word itself, which renders them as plain decimal in list labels ([MS-OI29500] §2.1.545(d)/(t)) and reserves the spellout for field switches and Excel |
 | Picture bullets | ✅ §17.9.21 |
 | Multi-level lists | ✅ `%1`–`%9` templates, per-level counters and resets, §17.9.8 `isLgl` |
 
@@ -459,9 +458,9 @@ Validated against ISO 29500 (Office Open XML). **75 entries fully implemented, 1
 | Line breaking | ✅ UAX #14 via ICU4X, per paragraph rather than per run, so a token split across `<w:r>` boundaries still breaks where the algorithm says. The four scripts UAX #14 hands to "complex context analysis" (Thai, Lao, Khmer, Burmese) get LSTM word boundaries; a token no rule may break is cut at the container edge rather than overflowing it |
 | Bidirectional text (`w:bidi`, `w:rtl`) | ✅ §17.3.1.6 / §17.3.2.30 UAX #9 levels resolved per paragraph, reordered per line, with rule L4 mirroring; `w:jc` and `w:ind` resolve against the base direction |
 | `w:bidi` section layout (§17.6.6) | ✅ a right-to-left section's **leading** margin is its right, so §17.4.28 `w:jc`'s `start`/`end` and §17.4.50 `tblInd` resolve against it — `w:jc="left"` right-aligns a table, since Transitional `left` *is* Strict `start`. A table's own §17.4.1 `w:bidiVisual` overrides it where present. The section's RTL *paragraph* default and multi-column order are not wired |
-| Bidirectional tab stops and numbering labels | ❌ §17.3.1.37 stop positions are not mirrored under `w:bidi`, so a line reorders within each tab-delimited segment and a label before its suffix tab stays at the left |
 | `w:bidiVisual` (mirrored table columns) | ✅ §17.4.1 columns run right to left — the layout input is rewritten into visual order once, so `w:gridSpan`, `w:gridBefore` and `w:vMerge` mirror with them, and `w:left`/`w:right` on cell margins and borders swap as the logical `start`/`end` edges they are. The element makes the *table* right-to-left, so it also decides which margin §17.4.28 `w:jc` and §17.4.50 `tblInd` measure from — a `bidiVisual` table with no `w:jc` sits at the right margin, as Word renders it. Read from the `<w:tbl>` alone per [MS-OI29500] §2.1.250(a); `w:tblPrEx/w:bidiVisual` is parsed but not acted on |
 | Row gaps at a table edge (§17.4.15/§17.4.14) | ✅ a row's first `<w:tc>` takes the table's `w:left` and its last takes `w:right`, wherever across the grid `gridBefore`/`gridAfter` put those edges — §17.4.66 resolves an edge against cell borders and outer table borders, and a gapped row's first cell has no cell facing it. Verified against a Word render of `test-files/grid-gap-borders.docx`. The run of a row boundary that neither adjoining row can paint is drawn in the boundary strip so the line stays at one y |
+| Bidirectional tab stops and numbering labels | ✅ §17.3.1.37 a `w:bidi` paragraph measures its stops — including `bar` rules and the numbering label's implicit stop — from the right margin and walks its tab-delimited segments right to left; ISO Strict `start`/`end` stop spellings parse |
 | Automatic hyphenation | ❌ |
 
 </details>
@@ -504,7 +503,7 @@ Yes. In Rust, add `dxpdf` as a dependency and call `dxpdf::convert(&docx_bytes)`
 
 dxpdf supports text formatting, paragraphs, tables (including nested, merged and floating tables with conditional formatting), inline and floating images, shapes and text boxes, styles with inheritance, headers/footers, multi-level lists, hyperlinks and a navigable PDF outline, footnotes and endnotes, section breaks, and automatic pagination. See the full [feature matrix](#ooxml-feature-coverage) above.
 
-Notable gaps: Indic reordering, mirrored tab stops under `w:bidi`, automatic hyphenation, tracked changes and comments, and SmartArt and charts.
+Notable gaps: Indic reordering, automatic hyphenation, tracked changes and comments, and SmartArt and charts.
 
 ### How fast is dxpdf?
 

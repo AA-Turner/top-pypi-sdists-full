@@ -6,6 +6,13 @@ from aikido_zen.helpers.ip_matcher import IPMatcher
 from aikido_zen.helpers.match_endpoints import match_endpoints
 
 
+def to_punycode(hostname):
+    return ".".join(
+        label if label.isascii() else "xn--" + label.encode("punycode").decode()
+        for label in hostname.split(".")
+    )
+
+
 # noinspection PyAttributeOutsideInit
 class ServiceConfig:
     """Class holding the config of the connection_manager"""
@@ -26,6 +33,8 @@ class ServiceConfig:
         self.block_new_outgoing_requests = False
         self.outbound_domains = {}
         self.excluded_user_ids_from_rate_limiting = set()
+        self.request_count_exclusions_exact = set()
+        self.request_count_exclusions_suffix = ()
         self.enabled_features = set()
 
     def update(
@@ -81,6 +90,10 @@ class ServiceConfig:
             "excluded_user_ids_from_rate_limiting": list(
                 self.excluded_user_ids_from_rate_limiting
             ),
+            "request_count_exclusions_exact": list(self.request_count_exclusions_exact),
+            "request_count_exclusions_suffix": list(
+                self.request_count_exclusions_suffix
+            ),
             "enabled_features": list(self.enabled_features),
         }
 
@@ -98,6 +111,12 @@ class ServiceConfig:
         config.outbound_domains = data["outbound_domains"]
         config.update_excluded_user_ids_from_rate_limiting(
             data["excluded_user_ids_from_rate_limiting"]
+        )
+        config.request_count_exclusions_exact = set(
+            data.get("request_count_exclusions_exact", [])
+        )
+        config.request_count_exclusions_suffix = tuple(
+            data.get("request_count_exclusions_suffix", [])
         )
         config.update_enabled_features(data["enabled_features"])
         return config
@@ -126,6 +145,26 @@ class ServiceConfig:
         """Checks if the user ID is excluded from rate limiting"""
         return str(user_id) in self.excluded_user_ids_from_rate_limiting
 
+    def update_request_count_exclusions(self, exclusions):
+        """Replaces the routes that aren't counted in the total request count"""
+        exact = exclusions.get("exact")
+        suffix = exclusions.get("suffix")
+        self.request_count_exclusions_exact = (
+            set(exact) if isinstance(exact, list) else set()
+        )
+        if not isinstance(suffix, list):
+            suffix = []
+        # An empty suffix would match every route.
+        self.request_count_exclusions_suffix = tuple(
+            s for s in suffix if isinstance(s, str) and s
+        )
+
+    def is_excluded_from_request_count(self, route):
+        """Checks if the route isn't counted in the total request count"""
+        return route in self.request_count_exclusions_exact or route.endswith(
+            self.request_count_exclusions_suffix
+        )
+
     def update_enabled_features(self, features):
         """Sets the server-provided feature flags"""
         self.enabled_features = set(features)
@@ -135,16 +174,25 @@ class ServiceConfig:
         return feature in self.enabled_features
 
     def update_outbound_domains(self, domains):
-        self.outbound_domains = {
-            domain["hostname"]: domain["mode"] for domain in domains
-        }
+        rules = {domain["hostname"]: domain["mode"] for domain in domains}
+        # HTTP clients connect to the punycode spelling of names with special letters
+        for hostname in [name for name in rules if not name.isascii()]:
+            rules[to_punycode(hostname)] = rules[hostname]
+        self.outbound_domains = rules
 
     def set_block_new_outgoing_requests(self, value: bool):
         """Set whether to block new outgoing requests"""
         self.block_new_outgoing_requests = bool(value)
 
     def should_block_outgoing_request(self, hostname: str) -> bool:
+        if not self.outbound_domains:
+            return self.block_new_outgoing_requests
+
         mode = self.outbound_domains.get(hostname)
+        # Most specific wildcard first. Stops before "*.com", which isn't a valid rule.
+        while mode is None and hostname and hostname.count(".") > 1:
+            hostname = hostname.partition(".")[2]
+            mode = self.outbound_domains.get("*." + hostname)
 
         if self.block_new_outgoing_requests:
             # Only allow outgoing requests if the mode is "allow"

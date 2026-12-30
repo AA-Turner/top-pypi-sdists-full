@@ -441,6 +441,7 @@ def deserialize(
             )
             setattr(cls, SERDE_SCOPE, scope)
         scope.transparent = transparent
+        scope.de_rename_all = rename_all
 
         class_deserializers: list[ClassDeserializer] = list(
             itertools.chain(
@@ -744,6 +745,41 @@ def _key_func(key_type: Any, thisfunc: Callable[[Any, Any], Any]) -> Callable[[A
     return functools.partial(thisfunc, key_type)
 
 
+def _default_factory(typ: Any) -> Callable[[], Any] | None:
+    """
+    The `default_factory` of a `defaultdict` with values of type `typ`, or None if there
+    is no value to use for a missing key.
+
+    >>> _default_factory(list[int])
+    <class 'list'>
+    >>> _default_factory(typing.Optional[int])
+    <class 'NoneType'>
+    >>> _default_factory(typing.Union[int, str])
+    """
+    while hasattr(typ, "__supertype__"):  # NewType
+        typ = typ.__supertype__
+    if get_origin(typ) is typing.Annotated:
+        typ = get_args(typ)[0]
+    if is_union(typ):
+        return type(None) if any(is_none(t) for t in get_args(typ)) else None
+    if is_ellipsis(typ):
+        raise SerdeError("Invalid value type of defaultdict: ...")
+    factory = get_origin(typ) or typ
+    if not isinstance(factory, type) or factory is Any:
+        return None
+    if inspect.isabstract(factory):
+        # e.g. Sequence and Mapping, which are deserialized into a list and a dict.
+        return next((f for is_, f in _CONCRETE_TYPES if is_(typ)), None)
+    return factory
+
+
+_CONCRETE_TYPES: tuple[tuple[Callable[[Any], bool], type[Any]], ...] = (
+    (is_list, list),
+    (is_set, set),
+    (is_dict, dict),
+)
+
+
 def _sequence(value: Any, target: Any) -> Any:
     """Reject inputs that would silently unpack into keys or characters."""
     if type(value) not in (list, tuple) and isinstance(value, (str, Mapping)):
@@ -764,7 +800,7 @@ def _from_obj_collection(
     if is_set(c):
         _sequence(o, c)
         if is_bare_set(c):
-            return set(o)
+            return frozenset(o) if is_frozen_set(c) else set(o)
         if is_frozen_set(c):
             return frozenset(thisfunc(type_args(c)[0], e) for e in o)
         return {thisfunc(type_args(c)[0], e) for e in o}
@@ -792,11 +828,8 @@ def _from_obj_collection(
                 (key(k), thisfunc(type_args(c)[1], v)) for k, v in o.items()
             )
         if is_default_dict(c):
-            f = DeField(c, "")
-            v = f.value_field()
-            origin = get_origin(v.type)
             return collections.defaultdict(
-                origin if origin else v.type,
+                _default_factory(type_args(c)[1]),
                 {key(k): thisfunc(type_args(c)[1], v) for k, v in o.items()},
             )
         return {key(k): thisfunc(type_args(c)[1], v) for k, v in o.items()}
@@ -933,6 +966,11 @@ def from_obj(
         elif isinstance(c, type) and issubclass(c, float):
             res = deserialize_numbers(o) if deserialize_numbers else c(o)
         elif is_any(c) or is_ellipsis(c):
+            res = o
+        elif is_literal(c):
+            # The same check and error as the literal function of a field.
+            if o not in type_args(c):
+                raise SerdeError(f"Can not deserialize {o!r} as {typename(c)}.")
             res = o
         else:
             res = cast(Any, c)(o)
@@ -1444,14 +1482,8 @@ class Renderer:
             # (e.g. Optional[int]) must not turn the whole dataclass into None.
             inner_cls = get_dataclass_type(inner.type)
             assert inner_cls is not None
-            checks = []
-            for subarg in defields(inner_cls):
-                # The key of a field is its renamed name, and it may have aliases.
-                keys = ",".join(f'"{s}"' for s in [subarg.conv_name(), *subarg.alias])
-                checks.append(
-                    f"_get_by_aliases({arg.datavar}, [{keys}], raise_error=False) is not None"
-                )
-            exists = " or ".join(checks)
+            checks = _flattened_checks(inner_cls, arg.datavar, non_null=True)
+            exists = " or ".join(checks) or "False"
         else:
             name = arg.conv_name()
             if arg.alias:
@@ -1493,11 +1525,11 @@ class Renderer:
         Render rvalue for set.
         """
         data = self._sequence_data(arg)
+        ctor = "frozenset" if is_frozen_set(arg.type) else "set"
         if is_bare_set(arg.type):
-            return f"set({data})"
+            return f"{ctor}({data})"
         else:
             rvalue = self.render(arg[0])
-            ctor = "frozenset" if is_frozen_set(arg.type) else "set"
             return self._copy_plain(rvalue, f"{ctor}({data})", f"{ctor}({rvalue} for v in {data})")
 
     def deque(self, arg: DeField[Any]) -> str:
@@ -1563,14 +1595,15 @@ class Renderer:
         elif is_default_dict(arg.type):
             k = arg.key_field()
             v = arg.value_field()
-            origin = get_origin(v.type)
-            if origin:
-                # When the callable type is of generic type e.g list.
-                # Get origin type "list" from "list[X]".
-                callable = origin.__name__
+            factory = _default_factory(v.type)
+            if factory is None:
+                callable = "None"
+            elif factory is type(None):
+                callable = "type(None)"
+            elif factory.__module__ == "collections":
+                callable = f"collections.{factory.__name__}"
             else:
-                # When the callable type is non generic type e.g int, Foo.
-                callable = v.type.__name__
+                callable = factory.__name__
             return f"collections.defaultdict({callable}, \
                     {{{self.dict_key(k)}: {self.render(v)} for k, v in {arg.data}.items()}})"
         else:
@@ -1720,19 +1753,7 @@ class Renderer:
             inner = arg[0] if is_opt(arg.type) else arg
             inner_cls = get_dataclass_type(inner.type)
             assert inner_cls is not None
-            flattened = []
-            required = []
-            omittable = []
-            for subarg in defields(inner_cls):
-                aliases = get_aliased_fields(subarg)
-                check = f"_exists_by_aliases({arg.datavar}, [{','.join(aliases)}])"
-                flattened.append(check)
-                # to_dict may not write these fields, and their defaults fill them in.
-                skippable = subarg.skip or subarg.skip_serializing or subarg.skip_if
-                if not (skippable and subarg.supports_default()):
-                    required.append(check)
-                elif not (subarg.skip or subarg.skip_deserializing):
-                    omittable.append(check)
+            flattened, required, omittable = _flattened_check_groups(inner_cls, arg.datavar)
             # The default is used only if no key of an optional flattened dataclass is there:
             # a missing key of the others is then reported or filled in by the dataclass.
             if is_opt(arg.type):
@@ -1742,6 +1763,7 @@ class Renderer:
             else:
                 # Any key that is there must be read.
                 exists = " or ".join(omittable) or " and ".join(flattened)
+            exists = exists or "False"
         else:
             if arg.alias:
                 aliases = get_aliased_fields(arg)
@@ -2178,6 +2200,95 @@ def _collect_flattened_dataclass_child_scopes(fields: list[DeField[Any]]) -> dic
         if child_cls is not None:
             flattened_children[f.name] = cast(Scope, getattr(child_cls, SERDE_SCOPE))
     return flattened_children
+
+
+def _flattened_checks(
+    cls: type[Any],
+    datavar: str | None,
+    *,
+    non_null: bool,
+    parents: tuple[type[Any], ...] = (),
+) -> Iterator[str]:
+    """Render one presence check per field, using the keys of the class that defines it."""
+    case = getattr(cls, SERDE_SCOPE).de_rename_all
+    for f in defields(cls):
+        # A skipped key can belong to the parent. A field skipped only on input is still written.
+        if f.skip:
+            continue
+        if f.flatten:
+            if is_flatten_dict(f.type):
+                continue
+            child = get_dataclass_type(f[0].type if is_opt(f.type) else f.type)
+            assert child is not None
+            if child in parents or child is cls:
+                continue
+            # Any key makes this child present. The child handles its own defaults.
+            checks = _flattened_checks(child, datavar, non_null=non_null, parents=(*parents, cls))
+            if nested := " or ".join(checks):
+                yield f"({nested})"
+        else:
+            keys = get_known_fields(f, case)
+            if non_null:
+                yield f"_get_by_aliases({datavar}, {keys!r}, raise_error=False) is not None"
+            else:
+                yield f"_exists_by_aliases({datavar}, {keys!r})"
+
+
+def _flattened_check_groups(
+    cls: type[Any],
+    datavar: str | None,
+    *,
+    parents: tuple[type[Any], ...] = (),
+) -> tuple[list[str], list[str], list[str]]:
+    """Render flattened presence checks grouped by child and by omission rules."""
+    case = getattr(cls, SERDE_SCOPE).de_rename_all
+    flattened: list[str] = []
+    required: list[str] = []
+    omittable: list[str] = []
+    for f in defields(cls):
+        # A skipped key can belong to the parent. A field skipped only on input is still written.
+        if f.skip:
+            continue
+        if f.flatten:
+            if is_flatten_dict(f.type):
+                continue
+            child = get_dataclass_type(f[0].type if is_opt(f.type) else f.type)
+            assert child is not None
+            if child in parents or child is cls:
+                continue
+            child_flattened, child_required, child_omittable = _flattened_check_groups(
+                child, datavar, parents=(*parents, cls)
+            )
+            if not child_flattened:
+                continue
+            check = f"({ ' or '.join(child_flattened) })"
+            flattened.append(check)
+
+            # Optional or defaulted nested fields may be absent while their parent is still
+            # constructed. A nested child with required fields keeps those fields grouped so a
+            # partial input reaches the child's own missing-field checks.
+            skippable = f.skip_serializing or f.skip_if
+            if (skippable or is_opt(f.type)) and f.supports_default():
+                if not f.skip_deserializing:
+                    omittable.append(check)
+            elif child_required:
+                required.append(check)
+            elif child_omittable:
+                omittable.append(check)
+            else:
+                required.append(check)
+            continue
+
+        keys = get_known_fields(f, case)
+        check = f"_exists_by_aliases({datavar}, {keys!r})"
+        flattened.append(check)
+        # to_dict may not write these fields, and their defaults fill them in.
+        skippable = f.skip_serializing or f.skip_if
+        if not (skippable and f.supports_default()):
+            required.append(check)
+        elif not f.skip_deserializing:
+            omittable.append(check)
+    return flattened, required, omittable
 
 
 def _collect_known_fields(

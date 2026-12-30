@@ -4,15 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import collections
+from collections.abc import Callable
 import itertools
 import logging
-import sys
-from typing import Any, Callable
-
-if sys.version_info[:2] < (3, 11):
-    from async_timeout import timeout as asyncio_timeout  # pragma: no cover
-else:
-    from asyncio import timeout as asyncio_timeout  # pragma: no cover
+from typing import Any
 
 from zigpy.datastructures import Debouncer, PriorityLock
 from zigpy.device import GP_DUPLICATE_TIMEOUT
@@ -119,6 +114,7 @@ class CommandId(t.enum8):
     mac_poll = 0x1C
     update_neighbor = 0x1D
     mac_beacon_indication = 0x1F
+    debug_log = 0x22
 
 
 class TXStatus(t.enum8):
@@ -425,6 +421,7 @@ class Deconz:
         self._awaiting = collections.defaultdict(lambda: collections.defaultdict(list))
         self._mismatched_response_timers: dict[int, asyncio.TimerHandle] = {}
         self._command_lock = PriorityLock()
+        self._data_request_lock = asyncio.Lock()
         self._config = device_config
         self._device_state = DeviceState(
             network_state=NetworkState2.OFFLINE,
@@ -474,7 +471,7 @@ class Deconz:
         try:
             await self.version()
             device_state_rsp = await self.send_command(CommandId.device_state)
-        except Exception:
+        except (Exception, asyncio.CancelledError):
             await self.disconnect()
             self._uart = None
             raise
@@ -493,9 +490,15 @@ class Deconz:
             self._data_poller_task.cancel()
             self._data_poller_task = None
 
-        if self._uart is not None:
-            await self._uart.disconnect()
+        try:
+            if self._uart is not None:
+                await self._uart.disconnect()
+        finally:
             self._uart = None
+
+            # Requests waiting for free slots would otherwise wait forever: wake them
+            # up so they fail on the closed connection
+            self._free_slots_available_event.set()
 
         self._app = None
 
@@ -592,9 +595,9 @@ class Deconz:
                 LOGGER.debug("Sending %s%s (seq=%s)", cmd, kwargs, seq)
                 self._uart.send(command.replace(seq=seq).serialize())
 
-                async with asyncio_timeout(COMMAND_TIMEOUT):
+                async with asyncio.timeout(COMMAND_TIMEOUT):
                     return await fut
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 LOGGER.debug("No response to '%s' command with seq %d", cmd, seq)
                 raise
             finally:
@@ -602,6 +605,11 @@ class Deconz:
 
     def data_received(self, data: bytes) -> None:
         command, _ = Command.deserialize(data)
+
+        # The firmware sends these at any time, with a sequence number of its own
+        if command.command_id in (CommandId.mac_beacon_indication, CommandId.debug_log):
+            LOGGER.debug("Ignoring firmware message: %s", command)
+            return
 
         if command.command_id not in COMMAND_SCHEMAS:
             LOGGER.warning("Unknown command received: %s", command)
@@ -648,7 +656,7 @@ class Deconz:
             running_length = itertools.accumulate(
                 len(v.serialize()) if v is not None else 0 for v in params.values()
             )
-            length_at_param = dict(zip(params.keys(), running_length))
+            length_at_param = dict(zip(params.keys(), running_length, strict=True))
 
             assert (
                 len(data) - length_at_param["payload_length"] - 2
@@ -710,7 +718,8 @@ class Deconz:
                     self._awaiting[command.seq],
                 )
 
-            if exc is not None:
+            # The response to a rejected APS request can still update the free slots
+            if exc is not None and command.command_id != CommandId.aps_data_request:
                 return
 
         if handler := getattr(self, f"_handle_{command.command_id.name}", None):
@@ -725,6 +734,14 @@ class Deconz:
 
     @restart_forever
     async def _data_poller(self):
+        # This task is restarted when a poll fails. Unless the event is already set, read
+        # the state again: the firmware may not report a waiting frame a second time.
+        if not self._data_poller_event.is_set():
+            rsp = await self.send_command(CommandId.device_state)
+            self._handle_device_state_changed(
+                status=rsp["status"], device_state=rsp["device_state"]
+            )
+
         while True:
             await self._data_poller_event.wait()
             self._data_poller_event.clear()
@@ -837,6 +854,18 @@ class Deconz:
             # state changes
             self._handle_device_state_changed(status=status, device_state=device_state)
 
+    def _handle_aps_data_request(
+        self,
+        status: t.Status,
+        device_state: DeviceState | None,
+        request_id: t.uint8_t | None,
+    ) -> None:
+        # Cancelled and rejected requests do not process their response, but it can
+        # report that there are no free slots left. Other errors have to be ignored:
+        # requests would wait instead of failing if the state in them is empty.
+        if status in (Status.SUCCESS, Status.BUSY) and device_state is not None:
+            self._handle_device_state_changed(status=status, device_state=device_state)
+
     async def version(self):
         self._protocol_version = await self.read_parameter(
             NetworkParameter.protocol_version
@@ -901,27 +930,34 @@ class Deconz:
             assert len(relays) <= 9
             flags |= t.DeconzSendDataFlags.RELAYS
 
-        if not self._free_slots_available_event.is_set():
-            LOGGER.debug("Waiting for free slots to become available")
-            await self._free_slots_available_event.wait()
+        # Each response reports whether another request can be sent, so only one request
+        # at a time may check for free slots. Otherwise, all of them would be sent once a
+        # single slot is freed and the firmware would reject the rest as `BUSY`.
+        async with self._data_request_lock:
+            # The firmware can report that no slots are free while the port is closed
+            while (
+                self._uart is not None and not self._free_slots_available_event.is_set()
+            ):
+                LOGGER.debug("Waiting for free slots to become available")
+                await self._free_slots_available_event.wait()
 
-        rsp = await self.send_command(
-            CommandId.aps_data_request,
-            request_id=req_id,
-            flags=flags,
-            dst=dst_addr_ep,
-            profile_id=profile,
-            cluster_id=cluster,
-            src_ep=src_ep,
-            asdu=aps_payload,
-            tx_options=tx_options,
-            radius=radius,
-            relays=relays,
-        )
+            rsp = await self.send_command(
+                CommandId.aps_data_request,
+                request_id=req_id,
+                flags=flags,
+                dst=dst_addr_ep,
+                profile_id=profile,
+                cluster_id=cluster,
+                src_ep=src_ep,
+                asdu=aps_payload,
+                tx_options=tx_options,
+                radius=radius,
+                relays=relays,
+            )
 
-        self._handle_device_state_changed(
-            status=rsp["status"], device_state=rsp["device_state"]
-        )
+            self._handle_device_state_changed(
+                status=rsp["status"], device_state=rsp["device_state"]
+            )
 
     async def get_device_state(self) -> DeviceState:
         rsp = await self.send_command(CommandId.device_state)

@@ -19,9 +19,10 @@ OWN_KEY_HINT = "with the job's own key, `PROBE_TOKEN=<its key> probe outbox drai
 
 def _settings_for(context: dict | None, env: dict | None = None):
     from ....settings.settings import (
-        DEFAULT_BASE_URL, Settings, keep_stored_keys_home, load_context, resolve,
+        Settings, keep_stored_keys_home, load_context, resolve,
     )
     from ....settings.hosted import is_same_service
+    from ....settings.key_home import get_saved_server
 
     name = (context or {}).get("name")
     pinned = (context or {}).get("base_url")
@@ -32,7 +33,7 @@ def _settings_for(context: dict | None, env: dict | None = None):
         # DIFFERENT endpoint than this op was enqueued for. Never mix: a token issued for
         # endpoint A must not be sent to pinned host B (security review). Use only the named
         # context's stored record for the pinned endpoint; auth-block when none matches.
-        stored_base = (stored.get("base_url") or DEFAULT_BASE_URL).rstrip("/")
+        stored_base = get_saved_server(stored)
         if is_same_service(stored_base, pinned) and (
             stored.get("token") or stored.get("ingest_token")
         ):
@@ -65,7 +66,7 @@ def _settings_for(context: dict | None, env: dict | None = None):
         )
     if pinned:
         settings.base_url = pinned.rstrip("/")
-    stored_base = (stored.get("base_url") or DEFAULT_BASE_URL).rstrip("/")
+    stored_base = get_saved_server(stored)
     if not is_same_service(stored_base, settings.base_url):
         # Plan D26: here the address came from the environment (PROBE_BASE_URL): only the
         # environment's own keys go there (`keep_stored_keys_home`).
@@ -186,7 +187,8 @@ def _login_base_of(context: dict | None, base_url: str | None) -> str | None:
     """``base_url`` when it is the server ``context``'s stored login is for, else None: what
     `record_account`'s ``login_of`` may name."""
     from ....settings.hosted import is_same_service
-    from ....settings.settings import DEFAULT_BASE_URL, load_context
+    from ....settings.key_home import get_saved_server
+    from ....settings.settings import load_context
 
     from probe.foundation.durable.home_look import HomeNotAnswering
 
@@ -196,7 +198,7 @@ def _login_base_of(context: dict | None, base_url: str | None) -> str | None:
         raise  # the home cannot say: never read as "no login" (fails closed)
     except Exception:  # noqa: BLE001
         return None
-    base = (stored.get("base_url") or DEFAULT_BASE_URL).rstrip("/")
+    base = get_saved_server(stored)
     return base if is_same_service(base, base_url) else None
 
 
@@ -257,6 +259,7 @@ def _find_settings_for_op(
             "send it with another one"
         )
     from ....settings.hosted import is_same_service
+    from ....settings.key_home import get_saved_server
     from ....settings.settings import keep_stored_keys_home, load_context, resolve
     from probe.foundation.durable.home_look import HomeNotAnswering
 
@@ -304,9 +307,7 @@ def _find_settings_for_op(
         )
     record = load_context(name)
     if adopted is not None:
-        from ....settings.settings import DEFAULT_BASE_URL
-
-        stored_base = (record.get("base_url") or DEFAULT_BASE_URL).rstrip("/")
+        stored_base = get_saved_server(record)
         if pinned and not is_same_service(pinned, stored_base):
             # Adopted for the login stored here, which is another server's: it waits (held,
             # never dead-lettered), and that login's token is never sent to the pinned server.
@@ -327,9 +328,7 @@ def _find_settings_for_op(
     # login does not store must not be filled from someone else's environment either.
     stored.token = record.get("token")
     stored.ingest_token = record.get("ingest_token")
-    from ....settings.settings import DEFAULT_BASE_URL as _DEFAULT_BASE
-
-    record_base = (record.get("base_url") or _DEFAULT_BASE).rstrip("/")
+    record_base = get_saved_server(record)
     if not is_same_service(stored.base_url, record_base):
         # D26: the stored login goes only to the server its own record names, never to one the
         # environment names (`PROBE_BASE_URL`), and never after the config changed between reads.

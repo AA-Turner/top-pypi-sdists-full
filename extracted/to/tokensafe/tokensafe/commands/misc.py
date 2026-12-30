@@ -375,6 +375,20 @@ def handle_doctor(command: str, args: List[str], cli: Any) -> None:
             _out["conflicts"] = CompetitorAuditor.audit()
         except Exception:
             _out["conflicts"] = []
+        try:
+            from tokensafe.environment_auditor import EST_TOKENS_PER_SKILL as _ETPS
+            _skills_all = EnvironmentAuditor.list_skills(os.getcwd())
+            _active_skills = [s for s in _skills_all if not s.get("disabled")]
+            _out["skill_bloat"] = {
+                "active_count": len(_active_skills),
+                "total_count": len(_skills_all),
+                "est_tokens_per_turn": len(_active_skills) * _ETPS,
+                "threshold": 30,
+                "bloated": len(_active_skills) > 30,
+                "fix": "Disable unused skills via `tokensafe skills disable <name>` or archive unused SKILL.md directories." if len(_active_skills) > 30 else "",
+            }
+        except Exception:
+            _out["skill_bloat"] = {}
         print(json.dumps(_out, indent=2, ensure_ascii=False, default=str))
         return
 
@@ -472,6 +486,18 @@ def handle_doctor(command: str, args: List[str], cli: Any) -> None:
         print()
     except Exception as _ts_exc:
         _ts_record_swallowed('commands.misc', _ts_exc)
+    # Skill bloat check: >30 active SKILL.md files inflate every single turn.
+    try:
+        from tokensafe.environment_auditor import EST_TOKENS_PER_SKILL as _ETPS
+        _active_skills = [s for s in EnvironmentAuditor.list_skills(os.getcwd()) if not s.get("disabled")]
+        if len(_active_skills) > 30:
+            _sk_tok = len(_active_skills) * _ETPS
+            print("\n\033[1m\033[33m⚡ SKILL BLOAT ⚡\033[0m")
+            print(f"  \033[33m⚠\033[0m {len(_active_skills)} active skills (~{_sk_tok:,} tokens/turn system-prompt overhead; target <= 30)")
+            print("    Fix: disable unused skills with `tokensafe skills disable <name>` or archive unused SKILL.md directories.")
+            print()
+    except Exception as _ts_exc:
+        _ts_record_swallowed('commands.misc', _ts_exc)
     # Project .gitignore audit: warn when review.json/team.json are masked
     # by a blanket .tokensafe/ rule or when local artifacts are exposed.
     try:
@@ -486,25 +512,24 @@ def handle_doctor(command: str, args: List[str], cli: Any) -> None:
             print()
     except Exception:
         pass
-        if "--fix" in args:
-            fixed_perms = EnvironmentAuditor.fix_prod_permissions()
-            for path in fixed_perms:
-                print(f"  \033[32m✔\033[0m chmod 600 {path}")
-        print(EnvironmentAuditor.format_prod_report())
-        # OUMV exposure check (audit §7.3): is /__oumv reachable in the
-        # production build or deploy? --url probes a live instance.
-        try:
-            from tokensafe.prod_doctor import format_report, run_prod_doctor
-            probe_url = None
-            for i, a in enumerate(args):
-                if a == "--url" and i + 1 < len(args):
-                    probe_url = args[i + 1]
-                elif a.startswith("--url="):
-                    probe_url = a.split("=", 1)[1]
-            print(format_report(run_prod_doctor(os.getcwd(), url=probe_url)))
-        except Exception as _ts_exc:
-            _ts_record_swallowed('commands.misc', _ts_exc)
-
+    if "--fix" in args:
+        fixed_perms = EnvironmentAuditor.fix_prod_permissions()
+        for path in fixed_perms:
+            print(f"  \033[32m✔\033[0m chmod 600 {path}")
+    print(EnvironmentAuditor.format_prod_report())
+    # OUMV exposure check (audit §7.3): is /__oumv reachable in the
+    # production build or deploy? --url probes a live instance.
+    try:
+        from tokensafe.prod_doctor import format_report, run_prod_doctor
+        probe_url = None
+        for i, a in enumerate(args):
+            if a == "--url" and i + 1 < len(args):
+                probe_url = args[i + 1]
+            elif a.startswith("--url="):
+                probe_url = a.split("=", 1)[1]
+        print(format_report(run_prod_doctor(os.getcwd(), url=probe_url)))
+    except Exception as _ts_exc:
+        _ts_record_swallowed('commands.misc', _ts_exc)
     # Honest per-host feature matrix: what is enforced vs merely available.
     try:
         from tokensafe.host_capabilities import matrix_rows

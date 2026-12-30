@@ -39,12 +39,36 @@ struct OutputAdmission {
 
 impl ExecutionOutput {
     fn new(capture: Option<usize>) -> Arc<Self> {
+        let (stdout, stderr) = (Pipe::new(), Pipe::new());
+        stdout.in_order(&stderr);
         Arc::new(Self {
-            stdout: Pipe::new(),
-            stderr: Pipe::new(),
+            stdout,
+            stderr,
             capture,
             admitted: Mutex::new(None),
         })
+    }
+
+    /// Every write goes to `write` at once, up to the output limits: no pump,
+    /// no capture. The caller passes it as an execution extension, together
+    /// with an output callback that marks where output reaches the caller.
+    #[cfg(feature = "terminal")]
+    pub(crate) fn direct(
+        limits: &ExecutionLimits,
+        write: impl Fn(&[u8]) + Clone + Send + Sync + 'static,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            stdout: Pipe::direct(limits.max_stdout_bytes, write.clone()),
+            stderr: Pipe::direct(limits.max_stderr_bytes, write),
+            capture: None,
+            admitted: Mutex::new(None),
+        })
+    }
+
+    /// Output past a limit was dropped by a [`direct`](Self::direct) output.
+    #[cfg(feature = "terminal")]
+    pub(crate) fn is_cut(&self) -> bool {
+        self.stdout.is_cut() || self.stderr.is_cut()
     }
 
     pub(crate) fn install(&self, budget: &ExecutionBudget, limits: &ExecutionLimits) -> Result<()> {

@@ -108,13 +108,17 @@ def sync_detailed(
     below 1024, a reserved variable name, a bad domain) and `400 UNKNOWN_PLAN`, and `402 NEEDS_PLAN`
     without a free paid `container_hosting` plan of that size (one app per subscription; staff pilot
     organisations excepted). One free app per account: a second app on the $0 `ctr_free` plan is refused
-    with `409 free_one` (upgrade the free app, or create the new app on a paid plan), and a free app is
-    refused with `409 free_ip_limit` once accounts that signed up from the same IP hold 3 live free apps
-    (30 days; a paid plan is never limited). The app gets a unique `slug` and the address `host`. The
-    same request sent again by the same person within 60 seconds (its answer was lost) answers `201`
-    with the app it already made and creates nothing. `location` picks where it runs, on every plan. A
-    location that cannot take the plan is refused with `400 LOCATION_FULL`, `LOCATION_TOO_BIG`,
-    `LOCATION_CLOSED` or `LOCATION_UNKNOWN`.
+    with `409 free_one` (upgrade the free app, or create the new app on a paid plan). One free app per
+    PERSON: when another account with the same mailbox, browser or address took the free app, a free app
+    is refused with `409 free_person` (import, starter launch and trial claim refuse alike). When
+    switched on, the first build of a free app whose code owner already has a free app on another
+    account of the same person is refused with `409 free_code_owner`. A free app is also refused with
+    `409 free_ip_limit` once accounts that signed up from the same IP hold 3 live free apps (30 days; a
+    paid plan is never limited). The app gets a unique `slug` and the address `host`. The same request
+    sent again by the same person within 60 seconds (its answer was lost) answers `201` with the app it
+    already made and creates nothing. `location` picks where it runs, on every plan. A location that
+    cannot take the plan is refused with `400 LOCATION_FULL`, `LOCATION_TOO_BIG`, `LOCATION_CLOSED` or
+    `LOCATION_UNKNOWN`.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
@@ -154,13 +158,17 @@ def sync(
     below 1024, a reserved variable name, a bad domain) and `400 UNKNOWN_PLAN`, and `402 NEEDS_PLAN`
     without a free paid `container_hosting` plan of that size (one app per subscription; staff pilot
     organisations excepted). One free app per account: a second app on the $0 `ctr_free` plan is refused
-    with `409 free_one` (upgrade the free app, or create the new app on a paid plan), and a free app is
-    refused with `409 free_ip_limit` once accounts that signed up from the same IP hold 3 live free apps
-    (30 days; a paid plan is never limited). The app gets a unique `slug` and the address `host`. The
-    same request sent again by the same person within 60 seconds (its answer was lost) answers `201`
-    with the app it already made and creates nothing. `location` picks where it runs, on every plan. A
-    location that cannot take the plan is refused with `400 LOCATION_FULL`, `LOCATION_TOO_BIG`,
-    `LOCATION_CLOSED` or `LOCATION_UNKNOWN`.
+    with `409 free_one` (upgrade the free app, or create the new app on a paid plan). One free app per
+    PERSON: when another account with the same mailbox, browser or address took the free app, a free app
+    is refused with `409 free_person` (import, starter launch and trial claim refuse alike). When
+    switched on, the first build of a free app whose code owner already has a free app on another
+    account of the same person is refused with `409 free_code_owner`. A free app is also refused with
+    `409 free_ip_limit` once accounts that signed up from the same IP hold 3 live free apps (30 days; a
+    paid plan is never limited). The app gets a unique `slug` and the address `host`. The same request
+    sent again by the same person within 60 seconds (its answer was lost) answers `201` with the app it
+    already made and creates nothing. `location` picks where it runs, on every plan. A location that
+    cannot take the plan is refused with `400 LOCATION_FULL`, `LOCATION_TOO_BIG`, `LOCATION_CLOSED` or
+    `LOCATION_UNKNOWN`.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
@@ -195,13 +203,17 @@ async def asyncio_detailed(
     below 1024, a reserved variable name, a bad domain) and `400 UNKNOWN_PLAN`, and `402 NEEDS_PLAN`
     without a free paid `container_hosting` plan of that size (one app per subscription; staff pilot
     organisations excepted). One free app per account: a second app on the $0 `ctr_free` plan is refused
-    with `409 free_one` (upgrade the free app, or create the new app on a paid plan), and a free app is
-    refused with `409 free_ip_limit` once accounts that signed up from the same IP hold 3 live free apps
-    (30 days; a paid plan is never limited). The app gets a unique `slug` and the address `host`. The
-    same request sent again by the same person within 60 seconds (its answer was lost) answers `201`
-    with the app it already made and creates nothing. `location` picks where it runs, on every plan. A
-    location that cannot take the plan is refused with `400 LOCATION_FULL`, `LOCATION_TOO_BIG`,
-    `LOCATION_CLOSED` or `LOCATION_UNKNOWN`.
+    with `409 free_one` (upgrade the free app, or create the new app on a paid plan). One free app per
+    PERSON: when another account with the same mailbox, browser or address took the free app, a free app
+    is refused with `409 free_person` (import, starter launch and trial claim refuse alike). When
+    switched on, the first build of a free app whose code owner already has a free app on another
+    account of the same person is refused with `409 free_code_owner`. A free app is also refused with
+    `409 free_ip_limit` once accounts that signed up from the same IP hold 3 live free apps (30 days; a
+    paid plan is never limited). The app gets a unique `slug` and the address `host`. The same request
+    sent again by the same person within 60 seconds (its answer was lost) answers `201` with the app it
+    already made and creates nothing. `location` picks where it runs, on every plan. A location that
+    cannot take the plan is refused with `400 LOCATION_FULL`, `LOCATION_TOO_BIG`, `LOCATION_CLOSED` or
+    `LOCATION_UNKNOWN`.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
@@ -239,13 +251,17 @@ async def asyncio(
     below 1024, a reserved variable name, a bad domain) and `400 UNKNOWN_PLAN`, and `402 NEEDS_PLAN`
     without a free paid `container_hosting` plan of that size (one app per subscription; staff pilot
     organisations excepted). One free app per account: a second app on the $0 `ctr_free` plan is refused
-    with `409 free_one` (upgrade the free app, or create the new app on a paid plan), and a free app is
-    refused with `409 free_ip_limit` once accounts that signed up from the same IP hold 3 live free apps
-    (30 days; a paid plan is never limited). The app gets a unique `slug` and the address `host`. The
-    same request sent again by the same person within 60 seconds (its answer was lost) answers `201`
-    with the app it already made and creates nothing. `location` picks where it runs, on every plan. A
-    location that cannot take the plan is refused with `400 LOCATION_FULL`, `LOCATION_TOO_BIG`,
-    `LOCATION_CLOSED` or `LOCATION_UNKNOWN`.
+    with `409 free_one` (upgrade the free app, or create the new app on a paid plan). One free app per
+    PERSON: when another account with the same mailbox, browser or address took the free app, a free app
+    is refused with `409 free_person` (import, starter launch and trial claim refuse alike). When
+    switched on, the first build of a free app whose code owner already has a free app on another
+    account of the same person is refused with `409 free_code_owner`. A free app is also refused with
+    `409 free_ip_limit` once accounts that signed up from the same IP hold 3 live free apps (30 days; a
+    paid plan is never limited). The app gets a unique `slug` and the address `host`. The same request
+    sent again by the same person within 60 seconds (its answer was lost) answers `201` with the app it
+    already made and creates nothing. `location` picks where it runs, on every plan. A location that
+    cannot take the plan is refused with `400 LOCATION_FULL`, `LOCATION_TOO_BIG`, `LOCATION_CLOSED` or
+    `LOCATION_UNKNOWN`.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:

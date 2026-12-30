@@ -13,6 +13,8 @@ import threading
 import time
 from urllib.parse import urlsplit
 
+from probe.foundation.tls.server_ca import note_named_host
+
 #: A storage host an API answer named stays reachable this long (a presigned URL's life is shorter).
 HANDED_OUT_S = 3600.0
 #: Storage origins kept, at most (the oldest goes first).
@@ -182,6 +184,8 @@ class AllowedTargets:
         learned = [origin for origin, host in found if not is_forbidden_host(host)]
         if not learned:
             return
+        for origin in learned:
+            note_named_host(origin, url)  # the server's own storage: trusted with its CA
         until = time.monotonic() + HANDED_OUT_S
         with self._lock:
             for origin in learned:

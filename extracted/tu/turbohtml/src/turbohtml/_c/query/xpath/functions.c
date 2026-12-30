@@ -521,8 +521,45 @@ static int concat(xp_ctx *ctx, xp_result *args, int argc, xp_result *out) {
     return rc;
 }
 
-/* namespace-uri(): empty for HTML elements, attributes, namespace nodes, and
-   non-elements; the foreign-content URI for an SVG or MathML element. */
+/* The namespace of the attribute the arguments (or the context) name in an HTML tree, which only HTML's "adjust
+   foreign attributes" gives one, or NULL for any other node. */
+static const char *adjusted_attr_uri(xp_ctx *ctx, xp_result *args, int argc) {
+    xp_item item = {ctx->node, ctx->attr};
+    if (argc >= 1) {
+        if (args[0].kind != XP_NODESET || args[0].nodes.len == 0) {
+            return NULL;
+        }
+        item = args[0].nodes.items[0];
+    }
+    if (!xp_is_attribute(item.attr) || item.node->ns == TH_NS_HTML) {
+        return NULL;
+    }
+    Py_ssize_t name_len;
+    const char *name = xp_item_attr_name(ctx->tree, item, &name_len);
+    return xp_adjusted_attr_uri(name, name_len);
+}
+
+/* local-name() of a node of an HTML tree: its name, less the prefix of an attribute in a namespace. */
+static Py_UCS4 *html_local_name(xp_ctx *ctx, xp_result *args, int argc, Py_ssize_t *len) {
+    Py_UCS4 *name = node_name_string(ctx, args, argc, len);
+    if (name == NULL) { /* GCOVR_EXCL_BR_LINE: alloc */
+        return NULL;    /* GCOVR_EXCL_LINE */
+    }
+    if (adjusted_attr_uri(ctx, args, argc) != NULL) {
+        Py_ssize_t colon = 0;
+        while (name[colon] != ':') {
+            colon++;
+        }
+        *len -= colon + 1;
+        memmove(name, name + colon + 1, (size_t)*len * sizeof(Py_UCS4));
+    }
+    return name;
+}
+
+/* namespace-uri() of a node of an HTML tree: XHTML for an HTML element, as HTML and DOM have it, the foreign-content
+   URI for an SVG or MathML element, and for an attribute adjust foreign attributes puts in a namespace, that namespace.
+   Empty for any other attribute, namespace nodes, and non-elements. An XML tree reaches it only for an SVG or MathML
+   element, or a node that is no element or attribute. */
 static Py_UCS4 *node_namespace_uri(xp_ctx *ctx, xp_result *args, int argc, Py_ssize_t *len) {
     struct th_node *node = ctx->node;
     Py_ssize_t attr = ctx->attr;
@@ -543,6 +580,15 @@ static Py_UCS4 *node_namespace_uri(xp_ctx *ctx, xp_result *args, int argc, Py_ss
         } else if (node->ns == TH_NS_MATHML) {
             uri = XP_MATHML_NS_URI;
             uri_len = sizeof(XP_MATHML_NS_URI) - 1;
+        } else {
+            uri = XP_XHTML_NS_URI;
+            uri_len = sizeof(XP_XHTML_NS_URI) - 1;
+        }
+    } else {
+        const char *adjusted = adjusted_attr_uri(ctx, args, argc);
+        if (adjusted != NULL) {
+            uri = adjusted;
+            uri_len = (Py_ssize_t)strlen(adjusted);
         }
     }
     return ucs4_from_ascii(uri, uri_len, len);
@@ -558,6 +604,10 @@ static Py_UCS4 *xml_name_part(xp_ctx *ctx, xp_result *args, int argc, int uri_pa
     xp_item item = argc >= 1 ? args[0].nodes.items[0] : (xp_item){ctx->node, ctx->attr};
     if (!xp_is_attribute(item.attr) && (item.attr != -1 || item.node->type != TH_NODE_ELEMENT)) {
         return uri_part ? node_namespace_uri(ctx, args, argc, len) : node_name_string(ctx, args, argc, len);
+    }
+    /* an SVG or MathML element an HTML parse made keeps that namespace wherever it is moved */
+    if (uri_part && item.attr == -1 && item.node->ns != TH_NS_HTML) {
+        return node_namespace_uri(ctx, args, argc, len);
     }
     const char *uri;
     const char *local;
@@ -583,6 +633,11 @@ static Py_UCS4 *xml_name_part(xp_ctx *ctx, xp_result *args, int argc, int uri_pa
         static const Py_UCS4 xml_prefix[] = {'x', 'm', 'l'};
         int xml = colon == 3 && memcmp(name, xml_prefix, sizeof(xml_prefix)) == 0;
         PyMem_Free(name);
+        /* so does an attribute HTML's adjust foreign attributes put in XLink or the XML namespace */
+        const char *adjusted = adjusted_attr_uri(ctx, args, argc);
+        if (adjusted != NULL) {
+            return ucs4_from_ascii(adjusted, (Py_ssize_t)strlen(adjusted), len);
+        }
         return xml ? ucs4_from_ascii(XP_XML_NS_URI, sizeof(XP_XML_NS_URI) - 1, len) : ucs4_from_ascii("", 0, len);
     }
     if (colon < name_len) {
@@ -1027,79 +1082,26 @@ static int id_index_select(const xp_id_index *index, const xp_id_token *slots, s
     return rc;
 }
 
-/* Whether the member at index lies past the subtree of top, which the walk left at end: the place of the next member
-   of a set in document order that is not inside top; -1 with MemoryError. It is mostly a few nodes on, so look ahead
-   before comparing its position with that of the member before it, since that climbs from both. Looking as far as the
-   deepest climb keeps the cost of the two in step where the tree is deep and the members lie far apart. The
-   comparisons share the budget a sort of the set has, and once they spend it the set is ranked once, as the sort
-   does, which settles the rest. */
-static int gather_follows(xp_gather *seen, th_node *end, Py_ssize_t index) {
-    if (seen->settled > 0) {
-        return index < seen->settled;
-    }
-    th_node *node = seen->set->items[index].node;
-    th_node *ahead = preorder_next(end, NULL);
-    for (Py_ssize_t steps = 0; ahead != NULL && ahead != node && steps < seen->reach; steps++) {
-        TH_WORK_STEP();
-        ahead = preorder_next(ahead, NULL);
-    }
-    if (ahead == NULL || ahead == node) {
-        return ahead == node;
-    }
-    Py_ssize_t depth = 0;
-    for (th_node *parent = node->parent; parent != NULL; parent = parent->parent) {
-        TH_WORK_STEP();
-        depth++;
-    }
-    if (depth > seen->reach) {
-        seen->reach = depth;
-    }
-    int order = xp_node_order(seen->caches, seen->set->items[seen->last].node, node, &seen->budget);
-    if (order != XP_ORDER_UNKNOWN) {
-        return order < 0;
-    }
-    seen->settled = xp_first_out_of_order(seen->caches, seen->set, seen->last);
-    if (seen->settled < 0) { /* GCOVR_EXCL_BR_LINE: allocation failure */
-        return -1;           /* GCOVR_EXCL_LINE */
-    }
-    return index < seen->settled;
-}
-
 /* Whether an earlier member's string-value already holds the text of the member at index, as it does for a member
-   inside it; -1 with MemoryError. An element's string-value is the text of its whole subtree, so the values of nested
-   elements add up to the depth times the text, and the document chooses both: the callers charge what repeats to the
-   call's allowance. A node-set is in document order, so the members inside one follow it directly, and one walk of its
-   subtree, which reading its string-value makes as well, meets them all. The result of an extension function keeps the
-   order the function gave it; from the first member out of place on, every member counts as repeating. */
+   inside it. An element's string-value is the text of its whole subtree, so the values of nested elements add up to
+   the depth times the text, and the document chooses both: the callers charge what repeats to the call's allowance.
+   A node-set is in document order without repeats, so the members inside one follow it directly, and one walk of its
+   subtree, which reading its string-value makes as well, meets them all; a member the walk does not meet starts the
+   next subtree. */
 static int gather_repeats(xp_gather *seen, Py_ssize_t index) {
-    if (seen->unordered) {
-        return 1;
-    }
     xp_item item = seen->set->items[index];
     if (item.attr != -1) {
         return 0; /* no element's string-value holds an attribute or a namespace node */
     }
-    th_node *end = seen->at;
     while (seen->at != NULL && seen->at != item.node) {
         TH_WORK_STEP();
-        end = seen->at;
         seen->at = preorder_next(seen->at, seen->top);
     }
     if (seen->at != NULL) {
-        seen->last = index;
         return item.node->type != TH_NODE_COMMENT && item.node->type != TH_NODE_PI; /* nor a comment or PI */
-    }
-    int follows = end == NULL ? 1 : gather_follows(seen, end, index);
-    if (follows < 0) { /* GCOVR_EXCL_BR_LINE: allocation failure */
-        return -1;     /* GCOVR_EXCL_LINE */
-    }
-    if (!follows) {
-        seen->unordered = 1;
-        return 1;
     }
     seen->top = item.node;
     seen->at = item.node;
-    seen->last = index;
     return 0;
 }
 
@@ -1112,18 +1114,14 @@ static int gather_repeats(xp_gather *seen, Py_ssize_t index) {
 static TH_NOINLINE int charge_repeated(xp_gather *seen, xp_ctx *ctx, const xp_nodeset *set, const xp_nodeset *kept,
                                        Py_ssize_t index, Py_ssize_t len, int start) {
     if (start) {
-        *seen = (xp_gather){.caches = ctx->caches, .set = set, .budget = xp_order_budget(set->len), .kept = kept};
+        *seen = (xp_gather){.set = set, .kept = kept};
     }
     struct th_tree *tree = ctx->tree;
     for (; seen->next <= index; seen->next++) {
         xp_item item = seen->set->items[seen->next];
         int counted = seen->kept == NULL || seen->kept_at < seen->kept->len;
         seen->kept_at += counted;
-        int repeats = gather_repeats(seen, seen->next);
-        if (repeats < 0) { /* GCOVR_EXCL_BR_LINE: allocation failure */
-            return -1;     /* GCOVR_EXCL_LINE */
-        }
-        if (!repeats) {
+        if (!gather_repeats(seen, seen->next)) {
             continue;
         }
         Py_ssize_t each = len;
@@ -1867,7 +1865,7 @@ static TH_NOINLINE th_node *concat_chain_text(th_node *node) {
         }
         node = node->first_child;
     }
-    return node->type == TH_NODE_TEXT ? node : NULL;
+    return node->type == TH_NODE_TEXT && !xp_text_is_run(node) ? node : NULL;
 }
 
 static inline int concat_text_view(th_tree *tree, th_node *node, const Py_UCS4 **part, Py_ssize_t *len) {
@@ -1894,7 +1892,7 @@ static int concat_item_view(th_tree *tree, xp_item item, const Py_UCS4 **part, P
             node->first_child->type == TH_NODE_TEXT) {
             node = node->first_child;
         }
-        if (node->type == TH_NODE_TEXT || node->type == TH_NODE_COMMENT) {
+        if ((node->type == TH_NODE_TEXT && !xp_text_is_run(node)) || node->type == TH_NODE_COMMENT) {
             return concat_text_view(tree, node, part, len);
         }
         th_node *leaf = concat_chain_text(node);
@@ -1993,7 +1991,7 @@ static inline int concat_item_chars(th_tree *tree, xp_item item, const void **ch
         if (leaf == NULL) {
             return 0;
         }
-    } else if (leaf->type != TH_NODE_TEXT && leaf->type != TH_NODE_COMMENT) {
+    } else if ((leaf->type != TH_NODE_TEXT || xp_text_is_run(leaf)) && leaf->type != TH_NODE_COMMENT) {
         return 0;
     }
     *len = leaf->text_len;
@@ -2737,9 +2735,9 @@ int eval_function(const xp_program *prog, int32_t idx, xp_ctx *ctx, xp_result *o
         PyMem_Free(text);
     } else if (func_is(fn, "local-name") || func_is(fn, "name")) {
         Py_ssize_t length;
-        Py_UCS4 *text = func_is(fn, "local-name") && th_tree_is_xml(ctx->tree)
-                            ? xml_name_part(ctx, args, argc, 0, &length)
-                            : node_name_string(ctx, args, argc, &length);
+        Py_UCS4 *text = !func_is(fn, "local-name")  ? node_name_string(ctx, args, argc, &length)
+                        : th_tree_is_xml(ctx->tree) ? xml_name_part(ctx, args, argc, 0, &length)
+                                                    : html_local_name(ctx, args, argc, &length);
         rc = text == NULL ? -1 : 0; /* GCOVR_EXCL_BR_LINE: alloc */
         if (rc == 0) {              /* GCOVR_EXCL_BR_LINE: alloc */
             result_string(out, text, length);
@@ -2913,6 +2911,14 @@ int eval_function(const xp_program *prog, int32_t idx, xp_ctx *ctx, xp_result *o
             xp_string_forget();
             rc = ctx->extension(ctx->extension_ctx, (xp_item){ctx->node, ctx->attr}, fn->str, fn->str_len, args, argc,
                                 out);
+        }
+        /* a node-set has no order or repeats of its own (XPath 1.0 section 1), and a Python function may return a node,
+           or two members of one text run, more than once; the XSLT functions build theirs in document order */
+        if (rc == 0 && ctx->before_python != NULL && out->kind == XP_NODESET && out->nodes.len > 1) {
+            if (xp_sort_unique(ctx->caches, &out->nodes) < 0) { /* GCOVR_EXCL_BR_LINE: allocation failure */
+                xp_result_free(out);                            /* GCOVR_EXCL_LINE */
+                rc = -1;                                        /* GCOVR_EXCL_LINE */
+            } /* GCOVR_EXCL_LINE: brace of the never-taken allocation-failure branch */
         }
         if (rc == -2) {
             rc = raise_unknown_function(fn);

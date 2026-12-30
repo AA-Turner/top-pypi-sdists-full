@@ -1,8 +1,10 @@
+# Python internals
 from http import HTTPStatus
 from typing import Any
 from urllib.parse import quote
 from uuid import UUID
 
+# Other libraries
 import httpx
 
 from ... import errors
@@ -98,15 +100,14 @@ def sync_detailed(
 ) -> Response[CancelJobRunsResponse | ErrorResponse]:
     """CancelJobRuns
 
-    Requests cancellation of the given runs in a single transaction. Each run moves to
-    `cancelling` and then to `cancelled` once stopped.
+    Requests cancellation of the given runs in a single transaction. Each active run moves to
+    `cancelling` and then to `cancelled` once stopped. A failed run that is waiting to retry
+    stays `failed`, and that retry does not start.
 
-    Answers a receipt: `succeeded` runs were moved to `cancelling`, `skipped` runs were already
-    finished or already being cancelled, and `failed` lists ids that name no run in the
-    workspace or an active external run, which its external runner cancels. Use `dry_run=true`
-    to preview without cancelling.
-
-    Requires the developer role (or higher) in the workspace.
+    Answers a receipt: `succeeded` runs were cancelled or had a waiting retry dropped,
+    `skipped` runs were already finished with no retry waiting, and `failed` lists ids that
+    name no run in the workspace or an active external run, which its external runner cancels.
+    Use `dry_run=true` to preview without cancelling.
 
     Args:
         workspace_id (UUID):
@@ -139,15 +140,14 @@ def sync(
 ) -> CancelJobRunsResponse | ErrorResponse | None:
     """CancelJobRuns
 
-    Requests cancellation of the given runs in a single transaction. Each run moves to
-    `cancelling` and then to `cancelled` once stopped.
+    Requests cancellation of the given runs in a single transaction. Each active run moves to
+    `cancelling` and then to `cancelled` once stopped. A failed run that is waiting to retry
+    stays `failed`, and that retry does not start.
 
-    Answers a receipt: `succeeded` runs were moved to `cancelling`, `skipped` runs were already
-    finished or already being cancelled, and `failed` lists ids that name no run in the
-    workspace or an active external run, which its external runner cancels. Use `dry_run=true`
-    to preview without cancelling.
-
-    Requires the developer role (or higher) in the workspace.
+    Answers a receipt: `succeeded` runs were cancelled or had a waiting retry dropped,
+    `skipped` runs were already finished with no retry waiting, and `failed` lists ids that
+    name no run in the workspace or an active external run, which its external runner cancels.
+    Use `dry_run=true` to preview without cancelling.
 
     Args:
         workspace_id (UUID):
@@ -175,15 +175,14 @@ async def asyncio_detailed(
 ) -> Response[CancelJobRunsResponse | ErrorResponse]:
     """CancelJobRuns
 
-    Requests cancellation of the given runs in a single transaction. Each run moves to
-    `cancelling` and then to `cancelled` once stopped.
+    Requests cancellation of the given runs in a single transaction. Each active run moves to
+    `cancelling` and then to `cancelled` once stopped. A failed run that is waiting to retry
+    stays `failed`, and that retry does not start.
 
-    Answers a receipt: `succeeded` runs were moved to `cancelling`, `skipped` runs were already
-    finished or already being cancelled, and `failed` lists ids that name no run in the
-    workspace or an active external run, which its external runner cancels. Use `dry_run=true`
-    to preview without cancelling.
-
-    Requires the developer role (or higher) in the workspace.
+    Answers a receipt: `succeeded` runs were cancelled or had a waiting retry dropped,
+    `skipped` runs were already finished with no retry waiting, and `failed` lists ids that
+    name no run in the workspace or an active external run, which its external runner cancels.
+    Use `dry_run=true` to preview without cancelling.
 
     Args:
         workspace_id (UUID):
@@ -214,15 +213,14 @@ async def asyncio(
 ) -> CancelJobRunsResponse | ErrorResponse | None:
     """CancelJobRuns
 
-    Requests cancellation of the given runs in a single transaction. Each run moves to
-    `cancelling` and then to `cancelled` once stopped.
+    Requests cancellation of the given runs in a single transaction. Each active run moves to
+    `cancelling` and then to `cancelled` once stopped. A failed run that is waiting to retry
+    stays `failed`, and that retry does not start.
 
-    Answers a receipt: `succeeded` runs were moved to `cancelling`, `skipped` runs were already
-    finished or already being cancelled, and `failed` lists ids that name no run in the
-    workspace or an active external run, which its external runner cancels. Use `dry_run=true`
-    to preview without cancelling.
-
-    Requires the developer role (or higher) in the workspace.
+    Answers a receipt: `succeeded` runs were cancelled or had a waiting retry dropped,
+    `skipped` runs were already finished with no retry waiting, and `failed` lists ids that
+    name no run in the workspace or an active external run, which its external runner cancels.
+    Use `dry_run=true` to preview without cancelling.
 
     Args:
         workspace_id (UUID):

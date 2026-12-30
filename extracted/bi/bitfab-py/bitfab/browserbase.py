@@ -207,9 +207,9 @@ class BrowserbaseStepContext:
     ``get_current_trace()``.
 
     A request body the page sends is redacted with the context of the step
-    it was recorded for, then kept as a hash so a replay can tell which
-    recorded answer it was given. A replay hashes the body its step sends
-    with the replayed step's context. The replayed step runs on the
+    it was recorded for, then kept as a hash so a scenario run can tell which
+    recorded answer to give it. A scenario run hashes the body its step sends
+    with the original step's context. The step runs again on the
     arguments as ``redact`` left them, so a ``redact`` that blanks a secret
     from the step's arguments and from the body the same way gives both the
     same hash.
@@ -226,13 +226,13 @@ class BrowserbaseStepContext:
             the results of an MCP server's ``start`` and ``end`` tools,
             which are kept on the trace they were called from. Equal to
             ``trace_id`` when the step joins the trace it was called from,
-            as it does inside a trace of the same key or a replay.
+            as it does inside a trace of the same key or a scenario run.
         replay_context: The ``replay_context`` the step's browser, MCP
-            server, or ``step()`` call was given, or None. In a replay it is
+            server, or ``step()`` call was given, or None. In a scenario run it is
             the one the step was recorded with, as ``redact`` left it, which
             makes it the place to keep what scopes a run's secrets: unlike
             ``trace_id``, it is the same when the step is recorded and when
-            it is replayed.
+            it is run again.
     """
 
     step: str
@@ -333,7 +333,7 @@ def _imported(name: str) -> Any:
         raise RuntimeError(
             f"The recorded step was given the class {path} from {module}, which "
             "cannot be imported here. Define it at the top level of a module so "
-            "a replay can find it."
+            "a scenario run can find it."
         ) from error
 
 
@@ -492,7 +492,7 @@ class _Browser:
             f"browserbase-not-connected:{self.integration._trace_function_key}",
             "could not connect to a Browserbase session to record its web data "
             f"({type(error).__name__}: {error}). Its steps are still recorded, "
-            "without the page, so they cannot be replayed.",
+            "without the page, so they cannot be run again.",
         )
 
     async def _open(self) -> None:
@@ -1080,7 +1080,7 @@ def _noting_starts(session: Any) -> Iterator[_ReplayStarts]:
 
 def _refuse_unattached(session_id: str, what_happened: str) -> NoReturn:
     raise RuntimeError(
-        "The browser build_browser returned is not attached to the replay "
+        "The browser build_browser returned is not attached to the scenario run's "
         f"session {session_id}, {what_happened} Check that the call in "
         "build_browser that attaches it to the session succeeded. An MCP "
         "server's start tool can return its failure instead of raising it, and "
@@ -1109,8 +1109,8 @@ async def _check_still_blocked(replay: ReplayBrowser, session_id: str) -> None:
             f"The connection that keeps Browserbase session {session_id} on its "
             f"recording {replay.lost}, so its page may have been able to reach the "
             "live site. Bitfab asked Browserbase to release the session at once and "
-            "failed this replay. Check for anything the page could have changed on "
-            "the live site, then run the replay again."
+            "failed this run. Check for anything the page could have changed on "
+            "the live site, then run it again."
         )
     )
 
@@ -1198,7 +1198,7 @@ def _replay_context_of(given: Mapping[str, Any] | None) -> dict[str, Any] | None
     if len(encoded.encode("utf-8")) > MAX_REPLAY_CONTEXT_BYTES:
         raise ValueError(
             f"replay_context is {len(encoded)} bytes of JSON, more than the "
-            f"{MAX_REPLAY_CONTEXT_BYTES} it can hold. Keep only what a replay "
+            f"{MAX_REPLAY_CONTEXT_BYTES} it can hold. Keep only what a scenario run "
             "needs to set up the browser."
         )
     return json.loads(encoded)
@@ -1216,7 +1216,7 @@ def _is_async_builder(build_browser: Callable[..., Any]) -> bool:
 
 
 class BitfabBrowserbaseIntegration:
-    """Experimental recording and per-step replay for Browserbase.
+    """Experimental recording and running single steps again for Browserbase.
 
     This API may change before it is stable.
     """
@@ -1312,7 +1312,7 @@ class BitfabBrowserbaseIntegration:
                 a page, its locators, ``mouse``, and ``keyboard`` are traced
                 too. On an MCP server built on the official MCP client, a step
                 is a call that reaches Browserbase: code of your own around
-                the server's ``call_tool`` runs again on replay. Record a
+                the server's ``call_tool`` runs again during a scenario run. Record a
                 browser call of your own with :meth:`step`.
             session: The Browserbase session ``browser`` drives: what
                 ``browserbase.sessions.create()`` or ``retrieve()`` returned,
@@ -1322,7 +1322,7 @@ class BitfabBrowserbaseIntegration:
                 (``stagehand.browser.session_id``).
             replay_context: A small dict (10,000 bytes of JSON at most) kept
                 with each step this browser takes, such as the account or
-                region your code opened the session for. A replay of one step
+                region your code opened the session for. A scenario run of one step
                 hands it to ``run_step``'s ``build_browser`` beside the session,
                 so the browser can be set up the same way. It passes through
                 ``redact`` before it is recorded.
@@ -1380,7 +1380,7 @@ class BitfabBrowserbaseIntegration:
         of the object you give it, so ``type(server)`` is a subclass Bitfab
         made. This returns a new object that wraps ``server`` instead and
         leaves it untouched: call tools through what it returns. Each call is
-        recorded and replayed as :meth:`instrument` records it, and every
+        recorded, and run again, as :meth:`instrument` records it, and every
         other attribute is the server's own.
 
         Args:
@@ -1425,7 +1425,7 @@ class BitfabBrowserbaseIntegration:
         records, such as a screenshot taken over your own connection to the
         session. The step is recorded like any other: its name and
         ``arguments`` as its input, what ``call`` returned as its output, and
-        the page around it. When your agent is replayed with steps mocked,
+        the page around it. When your agent is run again with steps mocked,
         ``call`` is not run and the recorded result is returned. For async
         code, use :meth:`step_async`.
 
@@ -1440,7 +1440,7 @@ class BitfabBrowserbaseIntegration:
 
         Returns:
             What ``call`` returned, or the recorded result during a mocked
-            replay.
+            scenario run.
         """
         handle, given = self._step_handle(arguments, session, replay_context)
         return self._step_sync(handle, name, given, call)
@@ -1470,7 +1470,7 @@ class BitfabBrowserbaseIntegration:
 
         Returns:
             What ``call`` returned, or the recorded result during a mocked
-            replay.
+            scenario run.
         """
         handle, given = self._step_handle(arguments, session, replay_context)
 
@@ -1514,10 +1514,10 @@ class BitfabBrowserbaseIntegration:
         it, and ends the session when the block is done. ``build_browser`` can
         be the same function you pass to :meth:`run_step`.
 
-        With ``mock_steps_on_replay=True``, replaying your whole agent then
+        With ``mock_steps_on_replay=True``, running your whole agent then
         needs no session: each step returns its recorded result, and calls that only prepare the page
         (``set_viewport_size``, ``route``, ``wait_for_timeout``) do nothing. A
-        session is opened during such a replay only when your agent asks the
+        session is opened during such a scenario run only when your agent asks the
         page something that was not recorded, such as ``count()`` or
         ``title()``. Left out, the steps run live in a new session. An MCP server does not need
         this, because the results of its ``start`` and ``end`` tools are
@@ -1554,15 +1554,15 @@ class BitfabBrowserbaseIntegration:
         build_browser: Callable[[Any], Any],
         create_session: Callable[..., Any] | None = None,
     ) -> Callable[[str, dict[str, Any]], Any]:
-        """Build the replay registry entry point that runs one recorded step.
+        """Build the scenario registry entry point that runs one recorded step.
 
-        Register what it returns in a ``ReplayRegistry`` under this
+        Register what it returns in a ``ScenarioRegistry`` under this
         integration's key. For each recorded step it creates a Browserbase
         session, opens the recorded page in it, connects your code to it with
         ``build_browser``, runs the step, and ends the session. Every request
         the browser makes is answered from the recording. One the recording
         does not have is refused and listed in the trace's ``browser`` context,
-        so a replay never reaches the site.
+        so a scenario run never reaches the site.
 
         The page starts as it was right before the step. When no earlier step
         changed it, it loads again from its recorded responses with its scripts
@@ -1577,7 +1577,7 @@ class BitfabBrowserbaseIntegration:
                 Playwright page, Stagehand session, or MCP server to run the
                 step with, connected to that session. When it is connected to
                 another one, or the MCP server's ``start`` failed for this
-                one, the step is not run and the replay fails with a
+                one, the step is not run and the scenario run fails with a
                 RuntimeError. It may be an async
                 function, or a (sync or async) context manager that disconnects
                 when the step is done. With a plain function or a sync context
@@ -1744,9 +1744,9 @@ class BitfabBrowserbaseIntegration:
         if not self._trace_each_step:
             entry._bitfab_nothing_to_replay = (  # type: ignore[attr-defined]
                 "A Browserbase step that ran inside another trace is recorded in "
-                "that trace and cannot be replayed on its own. Pass "
+                "that trace and cannot be run again on its own. Pass "
                 f'get_browserbase_integration("{key}", trace_each_step=True) and record '
-                "again to give each step a trace of its own, or replay the trace "
+                "again to give each step a trace of its own, or run the trace "
                 "the step ran in."
             )
         return entry
@@ -2149,7 +2149,7 @@ class BitfabBrowserbaseIntegration:
             return key, False
         warn_once(
             f"browserbase-request-body-key-differs:{self._trace_function_key}",
-            "this step's request bodies were hashed with a key this replay does "
+            "this step's request bodies were hashed with a key this run does "
             "not have, so their hashes are ignored and requests to the same "
             "address are answered in the order they were recorded. Pass the "
             "request_body_key= the recording used to match them by body.",
@@ -2181,8 +2181,8 @@ class BitfabBrowserbaseIntegration:
         replay_context = _replay_context.get()
         if replay_context is None:
             raise RuntimeError(
-                "The function run_step() returns only runs inside a replay: pass "
-                f'it to client.replay("{self._trace_function_key}", ...).'
+                "The function run_step() returns runs only inside a scenario run: pass "
+                f'it to client.run_scenarios("{self._trace_function_key}", ...).'
             )
         web_data = (replay_context.get(INTEGRATION_FIXTURES_KEY) or {}).get(
             web_data_fixture_name(self._trace_function_key)
@@ -2190,14 +2190,14 @@ class BitfabBrowserbaseIntegration:
         if not isinstance(web_data, dict):
             raise RuntimeError(
                 f'This "{self._trace_function_key}" trace has no recorded web '
-                "data, so its step cannot be replayed. Bitfab could not connect "
+                "data, so its step cannot be run again. Bitfab could not connect "
                 "to the browser when the step ran."
             )
         skipped = web_data.get("captureSkipped")
         if skipped is not None:
             raise RuntimeError(
                 f'This "{self._trace_function_key}" step was recorded without '
-                f"its web data, so it cannot be replayed: "
+                f"its web data, so it cannot be run again: "
                 f"{_SKIPPED_BECAUSE.get(skipped, skipped)}."
             )
         return web_data

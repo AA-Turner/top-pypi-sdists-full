@@ -8,6 +8,30 @@ use std::fs;
 use std::path::Path;
 use tempfile::TempDir;
 
+#[test]
+fn extend_exclude_adds_to_the_selected_patterns() {
+    use clap::Parser;
+    let mut config = rumdl_config::Config::default();
+    config.global.exclude = vec!["docs/*".into()];
+    let crate::Commands::Check(mut args) =
+        crate::Cli::try_parse_from(["rumdl", "check", "--extend-exclude", " tests/*, ,build/* "])
+            .unwrap()
+            .command
+    else {
+        unreachable!()
+    };
+    let excluded = |args: &crate::CheckArgs| {
+        let matchers = run_exclude_matchers(args, &config);
+        ["docs/a.md", "tests/b.md", "build/c.md", "src/d.md"]
+            .map(|path| matchers.excludes_file(Some(path), Path::new(path)))
+    };
+    assert_eq!(excluded(&args), [true, true, true, false]);
+    args.exclude = Some("src/*".into());
+    assert_eq!(excluded(&args), [false, true, true, true]);
+    args.no_exclude = true;
+    assert_eq!(excluded(&args), [false; 4]);
+}
+
 /// Create a temporary directory structure for testing path display
 fn create_test_structure() -> TempDir {
     let temp_dir = TempDir::new().expect("Failed to create temp dir");
@@ -1262,6 +1286,91 @@ fn rule_selection_keeps_the_all_keyword_recognisable() {
     let view = rule_selection(&flags, &rumdl_config::GlobalConfig::default());
     assert_eq!(view.disable.len(), 1);
     assert!(view.disable[0].eq_ignore_ascii_case("all"), "got {:?}", view.disable);
+}
+
+/// Each case: `--enable`, `--disable`, `--extend-enable`, the config's `disable`,
+/// the message expected and the rules that run.
+#[test]
+fn rule_flag_conflicts_reports_flags_that_cancel_out() {
+    type Case<'a> = (
+        Option<&'a str>,
+        Option<&'a str>,
+        Option<&'a str>,
+        &'a [&'a str],
+        Option<&'a str>,
+        Option<&'a [&'a str]>,
+    );
+    let cases: [Case; 10] = [
+        (
+            Some("ul-style,MD010"),
+            Some("md004"),
+            None,
+            &[],
+            Some("In both --enable and --disable: MD004. --disable wins"),
+            Some(&["MD010"]),
+        ),
+        (
+            Some("ALL"),
+            Some("all"),
+            None,
+            &[],
+            Some("ALL is in both --enable and --disable. --enable wins"),
+            None,
+        ),
+        (Some("MD004"), Some("ALL"), None, &[], None, Some(&["MD004"])),
+        (Some("MD004"), Some("ALL,MD004"), None, &[], None, Some(&["MD004"])),
+        (Some("ALL"), Some("MD004"), None, &[], None, None),
+        (Some("MD004"), None, None, &["all"], None, Some(&["MD004"])),
+        (None, Some("MD004"), None, &["MD010"], None, None),
+        (
+            None,
+            Some("all"),
+            Some("ul-style"),
+            &[],
+            Some("--extend-enable has no effect with --disable all: MD004. Use --enable"),
+            Some(&[]),
+        ),
+        (
+            None,
+            None,
+            Some("MD004"),
+            &["all"],
+            Some("--extend-enable has no effect with global.disable = [\"ALL\"]: MD004."),
+            Some(&[]),
+        ),
+        (None, None, Some("MD060"), &["MD010"], None, None),
+    ];
+    for (enable, disable, extend_enable, config_disable, expected, runs) in cases {
+        let flags = RuleSelectionFlags {
+            enable,
+            disable,
+            extend_enable,
+            extend_disable: None,
+        };
+        let config = rumdl_config::GlobalConfig {
+            disable: strings(config_disable),
+            ..rumdl_config::GlobalConfig::default()
+        };
+        let label = format!("{enable:?} {disable:?} {extend_enable:?} {config_disable:?}");
+        let mut messages = enable_disable_flag_conflicts(&flags);
+        messages.extend(cancelled_extend_enable(&flags, [&config]));
+        match expected {
+            None => assert!(messages.is_empty(), "{label}: {messages:?}"),
+            Some(text) => assert!(
+                messages.len() == 1 && messages[0].starts_with(text),
+                "{label}: {messages:?}"
+            ),
+        }
+        // The message has to describe the selection that really applies.
+        if let Some(runs) = runs {
+            let rules = rumdl_lib::rules::all_rules(&rumdl_config::Config::default());
+            let running: Vec<String> = rumdl_lib::rules::filter_rules(&rules, &rule_selection(&flags, &config))
+                .iter()
+                .map(|rule| rule.name().to_string())
+                .collect();
+            assert_eq!(running, strings(runs), "{label}");
+        }
+    }
 }
 
 /// A rule that panics on any document containing "boom", the way a defect in a

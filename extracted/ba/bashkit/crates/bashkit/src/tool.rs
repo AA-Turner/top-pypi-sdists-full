@@ -62,6 +62,7 @@
 
 use crate::builtins::{Builtin, Extension};
 use crate::error::Error;
+use crate::shared_sort::SharedSort as _;
 use crate::{Bash, ExecResult, ExecutionLimits, ExecutionProfile, OutputCallback};
 use async_trait::async_trait;
 use futures_core::Stream;
@@ -813,7 +814,7 @@ impl BashToolBuilder {
             .iter()
             .filter_map(|(_, b)| b.llm_hint().map(String::from))
             .collect();
-        builtin_hints.sort();
+        builtin_hints.shared_sort();
         builtin_hints.dedup();
 
         let locale = self.locale.clone();
@@ -1705,6 +1706,45 @@ mod tests {
 
         assert_eq!(output.result["stdout"], "123");
         assert_eq!(output.result["stdout_truncated"], true);
+    }
+
+    #[tokio::test]
+    async fn test_execution_enforces_each_configured_limit() {
+        async fn exit_code(tool: &BashTool, commands: &str) -> i64 {
+            let output = tool
+                .execution(serde_json::json!({"commands": commands}))
+                .unwrap_or_else(|err| panic!("execution should be created: {err}"))
+                .execute()
+                .await
+                .unwrap_or_else(|err| panic!("execution should succeed: {err}"));
+            output.result["exit_code"].as_i64().expect("exit code")
+        }
+
+        let nested = "for a in 1 2 3; do for b in 1 2 3; do :; done; done";
+        let loops = BashTool::builder()
+            .limits(ExecutionLimits::new().max_total_loop_iterations(5))
+            .build();
+        assert_eq!(exit_code(&loops, "for a in 1 2 3; do :; done").await, 0);
+        assert_ne!(exit_code(&loops, nested).await, 0);
+
+        let input = BashTool::builder()
+            .limits(ExecutionLimits::new().max_input_bytes(10))
+            .build();
+        assert_eq!(exit_code(&input, "echo 12345").await, 0);
+        assert_ne!(exit_code(&input, "echo 123456").await, 0);
+
+        let quota = BashTool::builder()
+            .configure(|builder| {
+                builder.filesystem_limits(crate::FsLimits::default().max_file_size(4))
+            })
+            .build();
+        assert_eq!(exit_code(&quota, "printf 1234 > /tmp/a").await, 0);
+        assert_ne!(exit_code(&quota, "printf 12345 > /tmp/b").await, 0);
+
+        let readonly = BashTool::builder()
+            .configure(|builder| builder.readonly_filesystem(true))
+            .build();
+        assert_ne!(exit_code(&readonly, "echo x > /tmp/a").await, 0);
     }
 
     #[tokio::test]

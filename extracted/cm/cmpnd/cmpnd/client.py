@@ -261,7 +261,8 @@ class Client:
         optimizer runs traces on this client's account, including the eval-pool
         threads DSPy spawns.
 
-        For a real ``dspy.GEPA`` or ``dspy.experimental.ReAnchor`` it also owns the
+        For a real ``dspy.GEPA``, ``dspy.experimental.ReAnchor`` or
+        ``dspy_side_questions.SideQuestions`` it also owns the
         optimization-run record: it
         mints the tracker with the client's tags and publishes it through the
         client's own transport, and — when ``auto_instrument`` is also active —
@@ -281,7 +282,7 @@ class Client:
 
         import dspy
 
-        from . import _reanchor_patch, named_programs
+        from . import _reanchor_patch, _side_questions_patch, named_programs
 
         whole = named_programs.runs_itself(named)
         module = program if whole else named.module
@@ -300,6 +301,16 @@ class Client:
                 elif _reanchor_patch.is_reanchor(optimizer):
                     result = self._run_owned_optimization(
                         _reanchor_patch._run_tracked_compile,
+                        optimizer,
+                        module,
+                        trainset=trainset,
+                        valset=valset,
+                        kwargs=kwargs,
+                        declared_name=named.name,
+                    )
+                elif _side_questions_patch.is_side_questions(optimizer):
+                    result = self._run_owned_optimization(
+                        _side_questions_patch._run_tracked_compile,
                         optimizer,
                         module,
                         trainset=trainset,

@@ -149,6 +149,11 @@ def tools(
             connectors=CONNECTORS,
             scopes=(),
             description="Snowflake SQL statements",
+            behavior={
+                "context": context,
+                "max_rows": max_rows,
+                "timeout_seconds": settings.timeout_seconds,
+            },
         )
         for tool in made
     ]
@@ -179,7 +184,9 @@ def _execute_reason(arguments: Mapping[str, Any]) -> str:
     return f"Run {article} {_common.reason_argument(keyword)} statement in Snowflake."
 
 
-_REASONS: dict[str, Callable[[Mapping[str, Any]], str]] = {EXECUTE: _execute_reason}
+_REASONS: dict[str, Callable[[Mapping[str, Any]], str]] = {
+    EXECUTE: _common.IdentifiedReason("cayu:snowflake:execute-reason", _execute_reason)
+}
 
 
 @dataclass(frozen=True)
@@ -588,6 +595,7 @@ _CONTEXT_SCHEMA = {
 
 
 class _SnowflakeTool(Tool):
+    runs_in_any_session = True
     reads_only = False
 
     def __init__(self, settings: _Settings) -> None:

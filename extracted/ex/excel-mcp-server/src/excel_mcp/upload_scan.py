@@ -70,6 +70,9 @@ _DATA_MASHUP = "datamashup"
 # a query or a fragment) would be loaded as a drawing without being checked as one.
 _PLAIN_VML_NAME = re.compile(r"[^%?#\s]*\.vml", re.IGNORECASE)
 
+# The name Excel gives a VBA project, by which macros are found and removed.
+_PLAIN_VBA_NAME = re.compile(r"(?:[^%?#\s]*/)?vbaProject\.bin", re.IGNORECASE)
+
 
 class Formula(NamedTuple):
     text: str
@@ -180,7 +183,7 @@ class _Types:
         declared = self.overrides.get(_part_key(part)) or self.defaults.get(
             part.rpartition(".")[2].casefold(), ""
         )
-        return declared.casefold()
+        return declared.partition(";")[0].strip().casefold()  # without parameters
 
 
 def _part_key(name: str) -> str:
@@ -277,6 +280,10 @@ def _scan_xml(source: _Entry, part: str, types: _Types) -> Iterator[Formula]:
             element.clear()
             if stack:
                 stack[-1].remove(element)
+    except (LookupError, ValueError):
+        raise InvalidArgumentError(
+            f"The uploaded workbook part {part} has a text encoding that cannot be read."
+        ) from None
     except ElementTree.ParseError:
         # Binary parts are not XML; a part named or declared as XML must parse, as in Excel.
         if types.claims_xml(part):
@@ -298,6 +305,7 @@ def _check_declaration(name: str, element: ElementTree.Element, types: _Types) -
     elif name == "Relationship":
         declared = element.get("Type", "")
         _check_drawing_name(element.get("Target", ""), declared)
+        _check_vba_name(element.get("Target", ""), declared)
         external = element.get("TargetMode", "").casefold() == "external"
         # Only a hyperlink may point outside the file; it is followed when the user clicks it.
         if external and not declared.casefold().endswith("/hyperlink"):
@@ -320,6 +328,14 @@ def _check_drawing_name(part: str, declared: str) -> None:
         raise InvalidArgumentError(
             f"The workbook declares a legacy drawing in {part!r}, which is not named .vml as Excel "
             "names them, so it cannot be checked and cannot be uploaded."
+        )
+
+
+def _check_vba_name(part: str, declared: str) -> None:
+    if declared.casefold().endswith("/vbaproject") and not _PLAIN_VBA_NAME.fullmatch(part):
+        raise InvalidArgumentError(
+            f"The workbook has its macros in {part!r}, not in vbaProject.bin as Excel names it, so "
+            "it cannot be uploaded."
         )
 
 

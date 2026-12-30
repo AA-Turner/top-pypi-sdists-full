@@ -29,6 +29,9 @@ STARTED_EMPTY = "empty"
 STARTED_WITH_NOTHING = (NO_RECORDING, STARTED_EMPTY)
 RECORDING_TRACE_KEY = "recordingTraceId"
 SANDBOXES_WITH_RECORDING_CHECK = ("Browserbase",)
+DATETIME_SANDBOX_NAME = "datetime"
+CLOCK_STARTED_AT = "clockStartedAt"
+CLOCK_SET_BY = "setBy"
 
 
 @dataclass(frozen=True)
@@ -51,19 +54,19 @@ class RecordedSpan:
 
 @dataclass(frozen=True)
 class SandboxStartCtx:
-    """What a sandbox's ``start`` receives when one replay item first calls it.
+    """What a sandbox's ``start`` receives when a scenario run first calls it.
 
     Attributes:
         name: The sandbox's name.
-        original_trace_id: The trace being replayed.
+        original_trace_id: The trace being run again.
         trace_started_at: When the original trace started (ISO 8601), or
             ``None`` when it is not known.
-        attempt: The replay attempt for this item, starting at 0.
+        attempt: The attempt number for this item, starting at 0.
         recorded_state: The state recorded for this sandbox on the original
             trace with ``get_current_trace().record_sandbox_state``, or
             ``None`` when nothing was recorded.
         recorded_modes: The modes the original trace noted its recording of
-            this service can replay in, such as ``("recorded",)``. ``None``
+            this service can run in, such as ``("recorded",)``. ``None``
             when it noted none: the client had not set the service in
             ``sandboxes``, so the trace may hold none of its calls.
     """
@@ -103,9 +106,9 @@ class SandboxStartCtx:
 
 @dataclass(frozen=True)
 class Sandbox:
-    """A stand-in for one outside service that answers its calls during replay.
+    """A stand-in for one outside service that answers its calls during a scenario run.
 
-    Unlike a mock, a sandbox keeps state for the length of one replay item, so
+    Unlike a mock, a sandbox keeps state for the length of one scenario run, so
     a write followed by a read sees the write.
 
     Args:
@@ -115,43 +118,43 @@ class Sandbox:
             mock override's ``match`` receives. Beneath a ``trace`` root every
             call's ``trace_function_key`` is the root's, so match on
             ``span_name``, the name ``node(name=...)`` gives a call. A custom
-            sandbox that answers no calls in a replay item warns once.
+            sandbox that answers no calls in a scenario run warns once.
         handle: ``handle(state, call)`` answers one call and may change
             ``state``. ``call`` carries the call's ``node``, ``inputs`` and
             ``kwargs``. What it returns is the call's result.
-        start: ``start(ctx)`` builds the starting state for one replay item,
+        start: ``start(ctx)`` builds the starting state for one scenario run,
             before its first matched call. ``None`` starts from the state the
             original trace recorded for this sandbox, or ``{}``. Change the
-            state here to replay a different scenario. The state must be
+            state here to run a different scenario. The state must be
             JSON.
         integration: The ``Bitfab(integrations=...)`` name that covers this
             service's data, such as ``"gmail"``. While the client has it off,
-            the replay trace shows how many calls the sandbox answered but
+            the run's trace shows how many calls the sandbox answered but
             not its state. ``None`` (default) always shows the state.
         mode: The mode the sandbox runs in, such as ``"recorded"`` or
-            ``"read-real-write-fake"``, shown on the replay trace. ``None``
+            ``"read-real-write-fake"``, shown on the run's trace. ``None``
             (default) shows none.
         load: ``load(ctx, value)`` builds the starting state from the state
-            saved for this sandbox and the replayed trace (see
+            saved for this sandbox and the original trace (see
             :class:`~bitfab.sandbox_stores.SandboxStoresClient`). When there
             is saved state, it is used instead of ``start``. ``None``
             (default) starts from the saved state as it is.
         is_write: ``is_write(call)`` says whether a call writes. The
-            sandbox's state is saved to the replay trace right after each
+            sandbox's state is saved to the run's trace right after each
             call it returns ``True`` for, in the background, as well as when
-            the replay item ends. ``None`` (default) saves only when the item
-            ends. Also marks each call's access on the replay trace as a read
+            the scenario run ends. ``None`` (default) saves only when the item
+            ends. Also marks each call's access on the run's trace as a read
             or a write.
         accessed_object: ``accessed_object(call)`` names the object one call
             reads or writes, such as a channel and message timestamp or a
-            repository path, shown on that call's access in the replay trace.
+            repository path, shown on that call's access in the run's trace.
             Return ``None`` when the call touches no one object. ``None``
             (default) shows no object.
         inside_trace_only: ``True`` answers only the calls your traced
             function makes before it returns. A call made outside it, such as
             one in a background task that runs after the response, goes to the
             real service, and what it writes there stays. ``False`` (default)
-            answers every call during a replay.
+            answers every call during a scenario run.
     """
 
     name: str
@@ -170,6 +173,17 @@ class Sandbox:
 class LiveSandbox(Sandbox):
     recording_trace_id: str | None = None
     load_recording: Callable[[], bool] | None = None
+
+
+@dataclass(frozen=True)
+class DatetimeSandbox(Sandbox):
+    start_at: datetime.datetime | None = None
+    offset: datetime.timedelta = datetime.timedelta(0)
+    packages: tuple[str, ...] = ()
+
+
+def clock_state(started_at: datetime.datetime, set_by: str) -> dict[str, Any]:
+    return {CLOCK_STARTED_AT: _iso(started_at), CLOCK_SET_BY: set_by}
 
 
 def serves_recording_in_seed(sandbox: Sandbox) -> bool:
@@ -218,6 +232,24 @@ def recorded_state(start_ctx: SandboxStartCtx) -> Any:
 
 
 @dataclass
+class ReplayClock:
+    zero: datetime.datetime
+    from_recording: datetime.timedelta | None = None
+
+    @staticmethod
+    def starting_at(moment: datetime.datetime) -> ReplayClock:
+        clock = ReplayClock(moment)
+        clock.move_to(moment)
+        return clock
+
+    def now(self) -> datetime.datetime:
+        return self.zero + datetime.timedelta(seconds=time.monotonic())
+
+    def move_to(self, moment: datetime.datetime) -> None:
+        self.zero = moment - datetime.timedelta(seconds=time.monotonic())
+
+
+@dataclass
 class SandboxSession:
     sandboxes: Sequence[Sandbox]
     client: Any
@@ -236,6 +268,57 @@ class SandboxSession:
     _saving: bool = False
     _saved: threading.Condition | None = None
     _at_item_end: list[Callable[[], Awaitable[None]]] = field(default_factory=list)
+    _clock: ReplayClock | None = None
+
+    def datetime_sandbox(self) -> DatetimeSandbox | None:
+        return next(
+            (s for s in self.sandboxes if isinstance(s, DatetimeSandbox)),
+            None,
+        )
+
+    def start_clock(self) -> None:
+        sandbox = self.datetime_sandbox()
+        if sandbox is None:
+            return
+        with self._lock:
+            state = self._state_for(sandbox, _ignore_report)
+            started_at = parse_timestamp(state[CLOCK_STARTED_AT])
+            if started_at is not None:
+                self._clock = ReplayClock.starting_at(started_at)
+
+    def clock_report(self) -> dict[str, Any] | None:
+        report = self._reports.get(DATETIME_SANDBOX_NAME)
+        return None if report is None else {SANDBOX_REPORT_CONTEXT_KEY: report}
+
+    def clock_at(self, recorded: datetime.datetime | None) -> datetime.datetime | None:
+        sandbox = self.datetime_sandbox()
+        with self._lock:
+            clock = self._clock
+            if sandbox is None or clock is None:
+                return None
+            if recorded is None:
+                return clock.now()
+            if clock.from_recording is None:
+                self._place_in_recording(sandbox, clock, recorded)
+            else:
+                clock.move_to(max(clock.now(), recorded + clock.from_recording))
+            return clock.now()
+
+    def _place_in_recording(
+        self,
+        sandbox: DatetimeSandbox,
+        clock: ReplayClock,
+        recorded: datetime.datetime,
+    ) -> None:
+        entry = self._stored_entries.get(sandbox.name)
+        if sandbox.start_at is not None or entry is not None:
+            clock.from_recording = clock.now() - recorded
+            return
+        clock.from_recording = sandbox.offset
+        clock.move_to(recorded + sandbox.offset)
+        started_at = _iso(recorded + sandbox.offset)
+        self._states[sandbox.name][CLOCK_STARTED_AT] = started_at
+        self._reports[sandbox.name]["startState"][CLOCK_STARTED_AT] = started_at
 
     def when_item_ends(self, run: Callable[[], Awaitable[None]]) -> None:
         with self._lock:
@@ -397,6 +480,9 @@ class SandboxSession:
         return access
 
     def now(self) -> datetime.datetime | None:
+        clock = self._clock
+        if clock is not None:
+            return clock.now()
         started_at = parse_timestamp(self.trace_started_at)
         if started_at is None:
             return None
@@ -565,10 +651,10 @@ def is_sandbox_off(sandbox: Sandbox) -> bool:
 
 
 def sandbox_off(name: str) -> Sandbox:
-    """Turn a built-in sandbox off for a replay, by name.
+    """Turn a built-in sandbox off for a scenario run, by name.
 
     Pass it in ``sandboxes``: ``sandboxes=[sandbox_off("Gmail")]``. Gmail and
-    GitHub calls then get their recorded output when the replay mocks them, and
+    GitHub calls then get their recorded output when the run mocks them, and
     are otherwise refused, never sent. Calls to every other service are sent as
     they are in production.
     """
@@ -698,11 +784,11 @@ def _attach_to_replay_root(context: dict[str, Any]) -> None:
 def sandbox_active(name: str) -> bool:
     """Whether the sandbox named ``name`` answers this service's calls right now.
 
-    True only inside a replay item whose replay has that sandbox on, or
+    True only inside a scenario run with that sandbox on, or
     inside a ``seed_trace`` call given that sandbox, so code that refuses to
     reach a service during its own simulations can let the call through to
-    the sandbox instead. False in production and outside a replay. ``"postgres"`` is true when the item has its own copy of your
-    database to run against.
+    the sandbox instead. False in production and outside a scenario run. ``"postgres"``
+    is true when the item has its own copy of your database to run against.
     """
     session = current_session()
     if session is not None and session.answers_now(name):
@@ -714,14 +800,14 @@ def sandbox_active(name: str) -> bool:
 
 
 def sandbox_has_recording(name: str) -> bool:
-    """Whether the sandbox named ``name`` has a recording to answer from in the current replay item or ``seed_trace`` call.
+    """Whether the sandbox named ``name`` has a recording to answer from in the current scenario run or ``seed_trace`` call.
 
     Ask it before you choose between the sandbox and a stand-in of your own.
     It is true when the original trace, or the trace its recording is linked
     to with ``recording_trace_id``, recorded calls the sandbox can serve. It
     is false when there are none, when the sandbox is off, and outside a
-    replay or a seed. When the linked trace cannot be read or has no
-    recording, it returns true and the replay item fails with an error naming
+    scenario run or a seed. When the linked trace cannot be read or has no
+    recording, it returns true and the scenario run fails with an error naming
     that trace, so a broken link is never mistaken for having no recording.
 
     Args:
@@ -747,11 +833,11 @@ def sandbox_has_recording(name: str) -> bool:
 
 
 def sandbox_state(name: str) -> Any:
-    """The live state of the sandbox named ``name`` in the current replay item or ``seed_trace`` call.
+    """The live state of the sandbox named ``name`` in the current scenario run or ``seed_trace`` call.
 
     Starts the sandbox if no call has reached it yet. Read it to learn what
     the sandbox holds, such as which accounts a Gmail sandbox has mailboxes
-    for. Returns ``None`` outside a replay item or when that sandbox is off.
+    for. Returns ``None`` outside a scenario run or when that sandbox is off.
     """
     session = current_session()
     sandbox = session.find_named(name) if session is not None else None
@@ -768,7 +854,12 @@ def fail_replay_item(error: BaseException) -> None:
 
 def sandbox_elapsed_ms() -> int:
     session = current_session()
-    return session.elapsed_ms() if session is not None else 0
+    if session is None:
+        return 0
+    now, started_at = session.now(), parse_timestamp(session.trace_started_at)
+    if now is None or started_at is None:
+        return session.elapsed_ms()
+    return int((now - started_at).total_seconds() * 1000)
 
 
 def parse_timestamp(value: str | None) -> datetime.datetime | None:
@@ -784,13 +875,30 @@ def parse_timestamp(value: str | None) -> datetime.datetime | None:
 
 
 def sandbox_now() -> datetime.datetime | None:
-    """The time sandboxes use in the current replay item.
+    """The time sandboxes use in the current scenario run.
 
     It starts at the moment the original trace started and moves forward as
-    the replay item runs, so a sandbox answers as if the run were happening
+    the scenario run goes, so a sandbox answers as if the run were happening
     again at its original time. Use it in a sandbox's ``handle`` to date what
-    the call writes. Returns ``None`` outside a replay item, or when the
-    original start time is not known. ``datetime.now()`` is not changed.
+    the call writes. Returns ``None`` outside a scenario run, or when the
+    original start time is not known. The datetime sandbox changes where it
+    starts. ``datetime.now()`` returns this time in your code only while that
+    sandbox is on.
     """
     session = current_session()
     return None if session is None else session.now()
+
+
+def replay_clock_at(recorded_ms: int | None) -> int | None:
+    session = current_session()
+    if session is None:
+        return None
+    recorded = (
+        None
+        if recorded_ms is None
+        else datetime.datetime.fromtimestamp(
+            recorded_ms / 1000, tz=datetime.timezone.utc
+        )
+    )
+    now = session.clock_at(recorded)
+    return None if now is None else int(now.timestamp() * 1000)

@@ -28,7 +28,40 @@
     use lensing
     type(CAMBdata) :: CData
     logical :: want_tensors, want_vectors
+    integer num_sources
 
+    if (CData%CP%WantCls) then
+        if ((CData%CP%WantScalars .and. .not. (allocated(CData%ScalarTimeSources) .or. &
+            allocated(CData%CLdata%CTransScal%Delta_p_l_k))) .or. &
+            (CData%CP%WantTensors .and. .not. allocated(CData%CLdata%CTransTens%Delta_p_l_k)) .or. &
+            (CData%CP%WantVectors .and. .not. allocated(CData%CLdata%CTransVec%Delta_p_l_k))) then
+            call GlobalError('CMB transfer functions have not been calculated', error_unsupported_params)
+            return
+        end if
+        if ((CData%CP%WantScalars .and. RangeChanged(CData%CLdata%CTransScal, CData%CP%Max_l)) .or. &
+            (CData%CP%WantTensors .and. RangeChanged(CData%CLdata%CTransTens, CData%CP%Max_l_tensor)) .or. &
+            (CData%CP%WantVectors .and. RangeChanged(CData%CLdata%CTransVec, CData%CP%Max_l))) then
+            call GlobalError('min_l or max_l has changed since the CMB transfer functions were calculated', &
+                error_unsupported_params)
+            return
+        end if
+        if (CData%CP%WantScalars .and. CData%CP%DoLensing) then
+            if (allocated(CData%ScalarTimeSources)) then
+                num_sources = CData%ScalarTimeSources%SourceNum
+            else
+                num_sources = CData%CLdata%CTransScal%NumSources
+            end if
+            if (num_sources < 3) then
+                call GlobalError('CMB transfer functions were calculated without the lensing potential', &
+                    error_unsupported_params)
+                return
+            end if
+        end if
+    end if
+    if (CData%CP%WantTransfer .and. .not. allocated(CData%MT%TransferData)) then
+        call GlobalError('Matter transfer functions have not been calculated', error_unsupported_params)
+        return
+    end if
     call SetActiveState(CData)
     CData%OnlyTransfer = .false.
     call CData%CP%InitPower%Init(CData%CP)
@@ -48,17 +81,31 @@
             CData%OnlyTransfer = .false.
         end if
         call ClTransferToCl(CData)
-        if (CData%CP%DoLensing .and. global_error_flag == 0) call lens_Cls(CData)
+        ! Only scalars are lensed (as in CAMB_GetResults)
+        if (CData%CP%WantScalars .and. CData%CP%DoLensing .and. global_error_flag == 0) call lens_Cls(CData)
         if (global_error_flag /= 0) return
     end if
 
     if (CData%CP%WantTransfer) call Transfer_Get_sigmas(CData, CData%MT)
 
+    contains
+
+    logical function RangeChanged(CTrans, max_l)
+    type(ClTransferData), intent(in) :: CTrans
+    integer, intent(in) :: max_l
+
+    RangeChanged = .true.
+    if (allocated(CTrans%ls%l)) &
+        RangeChanged = CTrans%ls%l(CTrans%ls%nl) /= max_l .or. CTrans%ls%lmin /= CData%CP%Min_l
+
+    end function RangeChanged
+
     end subroutine CAMB_TransfersToPowers
 
     ! Call this routine with a set of parameters to generate the results you want.
     subroutine CAMB_GetResults(OutData, Params, error, onlytransfer, onlytimesources, &
-        BispectrumConfig, BispectrumResult, bispectrum_output_root)
+        BispectrumConfig, BispectrumResult, bispectrum_output_root, bispectrum_slices)
+    ! Also calculates bispectra if BispectrumConfig is present
     use CAMBmain
     use lensing
     use Bispectrum
@@ -69,22 +116,17 @@
     type(TBispectrumParams), intent(in), optional :: BispectrumConfig
     type(TBispectrumResult), optional :: BispectrumResult
     character(len=*), intent(in), optional :: bispectrum_output_root
+    real(dl), intent(inout), optional :: bispectrum_slices(:, :, :, 0:, :, :)
     type(CAMBParams) P
-    logical :: call_again, calc_bispectrum, old_do_bispectrum
+    logical :: call_again
 
     global_error_flag = 0
-    old_do_bispectrum = do_bispectrum
-    if (present(BispectrumConfig)) then
-        calc_bispectrum = BispectrumConfig%do_lensing_bispectrum .or. BispectrumConfig%do_primordial_bispectrum
-        do_bispectrum = calc_bispectrum
-    else
-        calc_bispectrum = do_bispectrum
-    end if
     call_again = .false.
     call OutData%Free()
     call SetActiveState(OutData)
     OutData%HasScalarTimeSources = DefaultFalse(onlytimesources)
     OutData%OnlyTransfer = DefaultFalse(onlytransfer) .or. OutData%HasScalarTimeSources
+    OutData%resolve_all_transfer_k = .false.
 
     ! Vector and tensors first, so at end time steps in OutData are for scalars
     if (Params%WantCls .and. Params%WantTensors) then
@@ -97,7 +139,6 @@
         if (global_error_flag == 0) call cmbmain
         if (global_error_flag /= 0) then
             if (present(error)) error = global_error_flag
-            do_bispectrum = old_do_bispectrum
             return
         end if
         call_again = .true.
@@ -113,7 +154,6 @@
         if (global_error_flag == 0) call cmbmain
         if (global_error_flag /= 0) then
             if (present(error)) error = global_error_flag
-            do_bispectrum = old_do_bispectrum
             return
         end if
         call_again = .true.
@@ -121,19 +161,20 @@
 
     if (Params%WantCls .and. Params%WantScalars) then
         P = Params
-        if (calc_bispectrum) P%Accuracy%lSampleBoost = max(P%Accuracy%lSampleBoost, 50._dl)
         P%Max_eta_k = max(min(P%Max_l, 3000)*2.5_dl, P%Max_eta_k)
+        if (.not. P%DoLensing) P%Max_eta_k = max(P%Max_l + unlensed_etak_margin, P%Max_eta_k)
         P%WantTensors = .false.
         P%WantVectors = .false.
+        if (present(BispectrumConfig)) OutData%resolve_all_transfer_k = HasPrimordial(BispectrumConfig)
+        ! Integrals for primordial bispectra need higher k than the power spectra, especially at low l
+        if (OutData%resolve_all_transfer_k) P%Max_eta_k = max(P%Max_eta_k, &
+            max(850, min(P%Max_l, 2000))*3*1.2_dl*P%Accuracy%AccuracyBoost*P%Accuracy%BessIntBoost)
         if ((P%NonLinear == NonLinear_Lens .or. P%NonLinear == NonLinear_both) .and. &
-            (P%DoLensing .or. OutData%num_redshiftwindows > 0)) then
-            P%WantTransfer = .true.
-        end if
+            P%WantLateTimeSources()) P%WantTransfer = .true.
         call OutData%SetParams(P)
         if (global_error_flag == 0) call cmbmain
         if (global_error_flag /= 0) then
             if (present(error)) error = global_error_flag
-            do_bispectrum = old_do_bispectrum
             return
         end if
         call_again = .true.
@@ -149,7 +190,6 @@
         if (global_error_flag == 0) call cmbmain
         if (global_error_flag /= 0) then
             if (present(error)) error = global_error_flag
-            do_bispectrum = old_do_bispectrum
             return
         end if
     end if
@@ -159,7 +199,6 @@
     OutData%CP%WantVectors = Params%WantVectors
     OutData%CP%WantTransfer = Params%WantTransfer
     OutData%CP%Accuracy = Params%Accuracy
-    if (calc_bispectrum) OutData%CP%Accuracy%lSampleBoost = max(OutData%CP%Accuracy%lSampleBoost, 50._dl)
     OutData%CP%Reion%Reionization = Params%Reion%Reionization
     OutData%CP%Transfer%high_precision = Params%Transfer%high_precision
     OutData%CP%WantDerivedParameters = Params%WantDerivedParameters
@@ -169,21 +208,11 @@
             call lens_Cls(OutData)
         end if
 
-        if (calc_bispectrum .and. global_error_flag == 0) then
-            if (present(BispectrumConfig)) then
-                if (present(bispectrum_output_root)) then
-                    call GetBispectrum(OutData, OutData%CLdata%CTransScal, &
-                        BispectrumConfig, BispectrumResult, bispectrum_output_root)
-                else
-                    call GetBispectrum(OutData, OutData%CLdata%CTransScal, BispectrumConfig, BispectrumResult)
-                end if
-            else
-                call GetBispectrum(OutData, OutData%CLdata%CTransScal)
-            end if
-        end if
+        if (present(BispectrumConfig) .and. global_error_flag == 0) &
+            call GetBispectrum(OutData, OutData%CLdata%CTransScal, BispectrumConfig, BispectrumResult, &
+            bispectrum_output_root, bispectrum_slices)
     end if
-    if (global_error_flag /= 0 .and. present(error)) error = global_error_flag
-    do_bispectrum = old_do_bispectrum
+    if (present(error)) error = global_error_flag
 
     end subroutine CAMB_GetResults
 
@@ -230,6 +259,7 @@
     call OutData%SetParams(P, error, .false., .false., .true.)
 
     if (error /= 0) then
+        global_error_flag = 0 ! error is returned as -1, so must not affect later calls
         CAMB_GetAge = -1
     else
         CAMB_GetAge = OutData%DeltaPhysicalTimeGyr(0.0_dl, 1.0_dl)
@@ -366,6 +396,8 @@
     logical function CAMB_ReadParams(P, Ini, ErrMsg)
     use NonLinear
     use SPkNonLinear, only: TSPkNonLinear
+    use PTHalofit, only: TPTHalofit
+    use SecondOrderPK, only: TSecondOrderPK
     use DarkEnergyFluid
     use DarkEnergyPPF
     use Quintessence
@@ -380,7 +412,7 @@
     type(CAMBParams) :: P
     integer num_redshiftwindows
     logical PK_WantTransfer
-    integer i, status, num_theta_inputs
+    integer i, status, num_theta_inputs, power_var
     real(dl) nmassive, theta
     character(len=*), intent(out) :: ErrMsg
     character(len=:), allocatable :: NumStr, S, DarkEneryModel, RecombinationModel
@@ -522,8 +554,8 @@
             P%lens_output_margin = Ini%Read_Int('lens_output_margin', P%lens_output_margin)
             if (P%WantScalars) then
                 P%DoLensing = Ini%Read_Logical('do_lensing', .false.)
-                ! keep the current (default optimized) method if not set, rather than changing global state
-                if (P%DoLensing) lensing_method = Ini%Read_Int('lensing_method', lensing_method)
+                ! global, so always set, rather than using the method from any previous .ini file
+                lensing_method = Ini%Read_Int('lensing_method', lensing_method_optimized)
             end if
             if (P%WantVectors) then
                 if (P%WantScalars .or. P%WantTensors) then
@@ -689,16 +721,28 @@
     ! Read this even if do_nonlinear=0, so that the settings survive a write/read round trip
     S = UpperCase(Ini%Read_String_Default('nonlinear_model', 'Halofit'))
     if (allocated(P%NonLinearModel)) deallocate(P%NonLinearModel)
-    if (S == 'SPKNONLINEAR') then
-        allocate(TSPkNonLinear :: P%NonLinearModel)
-    else if (S == 'HALOFIT') then
+    select case (S)
+    case ('HALOFIT')
         allocate(THalofit :: P%NonLinearModel)
-    else
-        ErrMsg = 'Unknown non-linear model: ' // trim(S)
+    case ('PTHALOFIT')
+        allocate(TPTHalofit :: P%NonLinearModel)
+    case ('SPKNONLINEAR')
+        allocate(TSPkNonLinear :: P%NonLinearModel)
+    case ('SECONDORDERPK')
+        allocate(TSecondOrderPK :: P%NonLinearModel)
+    case ('EXTERNALNONLINEARRATIO')
+        ErrMsg = 'nonlinear_model = ExternalNonLinearRatio can only be used from python (to set the ratio)'
         return
-    end if
+    case default
+        ErrMsg = 'Unknown nonlinear_model: ' // trim(S) // &
+            ' (can be Halofit, PTHalofit, SPkNonLinear or SecondOrderPK)'
+        return
+    end select
     call P%NonLinearModel%ReadParams(Ini)
 
+    ! Global settings, so do not keep values from an earlier file (also used for non-linear lensing)
+    transfer_power_var = Transfer_tot
+    transfer_interp_matterpower = .true.
     if (PK_WantTransfer) then
         P%WantTransfer = .true.
         P%Transfer%kmax = Ini%Read_Double('transfer_kmax')*(P%H0/100._dl)
@@ -713,7 +757,13 @@
         end if
 
         call Ini%Read('transfer_interp_matterpower', transfer_interp_matterpower)
-        call Ini%Read('transfer_power_var', transfer_power_var)
+        power_var = transfer_power_var
+        call Ini%Read('transfer_power_var', power_var)
+        if (power_var < 1 .or. power_var > Transfer_max) then
+            ErrMsg = 'transfer_power_var is not a valid transfer variable index'
+            return
+        end if
+        transfer_power_var = power_var
         if (P%Transfer%PK_num_redshifts > max_transfer_redshifts) then
             ErrMsg = 'Too many redshifts, increase max_transfer_redshifts'
             return
@@ -728,6 +778,14 @@
 
     call Ini%Read('Alens', P%Alens)
 
+    S = UpperCase(Ini%Read_String_Default('reionization_model', 'TanhReionization'))
+    if (S == 'EXPREIONIZATION') then
+        deallocate(P%Reion)
+        allocate(TExpReionization :: P%Reion)
+    else if (S /= 'TANHREIONIZATION') then
+        ErrMsg = 'Unknown reionization_model: ' // trim(S)
+        return
+    end if
     call P%Reion%ReadParams(Ini)
     call P%InitPower%ReadParams(Ini)
 
@@ -835,6 +893,7 @@
     real(dl) :: output_factor
     logical PK_WantTransfer
     type(CAMBdata) :: ActiveState
+    type(TBispectrumParams) :: BispectrumConfig
 
     call SetActiveState(ActiveState)
     CAMB_RunFromIni = .false.
@@ -846,8 +905,6 @@
 
     PK_WantTransfer = Ini%Read_Logical('get_transfer')
     if (PK_WantTransfer) then
-        call Ini%Read('transfer_interp_matterpower', transfer_interp_matterpower)
-        call Ini%Read('transfer_power_var', transfer_power_var)
         allocate(TransferFileNames(P%Transfer%PK_num_redshifts))
         allocate(MatterPowerFileNames(P%Transfer%PK_num_redshifts))
         allocate(TransferClFileNames(P%Transfer%PK_num_redshifts))
@@ -883,7 +940,11 @@
         end do
     end if
 
-    call Bispectrum_ReadParams(BispectrumParams, Ini, outroot)
+    call Bispectrum_ReadParams(BispectrumConfig, Ini)
+    if (global_error_flag /= 0) then
+        ErrMsg = trim(global_error_message)
+        return
+    end if
 
     output_factor = Ini%Read_Double('CMB_outputscale', 1.d0)
 
@@ -940,9 +1001,6 @@
 
     call Ini%Read('output_file_headers', output_file_headers)
 
-    if (do_bispectrum) then
-        P%Accuracy%lSampleBoost = 50
-    end if
     if (outroot /= '') then
         if (InputFile /= trim(outroot) // 'params.ini') then
             call Ini%SaveReadValues(trim(outroot) // 'params.ini')
@@ -956,7 +1014,13 @@
         return
     end if
 
-    if (global_error_flag == 0) call CAMB_GetResults(State, P)
+    if (global_error_flag == 0) then
+        if (BispectrumConfig%do_lensing_bispectrum .or. HasPrimordial(BispectrumConfig)) then
+            call CAMB_GetResults(State, P, BispectrumConfig=BispectrumConfig, bispectrum_output_root=outroot)
+        else
+            call CAMB_GetResults(State, P)
+        end if
+    end if
     if (global_error_flag /= 0) then
         ErrMsg = trim(global_error_message)
         return
@@ -965,8 +1029,13 @@
     if (PK_WantTransfer) then
         call Transfer_SaveToFiles(State%MT, State, TransferFileNames)
         call Transfer_SaveMatterPower(State%MT, State, MatterPowerFileNames)
-        call Transfer_output_Sig8(State%MT, State)
-        if (P%Do21cm .and. P%transfer_21cm_cl) call Transfer_Get21cmCls(State%MT, State, TransferClFileNames)
+        if (global_error_flag == 0) call Transfer_output_Sig8(State%MT, State)
+        if (global_error_flag == 0 .and. P%Do21cm .and. P%transfer_21cm_cl) &
+            call Transfer_Get21cmCls(State%MT, State, TransferClFileNames)
+        if (global_error_flag /= 0) then
+            ErrMsg = trim(global_error_message)
+            return
+        end if
     end if
 
     if (P%WantCls) then
@@ -1044,6 +1113,7 @@
     call Ini%Read('DebugParam', DebugParam)
     if (Ini%HasKey('enable_olver_source_integration')) &
         call Ini%Read('enable_olver_source_integration', enable_olver_source_integration)
+    if (Ini%HasKey('batched_k_evolution')) call Ini%Read('batched_k_evolution', batched_k_evolution)
     call Ini%Read('feedback_level', FeedbackLevel)
     call Ini%Read('print_fortran_warnings', print_fortran_warnings)
     if (Ini%HasKey('DebugMsgs')) call Ini%Read('DebugMsgs', DebugMsgs)

@@ -691,11 +691,11 @@ class CloudLaunch:
     #: The name of the agent it runs (``Assistant``), when known: what every
     #: line about it says, the runtime's uid said once, where needed.
     agent_name: str = ""
-    #: The ULID of the agent it runs, when known: what `agent --resume
+    #: The ULID of the agent it runs, when known: what `agent --connect
     #: <agent-ulid>` opens a new session on.
     agent_uid: str = ""
     #: The session picked at the start to go on with (`SessionPick`): the chat
-    #: resumes it, as `agent --resume <agent-ulid>:<session-ulid>` does.
+    #: goes on with it, as `agent --connect <agent-ulid>:<session-ulid>` does.
     session: str = ""
 
     @property
@@ -1287,7 +1287,7 @@ class SessionPick:
 
     @property
     def address(self) -> str:
-        """Name the session as `agent --resume` does: ``<agent-ulid>:<session-ulid>``."""
+        """Name the session as `agent --connect` does: ``<agent-ulid>:<session-ulid>``."""
         return f"{self.agent_uid}:{self.session_uid}"
 
 
@@ -1330,16 +1330,16 @@ def draft_to_launch(
 
 
 def session_line(session: dict[str, Any], runtime: Any, phase: str = "") -> str:
-    """A session as the start lists it: its agent, its title, its turns, its
+    """A session as the start lists it: its agent, its name, its turns, its
     environment, its phase when known, then its address, once.
     """
     turns = int(session.get("turns") or 0)
     parts = [f"{turns} turn" + ("" if turns == 1 else "s"), str(runtime.environment)]
     if phase:
         parts.append(phase)
-    title = str(session.get("title") or "").strip() or "a session"
+    name = str(session.get("name") or "").strip() or "a session"
     agent = runtime_agent_name(runtime) or "An agent"
-    return f"{agent} — {title}, {', '.join(parts)} · {session['address']}"
+    return f"{agent} — {name}, {', '.join(parts)} · {session['address']}"
 
 
 def sessions_on(sessions: list[dict[str, Any]], runtime: Any) -> list[dict[str, Any]]:
@@ -1382,7 +1382,7 @@ def choose_start(
     """The start's first question: a session to go on with, or a launch.
 
     Each open or paused session of ``sessions`` a running or paused agent
-    runtime runs is listed, by its agent, title, turns and address
+    runtime runs is listed, by its agent, name, turns and address
     (`session_line`); a runtime that runs none of them is listed itself.
 
     Each running or paused agent runtime (of ``agent_id`` when named, or
@@ -1682,7 +1682,7 @@ def label_agent(client: Any, token: str, runtime: Any, agent_spec_id: str) -> bo
 def runtime_agent_uid(relay_url: str) -> str:
     """The ULID of the agent the runtime serves (`CLOUD_AGENT_NAME`), as the
     runtime says it: what its sessions' addresses name,
-    ``<agent-ulid>:<session-ulid>``, and what `agent --resume <agent-ulid>`
+    ``<agent-ulid>:<session-ulid>``, and what `agent --connect <agent-ulid>`
     finds. Not the ULID of the Agent object a launch makes (`make_agent`):
     the runtime mints its agent's own. ``""`` when the runtime does not say
     (a session's address is then asked of the Operator, `session_address`).
@@ -1826,6 +1826,20 @@ def agent_name_of(spec: dict[str, Any], agent_id: str, label: Optional[str]) -> 
     return str(spec.get("name") or label or agent_id).strip()
 
 
+def run_as_entity(client: Any, said: str) -> dict[str, Any]:
+    """The billing entity ``--run-as`` names (`agent_runtimes.agents.hosted.run_as`),
+    the caller's memberships read from IAM once. `HostedRefused` in a sentence.
+    """
+    import httpx
+
+    from agent_runtimes.agents.hosted import read_people, run_as
+
+    with httpx.Client(
+        timeout=20.0, headers={"Authorization": f"Bearer {client._get_api_key()}"}
+    ) as http:
+        return run_as(said, read_people(http, client.urls.iam_url))
+
+
 def make_agent(
     client: Any,
     agent_id: str,
@@ -1833,17 +1847,31 @@ def make_agent(
     max_credits: float,
     agentspec: Optional[dict[str, Any]] = None,
     label: Optional[str] = None,
+    run_as: Optional[str] = None,
+    given_name: Optional[str] = None,
 ) -> str:
-    """Make the Agent a launch runs, with its launch choices (billed to the
-    account the CLI bills, `AgentClient.billing_entity`, at most ``max_credits`` a launch, on Datalayer, no
-    mounts); its uid. Refused in the server's sentence (`CloudRefused`): a
-    limit reached, a choice refused. Nothing is launched without one.
+    """Make the Agent a launch runs, with its launch choices; its uid.
+
+    ``given_name`` (`agent runtimes create --name`) names the Agent outright,
+    before its spec's name: the agent and its runtime then carry one name.
+
+    It runs as (and is billed to) the account ``run_as`` names
+    (`agent_runtimes.agents.hosted.run_as`), else the account the CLI bills
+    (`AgentClient.billing_entity`); at most ``max_credits`` a launch, on
+    Datalayer, no mounts. Refused in a sentence (`CloudRefused`): a limit
+    reached, a choice refused, an account the caller is no member of. Nothing
+    is launched without one.
     """
+    from agent_runtimes.agents.hosted import HostedRefused
     from agent_runtimes.client.agent_client import AgentRefusedError
 
     made_by, spec = agent_definition(agent_id, agentspec)
-    name = agent_name_of(spec, agent_id, label)
+    name = str(given_name or "").strip() or agent_name_of(spec, agent_id, label)
     tags = [str(t) for t in spec.get("tags") or [] if isinstance(t, str)]
+    try:
+        entity = run_as_entity(client, run_as) if run_as else None
+    except HostedRefused as refused:
+        raise CloudRefused(str(refused)) from None
     try:
         agent = client.create_agent(
             made_by=made_by,
@@ -1852,6 +1880,7 @@ def make_agent(
             tags=tags,
             spec=spec,
             max_credits=max_credits,
+            **({"billing_entity": entity} if entity else {}),
         )
     except AgentRefusedError as refused:
         raise CloudRefused(
@@ -1889,6 +1918,7 @@ def launch_cloud(
     agentspec: Optional[dict[str, Any]] = None,
     agent_setup: Optional[dict[str, Any]] = None,
     pick_agent: Optional[Callable[[], str]] = None,
+    run_as: Optional[str] = None,
 ) -> CloudLaunch:
     """Launch a cloud runtime for an agent, or go back to one, and the relay that reaches it.
 
@@ -1918,6 +1948,11 @@ def launch_cloud(
     asking = interactive() if can_ask is None else can_ask
     client, token = make_client()
     offer = offer or read_offer(client)
+    if runtime and run_as:
+        raise CloudRefused(
+            f"--run-as is whom a new agent runs as: {runtime} runs already "
+            "(`agent run-as <agent> <account>` moves an agent of yours)."
+        )
     if runtime:
         named = find_running(offer, runtime)
         if runtime_phases(client).get(str(named.runtime_name).lower()) == "paused":
@@ -1943,7 +1978,8 @@ def launch_cloud(
     )
     started = None
     draft: Optional[DraftPick] = None
-    if reconnect and not agentspec:
+    # `--run-as` asks for a new agent of that account: no running one is offered.
+    if reconnect and not agentspec and not run_as:
         phases: dict[str, str] = {}
         sessions: list[dict[str, Any]] = []
         bare = asking and pick_agent is not None and not agent_id
@@ -1951,7 +1987,7 @@ def launch_cloud(
             # A bare `agent`: your sessions and your agents, as the web lists
             # them (`start_lists`), then a launch. A list that cannot be read
             # refuses; a pick the start does not reach itself is gone on with
-            # as `agent --resume` (`GoOnWith`).
+            # as `agent --connect` or `agent --resume` (`GoOnWith`).
             from agent_runtimes.agent.start_lists import (
                 choose_at_start,
                 read_start_lists,
@@ -2089,6 +2125,7 @@ def launch_cloud(
             max_credits=credits_for(chosen, reserved),
             agentspec=agentspec,
             label=label,
+            run_as=run_as,
         )
         status(f"Agent {name} created; starting it…")
     try:
@@ -2202,7 +2239,7 @@ def session_paused_said(uid: str) -> str:
 
 
 #: The session each runtime's prompt is in, from its first message: the one
-#: `agent --resume <uid>` goes on with when the runtime is left running,
+#: `agent --connect <uid>` goes on with when the runtime is left running,
 #: however the prompt ended (/exit, Ctrl-C, Ctrl-D).
 _OPEN_SESSIONS: dict[str, str] = {}
 
@@ -2250,7 +2287,7 @@ def _agent_of_session(token: str, uid: str) -> str:
 
 
 def session_address(launch: CloudLaunch, session: Optional[str]) -> str:
-    """The session as `agent --resume` names it, ``<agent-ulid>:<session-ulid>``,
+    """The session as `agent --connect` names it, ``<agent-ulid>:<session-ulid>``,
     or ``""``: a session the prompt knows by its ULID alone is given the agent
     the launch runs, else the one the Operator says it runs.
     """
@@ -2268,21 +2305,21 @@ def left_running_said(
 ) -> str:
     """The ``lead`` sentence, then the commands for a cloud agent left running,
     each on its own line with what it does: this session reconnected to (`agent
-    --resume <AGENT>:<SESSION>`), a new session created on the agent (`agent
-    --resume <AGENT>`; the picker when neither is known), this session paused
-    (`agent sessions pause <AGENT>:<SESSION>`), the agent paused (`agent
-    runtimes pause <RUNTIME>`). ULIDs are written uppercase.
+    --connect <AGENT>:<SESSION>`), a new session created on the agent (`agent
+    --connect <AGENT>`; the picker, `agent --resume`, when neither is known),
+    this session paused (`agent sessions pause <AGENT>:<SESSION>`), the agent
+    paused (`agent runtimes pause <RUNTIME>`). ULIDs are written uppercase.
     """
     address = session_address(launch, session).upper()
     agent = (address.partition(":")[0] or launch.agent_uid).upper()
     said = [
         *(
-            [(f"agent --resume {address}", "Reconnect to this session")]
+            [(f"agent --connect {address}", "Reconnect to this session")]
             if address
             else []
         ),
         *(
-            [(f"agent --resume {agent}", "Create a new session on this agent")]
+            [(f"agent --connect {agent}", "Create a new session on this agent")]
             if agent
             else []
         ),

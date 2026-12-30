@@ -8,6 +8,8 @@ def agent_writes_freely(session_id: str, state: "str | None" = None, profile: "s
     researcher's `/probe inline`, or the agent's own in auto mode); `--directed` and a run launch still run. `profile`: the chat's plugin profile
     when the caller knows it (the lean hook), else its `.profile` mark.
     """
+    if is_read_only_seat():
+        return False
     if state is None:
         state = session_state(session_id)
     if state == STATE_FULL:
@@ -67,6 +69,8 @@ def get_agent_access(session_id: str, state: "str | None" = None, profile: "str 
     is_recording = is_agent_recording(session_id, state, profile)
     can_move = bool(session_id) and is_auto_chat(session_id)
     next_step = None
+    if (seat := load_read_only_seat()) is not None:  # nobody writes, and no daemon is there to reserve the reads
+        return AgentAccess(state != STATE_OFF, False, can_move, seat)
     if state == STATE_FULL and not is_recording:
         next_step = INLINE_NOT_OPEN_AUTO if can_move else INLINE_NOT_OPEN
     # A `full`'s writes are its recording, read once, so `writes_allowed` and `next_step` never disagree.
@@ -77,8 +81,10 @@ def get_agent_access(session_id: str, state: "str | None" = None, profile: "str 
 #: The version of `get_agent_access`'s rule: raise it with any change to what it answers for files on disk.
 #: The CLI stamps it in each chat it runs in (`stamp_access_rule`, `<sid>.rule`), and a hook whose copy of
 #: this file is older asks that CLI (`probe session status --json`) instead of guessing (D6, audit 12-13):
-#: the plugin and the CLI update apart.
-ACCESS_RULE_VERSION = 1
+#: the plugin and the CLI update apart. Version 2 changed the answer for a read-only seat alone, so only a marked
+#: login's chat is stamped 2 (`_get_rule_to_stamp`): the question starts the CLI on every Bash call of the chat.
+ACCESS_RULE_VERSION = 2
+OPEN_SEAT_RULE_VERSION = 1
 ACCESS_RULE_SUFFIX = ".rule"
 
 
@@ -95,13 +101,20 @@ def read_access_rule(session_id: str) -> int:
     return int(text) if text.isascii() and text.isdigit() else 0
 
 
+def _get_rule_to_stamp() -> int:
+    return ACCESS_RULE_VERSION if is_read_only_seat() else OPEN_SEAT_RULE_VERSION
+
+
 def stamp_access_rule(session_id: "str | None") -> bool:
-    """The CLI, before a command in a chat: stamp this copy's ACCESS_RULE_VERSION, raising it only (an older
-    CLI on the same machine never hides a newer one). True when it wrote; never raises."""
+    """The CLI, before a command in a chat: stamp the version its rule answers as here (`_get_rule_to_stamp`), never
+    over a newer CLI's. True when it wrote; never raises."""
     try:
-        if not valid_session_id(session_id) or read_access_rule(session_id) >= ACCESS_RULE_VERSION:
+        if not valid_session_id(session_id):
             return False
-        return _publish_atomically(get_access_rule_path(session_id), "%d\n" % ACCESS_RULE_VERSION)
+        stamped, version = read_access_rule(session_id), _get_rule_to_stamp()
+        if stamped == version or stamped > ACCESS_RULE_VERSION:
+            return False
+        return _publish_atomically(get_access_rule_path(session_id), "%d\n" % version)
     except Exception:  # noqa: BLE001 -- a stamp never costs the command
         return False
 

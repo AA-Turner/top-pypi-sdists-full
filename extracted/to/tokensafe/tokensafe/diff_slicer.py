@@ -7,6 +7,8 @@ Optimizes git diff outputs and code diff streams before ingestion into agent con
 - Saves 40% to 80% tokens on large git operations
 """
 
+import os
+import os
 import re
 from typing import Tuple, List, Dict, Any, Optional
 from tokensafe.tokenizer import count_tokens
@@ -39,8 +41,11 @@ class DiffSlicer:
 
     @classmethod
     def _is_generated_file(cls, path: str, body_lines: List[str]) -> bool:
-        lp = path.lower()
-        if any(pat in lp for pat in cls.GENERATED_DIFF_PATTERNS):
+        lp = path.lower().replace("\\", "/")
+        if any(
+            (lp.endswith(pat) if pat.startswith((".", "_pb2")) else pat in lp)
+            for pat in cls.GENERATED_DIFF_PATTERNS
+        ):
             return True
         if lp.startswith(("dist/", "build/")):
             return True
@@ -55,17 +60,20 @@ class DiffSlicer:
 
     @staticmethod
     def _is_formatting_or_import_reorder_hunk(hunk_lines: List[str]) -> bool:
-        dels = [ln[1:].strip() for ln in hunk_lines if ln.startswith("-") and not ln.startswith("---")]
-        adds = [ln[1:].strip() for ln in hunk_lines if ln.startswith("+") and not ln.startswith("+++")]
+        # Inside a hunk every +/- line is real content (including `++i;` / `--i;` / `---`).
+        dels = [ln[1:] for ln in hunk_lines if ln.startswith("-")]
+        adds = [ln[1:] for ln in hunk_lines if ln.startswith("+")]
         if not dels and not adds:
             return False
         if len(dels) + len(adds) < 4:
             return False
-        dels_ne = [d for d in dels if d]
-        adds_ne = [a for a in adds if a]
-        if dels_ne and sorted(dels_ne) == sorted(adds_ne):
-            return True
-        return False
+        dels_ne = [d.rstrip() for d in dels if d.strip()]
+        adds_ne = [a.rstrip() for a in adds if a.strip()]
+        if not dels_ne or sorted(dels_ne) != sorted(adds_ne):
+            return False
+        # Only collapse when every changed line is an import statement (never reorder logic!).
+        _imp_prefixes = ("import ", "from ", "use ", "#include ", "using ", "require(")
+        return all(ln.lstrip().startswith(_imp_prefixes) for ln in dels_ne)
 
     @classmethod
     def _parse_file_blocks(cls, raw_diff: str) -> List[Dict[str, Any]]:
@@ -88,8 +96,18 @@ class DiffSlicer:
     def _compact_file_block(cls, block: Dict[str, Any], max_context_lines: int) -> Tuple[str, int, int, List[str]]:
         path = block["path"]
         body = block["lines"]
-        adds = sum(1 for ln in body if ln.startswith("+") and not ln.startswith("+++"))
-        dels = sum(1 for ln in body if ln.startswith("-") and not ln.startswith("---"))
+        adds = 0
+        dels = 0
+        _in_hunk = False
+        for _ln in body:
+            if _ln.startswith("@@ "):
+                _in_hunk = True
+                continue
+            if _in_hunk:
+                if _ln.startswith("+"):
+                    adds += 1
+                elif _ln.startswith("-"):
+                    dels += 1
         symbols: List[str] = []
         for ln in body:
             hm = cls.HUNK_HEADER_RE.match(ln)
@@ -98,8 +116,10 @@ class DiffSlicer:
                 if sym and sym not in symbols:
                     symbols.append(sym[:48])
 
-        is_ignored = any(pat in path for pat in cls.IGNORED_DIFF_PATTERNS) or path.endswith(
-            (".lock", ".lockb", ".sum", ".map", ".png", ".jpg", ".svg")
+        _base = os.path.basename(path).lower()
+        is_ignored = (
+            _base in {p.lower() for p in cls.IGNORED_DIFF_PATTERNS}
+            or path.lower().endswith((".min.js", ".min.css", ".bundle.js", ".lock", ".lockb", ".sum", ".map", ".png", ".jpg", ".svg"))
         )
         if is_ignored:
             return f"[Diff Slicer: Omitted diff for lockfile/binary asset '{path}']", adds, dels, symbols
@@ -154,6 +174,7 @@ class DiffSlicer:
                 elif hl.startswith(" ") or hl == "":
                     context_run.append(hl)
                 else:
+                    flush_context(max_context_lines, is_trailing=False)
                     output_lines.append(hl)
             flush_context(max_context_lines, is_trailing=True)
             hunk_header = None
@@ -315,6 +336,8 @@ class DiffSlicer:
             return None, 0, ""
 
         from tokensafe.command_sanitizer import CommandSanitizer
+        if CommandSanitizer._is_non_posix_shell(clean_cmd):
+            return None, 0, ""
         pairs = CommandSanitizer.split_stages(clean_cmd)
         lockfile_excludes = " ':!*lock*' ':!*.min.*' ':!*.map'"
         changed = False

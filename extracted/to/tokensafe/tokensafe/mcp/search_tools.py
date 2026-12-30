@@ -789,6 +789,8 @@ def handle_batch_search(name: str, args: dict, tracker: Any, quota: dict, is_quo
             if args.get(_dk) is not None:
                 _batch_defaults[_dk] = args.get(_dk)
         for q_item in queries:
+            if isinstance(q_item, str):
+                q_item = {"pattern": q_item}
             if not isinstance(q_item, dict):
                 q_copies.append(q_item)
                 continue
@@ -860,6 +862,7 @@ def handle_batch_search(name: str, args: dict, tracker: Any, quota: dict, is_quo
                     try:
                         if fget("os", os).path.exists(_cand) and fget("os", os).path.commonpath([real_cwd, _cand]) == real_cwd:
                             q_copy["path"] = _sc
+                            q_copy["scope"] = "all"
                     except ValueError:
                         pass
             if is_quota_exceeded:
@@ -1300,7 +1303,7 @@ def handle_explore(name: str, args: dict, tracker: Any, quota: dict, is_quota_ex
             try:
                 from tokensafe.task_packet import compile_task_packet
                 pkt = compile_task_packet(root_t, task_text or str(args.get("query") or ""), max_files=fget("_safe_int", _safe_int)(args.get("max_files"), 4, 1, 8))
-                if pkt.get("found") or pkt.get("text"):
+                if pkt.get("found"):
                     from tokensafe.mcp._shared import _remember_read_window
                     for abs_p, lo, hi in pkt.get("delivered_windows") or []:
                         try:

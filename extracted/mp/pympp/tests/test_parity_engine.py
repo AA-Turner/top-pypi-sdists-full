@@ -16,6 +16,7 @@ import httpx
 import pytest
 
 from mpp import Challenge, Credential, Receipt
+from mpp.client import ANY_ORIGIN
 from mpp.errors import MalformedCredentialError
 from mpp.methods.evm import BASE_SEPOLIA_USDC
 from mpp.methods.evm import server as evm_server
@@ -83,6 +84,7 @@ class TestSharedStore:
         assert evm.x402._store is store  # type: ignore[attr-defined]
         assert {method.key for method in server.methods} == {"tempo/charge", "evm/charge"}
 
+    @pytest.mark.no_default_store
     async def test_tempo_route_of_a_multi_method_server_uses_the_store(self) -> None:
         from mpp.errors import CredentialReplayedError
 
@@ -514,11 +516,14 @@ class TestClientRuntime:
         )
 
     def test_nested_methods_are_flattened(self) -> None:
-        from mpp.client import Mpp as ClientMpp
+        from mpp.client import PaymentClient as ClientMpp
 
         first, second = self._method(), self._method()
         assert PaymentRuntime(cast(Any, [[first], [[second]]])).methods == (first, second)
-        assert ClientMpp(methods=[first, [second]]).methods == (first, second)
+        assert ClientMpp(methods=[first, [second]], allowed_origins=ANY_ORIGIN).methods == (
+            first,
+            second,
+        )
         with pytest.raises(TypeError, match="not a client payment method"):
             PaymentRuntime([object()])  # type: ignore[list-item]
         with pytest.raises(TypeError, match="not a client payment method"):

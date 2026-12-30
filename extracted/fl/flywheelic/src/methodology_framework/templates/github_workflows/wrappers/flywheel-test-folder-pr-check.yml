@@ -1,0 +1,28 @@
+name: Flywheel test-folder PR check wrapper
+
+# Managed by Flywheel; do not edit by hand.
+
+on:
+  workflow_call:
+    inputs:
+      stories_dir:
+        description: "Repo-relative stories root"
+        required: false
+        type: string
+        default: "docs/stories"
+
+jobs:
+  version-guard:
+    uses: ./.github/workflows/flywheel-version-guard.yml
+    with:
+      wrapper_file: .github/workflows/flywheel-test-folder-pr-check.yml
+
+  test-folder-pr-check:
+    needs: version-guard
+    permissions:
+      contents: read
+    uses: invoice-cloud/Flywheel/.github/workflows/test-folder-pr-check.yml@v1.4.0
+    with:
+      stories_dir: ${{ inputs.stories_dir }}
+      install_from_local: false
+      flywheel_version: "1.4.0"

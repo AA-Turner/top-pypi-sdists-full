@@ -98,9 +98,9 @@ def _download_passes(host: str | None, path: str, http_method: str) -> bool:
     if sandbox is not None and sandbox.mode in FROM_TRACE_MODES:
         raise service_calls.refuse(
             SlackCallRefusedError(
-                f"A download of {host}{path} was held back during replay: the "
+                f"A download of {host}{path} was held back during a scenario run: the "
                 f"Slack sandbox runs in {sandbox.mode} mode, and the original trace "
-                "recorded no file contents to answer it with. Replay with "
+                "recorded no file contents to answer it with. Run with "
                 f'sandboxes={{"slack": "{READ_REAL_WRITE_FAKE}"}} to download '
                 "the real file."
             )
@@ -145,7 +145,7 @@ def run_slack_call(
     if client is None:
         raise service_calls.refuse(
             service_calls.ServiceCallHeldBackError(
-                f"{method} was held back during replay: no Bitfab client is set up."
+                f"{method} was held back during a scenario run: no Bitfab client is set up."
             )
         )
     given = {name: value for name, value in params.items() if value is not None}
@@ -534,7 +534,7 @@ def _outside_api(host: str | None, path: str, params: Any) -> tuple[str, str]:
     raise service_calls.refuse(
         SlackCallRefusedError(
             f"A request to {host}{path} was held back during "
-            "replay so it never reaches Slack: the Slack sandbox is on, and it "
+            "a scenario run so it never reaches Slack: the Slack sandbox is on, and it "
             "answers Slack's Web API, incoming webhooks, response_url posts, and "
             "its own file upload addresses only."
         )
@@ -600,7 +600,7 @@ def _refuse_elsewhere(host: str, path: str, method: str) -> None:
     ):
         raise service_calls.refuse(
             SlackCallRefusedError(
-                f"{host}{path} was held back during replay so it never reaches "
+                f"{host}{path} was held back during a scenario run so it never reaches "
                 "Slack: the Slack sandbox is on, and this call was made by a Slack "
                 "client the SDK does not answer for. It answers slack_sdk's "
                 "WebClient, AsyncWebClient and webhook clients, and requests, and "

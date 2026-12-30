@@ -17,6 +17,8 @@ Reglas, las mismas que tenían las `@property` de `Chat` que recorrían los mens
 - `last_outgoing_message`: el último que salió, sin notas del sistema.
 - `first_outgoing_message_at`: el primero que salió. Vacío = nunca respondimos, que es lo que
   `is_first_message` calculaba recorriendo todo el historial.
+- Comentarios de Instagram (`is_instagram_comment_side_note`): lo que sale bajo un comentario no es
+  un saliente y una reacción sobre él no es actividad del cliente; ambos pueden ser `last_message`.
 """
 from __future__ import annotations
 
@@ -52,12 +54,26 @@ SUMMARY_FIELDS = (
 )
 
 
+def is_instagram_comment_side_note(message: ChattyMessage) -> bool:
+    """What happens on a comment and is not the conversation: what goes out under it (nothing was sent to the
+    person's inbox) and a reaction on it (it does not let the business write to them)."""
+    return message.context.instagram_comment is not None and (
+        message.is_outgoing or message.type == MessageType.REACTION
+    )
+
+
+def counts_as_outgoing_activity(message: ChattyMessage) -> bool:
+    """Un mensaje que salió a la persona."""
+    return message.is_outgoing and not is_instagram_comment_side_note(message)
+
+
 def counts_as_incoming_activity(message: ChattyMessage) -> bool:
     """Un mensaje del cliente que cuenta para las ventanas: no historial importado."""
     return (
         message.is_incoming_message
         and message.type != MessageType.CENTRAL
         and message.subtype != MessageSubtype.COEXISTENCE_IMPORT
+        and not is_instagram_comment_side_note(message)
     )
 
 
@@ -108,7 +124,7 @@ class ChatSummary(BaseModel):
                 if not message.referral.is_default:
                     updates["free_template_window_expire_date"] = created_at + FREE_TEMPLATE_WINDOW
 
-        if message.is_outgoing:
+        if counts_as_outgoing_activity(message):
             current_outgoing_at = self.last_outgoing_message.created_at if self.last_outgoing_message else None
             if _is_newer(created_at, current_outgoing_at):
                 updates["last_outgoing_message"] = OutgoingMessageSummary.from_message(message)

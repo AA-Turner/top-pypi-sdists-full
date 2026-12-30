@@ -1,8 +1,10 @@
+# Python internals
 from http import HTTPStatus
 from typing import Any
 from urllib.parse import quote
 from uuid import UUID
 
+# Other libraries
 import httpx
 
 from ... import errors
@@ -16,6 +18,7 @@ def _get_kwargs(
     workspace_id: UUID,
     job_id: UUID,
 ) -> dict[str, Any]:
+
     _kwargs: dict[str, Any] = {
         "method": "post",
         "url": "/api/v1/workspaces/{workspace_id}/jobs/{job_id}/-pause".format(
@@ -102,8 +105,6 @@ def sync_detailed(
     covering the whole period. A deploy that removes the schedule also removes the pause;
     otherwise a deploy leaves it alone. The public URL is untouched. Idempotent.
 
-    Requires the developer role (or higher) in the workspace.
-
     Args:
         workspace_id (UUID):
         job_id (UUID):
@@ -147,8 +148,6 @@ def sync(
     covering the whole period. A deploy that removes the schedule also removes the pause;
     otherwise a deploy leaves it alone. The public URL is untouched. Idempotent.
 
-    Requires the developer role (or higher) in the workspace.
-
     Args:
         workspace_id (UUID):
         job_id (UUID):
@@ -186,8 +185,6 @@ async def asyncio_detailed(
     `next_scheduled_run_at` keeps advancing while the job is paused, so resuming produces one run
     covering the whole period. A deploy that removes the schedule also removes the pause;
     otherwise a deploy leaves it alone. The public URL is untouched. Idempotent.
-
-    Requires the developer role (or higher) in the workspace.
 
     Args:
         workspace_id (UUID):
@@ -229,8 +226,6 @@ async def asyncio(
     `next_scheduled_run_at` keeps advancing while the job is paused, so resuming produces one run
     covering the whole period. A deploy that removes the schedule also removes the pause;
     otherwise a deploy leaves it alone. The public URL is untouched. Idempotent.
-
-    Requires the developer role (or higher) in the workspace.
 
     Args:
         workspace_id (UUID):

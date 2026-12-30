@@ -1,7 +1,7 @@
 
 [workspace]
 resolver = "2"
-members = ["crates/*", "crates/chik-sdk-types/derive", "crates/chik-sdk-bindings/binky", "crates/chik-sdk-bindings/binky-macro", "pyo3"]
+members = ["crates/*", "chik-rue/*", "crates/chik-sdk-types/derive", "crates/chik-sdk-bindings/binky", "crates/chik-sdk-bindings/binky-macro", "pyo3"]
 
 [workspace.package]
 readme = "README.md"
@@ -47,19 +47,19 @@ format_push_string = "allow"
 implicit_hasher = "allow"
 
 [workspace.dependencies]
-chik-wallet-sdk = { version = "0.39.0", path = "." }
-chik-sdk-client = { version = "0.39.0", path = "./crates/chik-sdk-client" }
-chik-sdk-driver = { version = "0.39.0", path = "./crates/chik-sdk-driver" }
-chik-sdk-signer = { version = "0.39.0", path = "./crates/chik-sdk-signer" }
-chik-sdk-test = { version = "0.39.0", path = "./crates/chik-sdk-test" }
-chik-sdk-types = { version = "0.39.0", path = "./crates/chik-sdk-types" }
-chik-sdk-derive = { version = "0.39.0", path = "./crates/chik-sdk-types/derive" }
-chik-sdk-utils = { version = "0.39.0", path = "./crates/chik-sdk-utils" }
-chik-sdk-coinset = { version = "0.39.0", path = "./crates/chik-sdk-coinset" }
-chik-sdk-daemon = { version = "0.39.0", path = "./crates/chik-sdk-daemon" }
-chik-sdk-bindings = { version = "0.39.0", path = "./crates/chik-sdk-bindings" }
-binky = { version = "0.39.0", path = "./crates/chik-sdk-bindings/binky" }
-binky-macro = { version = "0.39.0", path = "./crates/chik-sdk-bindings/binky-macro" }
+chik-wallet-sdk = { version = "0.40.0", path = "." }
+chik-sdk-client = { version = "0.40.0", path = "./crates/chik-sdk-client" }
+chik-sdk-driver = { version = "0.40.0", path = "./crates/chik-sdk-driver" }
+chik-sdk-signer = { version = "0.40.0", path = "./crates/chik-sdk-signer" }
+chik-sdk-test = { version = "0.40.0", path = "./crates/chik-sdk-test" }
+chik-sdk-types = { version = "0.40.0", path = "./crates/chik-sdk-types" }
+chik-sdk-derive = { version = "0.40.0", path = "./crates/chik-sdk-types/derive" }
+chik-sdk-utils = { version = "0.40.0", path = "./crates/chik-sdk-utils" }
+chik-sdk-coinset = { version = "0.40.0", path = "./crates/chik-sdk-coinset" }
+chik-sdk-daemon = { version = "0.40.0", path = "./crates/chik-sdk-daemon" }
+chik-sdk-bindings = { version = "0.40.0", path = "./crates/chik-sdk-bindings" }
+binky = { version = "0.40.0", path = "./crates/chik-sdk-bindings/binky" }
+binky-macro = { version = "0.40.0", path = "./crates/chik-sdk-bindings/binky-macro" }
 chik-ssl = "0.54.0"
 chik-protocol = "0.54.0"
 chik-consensus = "0.54.0"
@@ -128,9 +128,9 @@ console_error_panic_hook = "0.1.7"
 prettytable-rs = "0.10.0"
 clap = "4.5.50"
 bincode = "2.0.1"
-rue-compiler = "0.12.0"
+chik-rue-compiler = { version = "0.12.0", path = "chik-rue/compiler" }
 rue-options = "0.12.0"
-rue-lir = "0.12.0"
+chik-rue-lir = { version = "0.12.0", path = "chik-rue/lir" }
 colored = "3.1.1"
 
 [profile.release]
@@ -142,7 +142,3 @@ strip = "symbols"
 inherits = "release"
 strip = "debuginfo"
 
-# Third-party crates such as the Rue frontend declare `clvmr`, while this graph uses `clvkr`.
-# The shim re-exports `clvkr` under that name, so one VM implementation is shared instead of two.
-[patch.crates-io]
-clvmr = { path = "vendor/clvmr-shim" }

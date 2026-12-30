@@ -11,6 +11,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from probe.foundation.safe_warn import safe_warn as _diagnostics
+from probe.generated.samples import TokenCount
 from probe.sdk.catalog.environments import RunEnvironments
 from probe.sdk.catalog.vocab import Provider
 from probe.sdk.run.samples.points import TrainingGuard
@@ -187,7 +188,7 @@ def start_session(project_name: Any, experiment_name: Any, config: Any) -> VerlS
             )
         session = VerlSession(run, is_owner=is_owner, floor=floor)
         _rl_owner.setup_pause(run, session.guard)  # the fit loop's metrics row ends each step (`log_metrics`)
-        session.samples.plan(producers=[PRODUCER])
+        session.samples.plan(producers=[PRODUCER], token_count=TokenCount.GENERATED)
         refuse_commands(session.samples, COMMAND_REFUSAL)
         session.wraps.install()
         install_phase_timer(get_phase_clock)

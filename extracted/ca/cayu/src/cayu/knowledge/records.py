@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
+from hashlib import sha256
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -158,6 +159,7 @@ class KnowledgeRevisionConflict(RuntimeError):
         *,
         expected_revision: int | None,
         actual_revision: int | None,
+        recreated: bool = False,
     ) -> None:
         self.entry_id = _knowledge_entry_id(entry_id)
         if expected_revision is not None:
@@ -166,8 +168,14 @@ class KnowledgeRevisionConflict(RuntimeError):
             _validate_knowledge_revision(actual_revision, "actual_revision")
         self.expected_revision = expected_revision
         self.actual_revision = actual_revision
+        #: The revision has the expected number, but isn't the one that was read: the entry
+        #: was deleted for good and another was created under its ID.
+        self.recreated = recreated
         super().__init__(
-            f"Knowledge entry {self.entry_id!r} revision conflict: expected "
+            f"Knowledge entry {self.entry_id!r} revision conflict: revision "
+            f"{self.actual_revision!r} isn't the one that was read."
+            if recreated
+            else f"Knowledge entry {self.entry_id!r} revision conflict: expected "
             f"{self.expected_revision!r}, found {self.actual_revision!r}."
         )
 
@@ -213,6 +221,13 @@ def _require_entry_validity_not_future(entry: KnowledgeEntry) -> None:
     """Refuse an entry being written with a future observation or confirmation time."""
 
     _require_validity_not_future(entry.basis, last_confirmed_at=entry.last_confirmed_at)
+
+
+# Digests over these records are stored (publications, activations, proposed merges), and a
+# later release takes them again from what it reads. So a field added to one of them, or to a
+# record nested in one, gets a default that means "not set" and is left out while it has it:
+#     new_field: str | None = Field(default=None, exclude_if=lambda value: value is None)
+# The release before can then also read a row that doesn't set it.
 
 
 class KnowledgeBasisItem(BaseModel):
@@ -1068,6 +1083,15 @@ def copy_knowledge_revision_refs(
         reference = item.model_copy(deep=True)
         copied[(reference.entry_id, reference.revision)] = reference
     return tuple(copied[key] for key in sorted(copied))
+
+
+def knowledge_revision_sha256(entry: KnowledgeEntry) -> str:
+    """The digest of one exact revision, everything the entry holds included. An ID that was
+    deleted for good can be used again, and its revisions start over, so an ID and a revision
+    number alone may come to name another entry."""
+
+    document = canonical_durable_json_bytes(entry.model_dump(mode="json"), "knowledge revision")
+    return sha256(document).hexdigest()
 
 
 def copy_knowledge_entry(entry: KnowledgeEntry) -> KnowledgeEntry:

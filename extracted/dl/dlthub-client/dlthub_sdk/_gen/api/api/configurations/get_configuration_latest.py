@@ -1,8 +1,10 @@
+# Python internals
 from http import HTTPStatus
 from typing import Any
 from urllib.parse import quote
 from uuid import UUID
 
+# Other libraries
 import httpx
 
 from ... import errors
@@ -15,6 +17,7 @@ from ...types import Response
 def _get_kwargs(
     workspace_id: UUID,
 ) -> dict[str, Any]:
+
     _kwargs: dict[str, Any] = {
         "method": "get",
         "url": "/api/v1/workspaces/{workspace_id}/configurations/latest".format(
@@ -84,8 +87,6 @@ def sync_detailed(
 
     Gets the latest and therefore active configuration for a workspace.
 
-    Requires the viewer role (or higher) in the workspace.
-
     Args:
         workspace_id (UUID):
 
@@ -116,8 +117,6 @@ def sync(
 
     Gets the latest and therefore active configuration for a workspace.
 
-    Requires the viewer role (or higher) in the workspace.
-
     Args:
         workspace_id (UUID):
 
@@ -142,8 +141,6 @@ async def asyncio_detailed(
     """GetLatestConfiguration
 
     Gets the latest and therefore active configuration for a workspace.
-
-    Requires the viewer role (or higher) in the workspace.
 
     Args:
         workspace_id (UUID):
@@ -172,8 +169,6 @@ async def asyncio(
     """GetLatestConfiguration
 
     Gets the latest and therefore active configuration for a workspace.
-
-    Requires the viewer role (or higher) in the workspace.
 
     Args:
         workspace_id (UUID):

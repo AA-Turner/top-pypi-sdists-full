@@ -311,10 +311,10 @@ def _replay_assignment() -> dict[str, Any] | None:
     except (OSError, ValueError):
         warn_once(
             f"livekit-replay-assignment-unreadable:{path}",
-            f"This LiveKit simulation asked Bitfab to replay a recorded call from "
+            f"This LiveKit simulation asked Bitfab to run a recorded call from "
             f"{path}, but that file could not be read, so the call is recorded as "
             "a new call instead. Run the agent on the machine that started the "
-            "replay, which is what lk agent simulate does when you pass it the "
+            "run, which is what lk agent simulate does when you pass it the "
             "agent's entrypoint.",
         )
         return None
@@ -1125,7 +1125,7 @@ class _SessionRecorder:
                 f"livekit-conversation-too-large:{self._key}",
                 f'The conversation before a "{self._key}" turn is more than one '
                 f"span can carry, so Bitfab recorded only its most recent "
-                f"{len(kept)} of {len(history)} items. A replay of that turn "
+                f"{len(kept)} of {len(history)} items. A scenario run of that turn "
                 "starts from those.",
             )
         value: dict[str, Any] = {"items": kept, "agent": _agent_name(agent)}
@@ -1188,11 +1188,13 @@ class _SessionRecorder:
             failure = replay.exception()
             reason = failure or replay.result()["error"]
             message = (
-                "Bitfab could not start the replay of this call, so the call was "
+                "Bitfab could not start the scenario run of this call, so the call was "
                 f"not run: {reason}"
             )
             with contextlib.suppress(Exception):
-                get_job_context().shutdown(reason="Bitfab could not start the replay")
+                get_job_context().shutdown(
+                    reason="Bitfab could not start the scenario run"
+                )
             if failure is not None:
                 raise RuntimeError(message)
             logger.error(message)
@@ -1352,7 +1354,7 @@ class _SessionRecorder:
 
 
 class BitfabLiveKitIntegration:
-    """Experimental tracing and per-turn replay for LiveKit Agents voice agents.
+    """Experimental tracing and running single turns again for LiveKit Agents voice agents.
 
     This API may change before it is stable.
     """
@@ -1383,11 +1385,11 @@ class BitfabLiveKitIntegration:
         """Trace an ``AgentSession`` and return the same session.
 
         Call it before ``session.start(agent, room=...)``. Each user turn
-        becomes one trace under this integration's key: a replayable root
+        becomes one trace under this integration's key: a runnable root
         ``agent`` span whose input is what the user said and whose output is
         the agent's reply messages and tool calls, with one ``llm`` span per
         LLM call and one ``function`` span per tool call beneath it. The
-        conversation before the turn is recorded on the root, so a replay
+        conversation before the turn is recorded on the root, so a scenario run
         starts from the same history. Replies with no user input of their own
         (``say()``, the reply after a handoff) join the open turn; a greeting
         before the first user turn is not recorded.
@@ -1414,7 +1416,7 @@ class BitfabLiveKitIntegration:
                 ``replay_calls`` puts it in the scenario it runs for this call.
                 A dict of plain JSON values, copied when you pass it. Never put
                 credentials in it: it is stored on the call's trace and sent to
-                LiveKit on replay. Recorded only on real calls, with
+                LiveKit during a scenario run. Recorded only on real calls, with
                 ``call_trace_function_key`` set and inside a LiveKit job. A
                 value that is not plain JSON is left out with a warning.
 
@@ -1439,9 +1441,9 @@ class BitfabLiveKitIntegration:
         build_session: Builder,
         build_agent: Builder,
     ) -> Callable[[str], Awaitable[dict[str, Any]]]:
-        """Build the replay registry entry point that runs one recorded turn.
+        """Build the scenario registry entry point that runs one recorded turn.
 
-        Register what it returns in a ``ReplayRegistry`` under this
+        Register what it returns in a ``ScenarioRegistry`` under this
         integration's key. For each recorded turn it builds a session and an
         agent with your own builders (the ones production uses), restores the
         conversation recorded before the turn, starts the session with no room
@@ -1449,20 +1451,20 @@ class BitfabLiveKitIntegration:
         agent's current instructions, tools, ``llm_node`` and LLM produce a new
         reply. Tool calls run live unless ``mock_tools_on_replay`` mocks them,
         which returns their recorded results without running; a mocked tool
-        call with no recording fails the replay item, unless
+        call with no recording fails the scenario run, unless
         ``mock_tools_on_replay`` is ``"recorded-or-placeholder"``, which answers
         it with a placeholder result, or ``"recorded-or-live"``, which runs the
         live tool, or a mapping that picks an answer for that tool. The agent's ``on_enter`` does not run
-        during a replay. A turn recorded inside a LiveKit job replays inside a
+        during a scenario run. A turn recorded inside a LiveKit job runs inside a
         stand-in job with the recorded job ID and dispatch metadata, so
         builders that read ``get_job_context().job.metadata`` get the same call
         setup as production.
 
         Args:
             build_session: Returns the ``AgentSession`` (or an awaitable of one)
-                configured as in production. Called once per replayed turn.
+                configured as in production. Called once per turn that is run.
             build_agent: Returns the ``Agent`` (or an awaitable of one) the turn
-                starts with. Called once per replayed turn.
+                starts with. Called once per turn that is run.
 
         Returns:
             An async function taking the recorded user input and returning the
@@ -1508,10 +1510,10 @@ class BitfabLiveKitIntegration:
         if not self._trace_each_turn:
             replay_turn._bitfab_nothing_to_replay = (  # type: ignore[attr-defined]
                 "A LiveKit turn that ran inside another trace, such as its whole "
-                "call's, is recorded in that trace and cannot be replayed on its own. Pass "
+                "call's, is recorded in that trace and cannot be run again on its own. Pass "
                 f'get_livekit_integration("{self._trace_function_key}", '
                 "trace_each_turn=True) and record again to give each turn a trace of "
-                "its own, or replay the trace the turn ran in."
+                "its own, or run the trace the turn ran in."
             )
         return replay_turn
 
@@ -1524,9 +1526,9 @@ class BitfabLiveKitIntegration:
         max_user_turns: int = 30,
         on_simulation_end: Callable[[SimulationContext], Any] | None = None,
     ) -> Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]:
-        """Build the replay registry entry point that runs a whole simulated call.
+        """Build the scenario registry entry point that runs a whole simulated call.
 
-        Register what it returns in a ``ReplayRegistry`` under the
+        Register what it returns in a ``ScenarioRegistry`` under the
         integration's ``call_trace_function_key`` (its own key when that is
         not set), and seed one Bitfab scenario per LiveKit scenario
         with ``client.seed_scenario(key, kwargs={"scenario": scenario}, ...)``.
@@ -1542,7 +1544,7 @@ class BitfabLiveKitIntegration:
 
         Every run is a new conversation, so tools run live as your builders
         configure them and are never answered from a recording; point the
-        builders at test backends. Outside a replay it opens its own trace
+        builders at test backends. Outside a scenario run it opens its own trace
         under that key, with the agent's LLM and tool calls beneath it. With a
         ``call_trace_function_key`` and ``trace_each_turn=True`` set, each turn of
         the call is also its own trace under the integration's key.
@@ -1650,7 +1652,7 @@ class BitfabLiveKitIntegration:
         attempts: int = 1,
         **replay_options: Any,
     ) -> ReplayResult:
-        """Replay whole calls through LiveKit's own simulator, ``lk agent simulate``.
+        """Run whole calls through LiveKit's own simulator, ``lk agent simulate``.
 
         Each item runs one LiveKit scenario against the agent at
         ``entrypoint`` on this machine. All the scenarios go into one ``lk
@@ -1662,7 +1664,7 @@ class BitfabLiveKitIntegration:
         - A Bitfab scenario seeded under the call key with
           ``seed_scenario(key, kwargs={"scenario": ...})`` runs that scenario.
         - A real call has no scenario, so Bitfab writes one from the call's
-          recorded transcript each time it replays it, with nothing saved and
+          recorded transcript each time it runs it, with nothing saved and
           no call to LiveKit: the simulated person plays the caller, or the
           party your agent called when the recorded output has
           ``callDirection`` ``outbound``, with the same facts and goals as in
@@ -1677,7 +1679,7 @@ class BitfabLiveKitIntegration:
         it was not recorded.
 
         The session that ``instrument()`` traces in that job runs as this
-        replay's item: it records one trace into the replay's experiment.
+        run's item: it records one trace into the run's experiment.
         Tool calls run live unless ``mock_tools_on_replay`` mocks them, which
         answers those of a recorded call from the recording. A mocked tool call
         with no recording fails the item unless ``mock_tools_on_replay`` is
@@ -1696,7 +1698,7 @@ class BitfabLiveKitIntegration:
         some, and a scenario without any gets no assertion and no verdict. Nor
         does a seeded scenario with no trace of its own, a call that did not
         finish, or an assertion someone rejected. When a verdict
-        cannot be saved, the replay still finishes, with a warning.
+        cannot be saved, the run still finishes, with a warning.
         LiveKit grading a scenario as failed does not fail its item: an item
         fails when its call did not run to the end or raised. If ``lk`` goes 30
         minutes with no call starting or finishing, it is stopped, the calls
@@ -1705,9 +1707,9 @@ class BitfabLiveKitIntegration:
         Args:
             entrypoint: Path to the agent's entrypoint file, as
                 ``lk agent simulate`` takes it.
-            trace_ids: The recorded call traces to replay. Leave it out to
+            trace_ids: The recorded call traces to run. Leave it out to
                 pick items with ``scenario_ids``, ``dataset_id``, or any other
-                selector ``replay`` takes.
+                selector ``run_scenarios`` takes.
             mode: ``"text"`` (default) or ``"audio"``, the ``lk agent
                 simulate`` subcommand to run.
             lk_command: How to run the LiveKit CLI. Defaults to ``["lk"]``.
@@ -1727,8 +1729,8 @@ class BitfabLiveKitIntegration:
                 rate limit cannot keep up, most likely in ``"audio"`` mode.
                 LiveKit also runs at most 30 simulations at once across a
                 project, and the rest wait.
-            attempts: How many times to replay each call. Defaults to 1.
-            **replay_options: Passed to ``client.replay``, such as
+            attempts: How many times to run each call. Defaults to 1.
+            **replay_options: Passed to ``client.run_scenarios``, such as
                 ``scenario_ids``, ``name``, ``code_change``,
                 ``experiment_group_id``, ``mock``, ``db_branch``, and
                 ``sandboxes``. ``dry_run`` resolves the items without starting
@@ -1747,8 +1749,8 @@ class BitfabLiveKitIntegration:
                 connection your agent opened earlier does not use it.
 
         Returns:
-            The replay's result: one item per call, whose ``result`` is the
-            replayed call's ``transcript``, ``toolCalls``, and ``endedBy``.
+            The run's result: one item per call, whose ``result`` is the
+            new call's ``transcript``, ``toolCalls``, and ``endedBy``.
 
         Raises:
             ValueError: When no call trace function key is set, when
@@ -1782,17 +1784,17 @@ class BitfabLiveKitIntegration:
         max_concurrency: int | None = None,
         adapt_scenario: AdaptScenario | None = None,
     ) -> Callable[..., Any]:
-        """Return a replay registry entry that replays whole calls through ``lk agent simulate``.
+        """Return a scenario registry entry that runs whole calls through ``lk agent simulate``.
 
         Register what it returns under the call key, and the installed
-        ``bitfab-replay`` / ``bitfab-run-scenarios`` command replays recorded
+        ``bitfab-run-scenarios`` command runs recorded
         calls, saved scenarios, and datasets exactly as ``replay_calls()`` does::
 
-            registry = ReplayRegistry().register(
+            registry = ScenarioRegistry().register(
                 "call", client, integration.simulate_call(entrypoint="src/main.py")
             )
 
-        ``bitfab-replay --registry r.py call`` then takes ``--trace-ids``,
+        ``bitfab-run-scenarios --registry r.py call`` then takes ``--trace-ids``,
         ``--scenario-ids``, ``--dataset-ids``, ``--only-with-assertions``,
         ``--attempts``, ``--resume``, ``--retry-errored``, and ``--cloud``.
         ``--concurrency`` sets how many calls LiveKit runs at once, overriding
@@ -1800,7 +1802,7 @@ class BitfabLiveKitIntegration:
         answers those of a recorded call from the recording. A registry ``adapt_inputs``
         option is called with each call's recorded inputs, ``[scenario, job]``,
         and returns them with the scenario to run, which is how a registry
-        fills in ``userdata`` at replay time; it may not change the job, and a
+        fills in ``userdata`` when a scenario runs; it may not change the job, and a
         dry run leaves it out. Calling the returned function
         directly raises: each call runs in a LiveKit job. This API may change
         before it is stable.
@@ -1826,7 +1828,7 @@ class BitfabLiveKitIntegration:
 
         Raises:
             ValueError: When no call trace function key is set, or when
-                ``max_concurrency`` is not between 1 and 20. At replay time, for
+                ``max_concurrency`` is not between 1 and 20. When it runs, for
                 the same options ``replay_calls()`` refuses.
         """
         call_key = self._required_call_key("simulate_call()")
@@ -1873,8 +1875,8 @@ class BitfabLiveKitIntegration:
 
         The trace goes under the integration's ``call_trace_function_key`` in
         the shape ``instrument()`` records a real call, so ``simulate_call()``,
-        ``replay_calls()``, and ``run_call()`` replay it like any recorded call:
-        the replay's scenario is written from the imported transcript, and
+        ``replay_calls()``, and ``run_call()`` run it like any recorded call:
+        the simulated scenario is written from the imported transcript, and
         every tool ``mock_tools_on_replay`` mocks is answered with the result or
         error the report holds. Its root input carries the
         job (job ID, room, ``job_metadata``, ``replay_userdata``), its output
@@ -1887,7 +1889,7 @@ class BitfabLiveKitIntegration:
         the case it was sent, as it does for every recorded call. TTS markup such as
         ``<expr type="break" .../>`` is left out of the agent's lines. Nothing
         runs and no LLM is called. A call whose other party never spoke is
-        imported, with a warning that it cannot be replayed. Call from
+        imported, with a warning that it cannot be run again. Call from
         synchronous code: from inside a running event loop it raises.
 
         Args:
@@ -1898,15 +1900,15 @@ class BitfabLiveKitIntegration:
             job_metadata: The job's dispatch metadata, which reports leave out:
                 the string your agent reads from ``ctx.job.metadata``, or a
                 dict, stored as its JSON. Omitted, the job has empty metadata.
-            replay_userdata: What a replay hands the agent as the scenario's
+            replay_userdata: What a scenario run hands the agent as the scenario's
                 ``userdata``, as ``instrument(session, replay_userdata=)``
                 records it. Must be a dict of plain JSON values; anything else
                 is left out with a warning.
             call_direction: ``"outbound"`` when the agent placed the call, so a
-                replay casts the simulated person as the party it called;
+                scenario run casts the simulated person as the party it called;
                 ``"inbound"`` or omitted casts them as the caller.
             agent_expectations: What the agent should have done in this call,
-                in your words. A replay gives it to LiveKit to grade the call
+                in your words. A scenario run gives it to LiveKit to grade the call
                 against, and saves LiveKit's verdict on it. Omitted, LiveKit's
                 grading is not saved.
             name: The trace's title. Defaults to ``LiveKit conversation <id>``,
@@ -1918,7 +1920,7 @@ class BitfabLiveKitIntegration:
                 every import adds a new trace.
             turns: Also record each user turn as its own trace under the
                 integration's key, as ``instrument()`` records a real call's
-                turns, so ``run_turn()`` replays one turn on its own: the turn
+                turns, so ``run_turn()`` can run one turn on its own: the turn
                 starts from the conversation before it, and its tools are
                 answered from the report. Each turn's trace links to its span
                 in the call's trace, and importing again finds the same turn
@@ -1932,7 +1934,7 @@ class BitfabLiveKitIntegration:
                 ``redact`` is applied to what it returns.
 
         Returns:
-            The trace ID, usable with ``bitfab-replay --trace-ids``.
+            The trace ID, usable with ``bitfab-run-scenarios --trace-ids``.
 
         Raises:
             ValueError: Without a ``call_trace_function_key``, for a report
@@ -2027,7 +2029,7 @@ class BitfabLiveKitIntegration:
             warn_once(
                 f"livekit-import-unreplayable:{external or conversation}",
                 f"Bitfab imported LiveKit call {conversation}, but its transcript has "
-                "no line from the other party, so it cannot be replayed: a replay "
+                "no line from the other party, so it cannot be run again: a scenario run "
                 "writes the simulated person's part from what they said. Seed a "
                 "scenario for the call key to test this situation instead.",
             )
@@ -2306,7 +2308,7 @@ class BitfabLiveKitIntegration:
     def _required_call_key(self, caller: str) -> str:
         if self._call_trace_function_key is None:
             raise ValueError(
-                f"{caller} replays whole calls, so it needs an integration made "
+                f"{caller} runs whole calls, so it needs an integration made "
                 "with call_trace_function_key."
             )
         return self._call_trace_function_key
@@ -2491,24 +2493,24 @@ class BitfabLiveKitIntegration:
             if fixture is not None:
                 warn_once(
                     f"livekit-replay-conversation-unavailable:{self._trace_function_key}",
-                    f'A replayed "{self._trace_function_key}" turn had a recorded '
-                    "conversation that was too large to keep, so it replays without "
+                    f'A "{self._trace_function_key}" turn being run again had a recorded '
+                    "conversation that was too large to keep, so it runs without "
                     "the earlier turns.",
                 )
             return
         if fixture.get("droppedItems"):
             warn_once(
                 f"livekit-replay-conversation-trimmed:{self._trace_function_key}",
-                f'A replayed "{self._trace_function_key}" turn had a conversation '
-                "too large to record in full, so it replays with only the most "
+                f'A "{self._trace_function_key}" turn being run again had a conversation '
+                "too large to record in full, so it runs with only the most "
                 f"recent {len(fixture['items'])} items.",
             )
         if fixture.get("agent") not in (None, _agent_name(agent)):
             warn_once(
                 f"livekit-replay-agent-differs:{self._trace_function_key}",
-                f'A replayed "{self._trace_function_key}" turn was recorded while '
+                f'A "{self._trace_function_key}" turn being run again was recorded while '
                 f"{fixture['agent']} was the active agent, but build_agent returned "
-                f"{_agent_name(agent)}, so the replay runs with that agent.",
+                f"{_agent_name(agent)}, so the scenario run uses that agent.",
             )
         restored = lk_llm.ChatContext.from_dict({"items": fixture["items"]})
         await agent.update_chat_ctx(restored, exclude_invalid_function_calls=False)
@@ -2637,7 +2639,7 @@ def _check_max_concurrency(max_concurrency: Any) -> None:
 
 CALL_IN_ANOTHER_TRACE = (
     "A LiveKit whole call that ran inside another trace is recorded only in that "
-    "trace and cannot be replayed on its own. Replay the trace around it, or start "
+    "trace and cannot be run again on its own. Run the trace around it, or start "
     "the session outside that trace and record again."
 )
 

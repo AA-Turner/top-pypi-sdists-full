@@ -6,6 +6,8 @@
 
 use regex::{Regex, RegexBuilder};
 
+use crate::builtins::limits::MAX_OPERAND_DEPTH;
+
 /// Comparison sign of a numeric test argument (`+N`, `-N`, `N`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Cmp {
@@ -50,9 +52,9 @@ pub(super) enum NewerRef {
 
 #[derive(Debug)]
 pub(super) enum Expr {
-    And(Box<Expr>, Box<Expr>),
-    Or(Box<Expr>, Box<Expr>),
-    Comma(Box<Expr>, Box<Expr>),
+    And(Vec<Expr>),
+    Or(Vec<Expr>),
+    Comma(Vec<Expr>),
     Not(Box<Expr>),
     Const(bool),
     Name {
@@ -132,16 +134,15 @@ pub(super) enum Expr {
 
 impl Expr {
     fn and(a: Expr, b: Expr) -> Expr {
-        Expr::And(Box::new(a), Box::new(b))
+        Expr::And(vec![a, b])
     }
 
     /// Visit every node.
     pub(super) fn walk<'a>(&'a self, f: &mut dyn FnMut(&'a Expr)) {
         f(self);
         match self {
-            Expr::And(a, b) | Expr::Or(a, b) | Expr::Comma(a, b) => {
-                a.walk(f);
-                b.walk(f);
+            Expr::And(sides) | Expr::Or(sides) | Expr::Comma(sides) => {
+                sides.iter().for_each(|side| side.walk(f));
             }
             Expr::Not(a) | Expr::ToFile { action: a, .. } => a.walk(f),
             _ => {}
@@ -151,9 +152,8 @@ impl Expr {
     pub(super) fn walk_mut(&mut self, f: &mut dyn FnMut(&mut Expr)) {
         f(self);
         match self {
-            Expr::And(a, b) | Expr::Or(a, b) | Expr::Comma(a, b) => {
-                a.walk_mut(f);
-                b.walk_mut(f);
+            Expr::And(sides) | Expr::Or(sides) | Expr::Comma(sides) => {
+                sides.iter_mut().for_each(|side| side.walk_mut(f));
             }
             Expr::Not(a) | Expr::ToFile { action: a, .. } => a.walk_mut(f),
             _ => {}
@@ -192,7 +192,8 @@ pub(super) struct Parsed {
 
 /// Identity the ownership tests compare against (the single virtual user).
 pub(super) struct Identity<'a> {
-    pub username: &'a str,
+    /// `None` accepts every name, for analysis: only the shell knows its user.
+    pub username: Option<&'a str>,
     pub uid: u64,
     pub gid: u64,
 }
@@ -214,6 +215,8 @@ struct Parser<'a> {
     next_id: usize,
     ident: &'a Identity<'a>,
     out_files: Vec<String>,
+    /// Open parentheses and negations.
+    depth: usize,
 }
 
 type PResult<T> = std::result::Result<T, String>;
@@ -232,7 +235,12 @@ pub(super) fn parse(args: &[String], ident: &Identity<'_>) -> PResult<Parsed> {
             "-P" => opts.follow = Follow::Never,
             "-H" => opts.follow = Follow::Roots,
             "-L" => opts.follow = Follow::Always,
-            "-D" => i += 1,
+            "-D" => {
+                i += 1;
+                if i == args.len() {
+                    return Err("find: Missing argument after the -D option.\n".to_string());
+                }
+            }
             a if a.starts_with("-O") && a[2..].chars().all(|c| c.is_ascii_digit()) => {}
             _ => break,
         }
@@ -251,6 +259,7 @@ pub(super) fn parse(args: &[String], ident: &Identity<'_>) -> PResult<Parsed> {
         paths.push(".".to_string());
     }
     let mut p = Parser {
+        depth: 0,
         toks: &args[i..],
         pos: 0,
         opts,
@@ -357,7 +366,7 @@ fn parse_perm(arg: &str) -> PResult<Expr> {
             .ok()
             .filter(|m| *m <= 0o7777)
     } else {
-        crate::builtins::fileops::apply_symbolic_mode(mode_str, 0)
+        crate::builtins::chmod::apply_mode(mode_str, 0, false, 0)
     };
     match mode {
         Some(mode) => Ok(Expr::Perm { mode, kind }),
@@ -463,6 +472,14 @@ fn translate_regex(pat: &str, ty: RegexType) -> String {
     out
 }
 
+/// One operand stands for itself, more are joined by their operator.
+fn joined(mut sides: Vec<Expr>, join: fn(Vec<Expr>) -> Expr) -> Expr {
+    if sides.len() == 1 {
+        return sides.remove(0);
+    }
+    join(sides)
+}
+
 impl Parser<'_> {
     fn peek(&self) -> Option<&str> {
         self.toks.get(self.pos).map(String::as_str)
@@ -490,7 +507,7 @@ impl Parser<'_> {
     }
 
     fn parse_comma(&mut self) -> PResult<Expr> {
-        let mut left = self.parse_or()?;
+        let mut sides = vec![self.parse_or()?];
         while self.peek() == Some(",") {
             self.pos += 1;
             if self.at_operand_end() {
@@ -499,14 +516,13 @@ impl Parser<'_> {
                         .to_string(),
                 );
             }
-            let right = self.parse_or()?;
-            left = Expr::Comma(Box::new(left), Box::new(right));
+            sides.push(self.parse_or()?);
         }
-        Ok(left)
+        Ok(joined(sides, Expr::Comma))
     }
 
     fn parse_or(&mut self) -> PResult<Expr> {
-        let mut left = self.parse_and()?;
+        let mut sides = vec![self.parse_and()?];
         while let Some(op @ ("-o" | "-or")) = self.peek() {
             let op = op.to_string();
             self.pos += 1;
@@ -515,14 +531,13 @@ impl Parser<'_> {
                     "find: invalid expression; you have used a binary operator '{op}' with nothing after it.\n"
                 ));
             }
-            let right = self.parse_and()?;
-            left = Expr::Or(Box::new(left), Box::new(right));
+            sides.push(self.parse_and()?);
         }
-        Ok(left)
+        Ok(joined(sides, Expr::Or))
     }
 
     fn parse_and(&mut self) -> PResult<Expr> {
-        let mut left = self.parse_unary()?;
+        let mut sides = vec![self.parse_unary()?];
         loop {
             match self.peek() {
                 Some(op @ ("-a" | "-and")) => {
@@ -534,12 +549,26 @@ impl Parser<'_> {
                         ));
                     }
                 }
-                None | Some(")" | "," | "-o" | "-or") => return Ok(left),
+                None | Some(")" | "," | "-o" | "-or") => {
+                    return Ok(joined(sides, Expr::And));
+                }
                 Some(_) => {}
             }
-            let right = self.parse_unary()?;
-            left = Expr::and(left, right);
+            sides.push(self.parse_unary()?);
         }
+    }
+
+    /// Parse something one level further down.
+    fn nested(&mut self, parse: impl FnOnce(&mut Self) -> PResult<Expr>) -> PResult<Expr> {
+        self.depth += 1;
+        if self.depth > MAX_OPERAND_DEPTH {
+            return Err(format!(
+                "find: expression nested too deeply (max {MAX_OPERAND_DEPTH} levels)\n"
+            ));
+        }
+        let expr = parse(self)?;
+        self.depth -= 1;
+        Ok(expr)
     }
 
     fn parse_unary(&mut self) -> PResult<Expr> {
@@ -551,7 +580,7 @@ impl Parser<'_> {
                 if self.at_operand_end() {
                     return Err(format!("find: expected an expression after '{tok}'\n"));
                 }
-                Ok(Expr::Not(Box::new(self.parse_unary()?)))
+                self.nested(|p| Ok(Expr::Not(Box::new(p.parse_unary()?))))
             }
             "(" => {
                 if self.peek() == Some(")") {
@@ -560,7 +589,7 @@ impl Parser<'_> {
                             .to_string(),
                     );
                 }
-                let inner = self.parse_comma()?;
+                let inner = self.nested(Self::parse_comma)?;
                 if self.take() != Some(")") {
                     return Err("find: invalid expression; I was expecting to find a ')' somewhere but did not see one.\n".to_string());
                 }
@@ -588,7 +617,7 @@ impl Parser<'_> {
 
     fn owner_arg(&mut self, pred: &str, group: bool) -> PResult<Expr> {
         let v = self.arg(pred)?;
-        let (id, name_ok) = if v == self.ident.username {
+        let (id, name_ok) = if self.ident.username.is_none_or(|name| v == name) {
             (
                 if group {
                     self.ident.gid
@@ -851,7 +880,7 @@ mod tests {
     use super::*;
 
     const ID: Identity<'static> = Identity {
-        username: "sandbox",
+        username: Some("sandbox"),
         uid: 1000,
         gid: 1000,
     };
@@ -868,18 +897,17 @@ mod tests {
         assert!(matches!(r.expr, Expr::Print { nul: false }));
         let r = p(&["a", "b", "-name", "x"]).unwrap();
         assert_eq!(r.paths, vec!["a", "b"]);
-        assert!(matches!(r.expr, Expr::And(_, _)));
+        assert!(matches!(r.expr, Expr::And(_)));
     }
 
     #[test]
     fn precedence() {
         // -a binds tighter than -o: (a b) -o c, then implicit print wraps all.
         let r = p(&["-name", "a", "-type", "f", "-o", "-name", "c"]).unwrap();
-        let Expr::And(lhs, print) = r.expr else {
+        let Expr::And(sides) = r.expr else {
             panic!("expected implicit print")
         };
-        assert!(matches!(*print, Expr::Print { .. }));
-        assert!(matches!(*lhs, Expr::Or(_, _)));
+        assert!(matches!(sides[..], [Expr::Or(_), Expr::Print { .. }]));
     }
 
     #[test]

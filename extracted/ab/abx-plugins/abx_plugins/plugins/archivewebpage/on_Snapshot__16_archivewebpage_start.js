@@ -9,7 +9,7 @@
  * (30). The page is still on about:blank, so the recorder gets every request
  * including the very first navigation.
  *
- * The hook drives AWP's popup-port message API from a single hidden extension
+ * The hook drives AWP's popup-port message API from a single background extension
  * tab (Target.createTarget at chrome-extension://${AWP_ID}/helper.html, not
  * browser.newPage()) so AWP does not auto-attach a child recorder to it. It
  * then asks AWP to create a fresh collection and start recording against the
@@ -309,7 +309,7 @@ async function main() {
     getEnvInt("CHROME_TIMEOUT", getEnvInt("TIMEOUT", 60)) * 1000
   );
 
-  console.log("starting archiveweb.page recording...");
+  console.error("starting archiveweb.page recording...");
   fs.rmSync(RECORDING_STATE_PATH, { force: true });
 
   const chromeSessionDir = pickChromeSessionDir(chromeDirCandidates);
@@ -404,19 +404,18 @@ async function main() {
         `[archivewebpage] WARN: start hook took ${elapsed}ms (budget=${budgetMs}ms)`
       );
     }
-    console.log(
+    console.error(
       `archiveweb.page recording started (coll=${handshake.collId}, tab=${handshake.targetTabId}, ${elapsed}ms)`
     );
     // This hook only attaches the recorder and saves its identity for the stop
     // hook. recording.json is coordination metadata, not captured content.
-    // Keep the stdout above, but do not call startup a successful archive:
+    // A successful start is not a successful archive:
     // interruption before export would leave a succeeded DB row without a WACZ.
     // The separate stop hook owns success after downloading the actual archive.
     emitArchiveResultRecord(
       "noresults",
       `recording started coll=${handshake.collId} tab=${handshake.targetTabId}`
     );
-    process.exit(0);
   } catch (error) {
     // Puppeteer wraps poll failures as a bare "Waiting failed" and keeps the
     // actual browser/protocol failure on error.cause.
@@ -427,7 +426,7 @@ async function main() {
     console.error(`ERROR: ${detail}`);
     if (error.stack) console.error(error.stack);
     emitArchiveResultRecord("failed", detail);
-    process.exit(1);
+    process.exitCode = 1;
   } finally {
     if (browser) {
       try {

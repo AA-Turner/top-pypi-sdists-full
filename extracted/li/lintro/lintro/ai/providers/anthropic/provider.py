@@ -26,6 +26,7 @@ from lintro.ai.exceptions import (
     AIAuthenticationError,
     AINotAvailableError,
     AIProviderError,
+    AIProviderTimeoutError,
     AIRateLimitError,
     AITurnLimitError,
 )
@@ -285,6 +286,7 @@ class _AnthropicCliTransport(CliTransport):
             )
             raise AIProviderError(f"Claude CLI reported error: {cause}{suffix}")
 
+        normalized, fragment = self.parsed_content(decoded.result)
         cost_reported = decoded.total_cost_usd is not None
         cost = (
             decoded.total_cost_usd
@@ -297,7 +299,8 @@ class _AnthropicCliTransport(CliTransport):
         )
         return (
             AIResponse(
-                content=self.substitute_parsed_json(decoded.result),
+                content=normalized,
+                json_from_prose=fragment,
                 model=model,
                 input_tokens=decoded.input_tokens,
                 output_tokens=decoded.output_tokens,
@@ -341,6 +344,9 @@ class AnthropicProvider(ApiStreamingProvider):
                 f"Anthropic rate limit exceeded: {e}",
                 retry_after=retry_after_from_exception(e),
             ) from e
+        except anthropic.APITimeoutError as e:
+            logger.debug(f"Anthropic API error: {e}")
+            raise AIProviderTimeoutError(f"Anthropic API error: {e}") from e
         except anthropic.AnthropicError as e:
             logger.debug(f"Anthropic API error: {e}")
             raise AIProviderError(

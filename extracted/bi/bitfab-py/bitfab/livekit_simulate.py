@@ -198,7 +198,7 @@ def _scenario_adapter(
         returned_job = recorded_job(args, kwargs)
         if returned_job is not None and returned_job != job:
             raise SimulateStepFailed(
-                "adapt_inputs changed the recorded job, which a replayed call does "
+                "adapt_inputs changed the recorded job, which a call that is run again does "
                 "not run with: LiveKit starts its own job. Return the job "
                 "unchanged, and put what your agent needs in the scenario's "
                 "userdata."
@@ -265,7 +265,7 @@ def _label(prefix: str, lines: Sequence[tuple[str, str]], role: str) -> str:
 
 
 def recorded_call_scenario(output: Any) -> dict[str, Any] | None:
-    """The LiveKit scenario a replay runs for a real call, written from its recorded output.
+    """The LiveKit scenario to run for a real call, written from its recorded output.
 
     The simulated person plays the caller, or with ``callDirection``
     ``"outbound"`` the party the agent phoned, with the same facts and goals
@@ -402,7 +402,7 @@ def sandbox_settings_for_job(sandboxes: Any) -> dict[str, Any] | None:
         isinstance(setting, Sandbox) for setting in sandboxes.values()
     ):
         raise ValueError(
-            "A whole-call replay runs each call in a LiveKit job, a separate process "
+            "A whole-call run puts each call in a LiveKit job, a separate process "
             "that a built sandbox cannot be sent to. Name each service's mode "
             'instead, such as sandboxes={"github": "read-real-write-fake"}, or set '
             "the sandbox on the Bitfab client in your agent."
@@ -549,6 +549,7 @@ def _finished_item(call: _PreparedCall) -> ReplayItem:
     try:
         item: ReplayItem = json.loads(call.result_path.read_text(encoding="utf-8"))
         item["trace_error"] = None
+        item["runner_error"] = None
         item["replay_error"] = None
         return item
     except Exception as error:
@@ -584,9 +585,9 @@ def _unfinished_reason(call: _PreparedCall, ended: str, detail: str) -> str:
         reason = f"{ended} before this call finished."
     else:
         reason = (
-            f"{ended} and the LiveKit job never ran the replay. The agent's session "
+            f"{ended} and the LiveKit job never started the scenario run. The agent's session "
             "needs instrument() from an integration with call_trace_function_key set "
-            "to the replayed key."
+            "to the key being run."
         )
     return f"{reason} {detail}".strip()
 
@@ -712,9 +713,9 @@ def build_livekit_simulate_launcher(
                     {
                         "id": f"bitfab-replay-{uuid.uuid4()}",
                         "name": (
-                            f"Bitfab replay of {calls[0].source}"
+                            f"Bitfab scenario run of {calls[0].source}"
                             if len(calls) == 1
-                            else f"Bitfab replay of {len(calls)} calls"
+                            else f"Bitfab scenario run of {len(calls)} calls"
                         ),
                         "scenarios": [
                             scenario_for_livekit(call.scenario) for call in calls

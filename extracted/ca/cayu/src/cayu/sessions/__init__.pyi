@@ -475,6 +475,9 @@ from cayu.sessions.records import SessionClosedConflict as SessionClosedConflict
 from cayu.sessions.records import SessionIdentity as SessionIdentity
 from cayu.sessions.records import SessionIdRetired as SessionIdRetired
 from cayu.sessions.records import SessionInputCheckpointPending as SessionInputCheckpointPending
+from cayu.sessions.records import (
+    SessionInterruptionCascadePending as SessionInterruptionCascadePending,
+)
 from cayu.sessions.records import SessionInvocationSnapshot as SessionInvocationSnapshot
 from cayu.sessions.records import SessionStateSnapshot as SessionStateSnapshot
 from cayu.sessions.records import SessionStatus as SessionStatus
@@ -538,6 +541,8 @@ from cayu.sessions.recovery import RecoveryRegistrationEvidence as RecoveryRegis
 from cayu.sessions.recovery import RecoveryRegistrationStatus as RecoveryRegistrationStatus
 from cayu.sessions.recovery import RecoveryTaskClaimEvidence as RecoveryTaskClaimEvidence
 from cayu.sessions.recovery import SessionExecutionInProgress as SessionExecutionInProgress
+from cayu.sessions.recovery import SessionOwesFiles as SessionOwesFiles
+from cayu.sessions.recovery import SessionRunEnding as SessionRunEnding
 from cayu.sessions.recovery import StaleRecoveryPlanError as StaleRecoveryPlanError
 from cayu.sessions.recovery import StartupRecoveryBlockedSession as StartupRecoveryBlockedSession
 from cayu.sessions.recovery import StartupRecoveryResult as StartupRecoveryResult
@@ -548,6 +553,7 @@ from cayu.sessions.requests import ResumeRequest as ResumeRequest
 from cayu.sessions.requests import RunRequest as RunRequest
 from cayu.sessions.rollover import SessionRollover as SessionRollover
 from cayu.sessions.rollover import SuccessorContextTooLarge as SuccessorContextTooLarge
+from cayu.sessions.rollover import UnknownToolCall as UnknownToolCall
 from cayu.sessions.store import SessionStore as SessionStore
 from cayu.sessions.summaries import EventSummary as EventSummary
 from cayu.sessions.summaries import SessionOperationalSnapshot as SessionOperationalSnapshot
@@ -916,6 +922,7 @@ __all__ = [
     "SessionInspectionIdentity",
     "SessionInspectionSummary",
     "SessionInspectionUsageSummary",
+    "SessionInterruptionCascadePending",
     "SessionInvocation",
     "SessionInvocationAdmission",
     "SessionInvocationBinding",
@@ -938,10 +945,12 @@ __all__ = [
     "SessionOperationalSnapshot",
     "SessionOrder",
     "SessionOutcome",
+    "SessionOwesFiles",
     "SessionQuery",
     "SessionQueuedMessage",
     "SessionQueuedMessagesPending",
     "SessionRollover",
+    "SessionRunEnding",
     "SessionRunFenced",
     "SessionRuntimePublicationConflict",
     "SessionStateSnapshot",
@@ -992,6 +1001,7 @@ __all__ = [
     "TranscriptSearchResult",
     "TranscriptSnapshot",
     "TurnRequest",
+    "UnknownToolCall",
     "UsageRollupQuery",
     "active_seconds",
     "active_time_limit",

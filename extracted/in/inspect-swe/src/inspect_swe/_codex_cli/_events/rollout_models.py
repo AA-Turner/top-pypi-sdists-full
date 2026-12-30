@@ -72,6 +72,14 @@ class HistoryBase(BaseModel):
     end_ordinal_exclusive: int
 
 
+class BaseInstructions(BaseModel):
+    """The instructions codex sends with every request of a thread."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    text: str = ""
+
+
 # Sub-agent threads codex starts for its own housekeeping
 _INTERNAL_SUBAGENTS = ("compact", "memory_consolidation")
 # The thread that reviews an approval request has a kind codex names itself
@@ -116,6 +124,7 @@ class SessionMetaEvent(RolloutEvent):
     # lines start at this ordinal.
     subagent_history_start_ordinal: int | None = None
     git: GitInfo | None = None
+    base_instructions: BaseInstructions | None = None
 
     @model_validator(mode="wrap")
     @classmethod
@@ -329,10 +338,11 @@ class ResponseCompaction(ResponseItem):
 
 
 class TokenUsageRecord(RolloutEvent):
-    """A ``token_usage_record`` line: the usage of one completed model response.
+    """A ``token_usage_record`` line: the usage of one model response.
 
     Codex writes it after the response's items, so it also marks where the
-    response ends. ``usage`` has the same keys as a ``token_count`` event's
+    response ends. A response codex cut off or kept no item of has the
+    record alone. ``usage`` has the same keys as a ``token_count`` event's
     ``last_token_usage``.
     """
 

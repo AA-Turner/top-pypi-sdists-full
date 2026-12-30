@@ -3,12 +3,14 @@ import collections
 import copy
 import json
 import math
+import numbers
 import os
+import re
 import tempfile
 import uuid
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
-from typing import TYPE_CHECKING, Any, Literal, TypeAlias
+from typing import TYPE_CHECKING, Any, Literal, TypeAlias, TypeVar, cast
 from urllib.parse import urlparse, uses_netloc, uses_params, uses_relative
 
 import numpy as np
@@ -31,6 +33,8 @@ except ImportError:
 if TYPE_CHECKING:
     from .features import Popup
 
+
+_T = TypeVar("_T")
 
 TypeLine: TypeAlias = Iterable[Sequence[float]]
 TypeMultiLine: TypeAlias = TypeLine | Iterable[TypeLine]
@@ -60,7 +64,7 @@ def validate_location(location: Sequence[float]) -> list[float]:
     * with size 2
     * allows indexing (i.e. has an ordering)
     * where both values are floats (or convertible to float)
-    * and both values are not NaN
+    * and both values are finite
     """
     if isinstance(location, np.ndarray) or (
         pd is not None and isinstance(location, pd.DataFrame)
@@ -94,8 +98,8 @@ def validate_location(location: Sequence[float]) -> list[float]:
                 "Location should consist of two numerical values, "
                 f"but {coord!r} of type {type(coord)} is not convertible to float."
             )
-        if math.isnan(float(coord)):
-            raise ValueError("Location values cannot contain NaNs.")
+        if not math.isfinite(float(coord)):
+            raise ValueError("Location values must be finite.")
     return [float(x) for x in coords]
 
 
@@ -134,14 +138,21 @@ def validate_multi_locations(
     # Keep the nesting check below from consuming a point from an inner iterator.
     if isinstance(next(iter(locations)), Iterator):
         locations = [list(line) for line in locations]
-    try:
-        float(next(iter(next(iter(next(iter(locations)))))))  # type: ignore
-    except (TypeError, StopIteration):
-        # locations is a list of coordinate pairs
-        return [validate_location(coord_pair) for coord_pair in locations]  # type: ignore
-    else:
-        # locations is a list of a list of coordinate pairs, recurse
-        return [validate_locations(lst) for lst in locations]  # type: ignore
+    # A numeric string is a single coordinate, even though it is iterable.
+    first = next(iter(next(iter(locations))), None)
+    if isinstance(first, Iterable) and not isinstance(first, (str, bytes)):
+        return [validate_multi_locations(lst) for lst in locations]  # type: ignore
+    return [
+        validate_location(list(point) if isinstance(point, Iterator) else point)
+        for point in cast(TypeLine, locations)
+    ]
+
+
+def missing_to_nan(value: Any) -> Any:
+    """Replace `None` and `pandas.NA` with NaN, so numpy can handle the value."""
+    if value is None or (pd is not None and value is pd.NA):
+        return math.nan
+    return value
 
 
 def if_pandas_df_convert_to_numpy(obj: Any) -> Any:
@@ -166,9 +177,9 @@ def image_to_url(
 
     Parameters
     ----------
-    image: string or array-like object
-        *  If string is a path to an image file, its content will be converted and
-           embedded in the output URL.
+    image: string, pathlib.Path or array-like object
+        *  If string or Path is a path to an image file, its content will be
+           converted and embedded in the output URL.
         *  If string is a URL, it will be linked in the output URL.
         *  Otherwise a string will be assumed to be JSON and embedded in the
            output URL.
@@ -184,8 +195,12 @@ def image_to_url(
         0. and 1.  You can use colormaps from `matplotlib.cm`.
 
     """
+    if isinstance(image, os.PathLike):
+        image = os.fspath(image)
     if isinstance(image, str) and not _is_url(image):
         fileformat = os.path.splitext(image)[-1][1:]
+        if fileformat.lower() == "svg":
+            fileformat = "svg+xml"
         with open(image, "rb") as f:
             img = f.read()
         b64encoded = base64.b64encode(img).decode("utf-8")
@@ -213,6 +228,7 @@ def mercator_transform(
     lat_bounds: tuple[float, float],
     origin: str = "upper",
     height_out: int | None = None,
+    resampling: Literal["linear", "nearest"] = "linear",
 ) -> np.ndarray:
     """
     Transforms an image computed in (longitude,latitude) coordinates into
@@ -223,6 +239,7 @@ def mercator_transform(
 
     data: numpy array or equivalent list-like object.
         Must be NxM (mono), NxMx3 (RGB) or NxMx4 (RGBA)
+        The mask of a mono masked array is transformed as well.
 
     lat_bounds : length 2 tuple
         Minimal and maximal value of the latitude of the image.
@@ -237,9 +254,18 @@ def mercator_transform(
         The expected height of the output.
         If None, the height of the input is used.
 
+    resampling : ['linear' | 'nearest'], optional, default 'linear'
+        Resampling method used when projecting rows to Web Mercator.
+        Use 'nearest' to preserve discrete or categorical values without
+        interpolating between adjacent rows.
+
     See https://en.wikipedia.org/wiki/Web_Mercator for more details.
 
     """
+    if resampling not in ("linear", "nearest"):
+        raise ValueError(
+            f"Invalid resampling method: {resampling!r}. Expected 'linear' or 'nearest'."
+        )
 
     def mercator(x):
         return np.arcsinh(np.tan(x * np.pi / 180.0)) * 180.0 / np.pi
@@ -264,15 +290,36 @@ def mercator_transform(
         0.5 / height_out, 1.0 - 0.5 / height_out, height_out
     ) * (mercator(lat_max) - mercator(lat_min))
 
-    out: np.ndarray = np.zeros((height_out, width, nblayers))
-    for i in range(width):
-        for j in range(nblayers):
-            out[:, i, j] = np.interp(latslats, mercator(lats), array[:, i, j])
+    # Masked pixels are only supported in mono images, see `write_png`.
+    masked = nblayers == 1 and np.ma.is_masked(array)
+    mask = np.ma.getmaskarray(array) if masked else np.zeros(array.shape, bool)
+    array = np.ma.getdata(array)
 
-    # Keep integer images (e.g. uint8 RGBA) in their original dtype, otherwise
-    # write_png treats them as float data and rescales each channel.
-    if np.issubdtype(array.dtype, np.integer):
-        out = np.round(out).astype(array.dtype)
+    # Project the row boundaries: halfway between projected centers is not
+    # generally the projection of the boundary between two source pixels.
+    edges = np.linspace(*lat_bounds, height + 1)[1:-1]
+    closest = np.searchsorted(mercator(edges), latslats)
+    out: np.ndarray
+    if resampling == "nearest":
+        out = array[closest, :, :]
+    else:
+        y_in = mercator(lats)
+        out = np.zeros((height_out, width, nblayers))
+        for i in range(width):
+            for j in range(nblayers):
+                # Leave out masked values, otherwise they affect the pixels next to them.
+                valid = ~mask[:, i, j]
+                if valid.any():
+                    out[:, i, j] = np.interp(latslats, y_in[valid], array[valid, i, j])
+
+        # Keep integer images (e.g. uint8 RGBA) in their original dtype, otherwise
+        # write_png treats them as float data and rescales each channel.
+        if np.issubdtype(array.dtype, np.integer):
+            out = np.round(out).astype(array.dtype)
+
+    if masked:
+        # Mask each output row where the closest input row is masked.
+        out = np.ma.masked_array(out, mask=mask[closest])
 
     # Eventually flip the image.
     if origin == "upper":
@@ -285,7 +332,7 @@ def iter_coords(obj: Any) -> Iterator[tuple[float, ...]]:
     Returns all the coordinate tuples from a geometry or feature.
 
     """
-    if isinstance(obj, (tuple, list)):
+    if isinstance(obj, (tuple, list, np.ndarray)):
         coords = obj
     elif "features" in obj:
         coords = obj["features"]
@@ -296,7 +343,9 @@ def iter_coords(obj: Any) -> Iterator[tuple[float, ...]]:
     else:
         coords = obj.get("coordinates", obj)
     for coord in coords:
-        if isinstance(coord, (float, int)):
+        if isinstance(coord, numbers.Real):
+            if isinstance(coords, np.ndarray):
+                coords = coords.tolist()
             yield tuple(coords)
             break
         else:
@@ -376,18 +425,53 @@ def temp_html_filepath(data: str) -> Iterator[str]:
             os.remove(filepath)
 
 
-def deep_copy(item_original: Element) -> Element:
-    """Return a recursive deep-copy of item where each copy has a new ID."""
+def deep_copy(
+    item_original: Element, copies: dict[Element, Element] | None = None
+) -> Element:
+    """Return a recursive deep-copy of item where each copy has a new ID.
+
+    Attributes that refer to an element in `copies`, which maps originals to
+    their copies, are changed to refer to the copy. This includes elements in
+    lists and dictionaries, and in the parameters of a JsCode object. Pass the
+    same dictionary when copying items that refer to each other, such as a
+    plugin and its layer.
+    """
+    if copies is None:
+        copies = {}
     item = copy.copy(item_original)
     item._id = uuid.uuid4().hex
+    copies[item_original] = item
     if hasattr(item, "_children") and len(item._children) > 0:
         children_new = collections.OrderedDict()
         for subitem_original in item._children.values():
-            subitem = deep_copy(subitem_original)
+            subitem = deep_copy(subitem_original, copies)
             subitem._parent = item
             children_new[subitem.get_name()] = subitem
         item._children = children_new
+    for key, value in vars(item).items():
+        setattr(item, key, _refer_to_copies(value, copies))
     return item
+
+
+def _refer_to_copies(value: Any, copies: dict[Element, Element]) -> Any:
+    """Return value with the elements in it replaced by their copies.
+
+    A value that has no copied elements in it is returned as is.
+    """
+    if isinstance(value, Element):
+        return copies.get(value, value)
+    if isinstance(value, JsCode):
+        params = _refer_to_copies(value.params, copies)
+        return value if params is value.params else JsCode(value._template, **params)
+    if type(value) is dict:
+        new_dict = {k: _refer_to_copies(v, copies) for k, v in value.items()}
+        changed = any(new_dict[k] is not v for k, v in value.items())
+        return new_dict if changed else value
+    if type(value) in (list, tuple):
+        new_list = [_refer_to_copies(v, copies) for v in value]
+        changed = any(new is not v for new, v in zip(new_list, value))
+        return type(value)(new_list) if changed else value
+    return value
 
 
 def get_obj_in_upper_tree(element: Element, cls: type) -> Element:
@@ -400,19 +484,31 @@ def get_obj_in_upper_tree(element: Element, cls: type) -> Element:
     return parent  # type: ignore
 
 
-def parse_options(**kwargs: TypeJsonValue) -> dict[str, TypeJsonValueNoNone]:
+def parse_options(**kwargs: _T | None) -> dict[str, _T]:
     """Return a dict with lower-camelcase keys and non-None values.."""
     return {camelize(key): value for key, value in kwargs.items() if value is not None}
 
 
-def remove_empty(**kwargs: TypeJsonValue) -> dict[str, TypeJsonValueNoNone]:
+def remove_empty(**kwargs: _T | None) -> dict[str, _T]:
     """Return a dict without None values."""
     return {key: value for key, value in kwargs.items() if value is not None}
 
 
-def escape_backticks(text: str) -> str:
-    """Escape backslashes and backticks so text can be used in a JS template."""
-    return text.replace("\\", "\\\\").replace("`", "\\`")
+def escape_backticks(text: str, interpolate: bool = False) -> str:
+    """Escape text so it can be placed inside a JS template literal.
+
+    Backslashes, backticks and ``${`` are escaped, so the text is kept as-is
+    instead of ending the literal or being evaluated as an interpolation.
+    ``</script`` is escaped too, since it would end the script element that
+    holds the literal.
+    Pass ``interpolate=True`` to leave ``${...}`` untouched, for templates
+    that are meant to fill in JS variables.
+    """
+    text = text.replace("\\", "\\\\").replace("`", "\\`")
+    text = re.sub("</(?=script)", r"<\\/", text, flags=re.IGNORECASE)
+    if not interpolate:
+        text = text.replace("${", "\\${")
+    return text
 
 
 def escape_double_quotes(text: str) -> str:
@@ -420,8 +516,18 @@ def escape_double_quotes(text: str) -> str:
 
 
 def javascript_identifier_path_to_array_notation(path: str) -> str:
-    """Convert a path like obj1.obj2 to array notation: ["obj1"]["obj2"]."""
-    return "".join(f'["{escape_double_quotes(x)}"]' for x in path.split("."))
+    """Convert a path like obj1.obj2 to array notation: ["obj1"]["obj2"].
+
+    Each part is encoded as a JSON string, so backslashes, quotes and
+    control characters in a key are escaped instead of being read as
+    Javascript escapes or ending the string. ``</`` is escaped as well,
+    so a key cannot close the script element the notation is rendered in.
+    """
+    parts = []
+    for part in path.split("."):
+        encoded = json.dumps(part, ensure_ascii=False).replace("</", "<\\/")
+        parts.append(f"[{encoded}]")
+    return "".join(parts)
 
 
 def get_and_assert_figure_root(obj: Element) -> Figure:

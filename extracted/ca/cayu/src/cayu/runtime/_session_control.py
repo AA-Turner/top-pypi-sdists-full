@@ -5,14 +5,20 @@ import contextlib
 import time
 import weakref
 from collections import Counter, deque
-from collections.abc import AsyncGenerator, AsyncIterator, Iterator
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Iterator
 from dataclasses import dataclass, field
 from typing import Any, Generic, TypeVar
 
+from cayu._owner_cancellation import (
+    _StopCancel,
+    clear_run_stop_cancels,
+    note_run_stop_cancel,
+)
 from cayu._task_wait import note_consumed_cancellation
 from cayu._validation import copy_json_value, require_clean_nonblank
 from cayu.events import Event, EventType, copy_event
 from cayu.runtime import _runtime_records as runtime_records
+from cayu.runtime._session_drives import note_driven_run
 from cayu.runtime._session_execution_presence import SessionExecutionPresence
 from cayu.sessions._terminal_evidence import (
     INTERRUPTION_REASON_PRODUCER_COMPLETED,
@@ -127,6 +133,14 @@ class RequestedStop:
     taken_up: bool = False
 
 
+@dataclass(eq=False)
+class SavingFiles:
+    """A continuation that saves the files of the session's last turn before it begins."""
+
+    task: asyncio.Task[Any]
+    stopped: bool = False
+
+
 @dataclass
 class ActiveSessionRun(Generic[UsageTrackerT]):
     """The process-local owner and turn state for one active session run."""
@@ -164,13 +178,12 @@ class TerminalFinalizationClaimHandoff:
 
 
 def clear_current_task_cancellation() -> None:
-    """Consume cancellation after durable interruption ownership is proven."""
+    """Consume in-process stop cancellation after durable interruption ownership is proven."""
 
     current_task = asyncio.current_task()
     if current_task is None:
         return
-    while current_task.cancelling():
-        current_task.uncancel()
+    clear_run_stop_cancels(current_task)
     note_consumed_cancellation()
 
 
@@ -241,6 +254,7 @@ class SessionControl(Generic[UsageTrackerT]):
         )
         self._active_runs: dict[str, dict[asyncio.Task[Any], ActiveSessionRun[UsageTrackerT]]] = {}
         self._active_control_tasks: dict[str, set[asyncio.Task[Any]]] = {}
+        self._saving_files: dict[str, list[SavingFiles]] = {}
         # Outermost first: a resolver's stream carries the one of the run it continues.
         self._forwarded_streams: dict[str, list[ForwardedStream]] = {}
         # Per task, how many: it may start one with the stream of an earlier one still open.
@@ -249,6 +263,7 @@ class SessionControl(Generic[UsageTrackerT]):
         # By request id, from before the stop's store write.
         self._requested_stops: dict[str, RequestedStop] = {}
         self._cancelling_for: RequestedStop | None = None
+        self._stop_cancel_tokens: dict[tuple[str, asyncio.Task[Any]], list[_StopCancel]] = {}
         self._interrupt_signals: dict[str, asyncio.Event] = {}
         self._terminal_finalization_claim_handoffs: dict[str, TerminalFinalizationClaimHandoff] = {}
         # Heartbeats of handoffs no task accepted, stopped but possibly still
@@ -338,7 +353,14 @@ class SessionControl(Generic[UsageTrackerT]):
         session_id: str,
         *,
         interruption_request_id: str | None = None,
+        only_writer: Callable[[], Awaitable[bool]] | None = None,
     ) -> Event | None:
+        """Look for the event until whoever set the status can be expected to have written it.
+
+        ``only_writer`` is asked once, after the first look: when nobody else can be writing
+        the event, there is nothing to wait for.
+        """
+
         for attempt in range(INTERRUPTED_EVENT_WAIT_ATTEMPTS):
             existing_event = await self.latest_interrupted_event(
                 session_id,
@@ -351,6 +373,8 @@ class SessionControl(Generic[UsageTrackerT]):
             if session is None:
                 raise KeyError(f"Session not found: {session_id}")
             if session.status != SessionStatus.INTERRUPTED:
+                return None
+            if attempt == 0 and only_writer is not None and await only_writer():
                 return None
             if attempt < INTERRUPTED_EVENT_WAIT_ATTEMPTS - 1:
                 await asyncio.sleep(INTERRUPTED_EVENT_WAIT_INTERVAL_S)
@@ -413,6 +437,8 @@ class SessionControl(Generic[UsageTrackerT]):
             forwarded.run = active_run if forwarded.carries_run else None
             if run_identity is not None:
                 forwarded.name_run(run_identity)
+        if run_identity is not None:
+            note_driven_run(session_id, run_identity, task)
         if self._session_store.supports_session_execution:
             self.execution_presence.bind(session_id)
         return active_run
@@ -428,6 +454,7 @@ class SessionControl(Generic[UsageTrackerT]):
         for forwarded in self._forwarded_streams.get(session_id, ()):
             if forwarded.advanced_by is task:
                 forwarded.name_run(run_identity)
+        note_driven_run(session_id, run_identity, task)
 
     def unregister_active_task(
         self,
@@ -445,6 +472,9 @@ class SessionControl(Generic[UsageTrackerT]):
         if not active_runs:
             self._active_runs.pop(session_id, None)
             self.execution_presence.discard_unused_progress(session_id)
+        if task not in self._active_control_tasks.get(session_id, ()):
+            for token in self._stop_cancel_tokens.pop((session_id, task), ()):
+                clear_run_stop_cancels(task, token=token)
 
     def active_session_count(self) -> int:
         """How many sessions have a run in progress in this process."""
@@ -480,6 +510,37 @@ class SessionControl(Generic[UsageTrackerT]):
             if not already_owned:
                 self.unregister_active_control_task(session_id, task)
 
+    @contextlib.contextmanager
+    def saving_files(self, session_id: str) -> Iterator[SavingFiles]:
+        """Let a stop of the session reach a continuation that isn't a run of it yet."""
+
+        task = asyncio.current_task()
+        if task is None:
+            raise RuntimeError("Saving a session's files requires a current task.")
+        saving = SavingFiles(task)
+        self._saving_files.setdefault(session_id, []).append(saving)
+        try:
+            yield saving
+        finally:
+            others = self._saving_files[session_id]
+            others.remove(saving)
+            if not others:
+                del self._saving_files[session_id]
+
+    async def stop_saving_files(self, session_id: str) -> None:
+        """End the continuations that still save files, so that none of them begins its turn."""
+
+        current = asyncio.current_task()
+        saving = [one for one in self._saving_files.get(session_id, ()) if one.task is not current]
+        for one in saving:
+            if not one.stopped:
+                one.stopped = True
+                one.task.cancel()
+        for _ in range(ACTIVE_INTERRUPTED_EVENT_WAIT_ATTEMPTS):
+            if not any(one in self._saving_files.get(session_id, ()) for one in saving):
+                return
+            await asyncio.sleep(ACTIVE_INTERRUPTED_EVENT_WAIT_INTERVAL_S)
+
     def stopped_handoff_heartbeats(self) -> set[asyncio.Future[Any]]:
         """Heartbeats of unaccepted terminal-finalization handoffs still renewing."""
 
@@ -492,6 +553,9 @@ class SessionControl(Generic[UsageTrackerT]):
         control_tasks.discard(task)
         if not control_tasks:
             self._active_control_tasks.pop(session_id, None)
+        if task not in self._active_runs.get(session_id, ()):
+            for token in self._stop_cancel_tokens.pop((session_id, task), ()):
+                clear_run_stop_cancels(task, token=token)
 
     def has_active_run(self, session_id: str) -> bool:
         """Whether a run of ``session_id`` is in progress in this process."""
@@ -740,7 +804,9 @@ class SessionControl(Generic[UsageTrackerT]):
                 and not task.cancelling()
                 and not self.is_emitting_interrupted(session_id, task=task)
             ):
-                task.cancel()
+                token = note_run_stop_cancel(task)
+                if token is not None:
+                    self._stop_cancel_tokens.setdefault((session_id, task), []).append(token)
             signalled = True
         return signalled
 

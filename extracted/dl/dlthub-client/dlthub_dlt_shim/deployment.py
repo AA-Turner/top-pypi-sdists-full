@@ -2,7 +2,6 @@
 
 # Python internals
 from pathlib import Path
-from typing import List, Optional, Tuple
 
 # Other libraries
 from dlt._workspace.deployment import (
@@ -70,8 +69,8 @@ def get_deployment_module() -> str:
 
 
 def load_manifest(
-    name_or_path: Optional[str], use_all: bool = True
-) -> Tuple[TJobsDeploymentManifest, str, List[str]]:
+    name_or_path: str | None, use_all: bool = True
+) -> tuple[TJobsDeploymentManifest, str, list[str]]:
     """Return the deployment manifest of `name_or_path` for the current environment.
 
     The result also carries the hash of the deployment manifest and the warnings of its
@@ -113,7 +112,7 @@ def create_configuration_file_selector(
     return ConfigurationFileSelector(ctx)
 
 
-def warn_missing_profiles() -> List[str]:
+def warn_missing_profiles() -> list[str]:
     """Return warnings about the profiles that a deployment needs.
 
     On dlt 1.33 and later, the generation of the deployment manifest gives these
@@ -131,7 +130,7 @@ def warn_missing_profiles() -> List[str]:
 
 def export_workspace_requirements_with_warnings(
     workspace_root: Path,
-) -> Tuple[TWorkspaceRequirementsManifest, List[str]]:
+) -> tuple[TWorkspaceRequirementsManifest, list[str]]:
     """Return the requirements of the workspace and the warnings of their export.
 
     On dlt before 1.33, the export returns no warnings.

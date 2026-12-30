@@ -420,8 +420,12 @@ def asks_of(p: dict) -> list:
         cs = [c for c in dict.fromkeys(_flat(c) for c in cs) if c and c != o][:6]
         cs = sorted(cs, key=lambda c: c != _flat(q.get('recommend')))
         # ...A QUESTION ANSWERED WITH A FILE (`file`; a real-data replay, 2026-12-09: asked for a file with no choices, nothing on the card took one)
-        return {'question': _flat(q.get('question')), 'choices': cs, **({'file': True} if q.get('file') is True else {})}
+        # Markdown fences and the indentation inside them must survive storage and replay.
+        return {'question': str(q['question']).strip(), 'choices': cs, **({'file': True} if q.get('file') is True else {})}
     return [one(q) for q in (qs if isinstance(qs, list) else []) if isinstance(q, dict) and _flat(q.get('question'))]
+def _heading(q: str) -> str:
+    "A question as a heading, on one line: the code it carries to copy stays on its card."
+    return _flat(re.sub(r'(?ms)^ {0,3}(`{3,}|~{3,}).*?(?:^ {0,3}\1[ \t]*$|\Z)', ' ', q)) or 'A question from the agent'
 def _flat(x) -> str: return ' '.join(str(x or '').split()) if not isinstance(x, (dict, list)) else ''
 # ...WHAT A QUESTIONS CARD HOLDS IS WHOLE, at any length - the card wraps it. QUESTION_MAX: what a question Taskuary itself words fits in
 QUESTION_MAX = 300
@@ -1097,7 +1101,7 @@ def queue(store, task_id: int, p: dict, actor='agent', refused: list | None = No
               f"held before it ran, {HELD_IN[p['action']]}: {p.get('what') or ('a step' if p['action'] == 'shell_act' else p.get('command'))}"
               + (f" - {p['why']}" if p.get('why') else '') if p['action'] in HELD_ACTS else
               f"finishing it: {'merge pull request #' + str(p.get('number')) if p['action'] == 'merge_pr' else trackers.words(p) if p['action'] == 'close_item' else 'close the issue it came from'}"
-              if p.get('closeout') else p.get('title') or (f"{n} questions from the agent" if (n := len(asks_of(p))) > 1 else asks_of(p)[0]['question']) if p['action'] == ASKS       # ...its own heading: no act is proposed
+              if p.get('closeout') else p.get('title') or (f"{n} questions from the agent" if (n := len(asks_of(p))) > 1 else _heading(asks_of(p)[0]['question'])) if p['action'] == ASKS       # ...its own heading: no act is proposed
               else f"the {'workflow asks' if actor == 'workflow' else 'agent proposes'} to {said}" + (f" - {cut(plain_text(p['why']), 200)}" if p.get('why') else ''))
     rid = store.add_review({'TaskId': task_id, 'Kind': 'action', 'Status': 'pending', 'DraftText': json.dumps(p), 'Reason': reason, 'NextStep': then or None})
     store.audit('review', rid, 'proposed', actor, detail={'action': p['action']})
@@ -1227,6 +1231,24 @@ def pass_cards(store, tid: int) -> list:
     (general.take_line lets it go a write later). -> the review ids."""
     from . import cardrow
     return _set_aside(store, tid, {r: v for r, v in _written_past(store, tid).items() if v[1][1] is None and not cardrow.holding(store, tid, r)})
+def pass_tried(store, tid: int) -> list:
+    """A CARD WHOSE PRESS DID NOT GO IS OVER ONCE ANYTHING STANDS UNDER IT (the owner, 2026-12-29: "there should never be send email after something
+    typed under it"): its agent's words or its next card - greyed where it stands, with why it did not go; what still applies is the agent's new
+    card. Until then its Try again is his. One his press runs on now is that press's. -> the review ids."""
+    from . import card, cardrow
+    from .chatlog import filing
+    from .verdicts import pressing
+    rows = [r for r in store._rows("""SELECT Id, Body FROM chatlog c WHERE TaskId=? AND Kind='card' AND State='pending' AND EXISTS (SELECT 1 FROM chatlog u
+                WHERE u.TaskId=c.TaskId AND u.Id>c.Id AND (u.Kind='card' OR u.Kind='step' AND json_extract(u.Body,'$.k')='said'))""", (int(tid),))
+            if cardrow.tried(json.loads(r['Body'] or '{}'))]
+    if not rows: return []
+    at_work, why = cardrow.running(store, tid), {}
+    for x in rows:
+        rs = [r for r in map(store.get_review, json.loads(x['Body']).get('rids') or []) if r and r['Status'] == 'pending']
+        if any(r.get('DeliveryClaim') or pressing(r['ReviewId']) or r.get('Batch') in at_work for r in rs): continue
+        why.update({r['ReviewId']: card.view(store, r)['words'] for r in rs})
+    if not why: return []
+    with filing(store, tid): return store.set_aside_reviews(why, 'taskuary', SET_ASIDE)
 def _set_aside(store, tid: int, picked: dict) -> list:
     "Set aside the cards `picked` ({review id: (its row, the input that passed it)}), each keeping why (aside) - the one write of both moments."
     if not picked: return []

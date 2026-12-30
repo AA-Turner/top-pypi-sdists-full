@@ -38,7 +38,7 @@ use crate::config::{EffectiveConfig, SourceSpec};
 use crate::diagnostic::DiagnosticCollector;
 use crate::discover;
 use crate::error::MarsError;
-use crate::lock::{LockFile, RecordRef};
+use crate::lock::{RecordRef, Versions};
 use crate::types::{CommitHash, SourceId, SourceName, SourceUrl};
 use mars_schema::item::ItemKind;
 use mars_schema::names::ItemName;
@@ -77,37 +77,70 @@ impl<'a> Resolver<'a> {
     pub(crate) fn resolve(
         &mut self,
         config: &EffectiveConfig,
-        locked: Option<&LockFile>,
+        locked: Option<&Versions>,
         options: &ResolveOptions,
         prefix: Option<&str>,
         diag: &mut DiagnosticCollector,
     ) -> Result<ResolvedGraph, MarsError> {
-        let request = request(config, locked, options);
-        let resolved = match self.settle(&request)? {
-            Ok(resolved) => resolved,
-            Err(failed) => {
-                for note in &failed.diagnostics {
-                    replay(note, prefix, diag);
-                }
-                return Err(match mars_error(failed.failure, &self.answers) {
-                    // Only `--frozen` reads a commit from the lock and stops at the first one
-                    // gone; a plain sync re-resolves, so this is the one place the lock is the
-                    // cause.
-                    MarsError::CommitUnreachable { commit, url }
-                        if prefix.is_none() && matches!(options.mode, ResolveMode::Frozen) =>
-                    {
-                        MarsError::FrozenViolation {
-                            message: format!(
-                                "locked commit {commit} is no longer reachable in {url} (the tag may have been force-pushed); run `{}` without --frozen to re-resolve it, or `{}` to move to the newest version",
-                                crate::layout::root_cmd("sync"),
-                                crate::layout::root_cmd("upgrade"),
-                            ),
-                        }
-                    }
-                    error => error,
+        let resolved = self
+            .versions(config, locked, options)
+            .map_err(|failed| failed.report(prefix, diag))?;
+        self.finish(config, options, resolved, prefix, diag)
+    }
+
+    /// The first half of [`Self::resolve`]: which version of which source, with nothing said yet.
+    /// [`Self::finish`] is the other half.
+    pub(crate) fn versions(
+        &mut self,
+        config: &EffectiveConfig,
+        locked: Option<&Versions>,
+        options: &ResolveOptions,
+    ) -> Result<Resolved, Unresolved> {
+        let failed = match self.settle(&request(config, locked, options)) {
+            Ok(Ok(resolved)) => return Ok(resolved),
+            Ok(Err(failed)) => failed,
+            Err(error) => {
+                return Err(Unresolved {
+                    error,
+                    notes: Vec::new(),
+                    frozen: false,
                 });
             }
         };
+        Err(Unresolved {
+            error: mars_error(failed.failure, &self.answers),
+            notes: failed.diagnostics,
+            frozen: matches!(options.mode, ResolveMode::Frozen),
+        })
+    }
+
+    /// [`Self::versions`] for an answer the caller can do without: it asks the user for no password,
+    /// and a lookup that failed is made again by whoever needs it next.
+    pub(crate) fn try_versions(
+        &mut self,
+        config: &EffectiveConfig,
+        locked: Option<&Versions>,
+        options: &ResolveOptions,
+    ) -> Result<Resolved, Unresolved> {
+        self.answers.ask_for_passwords(false);
+        let resolved = self.versions(config, locked, options);
+        self.answers.ask_for_passwords(true);
+        if resolved.is_err() {
+            self.answers.forget_failures();
+        }
+        resolved
+    }
+
+    /// Select what the packages of `resolved` install, and say what resolving and reading them
+    /// found.
+    pub(crate) fn finish(
+        &self,
+        config: &EffectiveConfig,
+        options: &ResolveOptions,
+        resolved: Resolved,
+        prefix: Option<&str>,
+        diag: &mut DiagnosticCollector,
+    ) -> Result<ResolvedGraph, MarsError> {
         finish(config, options, resolved, &self.answers, prefix, diag)
     }
 
@@ -117,7 +150,7 @@ impl<'a> Resolver<'a> {
     pub(crate) fn kept_by_sync(
         &mut self,
         config: &EffectiveConfig,
-        locked: &LockFile,
+        locked: &Versions,
         options: &ResolveOptions,
     ) -> BTreeSet<SourceName> {
         let options = ResolveOptions {
@@ -131,12 +164,7 @@ impl<'a> Resolver<'a> {
             .nodes
             .values()
             .map(|node| (SourceName::from(node.name.as_str()), &node.resolved.commit))
-            .filter(|(name, commit)| {
-                locked
-                    .dependencies
-                    .get(name)
-                    .is_some_and(|row| row.commit == **commit)
-            })
+            .filter(|(name, commit)| locked.get(name).is_some_and(|row| row.commit == **commit))
             .map(|(name, _)| name)
             .collect()
     }
@@ -170,6 +198,36 @@ impl<'a> Resolver<'a> {
     }
 }
 
+/// A resolution that failed, and what it noted on the way.
+pub(crate) struct Unresolved {
+    pub(crate) error: MarsError,
+    notes: Vec<Note>,
+    frozen: bool,
+}
+
+impl Unresolved {
+    /// Says the notes and returns the error.
+    pub(crate) fn report(self, prefix: Option<&str>, diag: &mut DiagnosticCollector) -> MarsError {
+        for note in &self.notes {
+            replay(note, prefix, diag);
+        }
+        match self.error {
+            // Only `--frozen` reads a commit from the lock and stops at the first one gone; a plain
+            // sync re-resolves, so this is the one place the lock is the cause.
+            MarsError::CommitUnreachable { commit, url } if prefix.is_none() && self.frozen => {
+                MarsError::FrozenViolation {
+                    message: format!(
+                        "locked commit {commit} is no longer reachable in {url} (the tag may have been force-pushed); run `{}` without --frozen to re-resolve it, or `{}` to move to the newest version",
+                        crate::layout::root_cmd("sync"),
+                        crate::layout::root_cmd("upgrade"),
+                    ),
+                }
+            }
+            error => error,
+        }
+    }
+}
+
 /// The name `name` takes in the joined graph when brought in under `prefix`.
 pub(crate) fn layer_name(prefix: Option<&str>, name: &str) -> String {
     match prefix {
@@ -183,7 +241,7 @@ pub(crate) fn layer_name(prefix: Option<&str>, name: &str) -> String {
 pub fn resolve(
     config: &EffectiveConfig,
     provider: &dyn SourceProvider,
-    locked: Option<&LockFile>,
+    locked: Option<&Versions>,
     options: &ResolveOptions,
     diag: &mut DiagnosticCollector,
 ) -> Result<ResolvedGraph, MarsError> {
@@ -193,7 +251,7 @@ pub fn resolve(
 
 fn request(
     config: &EffectiveConfig,
-    locked: Option<&LockFile>,
+    locked: Option<&Versions>,
     options: &ResolveOptions,
 ) -> Request {
     let root = config
@@ -246,9 +304,15 @@ fn request(
             .collect(),
         locked: locked
             .into_iter()
-            .flat_map(|lock| &lock.dependencies)
+            .flatten()
             .map(|(name, source)| (name.to_string(), source.clone()))
             .collect(),
+        stand_ins: options
+            .stand_ins
+            .iter()
+            .map(|(name, source)| (name.to_string(), source.clone()))
+            .collect(),
+        for_everyone: options.for_everyone,
         mode: match &options.mode {
             ResolveMode::Sync => Mode::Sync,
             ResolveMode::Frozen => Mode::Frozen,

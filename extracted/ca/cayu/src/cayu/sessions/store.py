@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from bisect import bisect_left
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from contextlib import suppress
 from datetime import datetime
 from pathlib import Path
 from types import FunctionType, MethodType
@@ -14,7 +15,12 @@ from cayu.session_metadata import SummaryTone
 
 if TYPE_CHECKING:
     from cayu.deadlines import ExecutionDeadline, ExecutionDeadlineRenewal
+    from cayu.knowledge.records import KnowledgeRevisionRef
+    from cayu.sessions._decided_approvals import DecidedApproval
     from cayu.sessions._invocation_lifecycle import InvocationLifecycleCommand
+    from cayu.sessions._source_ending import SourceEnding
+    from cayu.sessions._workspace_claims import WorkspaceClaim
+    from cayu.storage._kept_external_run_schema import StoredKeptExternalRun
 from uuid import uuid4
 
 from cayu._validation import MAX_DURABLE_JSON_INTEGER, compact_json_utf8_size
@@ -307,6 +313,7 @@ if TYPE_CHECKING:
     )
     from cayu.sessions.tool_usage import ToolCallHeads, ToolUsageTally
     from cayu.sessions.trace_events import TraceEvent, TranscriptToolCall
+    from cayu.storage._failed_session_looks import FailedSessionLooks
     from cayu.storage.retention import (
         RetentionAuditEntry,
         RetentionAuditRecord,
@@ -457,6 +464,10 @@ def _continuation_writer_was_released(
 _Answer = TypeVar("_Answer")
 
 
+class _ContinuationAlreadyRetired(Exception):
+    """A retirement that carries events found the ticket already retired the same way."""
+
+
 class SessionStore(ABC):
     """Persistent store for sessions and append-only events.
 
@@ -527,6 +538,7 @@ class SessionStore(ABC):
     # Declared on the class itself: a subclass that overrides a read must redeclare it.
     supports_fork_controller_reads: ClassVar[bool] = False
     supports_controller_fork_limit: ClassVar[bool] = False
+    supports_fork_source_ending: ClassVar[bool] = False
     child_session_notification_version: ClassVar[int | None] = None
     supports_public_authority_aliases: ClassVar[bool] = False
     supports_targeted_tool_grants: ClassVar[bool] = False
@@ -1099,6 +1111,7 @@ class SessionStore(ABC):
         checkpoint_authority_decoder: ForkCheckpointAuthorityDecoder | None = None,
         operation_initializer: SessionOperationInitializer | None = None,
         max_controller_forks: int | None = None,
+        source_ending: SourceEnding | None = None,
     ) -> ProfiledSessionForkResult:
         """Atomically create a child and its immutable profile evidence.
 
@@ -1106,6 +1119,10 @@ class SessionStore(ABC):
         the controller its overlay names already has that many fork sessions
         (``ForkRefusalReason.MAX_FORKS_REACHED``). It is passed only to a store
         that declares ``supports_controller_fork_limit``.
+
+        ``source_ending`` closes the source for good in the same transaction, in favour of
+        ``fork``, if the source hasn't moved: it gives the source's new checkpoint. It is
+        passed only to a store that declares ``supports_fork_source_ending``.
         """
 
         raise NotImplementedError(
@@ -1117,6 +1134,34 @@ class SessionStore(ABC):
         """Load a session by id."""
 
     supports_session_execution = False
+    #: Whether the store keeps which session has a workspace, for every process that uses it.
+    supports_workspace_claims = False
+
+    async def _workspace_claims_at(self, claim: WorkspaceClaim) -> tuple[WorkspaceClaim, ...]:
+        """The stored claims, whoever's, on a place of ``claim``. Changes nothing."""
+
+        raise NotImplementedError("This SessionStore keeps no workspace claims.")
+
+    async def _take_workspace_claim(
+        self, claim: WorkspaceClaim, *, passing_on: Iterable[WorkspaceClaim] = ()
+    ) -> tuple[WorkspaceClaim, ...]:
+        """Store ``claim`` in place of its holder's earlier one, or say whose is in the way."""
+
+        raise NotImplementedError("This SessionStore keeps no workspace claims.")
+
+    async def _release_workspace_claims(
+        self, claims: Iterable[WorkspaceClaim], *, unless_files_are_owed: bool
+    ) -> frozenset[str]:
+        """Remove claims as they were taken, and answer by their ids which are gone.
+
+        One that was taken again since stays, and counts as gone.
+        With ``unless_files_are_owed`` those stay whose session still has files to copy back.
+        """
+
+        raise NotImplementedError("This SessionStore keeps no workspace claims.")
+
+    async def _load_workspace_claims(self, session_id: str) -> tuple[WorkspaceClaim, ...]:
+        raise NotImplementedError("This SessionStore keeps no workspace claims.")
 
     async def _inspect_session_execution_owner(self, session_id: str) -> SessionExecutionState:
         """Internal liveness admission; custom stores without it remain conservative."""
@@ -1694,6 +1739,7 @@ class SessionStore(ABC):
         from_statuses: set[SessionStatus],
         to_status: SessionStatus,
         only_if_no_queued_messages: bool = False,
+        abort_if_queued_messages: bool = False,
         model_completion_stage_settlement: ModelCompletionStageSettlementRequest | None = None,
         checkpoint_mutation: dict[str, Any] | None = None,
         terminal_event: Event | None = None,
@@ -1855,7 +1901,7 @@ class SessionStore(ABC):
             )
         )
         if not admission_records:
-            raise RuntimeError(
+            raise interaction_receipts.InteractionAdmissionMissing(
                 "Active invocation authority has no durable interaction admission event."
             )
         records = await self.query_events(
@@ -3641,20 +3687,20 @@ class SessionStore(ABC):
             if current is None:
                 raise ContinuationConflict("Continuation ticket is not durably armed.")
             record = ContinuationRecord.model_validate(current)
-            require_record_writer_generation(
-                record,
-                current_session.run_epoch,
-                allow_released_next_generation=_continuation_writer_was_released(
-                    current_session, checkpoint
-                ),
-            )
             require_ticket_identity(ticket, record.ticket)
             if record.latch is not None:
                 require_latch_identity(record.latch, latch)
                 updated = record
-            elif record.ticket.state in {"CONSUMED", "RETIRED"}:
-                raise ContinuationConflict("A terminal continuation cannot accept a latch.")
             else:
+                require_record_writer_generation(
+                    record,
+                    current_session.run_epoch,
+                    allow_released_next_generation=_continuation_writer_was_released(
+                        current_session, checkpoint
+                    ),
+                )
+                if record.ticket.state in {"CONSUMED", "RETIRED"}:
+                    raise ContinuationConflict("A terminal continuation cannot accept a latch.")
                 updated = record.model_copy(update={"latch": latch})
             return SessionOperationPublication(
                 checkpoint={} if checkpoint is None else checkpoint,
@@ -3737,19 +3783,26 @@ class SessionStore(ABC):
             existing = record.consumption
             require_ticket_identity(existing.ticket, ticket)
             require_latch_identity(existing.latch, consumption.latch)
-            if existing.receipt_stage != "prepared":
+            if existing.receipt_stage not in {"prepared", "admitted"}:
                 raise ContinuationConflict("Continuation responsibility is no longer prepared.")
             base_update = {
                 "admission_claimed": False,
                 "admission_claim_id": None,
             }
-            comparable_existing = existing.model_copy(update=base_update)
+            comparable_existing = existing.model_copy(
+                update={
+                    "ticket": ticket,
+                    "latch": consumption.latch,
+                    "receipt_stage": "prepared",
+                    **base_update,
+                }
+            )
             comparable_consumption = consumption.model_copy(update=base_update)
             if comparable_existing.model_dump(mode="json") != comparable_consumption.model_dump(
                 mode="json"
             ):
                 raise ContinuationConflict("Continuation admission differs from its receipt.")
-            if existing.admission_claimed:
+            if existing.receipt_stage == "admitted" or existing.admission_claimed:
                 updated = record
             else:
                 acquired = True
@@ -4035,35 +4088,48 @@ class SessionStore(ABC):
                 replay = existing.model_copy(
                     update={"ticket": consumption.ticket, "latch": consumption.latch}
                 )
-                if replay == consumption or (
-                    existing.receipt_stage in {"prepared", "admitted"}
-                    and consumption.receipt_stage == "prepared"
-                    and replay.model_copy(
-                        update={
-                            "receipt_stage": "prepared",
-                            "admission_claimed": False,
-                            "admission_claim_id": None,
-                        }
+                if (
+                    replay == consumption
+                    or (
+                        existing.receipt_stage in {"prepared", "admitted"}
+                        and consumption.receipt_stage == "prepared"
+                        and replay.model_copy(
+                            update={
+                                "receipt_stage": "prepared",
+                                "admission_claimed": False,
+                                "admission_claim_id": None,
+                            }
+                        )
+                        == consumption.model_copy(
+                            update={
+                                "admission_claimed": False,
+                                "admission_claim_id": None,
+                            }
+                        )
                     )
-                    == consumption.model_copy(
-                        update={
-                            "admission_claimed": False,
-                            "admission_claim_id": None,
-                        }
+                    or (
+                        admission_boundary
+                        and existing.receipt_stage == "admitted"
+                        and consumption.receipt_stage == "admitted"
+                        and replay.model_copy(
+                            update={"admission_claim_id": consumption.admission_claim_id}
+                        )
+                        == consumption
                     )
                 ):
                     updated = record
                 elif (
-                    existing.receipt_stage == "prepared"
+                    admission_boundary
+                    and existing.receipt_stage == "prepared"
                     and consumption.receipt_stage == "admitted"
                     and existing.admission_claimed
-                    and existing.admission_claim_id == consumption.admission_claim_id
                     and existing.model_copy(
                         update={
                             "ticket": consumption.ticket,
                             "latch": consumption.latch,
                             "receipt_stage": "admitted",
                             "admission_claimed": True,
+                            "admission_claim_id": consumption.admission_claim_id,
                         }
                     ).model_dump(mode="json")
                     == consumption.model_dump(mode="json")
@@ -4076,7 +4142,7 @@ class SessionStore(ABC):
                             "ticket": consumed_ticket,
                             "latch": record.latch,
                             "admission_claimed": True,
-                            "admission_claim_id": consumption.admission_claim_id,
+                            "admission_claim_id": existing.admission_claim_id,
                         }
                     )
                     updated = record.model_copy(
@@ -4134,8 +4200,14 @@ class SessionStore(ABC):
             raise ContinuationUnavailable("Continuation consumption was not durably readable.")
         return record
 
-    async def retire_continuation(self, retirement: ContinuationRetirement) -> ContinuationRecord:
-        """Atomically retire a ticket, losing only to an already committed consume."""
+    async def retire_continuation(
+        self, retirement: ContinuationRetirement, *, events: tuple[Event, ...] = ()
+    ) -> ContinuationRecord:
+        """Atomically retire a ticket, losing only to an already committed consume.
+
+        ``events`` are appended in the retirement's own write; a call that finds the
+        ticket already retired the same way appends nothing.
+        """
 
         from cayu.collaboration._preparation import prepare_contract
         from cayu.sessions._session_continuation import (
@@ -4199,6 +4271,8 @@ class SessionStore(ABC):
                 require_ticket_identity(existing.ticket, retirement.ticket)
                 replay = existing.model_copy(update={"ticket": retirement.ticket})
                 if replay == retirement:
+                    if events:
+                        raise _ContinuationAlreadyRetired
                     updated = record
                 else:
                     raise ContinuationConflict("Continuation was retired differently.")
@@ -4281,12 +4355,14 @@ class SessionStore(ABC):
                 operation_records={key: updated.model_dump(mode="json")},
             )
 
-        await self._publish_continuation_operation(
-            ticket.session_id,
-            idempotency_key=key,
-            operation_transform=transform,
-            events=[],
-        )
+        # The replay's write is given up before it commits, and its events with it.
+        with suppress(_ContinuationAlreadyRetired):
+            await self._publish_continuation_operation(
+                ticket.session_id,
+                idempotency_key=key,
+                operation_transform=transform,
+                events=list(events),
+            )
         record = await self.load_continuation_ticket(
             ticket.session_id,
             registration_key=ticket.registration_key,
@@ -5150,6 +5226,44 @@ class SessionStore(ABC):
         from cayu.sessions.knowledge_usage import fold_knowledge_lookup_totals
 
         return await fold_knowledge_lookup_totals(self, identities)
+
+    async def knowledge_reader_sessions(
+        self,
+        entry_id: str,
+        *,
+        store_id: str | None = None,
+        merged_from: Collection[Collection[KnowledgeRevisionRef]] = (),
+        written_by: Collection[str] = (),
+        limit: int,
+        after: str | None = None,
+    ) -> list[str]:
+        """One page of the sessions that were shown this entry, by id, after the session id
+        ``after``. Page until a page is short. Their transcripts can hold the entry's text.
+
+        These are the sessions whose retained ``knowledge.lookup`` events showed it (a
+        lookup from before they said what they showed counts as showing what it returned),
+        those an agent's recheck of it ran, and those a proposed merge of it ran, with every
+        session forked or started from one of them, or from one of ``written_by``. Not all
+        of the latter were given the text, and one whose parent was deleted isn't found.
+
+        ``store_id`` is the identity of the knowledge store: a lookup in another store is
+        left out. What names no store may be about another store's entry of the same id.
+        ``merged_from`` gives the sources of each proposal that made the entry: the sessions
+        that were asked about all of one proposal's sources wrote or judged its text.
+
+        This reads every retained lookup, so it is for a person's question, not for a loop.
+        """
+        from cayu.sessions.knowledge_usage import fold_knowledge_reader_sessions
+
+        return await fold_knowledge_reader_sessions(
+            self,
+            entry_id,
+            store_id=store_id,
+            merged_from=merged_from,
+            written_by=written_by,
+            limit=limit,
+            after=after,
+        )
 
     async def stored_knowledge_lookup_totals(
         self,
@@ -6030,6 +6144,48 @@ class SessionStore(ABC):
             "This SessionStore does not support unsettled terminal-decision discovery."
         )
 
+    async def _look_at_failed_sessions(
+        self, query: SessionQuery, *, rules: int
+    ) -> FailedSessionLooks | None:
+        """The failed sessions of ``query`` that a sweep has to look at; ``None`` if unsupported.
+
+        That is each one that no look by ``rules`` or later ones has found to owe nothing
+        since its checkpoint, status or run epoch last changed.
+        """
+
+        del query, rules
+        return None
+
+    async def _settle_failed_session_looks(self, stamps: Mapping[str, int], *, rules: int) -> None:
+        """Keep that these sessions owe nothing, except those that changed since their stamp."""
+
+        raise NotImplementedError("This SessionStore does not keep looks at failed sessions.")
+
+    async def _list_interrupted_sessions_with_pending_work(
+        self, query: SessionQuery | None = None
+    ) -> SessionListResult | None:
+        """Interrupted sessions of ``query`` with pending checkpoint work; ``None`` if unsupported."""
+
+        del query
+        return None
+
+    async def _list_interrupted_sessions_with_unresolved_tool_effects(
+        self, query: SessionQuery | None = None
+    ) -> SessionListResult | None:
+        """Interrupted sessions of ``query`` with executing/unknown tool effects; ``None`` if unsupported."""
+
+        del query
+        return None
+
+    async def list_decided_approvals(self) -> list[DecidedApproval]:
+        """Every approval whose decision is stored and not carried out, the oldest first.
+
+        A process reads this once, when it starts. Implementations should filter at the
+        storage layer, on an index that holds only sessions with something pending.
+        """
+
+        raise NotImplementedError("This SessionStore does not support decided approvals.")
+
     async def list_queued_dispatch_terminal_receipts(
         self,
         query: QueuedDispatchTerminalReceiptQuery | None = None,
@@ -6657,7 +6813,9 @@ class SessionStore(ABC):
 
         ``record`` is its abandonment record. The status stays as it is, and no event is
         written. Returns whether the session was there; one that already has a record keeps
-        it. Without this method ``run_once`` never starts a further attempt.
+        it and only gets the name of the next session. One whose record names another next
+        session, such as a rollover's successor, isn't closed. Without this method
+        ``run_once`` never starts a further attempt.
         """
 
         raise NotImplementedError("This SessionStore can't close an ended session.")
@@ -6706,3 +6864,44 @@ class SessionStore(ABC):
         A supplied root guard runs on bounded opaque evidence in the same read
         snapshot before the marker is interpreted.
         """
+
+    async def save_kept_external_run(self, run: StoredKeptExternalRun) -> None:
+        """Persist a durable kept external-agent run record."""
+        raise NotImplementedError("This SessionStore does not support durable kept external runs.")
+
+    async def load_kept_external_run(self, session_id: str) -> StoredKeptExternalRun | None:
+        """Load one durable kept external-agent run record by session ID."""
+        raise NotImplementedError("This SessionStore does not support durable kept external runs.")
+
+    async def list_kept_external_runs(self) -> list[StoredKeptExternalRun]:
+        """List all durable kept external-agent run records."""
+        raise NotImplementedError("This SessionStore does not support durable kept external runs.")
+
+    async def claim_kept_external_run(
+        self,
+        session_id: str,
+        *,
+        instance_id: str,
+        expected_epoch: int,
+        new_epoch: int,
+        owner_token: str,
+    ) -> StoredKeptExternalRun | None:
+        """Atomically advance a durable kept run's controller epoch via CAS."""
+        raise NotImplementedError("This SessionStore does not support durable kept external runs.")
+
+    async def update_kept_external_run_locator(
+        self,
+        session_id: str,
+        *,
+        instance_id: str,
+        expected_epoch: int,
+        locator: Mapping[str, Any],
+    ) -> bool:
+        """Update a durable kept run's sandbox locator under its current epoch."""
+        raise NotImplementedError("This SessionStore does not support durable kept external runs.")
+
+    async def delete_kept_external_run(
+        self, session_id: str, *, instance_id: str | None = None
+    ) -> bool:
+        """Delete a durable kept external-agent run record."""
+        raise NotImplementedError("This SessionStore does not support durable kept external runs.")

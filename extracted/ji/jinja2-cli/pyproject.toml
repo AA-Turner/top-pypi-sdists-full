@@ -1,23 +1,28 @@
 [project]
 name = "jinja2-cli"
-version = "1.0.1"
+version = "1.1.0"
 description = "The CLI for Jinja2"
 readme = "README.md"
 requires-python = ">=3.8"
-license = { file = "LICENSE" }
-authors = [{ name = "Matt Robenolt", email = "m@robenolt.com" }]
 dependencies = ["jinja2>=3.1"]
 classifiers = [
-  "Programming Language :: Python :: 3",
-  "Programming Language :: Python :: 3 :: Only",
-  "Programming Language :: Python :: 3.8",
-  "Programming Language :: Python :: 3.9",
-  "Programming Language :: Python :: 3.10",
-  "Programming Language :: Python :: 3.11",
-  "Programming Language :: Python :: 3.12",
-  "License :: OSI Approved :: BSD License",
-  "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.8",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "License :: OSI Approved :: BSD License",
+    "Operating System :: OS Independent",
 ]
+
+[project.license]
+file = "LICENSE"
+
+[[project.authors]]
+name = "Matt Robenolt"
+email = "m@robenolt.com"
 
 [project.urls]
 Homepage = "https://github.com/mattrobenolt/jinja2-cli"
@@ -42,13 +47,16 @@ dev = [
 ]
 
 [build-system]
-requires = ["uv_build>=0.9.0,<0.10.0"]
+requires = ["uv_build>=0.14.0,<0.15.0"]
 build-backend = "uv_build"
 
 [tool.uv.build-backend]
 module-name = "jinja2cli"
 module-root = ""
-source-include = ["README.md", "LICENSE"]
+source-include = [
+    "README.md",
+    "LICENSE",
+]
 
 [tool.ruff]
 line-length = 100

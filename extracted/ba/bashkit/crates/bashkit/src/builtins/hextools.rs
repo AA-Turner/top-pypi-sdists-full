@@ -5,13 +5,14 @@
 
 use super::clap_cache::cached_command;
 use super::helpers::{string_value, string_values};
+use crate::shared_sort::SharedSort as _;
 use async_trait::async_trait;
 
 use super::{Builtin, Context};
 use crate::error::Result;
 use crate::fs::vfs_join;
 use crate::interpreter::ExecResult;
-use crate::limits::{BudgetedString, ExecutionBudget};
+use crate::limits::{BudgetedBytes, BudgetedString, ExecutionBudget};
 
 /// The od builtin - dump files in octal and other formats.
 ///
@@ -38,7 +39,7 @@ pub struct Xxd;
 
 /// The hexdump builtin - display file contents in hex.
 ///
-/// Usage: hexdump [-C] [-n LENGTH] [-s OFFSET] [FILE...]
+/// Usage: hexdump [-C | -e FORMAT] [-v] [-n LENGTH] [-s OFFSET] [FILE...]
 ///
 /// Options:
 ///   -C         Canonical hex+ASCII display
@@ -66,6 +67,8 @@ struct OdOptions {
     width: Option<usize>,
     big_endian: bool,
     show_duplicates: bool,
+    /// `-S N`: print NUL-terminated strings of at least N characters instead.
+    strings: Option<usize>,
 }
 
 #[derive(Clone, Copy)]
@@ -213,6 +216,21 @@ fn parse_od_num(s: &str, what: &str) -> std::result::Result<usize, String> {
     value.checked_mul(mult).ok_or_else(err)
 }
 
+/// What GNU assumes after a `-w`, `--width` or `--strings` that ends its
+/// word. The value of these is optional and never the next word, but the uutils
+/// parser takes that one, so `od -w FILE` failed on the file name.
+fn od_implied_value(arg: &str) -> Option<&'static str> {
+    match arg {
+        "--width" => return Some("=32"),
+        "--strings" => return Some("=3"),
+        _ => {}
+    }
+    let flags = arg.strip_prefix('-')?.strip_suffix('w')?;
+    // A letter that takes a value makes the rest of the word that value.
+    let plain = |c: char| c.is_ascii_alphabetic() && !"AjNStw".contains(c);
+    flags.chars().all(plain).then_some("32")
+}
+
 /// Translate clap-parsed `od` matches into the local rendering struct.
 fn od_options_from_matches(
     matches: &clap::ArgMatches,
@@ -225,7 +243,11 @@ fn od_options_from_matches(
         width: None,
         big_endian: false,
         show_duplicates: matches.get_flag("output-duplicates"),
+        strings: None,
     };
+    if matches.get_flag("traditional") {
+        return Err("od: option '--traditional' is not supported in bashkit".to_string());
+    }
 
     if let Some(radix) = string_value(matches, "address-radix") {
         opts.addr_radix = match radix.as_str() {
@@ -271,9 +293,15 @@ fn od_options_from_matches(
             ordered.push((idx, (*ty).to_string()));
         }
     }
-    ordered.sort_by_key(|(idx, _)| *idx);
+    ordered.shared_sort_by_key(|(idx, _)| *idx);
     for (_, ty) in &ordered {
         opts.specs.extend(parse_od_type(ty)?);
+    }
+    if let Some(s) = string_value(matches, "strings") {
+        if !opts.specs.is_empty() {
+            return Err("od: no type may be specified when dumping strings".to_string());
+        }
+        opts.strings = Some(parse_od_num(&s, "-S")?);
     }
     if opts.specs.is_empty() {
         opts.specs.push(OdSpec {
@@ -378,69 +406,168 @@ fn od_spaces(output: &mut BudgetedString, mut count: usize) -> Result<()> {
     Ok(())
 }
 
-fn od_dump(data: &[u8], opts: &OdOptions, budget: Option<&ExecutionBudget>) -> Result<String> {
-    let lcm = opts.specs.iter().fold(1usize, |acc, s| {
-        let (mut a, mut b) = (acc, s.size);
-        while b != 0 {
-            (a, b) = (b, a % b);
-        }
-        acc / a * s.size
-    });
-    let bpb = match opts.width {
-        Some(w) if w > 0 && w % lcm == 0 => w,
-        Some(_) => lcm,
-        None => lcm * (16 / lcm).max(1),
-    };
-    let width_per_block = opts
-        .specs
-        .iter()
-        .map(|s| (s.field_width() + 1) * (bpb / s.size))
-        .max()
-        .unwrap_or(0);
-    let addr_pad = format_od_addr(0, opts.addr_radix).len();
-
-    let data = data.get(opts.skip..).unwrap_or(&[]);
-    let data = match opts.count {
-        Some(n) => &data[..data.len().min(n)],
-        None => data,
-    };
-
+/// `od -S N`: every run of at least N printable characters that a NUL (or the
+/// end given by `-N`) closes, after its offset. As in GNU, a run that ends at
+/// the end of the input itself is not printed.
+fn od_strings(
+    data: &[u8],
+    min: usize,
+    opts: &OdOptions,
+    budget: Option<&ExecutionBudget>,
+) -> Result<String> {
+    let all = data.get(opts.skip..).unwrap_or(&[]);
+    let limit = opts.count.filter(|n| *n <= all.len());
+    let data = &all[..limit.unwrap_or(all.len())];
+    if let Some(budget) = budget {
+        budget.consume_work(data.len() as u64)?;
+    }
     // THREAT[TM-DOS-103]: lease capacity before fallible allocation.
     let mut output = BudgetedString::new(budget)?;
-    let mut prev: Option<&[u8]> = None;
-    let mut in_dup_run = false;
-    for (chunk_idx, chunk) in data.chunks(bpb).enumerate() {
-        if let Some(budget) = budget {
+    let mut start = 0;
+    while start < data.len() {
+        let run = data[start..]
+            .iter()
+            .take_while(|b| (0x20..0x7f).contains(*b))
+            .count();
+        let end = start + run;
+        let closed = match data.get(end) {
+            Some(b) => *b == 0,
+            None => limit.is_some(),
+        };
+        if closed && run >= min {
+            let addr = format_od_addr(opts.skip + start, opts.addr_radix);
+            if !addr.is_empty() {
+                output.try_push_str(&addr)?;
+                output.try_push(' ')?;
+            }
+            for &b in &data[start..end] {
+                output.try_push(b as char)?;
+            }
+            output.try_push('\n')?;
+        }
+        start = end + 1;
+    }
+    Ok(output.into_inner())
+}
+
+/// The dump, fed in pieces of any size.
+struct OdDump<'a> {
+    opts: &'a OdOptions,
+    budget: Option<ExecutionBudget>,
+    /// Input bytes per output block.
+    block: usize,
+    width_per_block: usize,
+    addr_pad: usize,
+    /// Input still to leave out, and to dump.
+    skip: usize,
+    left: usize,
+    offset: usize,
+    /// The start of a block that is not complete.
+    partial: BudgetedBytes,
+    /// The last full block that was printed.
+    prev: Vec<u8>,
+    in_dup_run: bool,
+    // THREAT[TM-DOS-103]: lease capacity before fallible allocation.
+    output: BudgetedString,
+}
+
+impl<'a> OdDump<'a> {
+    fn new(opts: &'a OdOptions, budget: Option<ExecutionBudget>) -> Result<Self> {
+        let lcm = opts.specs.iter().fold(1usize, |acc, s| {
+            let (mut a, mut b) = (acc, s.size);
+            while b != 0 {
+                (a, b) = (b, a % b);
+            }
+            acc / a * s.size
+        });
+        let block = match opts.width {
+            Some(w) if w > 0 && w % lcm == 0 => w,
+            Some(_) => lcm,
+            None => lcm * (16 / lcm).max(1),
+        };
+        let width_per_block = opts
+            .specs
+            .iter()
+            .map(|s| (s.field_width() + 1) * (block / s.size))
+            .max()
+            .unwrap_or(0);
+        Ok(Self {
+            opts,
+            block,
+            width_per_block,
+            addr_pad: format_od_addr(0, opts.addr_radix).len(),
+            skip: opts.skip,
+            left: opts.count.unwrap_or(usize::MAX),
+            offset: opts.skip,
+            partial: BudgetedBytes::new(budget.as_ref())?,
+            prev: Vec::new(),
+            in_dup_run: false,
+            output: BudgetedString::new(budget.as_ref())?,
+            budget,
+        })
+    }
+
+    fn feed(&mut self, data: &[u8]) -> Result<()> {
+        let skipped = self.skip.min(data.len());
+        self.skip -= skipped;
+        let data = &data[skipped..];
+        let mut data = &data[..data.len().min(self.left)];
+        self.left -= data.len();
+        if !self.partial.is_empty() {
+            let (start, rest) = data.split_at(data.len().min(self.block - self.partial.len()));
+            self.partial.try_extend_from_slice(start)?;
+            data = rest;
+            if self.partial.len() < self.block {
+                return Ok(());
+            }
+            let empty = BudgetedBytes::new(self.budget.as_ref())?;
+            let whole = std::mem::replace(&mut self.partial, empty);
+            self.print(&whole)?;
+        }
+        let blocks = data.chunks_exact(self.block);
+        self.partial.try_extend_from_slice(blocks.remainder())?;
+        for block in blocks {
+            self.print(block)?;
+        }
+        Ok(())
+    }
+
+    /// Print one block; only the last one may be short.
+    fn print(&mut self, chunk: &[u8]) -> Result<()> {
+        if let Some(budget) = &self.budget {
             budget.consume_work(chunk.len() as u64)?;
         }
-        let offset = opts.skip + chunk_idx * bpb;
-        if !opts.show_duplicates && chunk.len() == bpb && prev == Some(chunk) {
-            if !in_dup_run {
-                output.try_push_str("*\n")?;
-                in_dup_run = true;
+        let offset = self.offset;
+        self.offset += chunk.len();
+        if !self.opts.show_duplicates && chunk.len() == self.block && self.prev == chunk {
+            if !self.in_dup_run {
+                self.output.try_push_str("*\n")?;
+                self.in_dup_run = true;
             }
-            continue;
+            return Ok(());
         }
-        in_dup_run = false;
-        prev = Some(chunk);
+        self.in_dup_run = false;
+        self.prev.clear();
+        self.prev.extend_from_slice(chunk);
 
-        for (si, spec) in opts.specs.iter().enumerate() {
+        for (si, spec) in self.opts.specs.iter().enumerate() {
             if si == 0 {
-                output.try_push_str(&format_od_addr(offset, opts.addr_radix))?;
+                self.output
+                    .try_push_str(&format_od_addr(offset, self.opts.addr_radix))?;
             } else {
-                od_spaces(&mut output, addr_pad)?;
+                od_spaces(&mut self.output, self.addr_pad)?;
             }
-            let fields = bpb / spec.size;
-            let blank = (bpb - chunk.len()) / spec.size;
+            let fields = self.block / spec.size;
+            let blank = (self.block - chunk.len()) / spec.size;
             let width = spec.field_width();
-            let pad = width_per_block - width * fields;
+            let pad = self.width_per_block - width * fields;
             let mut pad_remaining = pad;
             for i in (blank + 1..=fields).rev() {
                 let idx = fields - i;
                 // Width is capped; u64 also keeps the product safe on 32-bit hosts.
                 let next_pad = (pad as u64 * (i - 1) as u64 / fields as u64) as usize;
                 let adjusted = pad_remaining - next_pad + width;
-                if let Some(budget) = budget {
+                if let Some(budget) = &self.budget {
                     budget.consume_work(1)?;
                 }
                 // Only an incomplete numeric field needs zero padding (max 8 bytes).
@@ -448,37 +575,44 @@ fn od_dump(data: &[u8], opts: &OdOptions, budget: Option<&ExecutionBudget>) -> R
                 let start = idx * spec.size;
                 let available = spec.size.min(chunk.len() - start);
                 field[..available].copy_from_slice(&chunk[start..start + available]);
-                let text = format_od_field(spec, &field[..spec.size], opts.big_endian);
-                od_spaces(&mut output, adjusted.saturating_sub(text.len()))?;
-                output.try_push_str(&text)?;
+                let text = format_od_field(spec, &field[..spec.size], self.opts.big_endian);
+                od_spaces(&mut self.output, adjusted.saturating_sub(text.len()))?;
+                self.output.try_push_str(&text)?;
                 pad_remaining = next_pad;
             }
             if spec.trailer {
                 let trailer_pad =
                     blank * width + (pad as u64 * blank as u64 / fields as u64) as usize;
-                od_spaces(&mut output, trailer_pad)?;
-                output.try_push_str("  >")?;
+                od_spaces(&mut self.output, trailer_pad)?;
+                self.output.try_push_str("  >")?;
                 for &b in chunk {
-                    output.try_push(if (0x20..0x7f).contains(&b) {
+                    self.output.try_push(if (0x20..0x7f).contains(&b) {
                         b as char
                     } else {
                         '.'
                     })?;
                 }
-                output.try_push('<')?;
+                self.output.try_push('<')?;
             }
-            output.try_push('\n')?;
+            self.output.try_push('\n')?;
         }
+        Ok(())
     }
 
-    // GNU always ends with the final address (nothing for `-An`).
-    let addr = format_od_addr(opts.skip + data.len(), opts.addr_radix);
-    if !addr.is_empty() {
-        output.try_push_str(&addr)?;
-        output.try_push('\n')?;
+    fn finish(mut self) -> Result<String> {
+        let empty = BudgetedBytes::new(self.budget.as_ref())?;
+        let rest = std::mem::replace(&mut self.partial, empty);
+        if !rest.is_empty() {
+            self.print(&rest)?;
+        }
+        // GNU always ends with the final address (nothing for `-An`).
+        let addr = format_od_addr(self.offset, self.opts.addr_radix);
+        if !addr.is_empty() {
+            self.output.try_push_str(&addr)?;
+            self.output.try_push('\n')?;
+        }
+        Ok(self.output.into_inner())
     }
-
-    Ok(output.into_inner())
 }
 
 // Cached `od` arg surface: pre-built once, cloned per invocation.
@@ -499,8 +633,15 @@ impl Od {
     async fn run(&self, ctx: Context<'_>, errors: &mut super::OperandErrors) -> Result<ExecResult> {
         use std::ffi::OsString;
 
+        let mut operands_only = false;
         let argv: Vec<OsString> = std::iter::once(OsString::from("od"))
-            .chain(ctx.args.iter().map(OsString::from))
+            .chain(ctx.args.iter().map(|arg| {
+                operands_only |= arg == "--";
+                match od_implied_value(arg) {
+                    Some(value) if !operands_only => OsString::from(format!("{arg}{value}")),
+                    _ => OsString::from(arg),
+                }
+            }))
             .collect();
 
         let matches = match od_cmd().try_get_matches_from(argv) {
@@ -513,6 +654,31 @@ impl Od {
             Err(e) => return Ok(ExecResult::err(format!("{}\n", e), 1)),
         };
 
+        let budget = ctx
+            .execution_budget()
+            .map(|budget| {
+                budget
+                    .try_with(Clone::clone)
+                    .map_err(|_| crate::Error::Cancelled)
+            })
+            .transpose()?;
+        // Then it is the only input, and has no `-N` or `-S` (`follows_stdin`).
+        if ctx.stdin_stream().is_some() {
+            let out = ctx.stdout_stream();
+            let mut dump = OdDump::new(&opts, budget.clone())?;
+            let mut input = super::InputChunks::stdin(&ctx)?;
+            while let Some(piece) = input.next(<[u8]>::len).await? {
+                dump.feed(&piece)?;
+                if let Some(out) = &out {
+                    let empty = BudgetedString::new(budget.as_ref())?;
+                    let text = std::mem::replace(&mut dump.output, empty);
+                    if !out.write(text.as_bytes()).await? {
+                        return Ok(super::broken_pipe());
+                    }
+                }
+            }
+            return Ok(ExecResult::ok(dump.finish()?));
+        }
         let data = match collect_input(
             "od",
             ctx.stdin,
@@ -527,15 +693,14 @@ impl Od {
             Ok(data) => data,
             Err(failure) => return Ok(*failure),
         };
-        let budget = ctx
-            .execution_budget()
-            .map(|budget| {
-                budget
-                    .try_with(Clone::clone)
-                    .map_err(|_| crate::Error::Cancelled)
-            })
-            .transpose()?;
-        let output = od_dump(&data, &opts, budget.as_ref())?;
+        let output = match opts.strings {
+            Some(min) => od_strings(&data, min, &opts, budget.as_ref())?,
+            None => {
+                let mut dump = OdDump::new(&opts, budget)?;
+                dump.feed(&data)?;
+                dump.finish()?
+            }
+        };
 
         Ok(ExecResult::ok(output))
     }
@@ -777,7 +942,11 @@ impl Xxd {
 
 // --- Hexdump implementation ---
 
+mod format;
+
 struct HexdumpOptions {
+    layout: Option<format::Format>,
+    verbose: bool,
     canonical: bool,
     length: Option<usize>,
     offset: usize,
@@ -787,6 +956,8 @@ fn parse_hexdump_args(
     args: &[String],
 ) -> std::result::Result<(HexdumpOptions, Vec<String>), String> {
     let mut opts = HexdumpOptions {
+        layout: None,
+        verbose: false,
         canonical: false,
         length: None,
         offset: 0,
@@ -797,6 +968,16 @@ fn parse_hexdump_args(
     while !p.is_done() {
         if p.flag("-C") {
             opts.canonical = true;
+        } else if p.flag("-v") {
+            opts.verbose = true;
+        } else if let Some(val) = p.flag_value("-e", "hexdump")? {
+            if opts.layout.is_some() {
+                return Err("hexdump: multiple -e formats are unsupported".into());
+            }
+            opts.layout = Some(
+                format::Format::parse(val)
+                    .ok_or_else(|| "hexdump: invalid or unsupported format".to_string())?,
+            );
         } else if let Some(val) = p.flag_value("-n", "hexdump")? {
             opts.length = Some(
                 val.parse()
@@ -817,6 +998,9 @@ fn parse_hexdump_args(
         }
     }
 
+    if opts.canonical && opts.layout.is_some() {
+        return Err("hexdump: combining -C and -e is unsupported".into());
+    }
     Ok((opts, files))
 }
 
@@ -918,7 +1102,7 @@ impl Hexdump {
     async fn run(&self, ctx: Context<'_>, errors: &mut super::OperandErrors) -> Result<ExecResult> {
         if let Some(r) = super::check_help_version(
             ctx.args,
-            "Usage: hexdump [OPTION]... [FILE]...\nDisplay file contents in hexadecimal.\n\n  -C\tcanonical hex+ASCII display\n  -n LENGTH\tinterpret only LENGTH bytes\n  -s OFFSET\tskip OFFSET bytes from beginning\n  --help\tdisplay this help and exit\n  --version\toutput version information and exit\n",
+            "Usage: hexdump [OPTION]... [FILE]...\nDisplay file contents in hexadecimal.\n\n  -C\tcanonical hex+ASCII display\n  -e FORMAT\tformat integer, byte and offset fields\n  -v\tshow repeated rows with -e\n  -n LENGTH\tinterpret only LENGTH bytes\n  -s OFFSET\tskip OFFSET bytes from beginning\n  --help\tdisplay this help and exit\n  --version\toutput version information and exit\n",
             Some("hexdump (bashkit) 0.1"),
         ) {
             return Ok(r);
@@ -942,6 +1126,23 @@ impl Hexdump {
             Ok(data) => data,
             Err(failure) => return Ok(*failure),
         };
+        if let Some(layout) = opts.layout {
+            let input = data.get(opts.offset..).unwrap_or_default();
+            let input = &input[..opts.length.unwrap_or(input.len()).min(input.len())];
+            let budget = ctx
+                .execution_budget()
+                .map(|b| {
+                    b.try_with(Clone::clone)
+                        .map_err(|_| crate::Error::Cancelled)
+                })
+                .transpose()?;
+            return Ok(ExecResult::ok(layout.dump(
+                input,
+                opts.offset,
+                opts.verbose,
+                budget.as_ref(),
+            )?));
+        }
         let output = hexdump_dump(&data, &opts);
 
         Ok(ExecResult::ok(output))

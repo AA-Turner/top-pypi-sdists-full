@@ -1,5 +1,6 @@
 // qa-validated: harness-order-settings-audit
 
+use std::borrow::Borrow;
 use std::path::{Path, PathBuf};
 
 use indexmap::IndexMap;
@@ -26,6 +27,7 @@ use mars_schema::names::{RenameMap, SourceSubpath};
 use mars_schema::network::{NetworkHost, NetworkPolicy};
 pub use mars_schema::package::PackageMetadata as PackageInfo;
 use mars_schema::permission_set::PermissionSet;
+use mars_schema::skill_graph::Declared;
 use mars_schema::tool_rule_map::ToolRuleMap;
 
 pub use overlay_file::OverlayFile;
@@ -293,15 +295,21 @@ pub struct EffectiveProjectConfig {
 }
 
 impl EffectiveProjectConfig {
-    /// Puts the `skills` and `subagents` of `[agents.<agent>]` on its installed `profile`'s own.
-    pub(crate) fn apply_agent_lists(
+    /// Puts the `skills` and `subagents` of `[agents.<agent>]` on its installed `profile`'s own,
+    /// with those of the skills it loads ([`ComposedOverlay::apply_lists`]). `agent` is `None` for a
+    /// launch without one.
+    pub(crate) fn apply_agent_lists<D: Borrow<Declared>>(
         &self,
-        agent: &str,
-        profile: &mut mars_schema::agent::AgentProfile,
+        agent: Option<&str>,
+        profile: &mut AgentProfile,
+        also_load: &[String],
+        skills: impl FnMut(&str) -> Option<D>,
     ) {
-        if let Some(overlay) = self.agents.get(agent) {
-            overlay.apply_lists(profile);
-        }
+        let none = ComposedOverlay::default();
+        let overlay = agent.and_then(|agent| self.agents.get(agent));
+        overlay
+            .unwrap_or(&none)
+            .apply_lists(profile, also_load, skills);
     }
 
     /// The model lines the config files hold for `agent`, lowest layer first.
@@ -611,6 +619,27 @@ fn refuse(file: &Path, issues: &[mars_schema::config::ConfigIssue]) -> Result<()
     }
 }
 
+/// The `[settings]` of a `mars.toml` that Mars creates for a project: the switch below is on.
+pub(crate) fn new_project_settings() -> Settings {
+    Settings {
+        min_mars_version: Some(mars_schema::config::PORTABLE_SINCE.to_string()),
+        ..Settings::default()
+    }
+}
+
+/// Whether what a sync writes for this project to share is the same on every machine: `mars.lock`
+/// holds versions only, and tool configs name no folder of this machine. The committed
+/// `min_mars_version` alone decides it. No other file here can turn it on, since a teammate's
+/// Mars doesn't see that file, and Mars never raises the floor of a `mars.toml` that exists. The
+/// user level, which nobody shares, never is.
+pub(crate) fn is_portable(layout: &Layout, config: &Config) -> bool {
+    layout.kind() == crate::layout::RootKind::Project
+        && mars_schema::package::requirement_has_floor(
+            config.settings.min_mars_version.as_deref(),
+            &mars_schema::config::PORTABLE_SINCE,
+        )
+}
+
 /// What a file of the project needs of Mars beyond the `min_mars_version` it states: its own
 /// floor, from the tool rules it writes. Each file is judged alone, since `mars.toml` is shared
 /// with people whose Mars never reads the local file. A floor at or below the first Mars that
@@ -710,7 +739,10 @@ pub(crate) fn load_project_config_layers(
 ) -> Result<LoadedProjectConfig, MarsError> {
     let (config, local) = load_config_with_local(layout)?;
     let user = user::load()?;
-    let effective = effective_project_config(&config, &local, &user, Some(layout.root()));
+    let mut effective = effective_project_config(&config, &local, &user, Some(layout.root()));
+    if is_portable(layout, &config) {
+        effective.layers.packages_in(".mars/machine.lock");
+    }
     Ok(LoadedProjectConfig {
         config,
         local,

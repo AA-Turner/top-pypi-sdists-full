@@ -21,6 +21,9 @@ Compatibility model:
   names why in ``floor_exception``.
 - ``validate`` passes iff ``app_latest >= db.compatible_from`` (binary new enough
   for the DB) and ``db.revision >= app_min_supported`` (DB not ancient).
+
+Any change that adds or modifies a SQLite storage revision must regenerate the
+packaged schema snapshot by running ``uv run python scripts/generate_sqlite_schema.py``.
 """
 
 from __future__ import annotations
@@ -32,19 +35,26 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
 
+from cayu.storage._accounting_schema import INTERRUPTED_ACCOUNTING_REVISION
 from cayu.storage._artifact_index_schema import ARTIFACT_INDEX_REVISION
 from cayu.storage._budget_amount_schema import BUDGET_AMOUNT_REVISION
+from cayu.storage._budget_set_amount_schema import SET_BUDGET_AMOUNT_REVISION
+from cayu.storage._cost_checkpoint_schema import COST_CHECKPOINT_REVISION
 from cayu.storage._dispatch_order_schema import DISPATCH_ORDER_REVISION
 from cayu.storage._eval_view_summary_schema import EVAL_VIEW_SUMMARIES_REVISION
 from cayu.storage._event_chain_schema import EVENT_CHAIN_REVISION
 from cayu.storage._event_watcher_schema import EVENT_WATCHER_QUERY_REVISION
 from cayu.storage._external_content_schema import EXTERNAL_CONTENT_REVISION
+from cayu.storage._failed_session_look_schema import FAILED_SESSION_LOOK_REVISION
+from cayu.storage._interrupted_session_work_schema import INTERRUPTED_SESSION_WORK_REVISION
+from cayu.storage._kept_external_run_schema import KEPT_EXTERNAL_RUNS_REVISION
 from cayu.storage._knowledge_erasure_schema import KNOWLEDGE_ERASURE_REVISION
 from cayu.storage._knowledge_evidence_schema import CONTRADICTING_EVIDENCE_REVISION
 from cayu.storage._knowledge_lookup_schema import KNOWLEDGE_LOOKUP_TOTALS_REVISION
 from cayu.storage._knowledge_maintenance_erasure_schema import (
     KNOWLEDGE_MAINTENANCE_ERASURE_REVISION,
 )
+from cayu.storage._knowledge_session_index_schema import KNOWLEDGE_SESSION_INDEX_REVISION
 from cayu.storage._knowledge_validity_schema import (
     KNOWLEDGE_CHECK_RENEWALS_REVISION,
     KNOWLEDGE_CONFIRMER_REVISION,
@@ -56,7 +66,9 @@ from cayu.storage._notice_schema import (
     NOTICE_REVISION,
     NOTICE_TEXT_AUDIENCE_REVISION,
 )
+from cayu.storage._recall_delivery_entry_schema import RECALL_DELIVERY_ENTRY_REVISION
 from cayu.storage._redundant_index_schema import REDUNDANT_INDEX_REVISION
+from cayu.storage._request_charge_schema import CHARGE_BY_HAND_REVISION, REQUEST_CHARGE_REVISION
 from cayu.storage._schema_errors import SchemaError
 from cayu.storage._session_list_index_schema import (
     ENVIRONMENT_ACTIVITY_INDEX_REVISION,
@@ -75,6 +87,7 @@ from cayu.storage._usage_projection_schema import (
     HOSTED_SEARCH_BILLING_REVISION,
     USAGE_PROJECTION_REVISION,
 )
+from cayu.storage._workspace_claims import WORKSPACE_CLAIMS_REVISION
 
 # Prefix for every Cayu-owned table, so Cayu state never collides with an app's own
 # tables in a shared database.
@@ -989,6 +1002,94 @@ REVISIONS: tuple[Revision, ...] = (
         kind=RevisionKind.ADDITIVE,
         compatible_from=TASK_SERIES_REVISION,
     ),
+    # cayu_budget_request_charges keeps the calls whose charge a provider settles after its
+    # answer, and the charge once it is read. A table of its own: older binaries never read
+    # it and count such a call in full, as its settlement says. The floor stays at revision
+    # 161's. Budget ledgers require it.
+    Revision(
+        revision=REQUEST_CHARGE_REVISION,
+        kind=RevisionKind.ADDITIVE,
+        compatible_from=TASK_SERIES_REVISION,
+    ),
+    # Who said by hand what such a call was charged, and why: two nullable columns that
+    # older binaries never read. The floor stays at revision 161's. Budget ledgers require it.
+    Revision(
+        revision=CHARGE_BY_HAND_REVISION,
+        kind=RevisionKind.ADDITIVE,
+        compatible_from=TASK_SERIES_REVISION,
+    ),
+    # The cost indexes and deletion trigger include interrupted attempts. Old
+    # session readers can still use the same indexes with their narrower predicate.
+    Revision(
+        revision=INTERRUPTED_ACCOUNTING_REVISION,
+        kind=RevisionKind.ADDITIVE,
+        compatible_from=TASK_SERIES_REVISION,
+    ),
+    # cayu_budget_set_amounts keeps the amounts a self-hosted application sets for its
+    # reserving limits, keyed by application name and limit name. A table of its own:
+    # older binaries never read or write it and keep the code's amounts. The floor stays
+    # at revision 161's. Budget ledgers require it.
+    Revision(
+        revision=SET_BUDGET_AMOUNT_REVISION,
+        kind=RevisionKind.ADDITIVE,
+        compatible_from=TASK_SERIES_REVISION,
+    ),
+    # Two partial indexes over cayu_sessions find the sessions that a knowledge recheck or a
+    # proposed merge ran for an entry, for an erasure's preview. PostgreSQL builds them
+    # concurrently. Session stores require them. An older binary doesn't use them.
+    Revision(
+        revision=KNOWLEDGE_SESSION_INDEX_REVISION,
+        kind=RevisionKind.ADDITIVE,
+        compatible_from=TASK_SERIES_REVISION,
+    ),
+    # Staged recall deliveries are found by the knowledge entries whose text they repeat, so
+    # that an erasure reaches them: an index on PostgreSQL, a table that a trigger keeps on
+    # SQLite. Work-context stores require it. What an older binary stages is found too.
+    Revision(
+        revision=RECALL_DELIVERY_ENTRY_REVISION,
+        kind=RevisionKind.ADDITIVE,
+        compatible_from=TASK_SERIES_REVISION,
+    ),
+    # cayu_workspace_claims and cayu_workspace_claim_places keep which session has a
+    # workspace. Older binaries neither take nor respect a claim, and keep working. The floor
+    # stays at revision 161's. Session stores require it.
+    Revision(
+        revision=WORKSPACE_CLAIMS_REVISION,
+        kind=RevisionKind.ADDITIVE,
+        compatible_from=TASK_SERIES_REVISION,
+    ),
+    # cayu_sessions.failure_look says which failed sessions a sweep found to owe nothing.
+    # Triggers clear it with every change, so the writes of older binaries, which never read
+    # it, clear it too. The floor stays at revision 161's. Session stores require it.
+    Revision(
+        revision=FAILED_SESSION_LOOK_REVISION,
+        kind=RevisionKind.ADDITIVE,
+        compatible_from=TASK_SERIES_REVISION,
+    ),
+    # Partial indexes on cayu_checkpoints and cayu_session_operations let recovery sweeps
+    # find interrupted sessions with actionable work without loading ordinary paused
+    # checkpoints. Purely additive; older binaries maintain both indexes automatically.
+    Revision(
+        revision=INTERRUPTED_SESSION_WORK_REVISION,
+        kind=RevisionKind.ADDITIVE,
+        compatible_from=TASK_SERIES_REVISION,
+    ),
+    # cayu_cost_checkpoints keeps durable aggregate cost totals per scope, price book,
+    # and budget window so repeated budget checks across turns and processes only
+    # reprice events since the last checkpoint. Older binaries never read or write it.
+    Revision(
+        revision=COST_CHECKPOINT_REVISION,
+        kind=RevisionKind.ADDITIVE,
+        compatible_from=TASK_SERIES_REVISION,
+    ),
+    # cayu_kept_external_runs keeps durable sandbox locators, verification material,
+    # and controller epochs for external-agent runs that outlive their controller
+    # container. Older binaries never read or write it.
+    Revision(
+        revision=KEPT_EXTERNAL_RUNS_REVISION,
+        kind=RevisionKind.ADDITIVE,
+        compatible_from=TASK_SERIES_REVISION,
+    ),
 )
 
 #: The previous minor release line and the newest revision it shipped. A revision
@@ -998,8 +1099,8 @@ REVISIONS: tuple[Revision, ...] = (
 #: change that raises the floor sooner moves them itself, and the next release is
 #: then a minor), and ``scripts/verify_release_state.py`` checks the line against
 #: the release version.
-ROLLBACK_RELEASE = "0.35"
-ROLLBACK_REVISION = 175
+ROLLBACK_RELEASE = "0.36"
+ROLLBACK_REVISION = 183
 
 #: The revision an empty database is initialized to.
 BASELINE_REVISION = REVISIONS[0].revision
@@ -1023,6 +1124,10 @@ class SchemaTooOld(SchemaError):
 
 class SchemaTooNew(SchemaError):
     """The database was migrated past what this binary understands (upgrade the app)."""
+
+
+class UnsupportedDatabaseEncoding(SchemaError):
+    """The database encoding is not UTF-8 (recreate the database with UTF8)."""
 
 
 @dataclass(frozen=True)
@@ -1193,6 +1298,7 @@ __all__ = [
     "SchemaTooNew",
     "SchemaTooOld",
     "SchemaUninitialized",
+    "UnsupportedDatabaseEncoding",
     "observe_migration_progress",
     "pending",
     "report_revision_committed",

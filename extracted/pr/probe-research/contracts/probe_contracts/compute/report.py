@@ -17,9 +17,10 @@ from .compute import (
     NodeState,
 )
 from .enrollment import GpuInventory, NodeInventory
-from .events import MAX_EVENTS_PER_REPORT, NodeEventIn
+from .events import MAX_EVENTS_PER_REPORT, MAX_STOP_MESSAGE_CHARS, NodeEventIn, StopKind
 from .jobs import MAX_JOBS_PER_REPORT, JobReading
 from .self_update import SelfUpdate
+from .text import NoNul
 
 
 class OccupantEvidence(BaseModel):
@@ -144,6 +145,10 @@ class NodeReportIn(BaseModel):
     #: The goodbye: the daemon received SIGTERM and is exiting (spec: Knowing when a machine is really gone).
     is_stopping: bool = False
     stop_reason: str | None = Field(default=None, max_length=256)
+    #: A goodbye's only, to a server whose last ack listed `stop`: what is stopping, and a scheduled shutdown's own
+    #: message (`shutdown -h +60 "budget spent"`), scrubbed on the machine and again here.
+    stop_kind: StopKind | None = None
+    stop_message: Annotated[str, Field(max_length=MAX_STOP_MESSAGE_CHARS), NoNul] | None = None
     #: Pod mode's goodbye only: how the wrapped job ended, its exit status or the signal that killed it.
     #: Host and cluster mode are not the job's parent and never send these (unknown, not success).
     job_exit_code: int | None = Field(default=None, ge=0, le=255)
@@ -173,6 +178,8 @@ class ReportFeature(StrEnum):
     FACTS = "facts"
     #: `NodeReportIn.self_update`.
     SELF_UPDATE = "self_update"
+    #: `NodeReportIn.stop_kind` and `stop_message`.
+    STOP = "stop"
 
 
 #: The largest spin-down scan a node may attach to an idle alert (`POST /v1/nodes/{id}/idle-scan`).

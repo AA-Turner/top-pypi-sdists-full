@@ -23,7 +23,9 @@ from .upstream import (  # noqa: F401 -- _get_proxy_mounts: read here by its tes
     _get_proxy_mounts,
     get_failure_kind,
     get_timeout_parts,
+    get_server_cas,
     make_client,
+    start_reads,
 )
 
 #: Requests sent at once per lane, at most (never the hooks' or commands' threads).
@@ -70,6 +72,7 @@ class Relay:
         self._in_flight = 0
         self._lanes["bulk"].submit(_warm_up)
         self.targets.start_reads()
+        start_reads()
 
     def submit(self, call: ApiCall, progress: Callable[[int], bool] = lambda done: True) -> concurrent.futures.Future:
         with self._lock:
@@ -244,7 +247,7 @@ class Relay:
         service's own, set by `SdkMethods.call_api`), counted as in use until `_release_client`."""
         import httpx
 
-        key = tuple(sorted(env.items()))
+        key = (*sorted(env.items()), get_server_cas(env))  # a CA saved since: a new client
         with self._lock:
             entry = self._clients.get(key)
             if entry is not None:

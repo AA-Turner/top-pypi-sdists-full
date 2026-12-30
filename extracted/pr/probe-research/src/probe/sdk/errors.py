@@ -80,9 +80,12 @@ class TransportError(RosError):
     ``unreachable`` is True when the request never reached the server (a
     connect failure or timeout), as opposed to a response that was lost.
     ``offline`` is True when an offline run's own transport refused it without
-    trying: it says nothing about the server (the drain charges no attempt)."""
+    trying: it says nothing about the server (the drain charges no attempt).
+    ``is_untrusted``: a self-hosted server answered, with a certificate this computer does not trust (the message names
+    what fixes it)."""
 
     unreachable: bool = False
+    is_untrusted: bool = False
     offline: bool = False
 
 
@@ -184,6 +187,10 @@ class CreateRefused(RosError):
 
 class AuthError(RosError):
     """401 - missing / invalid / revoked / expired credential, or membership gone."""
+
+    #: True when there is no key at all: nobody signed in on this computer, none in the environment, nothing sent.
+    #: Not a class of its own: messages print the class name, and scripts read them.
+    is_signed_out: bool = False
 
 
 class UnroutableEndpointError(AuthError):

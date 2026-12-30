@@ -27,7 +27,9 @@
 
 mod http;
 mod wasi;
+mod zone;
 
+use crate::shared_sort::SharedSort as _;
 pub(crate) use http::check_request_invariants as check_http_request_invariants;
 
 use std::future::Future;
@@ -203,6 +205,7 @@ fn link(engine: Engine, slots: Option<tokio::sync::Semaphore>) -> wasmtime::Resu
     let mut linker = Linker::new(&engine);
     wasi::add_to_linker(&mut linker)?;
     http::add_to_linker(&mut linker)?;
+    zone::add_to_linker(&mut linker)?;
     let pre = linker.instantiate_pre(&module)?;
     Ok(Runtime { engine, pre, slots })
 }
@@ -294,7 +297,7 @@ impl Builtin for CPython {
             .filter(|(k, _)| k.as_str() != "PWD" && !k.starts_with("__BASHKIT_"))
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
-        env.sort();
+        env.shared_sort();
         env.push(("PWD".to_string(), ctx.cwd.to_string_lossy().into_owned()));
         env.push((
             "__BASHKIT_RECURSION_LIMIT".to_string(),
@@ -321,6 +324,7 @@ impl Builtin for CPython {
                 stdlib_path: bashkit_cpython_wasm::STDLIB_ZIP_PATH,
                 stdlib: bashkit_cpython_wasm::STDLIB_ZIP,
                 deadline,
+                clock: ctx.clock(),
                 http: http::HttpState::new(
                     #[cfg(feature = "http_client")]
                     ctx.http_client.cloned(),

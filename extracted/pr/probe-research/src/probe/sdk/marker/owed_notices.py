@@ -106,6 +106,7 @@ def _seed_state_unlocked(session_id: str, state: str) -> bool:
     try:
         with os.fdopen(handle, "w", encoding="utf-8") as fh:
             fh.write(state + "\n")
+        _log_first_state(session_id, state)
         try:
             os.link(tmp_path, path)
         except OSError:

@@ -26,8 +26,9 @@ from typing import Any
 from probe.generated.samples import AttemptPhase
 
 from .._live import LiveAttempts, refuse_commands
+from ..task_label import DATASET_NAME_FIELD
 from .readers import get_verdict
-from .rows import LIVE_KEY_FIELD, STOP_REASON_FIELD, TASK_KEY_FIELD, Split, get_scenario
+from .rows import LIVE_KEY_FIELD, STOP_REASON_FIELD, TASK_KEY_FIELD, Split, get_row_dataset_name, get_scenario
 from .tool_loop import ROLLOUT_EVAL_FIELD, ROLLOUT_FIELD, open_recording, watch_tool_loop_imports
 from .wrapping import bind_joined, guard, guard_async, is_wrapped, make_install, set_wrapped, wait_for_join
 
@@ -115,6 +116,8 @@ class VerlLive:
         extra = kwargs.get("extra_info") if isinstance(kwargs.get("extra_info"), Mapping) else {}
         start: dict[str, Any] = {"key": key, "task_key": _get_task_key(extra, kwargs.get("raw_prompt")),
                                  "scenario": get_scenario(extra), "group_key": f"{named}:{kwargs.get('uid')}",
+                                 "dataset_name": get_row_dataset_name(kwargs.get(DATASET_NAME_FIELD), extra,
+                                                                      kwargs.get("data_source")),
                                  **self._where}  # fmt: skip
         if step is not None:
             start["scheduled_step"] = step

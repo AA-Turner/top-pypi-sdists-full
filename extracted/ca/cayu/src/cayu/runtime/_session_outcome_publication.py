@@ -166,6 +166,7 @@ from cayu.sessions._checkpoint_preservation import (
 )
 from cayu.sessions._completion_finalization import (
     PENDING_COMPLETION_FINALIZATION_CHECKPOINT_KEY,
+    checkpoint_with_owed_copy_back,
 )
 from cayu.sessions._execution_profile_checkpoint import (
     active_invocation_execution_profile_from_checkpoint,
@@ -234,6 +235,8 @@ class SessionOutcomeState:
     task_finished: bool = False
     outcome_decision: InvocationTerminalDecision | None = None
     """The decision this invocation's terminal transition carried."""
+    finalization_marker: dict[str, Any] | None = None
+    """The workspace marker that the same transition carried beside a failure's decision."""
     completion_publication_started: bool = False
     completion_finalization_started: bool = False
     copy_back_failed: bool = False
@@ -341,6 +344,7 @@ class SessionOutcomePublication:
                 raise RuntimeError(
                     "Completion-critical workspace finalization lost its durable marker."
                 )
+            self._environment_lifecycle.note_completion_marker(state.session.id, completion_marker)
             completion_event = await self._terminal_event_publication.bind_to_run_operation(
                 Event(
                     type=EventType.SESSION_COMPLETED,
@@ -819,7 +823,7 @@ class SessionOutcomePublication:
                         context, terminal_event, self._session_finalization
                     ),
                 )
-            except (SessionStatusConflict, SessionRunFenced):
+            except (SessionStatusConflict, SessionRunFenced) as ended:
                 if not foreground_child:
                     raise
                 # A stop may have won with just its marker (status conflict) or
@@ -833,21 +837,10 @@ class SessionOutcomePublication:
                 ):
                     raise
                 state.outcome_decision = None
-                if context.on_outcome_decided is not None:
-                    context.on_outcome_decided()
-                async for event in self._session_finalization.handle_session_interrupted(
-                    session=current,
-                    registered_agent=context.registered_agent,
-                    registered_environment=context.registered_environment,
-                    environment_name=context.environment_name,
-                    execution_profile=context.execution_profile,
-                    invocation_context=context.invocation_context,
-                    run_started_at=context.run_started_at,
-                    turn_usage_tracker=context.turn_usage_tracker,
-                    active_run=context.active_run,
-                ):
-                    yield event
-                return
+                # The run closes the round that waited, and then publishes the stop.
+                raise SessionStatusConflict(
+                    "A stop ended the pause for a foreground subagent."
+                ) from ended
         decision = _decided_by(state, interaction_event)
         # A due timer can hand the wake over to user input while we yield.
         # Its new checkpoint cannot reclassify the pause we already committed.
@@ -1489,7 +1482,10 @@ class SessionOutcomePublication:
                     session=state.session,
                     decision=failure_terminal_decision,
                     finalization_marker=await failed_run_marker(
-                        self._environment_lifecycle, context
+                        self._environment_lifecycle,
+                        context.state.session.id,
+                        context.registered_environment,
+                        context.execution_profile,
                     ),
                 )
             except (SessionRunFenced, SessionStatusConflict) as refused:
@@ -1584,7 +1580,10 @@ class SessionOutcomePublication:
                             session_failed_event,
                             self._session_finalization,
                             finalization_marker=await failed_run_marker(
-                                self._environment_lifecycle, context
+                                self._environment_lifecycle,
+                                context.state.session.id,
+                                context.registered_environment,
+                                context.execution_profile,
                             ),
                         )
                         if runtime_failure_identity is None
@@ -1598,6 +1597,10 @@ class SessionOutcomePublication:
                     group_message=("Session failure and model-completion budget recovery fence."),
                 )
             failure_decision = _decided_by(state, interaction_failed_event)
+            if failure_decision is not None and state.finalization_marker is not None:
+                self._environment_lifecycle.note_completion_marker(
+                    state.session.id, state.finalization_marker
+                )
             if context.on_outcome_decided is not None:
                 context.on_outcome_decided()
             if interaction_failed_event is not None:
@@ -1910,10 +1913,13 @@ class SessionOutcomePublication:
         and one that a stop or another owner has overtaken since is refused.
         """
 
+        stored_marker: dict[str, Any] | None = None
+
         def install_decision(
             current_session: Session,
             checkpoint: dict[str, Any] | None,
         ) -> dict[str, Any]:
+            nonlocal stored_marker
             if (
                 current_session.instance_id != session.instance_id
                 or current_session.run_epoch != session.run_epoch
@@ -1944,9 +1950,9 @@ class SessionOutcomePublication:
                 )
             decided = checkpoint_with_invocation_terminal_decision(checkpoint, decision)
             if finalization_marker is not None:
-                decided.setdefault(
-                    PENDING_COMPLETION_FINALIZATION_CHECKPOINT_KEY, finalization_marker
-                )
+                if PENDING_COMPLETION_FINALIZATION_CHECKPOINT_KEY not in decided:
+                    checkpoint_with_owed_copy_back(decided, finalization_marker)
+                stored_marker = decided[PENDING_COMPLETION_FINALIZATION_CHECKPOINT_KEY]
             return decided
 
         with _invocation_lifecycle_authority_mutation_scope():
@@ -1959,6 +1965,8 @@ class SessionOutcomePublication:
                     expected_run_epoch=session.run_epoch,
                 )
             )
+        if stored_marker is not None:
+            self._environment_lifecycle.note_completion_marker(session.id, stored_marker)
 
 
 async def _despite_a_store_error(call: Callable[[], Awaitable[_ResultT]]) -> _ResultT:

@@ -23,9 +23,11 @@ import logging
 import dinkster_inference.ldm.lightricks.av_model
 import dinkster_inference.ldm.minimax.model
 import dinkster_inference.ldm.minimax.sampling
+import dinkster_inference.ldm.ace.music_flash
 import dinkster_inference.ldm.minimax_music.dit
 import dinkster_inference.ldm.yue2.model
 import dinkster_inference.nested_tensor
+import dinkster_inference.model_prefetch
 import dinkster_inference.ldm.lightricks.symmetric_patchifier
 import dinkster_inference.context_windows
 from dinkster_inference.ldm.modules.diffusionmodules.openaimodel import UNetModel, Timestep
@@ -97,6 +99,7 @@ import dinkster_inference.conds
 import dinkster_inference.ops
 from enum import Enum
 from . import utils
+import dinkster_inference.model_patcher
 import dinkster_inference.latent_formats
 import dinkster_inference.model_sampling
 import math
@@ -118,6 +121,7 @@ class ModelType(Enum):
     IMG_TO_IMG_FLOW = 11
     V_PREDICTION_DDPM = 12
     FLOW_AV = 13
+    FLOW_NOISY_LATENT = 14
 
 
 def model_sampling(model_config, model_type):
@@ -157,6 +161,9 @@ def model_sampling(model_config, model_type):
     elif model_type == ModelType.FLOW_AV:
         c = dinkster_inference.model_sampling.CONST
         s = dinkster_inference.model_sampling.ModelSamplingAV
+    elif model_type == ModelType.FLOW_NOISY_LATENT:
+        c = dinkster_inference.model_sampling.CONST_NOISY_LATENT
+        s = dinkster_inference.model_sampling.ModelSamplingDiscreteFlow
 
     class ModelSampling(s, c):
         pass
@@ -255,8 +262,9 @@ class BaseModel(torch.nn.Module):
             xc = utils.unpack_latents(xc, extra_conds.pop("latent_shapes"))
 
         transformer_options = transformer_options.copy()
+        patcher = dinkster_inference.model_patcher.current_patcher(self)
         transformer_options["prefetch_dynamic_vbars"] = (
-            self.current_patcher is not None and self.current_patcher.is_dynamic()
+            patcher is not None and patcher.is_dynamic()
         )
 
         model_output = self.diffusion_model(xc, t, context=context, control=control, transformer_options=transformer_options, **extra_conds)
@@ -350,6 +358,11 @@ class BaseModel(torch.nn.Module):
     def context_window_modality_dims(self, latent_shapes, dim):
         """Temporal dim of each stream of a packed multimodal latent for context windows."""
         return [dim] * len(latent_shapes)
+
+    def latent_frame_starts(self, latent_frames):
+        """Source frame each latent frame of the picture stream starts at, plus the end of the last one."""
+        ratio = self.latent_format.temporal_downscale_ratio
+        return [0] + [1 + ratio * k for k in range(latent_frames)]
 
     def denoise_mask_conds(self, denoise_mask, latent_shapes):
         """Model conds derived from the sampling denoise mask, rebuilt when a sampler masks a sub-latent."""
@@ -1005,6 +1018,11 @@ class Flux(BaseModel):
         super().__init__(model_config, model_type, device=device, unet_model=unet_model)
         self.memory_usage_factor_conds = ("ref_latents",)
 
+    def get_dynamic_vram__graph_units(self):
+        if type(self) is not Flux or not dinkster_inference.model_prefetch.diffusion_graphs_enabled():
+            return [], []
+        return list(self.diffusion_model.double_blocks) + list(self.diffusion_model.single_blocks), []
+
     def concat_cond(self, **kwargs):
         try:
             #Handle Flux control loras dynamically changing the img_in weight.
@@ -1245,6 +1263,9 @@ class LTXV(BaseModel):
 class LTXAV(BaseModel):
     def __init__(self, model_config, model_type=ModelType.FLUX, device=None):
         super().__init__(model_config, model_type, device=device, unet_model=dinkster_inference.ldm.lightricks.av_model.LTXAVModel) #TODO
+
+    def get_dynamic_vram__units(self):
+        return (list(self.diffusion_model.transformer_blocks), []) if self.diffusion_model.diffusion_graphs else ([], [])
 
     def extra_conds(self, **kwargs):
         out = super().extra_conds(**kwargs)
@@ -2016,10 +2037,15 @@ class Trellis2(BaseModel):
         # CONDConstant: shared across pos/neg
         for k in ("trellis2_coords", "trellis2_coord_counts",
                   "trellis2_generation_mode", "trellis2_shape_slat",
-                  "trellis2_proj_feats", "trellis2_model_frame"):
+                  "trellis2_proj_feats", "trellis2_model_frame", "trellis2_texture_guide"):
             v = kwargs.get(k)
             if v is not None:
                 out[k] = dinkster_inference.conds.CONDConstant(v)
+        coords, proj_feats = kwargs.get("trellis2_coords"), kwargs.get("trellis2_proj_feats")
+        if coords is not None and proj_feats is not None:
+            proj_feats = self.diffusion_model.stage_proj_feats(kwargs.get("trellis2_generation_mode"), proj_feats, kwargs.get("proj_feat_pack"),
+                                                               coords.to(kwargs["device"]), kwargs.get("trellis2_coord_resolution"))
+            out["trellis2_proj_feats"] = dinkster_inference.conds.CONDConstant(proj_feats)
         return out
 
 class Direct3DV3(BaseModel):
@@ -2257,6 +2283,11 @@ class MiniMaxH3(BaseModel):
     def __init__(self, model_config, model_type=ModelType.FLOW_AV, device=None, unet_model=dinkster_inference.ldm.minimax.model.MiniMaxH3Model):
         super().__init__(model_config, model_type, device=device, unet_model=unet_model)
 
+    def get_dynamic_vram__graph_units(self):
+        if type(self) is not MiniMaxH3 or not dinkster_inference.model_prefetch.diffusion_graphs_enabled():
+            return [], []
+        return list(self.diffusion_model.blocks), []
+
     def audio_scale(self):
         """Scale the sampler carries the audio stream at, 1.0 when not sampling the packed latent."""
         if self.latent_shapes is None or len(self.latent_shapes) < 2:
@@ -2284,10 +2315,24 @@ class MiniMaxH3(BaseModel):
     def extra_conds(self, **kwargs):
         out = super().extra_conds(**kwargs)
         cross_attn = kwargs.get("cross_attn", None)
+        hooks = kwargs.get("hooks")
+        patcher = dinkster_inference.model_patcher.current_patcher(self)
+        if hooks is not None and patcher is None:
+            raise ValueError("MiniMax H3 conditioning hooks require a running model patcher")
+        # Registered targets, not the initial strength, decide whether text can
+        # be cached: each conditioning selects its current hooks in the forward.
+        patches = patcher.get_combined_hook_patches(hooks) if hooks is not None else {}
+        deferred = any(key.startswith(("diffusion_model.condition_proj.", "diffusion_model.token_refiner."))
+                       for key in patches)
+        if deferred and (cross_attn is None or cross_attn.ndim != 3 or cross_attn.shape[0] != 1
+                         or cross_attn.shape[-1] != self.diffusion_model.condition_proj.in_features
+                         or cross_attn.shape[-1] == self.diffusion_model.hidden_size):
+            raise ValueError("MiniMax H3 text hooks require raw text embeddings [1, tokens, text_dim], not pre-refined or ambiguous context")
         if cross_attn is not None:
-            # run condition_proj + token refiner once per sampling instead of per step
-            cross_attn = self.diffusion_model.preprocess_text_embeds(
-                cross_attn.to(device=kwargs["device"], dtype=self.get_dtype_inference()))
+            # Unaffected text still runs condition_proj + token refiner once per sampling.
+            if not deferred and not dinkster_inference.model_management.in_training:
+                cross_attn = self.diffusion_model.preprocess_text_embeds(
+                    cross_attn.to(device=kwargs["device"], dtype=self.get_dtype_inference()))
             out['c_crossattn'] = dinkster_inference.conds.CONDRegular(cross_attn)
 
         latent_shapes = kwargs.get("latent_shapes", None)
@@ -2347,6 +2392,9 @@ class MiniMaxH3(BaseModel):
         for k in range(latent_t):
             starts.append(starts[-1] + dinkster_inference.ldm.minimax.model.FRAME_PER_TOKEN[k % 5])
         return starts
+
+    def latent_frame_starts(self, latent_frames):
+        return self._latent_pixel_starts(latent_frames)
 
     def map_context_window_to_modalities(self, primary_indices, latent_shapes, dim):
         # the streams share one time axis: split the audio at the video latents' pixel frame boundaries
@@ -2695,6 +2743,25 @@ class YuE2(BaseModel):
         return super().memory_required(input_shape, cond_shapes) + context_size * dinkster_inference.model_management.dtype_size(self.get_dtype_inference())
 
 
+class AceMusicFlash(BaseModel):
+    def __init__(self, model_config, device=None):
+        super().__init__(model_config, ModelType.FLOW, device=device, unet_model=dinkster_inference.ldm.ace.music_flash.AceMusicFlashDiT)
+
+    def get_dynamic_vram__units(self):
+        return list(self.diffusion_model.layers), []
+
+    def extra_conds(self, **kwargs):
+        out = super().extra_conds(**kwargs)
+        device, dtype = kwargs["device"], self.get_dtype_inference()
+        text, fixed, music = self.diffusion_model.prepare(
+            kwargs["cross_attn"].to(device=device, dtype=dtype), kwargs["lyrics"].to(device=device, dtype=dtype),
+            kwargs["audio_codes"].to(device=device), kwargs["noise"].shape[-1])
+        out["c_crossattn"] = dinkster_inference.conds.CONDRegular(text)
+        out["fixed"] = dinkster_inference.conds.CONDRegular(fixed)
+        out["music"] = dinkster_inference.conds.CONDRegular(music)
+        return out
+
+
 class MiniMaxMusic3(BaseModel):
     def __init__(self, model_config, model_type=ModelType.FLOW, device=None):
         super().__init__(model_config, model_type, device=device, unet_model=dinkster_inference.ldm.minimax_music.dit.MiniMaxMusic3DiT)
@@ -2888,6 +2955,9 @@ class Krea2(BaseModel):
     def __init__(self, model_config, model_type=ModelType.FLUX, device=None):
         super().__init__(model_config, model_type, device=device, unet_model=dinkster_inference.ldm.krea2.model.SingleStreamDiT)
         self.memory_usage_factor_conds = ("ref_latents",)
+
+    def get_dynamic_vram__units(self):
+        return list(self.diffusion_model.blocks), []
 
     def extra_conds(self, **kwargs):
         out = super().extra_conds(**kwargs)
@@ -3191,6 +3261,13 @@ class Kandinsky5Image(Kandinsky5):
         super().__init__(model_config, model_type, device=device)
 
     def concat_cond(self, **kwargs):
+        return None
+
+class KandinskyImageSR(Kandinsky5Image):
+    def __init__(self, model_config, model_type=ModelType.FLOW_NOISY_LATENT, device=None):
+        super().__init__(model_config, model_type, device=device)
+
+    def encode_adm(self, **kwargs):
         return None
 
 class RT_DETR_v4(BaseModel):

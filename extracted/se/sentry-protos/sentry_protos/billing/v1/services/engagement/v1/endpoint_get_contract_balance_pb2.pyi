@@ -6,6 +6,7 @@ isort:skip_file
 import builtins
 import google.protobuf.descriptor
 import google.protobuf.message
+import sentry_protos.billing.v1.date_pb2
 import typing
 
 DESCRIPTOR: google.protobuf.descriptor.FileDescriptor
@@ -15,13 +16,20 @@ class GetContractBalanceRequest(google.protobuf.message.Message):
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
 
     CONTRACT_ID_FIELD_NUMBER: builtins.int
+    EFFECTIVE_DATE_FIELD_NUMBER: builtins.int
     contract_id: builtins.int
+    @property
+    def effective_date(self) -> sentry_protos.billing.v1.date_pb2.Date:
+        """UTC date for balance eligibility. Defaults to today."""
+
     def __init__(
         self,
         *,
         contract_id: builtins.int = ...,
+        effective_date: sentry_protos.billing.v1.date_pb2.Date | None = ...,
     ) -> None: ...
-    def ClearField(self, field_name: typing.Literal["contract_id", b"contract_id"]) -> None: ...
+    def HasField(self, field_name: typing.Literal["effective_date", b"effective_date"]) -> builtins.bool: ...
+    def ClearField(self, field_name: typing.Literal["contract_id", b"contract_id", "effective_date", b"effective_date"]) -> None: ...
 
 global___GetContractBalanceRequest = GetContractBalanceRequest
 

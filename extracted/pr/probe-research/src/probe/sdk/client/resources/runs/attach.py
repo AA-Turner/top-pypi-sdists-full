@@ -71,8 +71,31 @@ class RunAttachMixin:
         self._mark_run_process()
         data = self.get_run(run) if isinstance(run, str) else run
         armed_by_attach, reopened_from = False, None
+        lease = None
+        if heartbeat and self._leases_available():
+            # 2.8: this process writes the run under its own lease. An OWNER
+            # when its verdict is the run's: a resume or takeover this process
+            # reopened, or a job that joined from inside the work (PROBE_RUN_ID)
+            # with no finalizing launcher to close it and no non-zero rank --
+            # a forwarded PROBE_RUN_ID, a scheduler hand-off. Its release is
+            # then a work-ender and it sends no status of its own (review of
+            # #2060: a status PATCH after the leases' close overwrote the
+            # worst verdict). A `rank` otherwise: a rank of a distributed job,
+            # or a job under `probe exec`, whose launcher decides.
+            session_id = session_id or str(uuid.uuid4())
+            # ``writer``: the lease a reopen this process made already sent (a
+            # resume keeps the role it reopened under, a launcher's included).
+            lease = writer or _writer_lease(
+                "rank" if is_producer or (attached and not self._attached_owns_verdict(data)) else "owner",
+                session_id,
+            )
+            if is_producer and writer is None:
+                lease.pop("world_size", None)
         if reopen_if_dead:
-            data = self._reopen_for_attach(data, session_id=session_id, is_token_alone=is_token_alone)
+            # With the lease: the server ties this process's pod to the job that failed before it reopens.
+            data = self._reopen_for_attach(
+                data, session_id=session_id, is_token_alone=is_token_alone, writer=lease
+            )
             # A reopen MINTS a new generation, and that generation is the only
             # one the server will accept writes under. The caller's
             # `write_epoch` (PROBE_RUN_EPOCH, exported by the launcher BEFORE
@@ -96,26 +119,6 @@ class RunAttachMixin:
         # beats that keep a superseded run looking alive.
         if write_epoch is not None:
             data = {**data, "write_epoch": int(write_epoch)}
-        lease = None
-        if heartbeat and self._leases_available():
-            # 2.8: this process writes the run under its own lease. An OWNER
-            # when its verdict is the run's: a resume or takeover this process
-            # reopened, or a job that joined from inside the work (PROBE_RUN_ID)
-            # with no finalizing launcher to close it and no non-zero rank --
-            # a forwarded PROBE_RUN_ID, a scheduler hand-off. Its release is
-            # then a work-ender and it sends no status of its own (review of
-            # #2060: a status PATCH after the leases' close overwrote the
-            # worst verdict). A `rank` otherwise: a rank of a distributed job,
-            # or a job under `probe exec`, whose launcher decides.
-            session_id = session_id or str(uuid.uuid4())
-            # ``writer``: the lease a reopen this process made already sent (a
-            # resume keeps the role it reopened under, a launcher's included).
-            lease = writer or _writer_lease(
-                "rank" if is_producer or (attached and not self._attached_owns_verdict(data)) else "owner",
-                session_id,
-            )
-            if is_producer and writer is None:
-                lease.pop("world_size", None)
         handle = self._wrap_run(
             data, heartbeat=heartbeat, attached=attached, session_id=session_id, lease=lease
         )
@@ -136,8 +139,8 @@ class RunAttachMixin:
                 body = {**lease, "write_epoch": handle.write_epoch or 1}
                 if attached:
                     body["attached"] = True
-                if writer is not None:
-                    # A resume's reopen registered this lease: this beat refreshes it, so it says what the script can
+                if writer is not None or reopened_from is not None:
+                    # A reopen registered this lease: this beat refreshes it, so it says what the script can
                     # be asked (none yet); a beat without it reads as an SDK older than run commands. A first
                     # attach registers the lease and says nothing, so an ask waits for `run.on` (agentic W&B W16).
                     body["capabilities"] = handle._get_command_capabilities()

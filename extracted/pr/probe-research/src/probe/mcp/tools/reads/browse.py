@@ -6,6 +6,7 @@ from typing import Any
 from ....sdk import errors
 from ....sdk.reads import links
 from ...delivery import accounting
+from ....shared.reads.status_labels import add_status_labels
 from ....shared.reads.search_contract import (
     EntityType,
     EnvelopeState,
@@ -59,6 +60,7 @@ def _annotate(node: dict, kind: str, *, api_base_url: str | None = None) -> dict
       paste the string "None". `experiments: null` ("not expanded") stays
       distinguishable from `[]` ("expanded, empty") as absence vs presence.
     """
+    node = add_status_labels(node, kind)
     url = links.entity_url(kind, node.get("id"), api_base_url=api_base_url)
     # Every kind now spells its handle `slug` -- runs stopped saying `short_id`
     # at 0109. This used to reconcile the two names.

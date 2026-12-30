@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import re
+from bisect import bisect_right
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -27,6 +28,7 @@ from .arxiv_ids import (
     parse_arxiv_id,
 )
 from .content import add_content_payload, CONTENT_WARNING
+from .cache_lock import CACHE_LOCK
 from .list_papers import _sidecar_arxiv_version, resolve_stored_stem
 
 settings = Settings()
@@ -180,8 +182,8 @@ def _error(message: str, paper_id: str | None = None) -> list[types.TextContent]
 def _paper_id_property() -> dict[str, Any]:
     return {
         "type": "string",
-        "maxLength": MAX_PAPER_ID_CHARS,
-        "description": "Validated modern or legacy arXiv paper ID",
+        "maxLength": 2048,
+        "description": "Modern or legacy arXiv ID or URL",
     }
 
 
@@ -852,6 +854,17 @@ def parse_markdown_sections(content: str) -> list[MdSection]:
                         is_split_numbered = True
                     break
 
+        # HTML can split a list item into "2.", a bold label, then
+        # ", more text". Keep the label in the body so the real section
+        # can still use that number (#286).
+        if (
+            is_split_numbered
+            and index + consumed < len(lines_meta)
+            and lines_meta[index + consumed][1].lstrip().startswith(",")
+        ):
+            index += consumed
+            continue
+
         if matched is not None:
             level, title = matched
 
@@ -1008,23 +1021,24 @@ def _load_paper(
     ):
         return _error("invalid arXiv ID")
 
-    resolved = resolve_stored_stem(paper_id, Path(settings.STORAGE_PATH))
-    if resolved is None:
-        return _error(
-            f"Paper {paper_id} not found in storage. "
-            "You may need to download it first using download_paper.",
-            paper_id,
-        )
+    with CACHE_LOCK:
+        resolved = resolve_stored_stem(paper_id, Path(settings.STORAGE_PATH))
+        if resolved is None:
+            return _error(
+                f"Paper {paper_id} not found in storage. "
+                "You may need to download it first using download_paper.",
+                paper_id,
+            )
 
-    content = Path(
-        settings.STORAGE_PATH, f"{filesystem_arxiv_stem(resolved)}.md"
-    ).read_text(encoding="utf-8")
-    bare = bare_arxiv_id(resolved)
-    version = _sidecar_arxiv_version(
-        resolved, Path(settings.STORAGE_PATH)
-    ) or arxiv_version_suffix(resolved)
-    versioned = f"{bare}{version}" if version else None
-    return bare, version, versioned, content
+        content = Path(
+            settings.STORAGE_PATH, f"{filesystem_arxiv_stem(resolved)}.md"
+        ).read_text(encoding="utf-8")
+        bare = bare_arxiv_id(resolved)
+        version = _sidecar_arxiv_version(
+            resolved, Path(settings.STORAGE_PATH)
+        ) or arxiv_version_suffix(resolved)
+        versioned = f"{bare}{version}" if version else None
+        return bare, version, versioned, content
 
 
 def _coerce_max_sections(value: Any) -> int:
@@ -1126,6 +1140,18 @@ def _select_diverse_passages(
     return selected
 
 
+def _casefold_extra_positions(content: str) -> list[int]:
+    """Positions inserted by case folding, e.g. the second 's' of 'ß'."""
+    extras = []
+    pos = 0
+    for char in content:
+        width = len(char.casefold())
+        if width > 1:
+            extras.extend(range(pos + 1, pos + width))
+        pos += width
+    return extras
+
+
 def search_passages(
     content: str,
     sections: list[MdSection],
@@ -1147,6 +1173,8 @@ def search_passages(
         return []
 
     candidates: list[dict[str, Any]] = []
+    # Most papers need no coordinate conversion; only index inserted characters.
+    extras = _casefold_extra_positions(content) if len(haystack) != len(content) else []
     search_from = 0
     half = max(32, passage_chars // 2)
 
@@ -1154,7 +1182,13 @@ def search_passages(
         idx = haystack.find(needle, search_from)
         if idx < 0:
             break
-        match_end = idx + len(needle)
+        search_from = idx + len(needle)
+        match_end = search_from
+        if extras:
+            # Convert the first and last matched characters, then make the end
+            # exclusive again. This also covers a match inside one ligature.
+            idx -= bisect_right(extras, idx)
+            match_end -= bisect_right(extras, match_end - 1)
         excerpt_start = max(0, idx - half)
         excerpt_end = min(len(content), match_end + half)
         # Keep excerpt within passage_chars budget centered on the match.
@@ -1179,9 +1213,6 @@ def search_passages(
                 "excerpt_chars": len(excerpt),
             }
         )
-        # Advance past this match; nearby later hits become candidates for
-        # overlap/section filtering below.
-        search_from = match_end if match_end > search_from else search_from + 1
 
     return _select_diverse_passages(candidates, max_passages)
 

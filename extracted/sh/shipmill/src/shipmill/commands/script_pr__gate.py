@@ -765,7 +765,7 @@ def record_pull(
         folder, [facts], read_at, login=bot_login, mounts=mounts()
     )  # S-158-31: the login it extracted with
     if why is not None:
-        notes.write(f"item cache: read-only: {why}\n")
+        notes.write(f"item cache: not written: {why}\n")
 
 
 type Kept = tuple[VerdictKey, StoredVerdict]
@@ -875,7 +875,7 @@ def run(argv: Sequence[str], place: Place | None = None) -> PrGate:
     parser.add_argument("--maintainer-accepted", action="store_true", help=argparse.SUPPRESS)  # gone: refused by name
     parser.add_argument(
         "--tool",
-        help="with [agents] on the base: where uvx gets shipmill for `decide classify` (default: "
+        help="with [agents] on the base: where uvx gets shipmill for `zone classify` (default: "
         "shipmill==<the plugin.json version>)",
     )
     parser.add_argument(

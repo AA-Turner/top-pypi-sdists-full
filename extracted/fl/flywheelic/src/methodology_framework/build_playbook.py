@@ -33,7 +33,9 @@ from __future__ import annotations
 import argparse
 import re
 import sys
-from pathlib import Path
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath, PureWindowsPath
+from typing import Literal, cast
 
 import yaml
 
@@ -46,10 +48,23 @@ VARS_SECTION_RE = re.compile(
     re.MULTILINE | re.DOTALL,
 )
 FRONTMATTER_RE = re.compile(r"\A---\n(.*?)\n---\n", re.DOTALL)
+_SUITE_LANE_RE = re.compile(
+    r"[-A-Za-z0-9]+/(?!\.{1,2}/)[-A-Za-z0-9_.]+/\.github/workflows/[-A-Za-z0-9_.]+\.yml"
+    r"@(?P<ref>[^\x00-\x20\x7f\s@~^:?*\[\\\"']+)"
+)
+
+TestStoryMode = Literal["off", "rules", "run"]
 
 
 class BindingConfigError(ValueError):
     """Raised when the structured playbook bindings file is invalid."""
+
+
+@dataclass(frozen=True)
+class TestStoryConfig:
+    mode: TestStoryMode
+    test_folder: str | None = None
+    runway_suite_lane: str | None = None
 
 
 def load_bindings_config(config_text: str) -> dict[str, object]:
@@ -66,6 +81,59 @@ def load_bindings_config(config_text: str) -> dict[str, object]:
     if not isinstance(loaded, dict):
         raise BindingConfigError("Invalid YAML bindings file: expected top-level mapping")
     return loaded
+
+
+def extract_test_story_config(config_text: str) -> TestStoryConfig:
+    """Read and validate adopter-owned test-story settings, not substitution tokens."""
+    loaded = load_bindings_config(config_text)
+    mode = loaded.get("TEST_STORY_MODE", "off")
+    if not isinstance(mode, str) or mode not in ("off", "rules", "run"):
+        raise BindingConfigError('TEST_STORY_MODE must be "off", "rules", or "run" (quote "off")')
+
+    folder: str | None = None
+    if "TEST_FOLDER" in loaded:
+        raw_folder = loaded["TEST_FOLDER"]
+        if (
+            not isinstance(raw_folder, str)
+            or not raw_folder.strip()
+            or "\0" in raw_folder
+            or PurePosixPath(raw_folder).is_absolute()
+            or PureWindowsPath(raw_folder).anchor
+            or ".." in PureWindowsPath(raw_folder).parts
+        ):
+            raise BindingConfigError("TEST_FOLDER must be a repo-relative directory path")
+        folder = raw_folder
+    elif mode != "off":
+        raise BindingConfigError(f"TEST_FOLDER is required when TEST_STORY_MODE is {mode}")
+
+    lane: str | None = None
+    if "RUNWAY_SUITE_LANE" in loaded:
+        raw_lane = loaded["RUNWAY_SUITE_LANE"]
+        if (
+            not isinstance(raw_lane, str)
+            or (match := _SUITE_LANE_RE.fullmatch(raw_lane)) is None
+            or not _valid_workflow_ref(match["ref"])
+        ):
+            raise BindingConfigError(
+                "RUNWAY_SUITE_LANE must be one pinned workflow reference: "
+                "owner/repo/.github/workflows/file.yml@ref"
+            )
+        lane = raw_lane
+    elif mode == "run":
+        raise BindingConfigError("RUNWAY_SUITE_LANE is required when TEST_STORY_MODE is run")
+
+    return TestStoryConfig(cast(TestStoryMode, mode), folder, lane)
+
+
+def _valid_workflow_ref(ref: str) -> bool:
+    return (
+        ".." not in ref
+        and not ref.endswith(".")
+        and all(
+            part and not part.startswith(".") and not part.endswith(".lock")
+            for part in ref.split("/")
+        )
+    )
 
 
 def extract_bindings(config_text: str) -> dict[str, str]:

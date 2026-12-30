@@ -2,11 +2,13 @@
 # Do not edit: change it there and rerun.
 """The step breakdown and one page of task headers, independent of episode list pages; one part's tasks run-wide."""
 
+from typing import Annotated
 from uuid import UUID
 
 from pydantic import BaseModel, Field, SerializerFunctionWrapHandler, model_serializer
 
 from probe.foundation.compat.compat import StrEnum
+from probe.generated.field_facts import FieldFacts, ValueType
 from ..result import BreakCode
 
 
@@ -28,7 +30,8 @@ class MatchedWords(BaseModel):
     """A row's search hit through its task name's stored search words: those words, as written, for "matches:
     employees". Omitted when a search matched no stored word, so the row reads as before."""
 
-    matched_words: list[str] = Field(default_factory=list)
+    matched_words: Annotated[list[str], FieldFacts("Matched by", ValueType.TEXT, is_public=True, is_list=True)] = Field(
+        default_factory=list)
 
     @model_serializer(mode="wrap")
     def _omit_no_words(self, handler: SerializerFunctionWrapHandler):
@@ -101,8 +104,26 @@ class EpisodeTrendAxis(StrEnum):
     STEP = "step"
 
 
+class EpisodeOutcome(StrEnum):
+    """Whether an episode passed. The last two neither passed nor failed: one has a score, the other has none."""
+
+    PASSED = "passed"
+    FAILED = "failed"
+    NO_VERDICT = "no_verdict"
+    NO_SCORE = "no_score"
+
+
+#: The one name of each, on every page. Of an episode, a task or a filter that holds either of the last two: "No pass/fail".
+EPISODE_OUTCOME_WORDS = {
+    EpisodeOutcome.PASSED: "Passed",
+    EpisodeOutcome.FAILED: "Failed",
+    EpisodeOutcome.NO_VERDICT: "No pass/fail",
+    EpisodeOutcome.NO_SCORE: "No score",
+}
+
+
 class EpisodeOutcomeCounts(BaseModel):
-    """Episodes by outcome, as a step's task headers count them (`selection.OUTCOMES`)."""
+    """Episodes by outcome, as a step's task headers count them (`EpisodeOutcome`)."""
 
     episodes: int = 0
     passed: int = 0

@@ -368,7 +368,7 @@ def _not_in_store(call: RestCall) -> dict[str, Any]:
         404,
         "object_not_found",
         f"Could not find what {call.method} {call.path} asks for: the Notion sandbox "
-        f'store holds no copy of it, and in mode="{READ_WHOLE_OBJECT}" a replay never '
+        f'store holds no copy of it, and in mode="{READ_WHOLE_OBJECT}" a scenario run never '
         "reads from Notion.",
     )
 
@@ -401,7 +401,7 @@ def _answer_when_empty(call: RestCall) -> dict[str, Any]:
         404,
         "object_not_found",
         f"Could not find what {call.method} {call.path} asks for: the original "
-        "trace has no Notion recording, and this replay starts from an empty "
+        "trace has no Notion recording, and this run starts from an empty "
         "one.",
     )
 

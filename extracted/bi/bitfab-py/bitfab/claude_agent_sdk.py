@@ -259,7 +259,7 @@ class BitfabClaudeAgentHandler:
 
         No-op unless an ``input`` was supplied AND there is no enclosing
         ``@bitfab.span`` (in which case that outer span is already the
-        replayable root).
+        runnable root).
         """
         if not self._has_root_input or self._root_span_id is not None:
             return
@@ -586,7 +586,7 @@ class BitfabClaudeAgentHandler:
         Args:
             stream: The async iterator from ``client.receive_response()``
             input: The prompt (or the serializable args that produced it).
-                Pass it to record a replayable root span - see :meth:`wrap_query`.
+                Pass it to record a runnable root span - see :meth:`wrap_query`.
 
         Yields:
             Each message from the stream, unmodified.
@@ -606,10 +606,10 @@ class BitfabClaudeAgentHandler:
         Args:
             stream: The async iterator from ``query(...)``
             input: The prompt (or the serializable args that produced it). Pass
-                it to make a handler-only run replayable: the handler records a
-                root ``agent`` span with that input, so ``replay(key, fn)`` can
+                it so a handler-only run can be run again: the handler records a
+                root ``agent`` span with that input, so ``run_scenarios(key, fn)`` can
                 re-feed it. Omit it only when an enclosing ``@bitfab.span``
-                already supplies the replayable root.
+                already supplies the runnable root.
 
         Yields:
             Each message from the stream, unmodified.

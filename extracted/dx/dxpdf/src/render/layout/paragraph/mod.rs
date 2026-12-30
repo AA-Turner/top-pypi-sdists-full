@@ -373,6 +373,8 @@ impl PlacedParagraph<'_> {
                 } = frag
                 {
                     commands.push(DrawCommand::Text {
+                        // §17.3.2.23: drop caps do not carry the run effects.
+                        outline: false,
                         shaped: None,
                         position: PtOffset::new(dc_x, baseline_y),
                         text: text.clone(),
@@ -541,6 +543,7 @@ mod tests {
         BreakAfter, FontProps, LinkTarget, MathRow, TextMetrics,
     };
     use crate::render::resolve::color::RgbColor;
+    use crate::render::resolve::shading::ResolvedShading;
     use std::rc::Rc;
 
     fn text_frag(text: &str, width: f32) -> Fragment {
@@ -550,6 +553,7 @@ mod tests {
             text: text.into(),
             break_after: crate::render::layout::fragment::fixture_break_after(text),
             font: Rc::new(FontProps {
+                effects: Default::default(),
                 rtl: crate::render::fonts::Toggle::Absent,
                 family: Rc::from("Test"),
                 size: Pt::new(12.0),
@@ -590,6 +594,7 @@ mod tests {
     /// a hyperlinked equation independently of the OMML→fragment path.
     fn math_fraction_frag(hyperlink_url: Option<LinkTarget>) -> Fragment {
         let font = Rc::new(FontProps {
+            effects: Default::default(),
             rtl: crate::render::fonts::Toggle::Absent,
             family: Rc::from("Cambria Math"),
             size: Pt::new(12.0),
@@ -1726,7 +1731,7 @@ mod tests {
                 left: Some(border(1.0)),
                 right: Some(border(1.0)),
             }),
-            shading: Some(RgbColor::BLACK),
+            shading: Some(ResolvedShading::Flat(RgbColor::BLACK)),
             ..Default::default()
         };
         // Box wider than a word (with room for the 2pt side border spaces) so
@@ -2402,6 +2407,7 @@ mod tests {
     /// inherits it cannot pass by coincidence.
     fn leader_font(family: &str, size: f32) -> Rc<FontProps> {
         Rc::new(FontProps {
+            effects: Default::default(),
             rtl: crate::render::fonts::Toggle::Absent,
             family: Rc::from(family),
             size: Pt::new(size),

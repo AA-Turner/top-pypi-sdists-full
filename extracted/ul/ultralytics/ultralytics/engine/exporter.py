@@ -845,7 +845,7 @@ class Exporter:
             # Keep a cached CLIP encoder out of the export copy: https://github.com/ultralytics/ultralytics/pull/18445
             memo[id(getattr(model, "clip_model", None))] = None
         model = deepcopy(model, memo).to(self.device)  # copy before the head and names writes below
-        head = getattr(model, "model", [model])[-1]  # foreign modules such as YOLO-NAS have no layer list
+        head = model.model[-1]
         if not getattr(model, "names", None):  # missing, None or empty on legacy and foreign checkpoints
             nc = head.linear.out_features if isinstance(head, Classify) else getattr(head, "nc", 999)
             model.names = default_class_names(nc=nc)
@@ -1001,13 +1001,9 @@ class Exporter:
             raise SystemError(
                 "Edge TPU export only supported on non-aarch64 Linux. See https://coral.ai/docs/edgetpu/compiler"
             )
-        # INT8 zeroes the pixel-space boxes decoded inside YOLO-NAS; tf_wrapper only normalizes Ultralytics heads
-        assert fmt != "edgetpu" or head is not model, "Edge TPU export is not supported for YOLO-NAS models."
         if fmt == "stedgeai":
             # tf_wrapper normalizes only Ultralytics YOLO heads; rotated boxes only survive uniform (square) scaling
-            assert head is not model and not isinstance(head, RTDETRDecoder), (
-                "ST Edge AI export is not supported for YOLO-NAS and RT-DETR models."
-            )
+            assert not isinstance(head, RTDETRDecoder), "ST Edge AI export is not supported for RT-DETR models."
             assert model.task != "obb" or self.imgsz[0] == self.imgsz[1], "ST Edge AI OBB export requires square imgsz."
         self.qat = is_qat(model)  # quantization-aware trained model: ranges are baked in, calibration is a no-op
         if self.qat:
@@ -1402,29 +1398,13 @@ class Exporter:
     @try_export
     def export_openvino(self, prefix=colorstr("OpenVINO:")):  # noqa: B008
         """Export YOLO model to OpenVINO format."""
-        from ultralytics.utils.export.openvino import torch2openvino
+        from ultralytics.utils.export.openvino import save_openvino, torch2openvino
 
         # OpenVINO <= 2025.1.0 error on macOS 15.4+: https://github.com/openvinotoolkit/openvino/issues/30023
         check_requirements(
             "openvino>=2025.2.0" if MACOS and check_version(MACOS_VERSION, "15.4") else "openvino>=2024.0.0"
         )
-        import openvino as ov
-
         assert TORCH_2_1, f"OpenVINO export requires torch>=2.1 but torch=={TORCH_VERSION} is installed"
-
-        def serialize(ov_model, file):
-            """Set RT info, serialize, and save metadata YAML."""
-            ov_model.set_rt_info(self.pretty_name, ["model_info", "model_type"])
-            ov_model.set_rt_info(True, ["model_info", "reverse_input_channels"])
-            ov_model.set_rt_info(114, ["model_info", "pad_value"])
-            ov_model.set_rt_info([255.0], ["model_info", "scale_values"])
-            ov_model.set_rt_info(self.args.iou, ["model_info", "iou_threshold"])
-            ov_model.set_rt_info([v.replace(" ", "_") for v in self.model.names.values()], ["model_info", "labels"])
-            if self.model.task != "classify":
-                ov_model.set_rt_info("fit_to_window_letterbox", ["model_info", "resize_type"])
-
-            ov.save_model(ov_model, file, compress_to_fp16=self.args.quantize == 16)
-            YAML.save(Path(file).parent / "metadata.yaml", self.metadata)  # add metadata.yaml
 
         calibration_dataset = None
         if self.args.quantize == 8:
@@ -1439,12 +1419,19 @@ class Exporter:
             device=self.args.device,
             prefix=prefix,
         )
+        ov_model.set_rt_info(self.pretty_name, ["model_info", "model_type"])
+        ov_model.set_rt_info(True, ["model_info", "reverse_input_channels"])
+        ov_model.set_rt_info(114, ["model_info", "pad_value"])
+        ov_model.set_rt_info([255.0], ["model_info", "scale_values"])
+        ov_model.set_rt_info(self.args.iou, ["model_info", "iou_threshold"])
+        ov_model.set_rt_info([v.replace(" ", "_") for v in self.model.names.values()], ["model_info", "labels"])
+        if self.model.task != "classify":
+            ov_model.set_rt_info("fit_to_window_letterbox", ["model_info", "resize_type"])
 
         suffix = f"_{'int8_' if self.args.quantize == 8 else ''}openvino_model{os.sep}"
         f = f"{self.file.with_suffix('')}{suffix}"
-        f_ov = str(Path(f) / self.file.with_suffix(".xml").name)
-
-        serialize(ov_model, f_ov)
+        save_openvino(ov_model, Path(f) / self.file.with_suffix(".xml").name, compress_to_fp16=self.args.quantize == 16)
+        YAML.save(Path(f) / "metadata.yaml", self.metadata)  # add metadata.yaml
         return f
 
     @try_export
@@ -1744,8 +1731,7 @@ class Exporter:
 
     def _head_scope(self) -> str | None:
         """Return the ONNX node-name scope of the model head, or None when it has no per-level head convs to cut at."""
-        # Foreign models such as YOLO-NAS have no layer list and RT-DETR has no per-level head convs
-        if hasattr(self.model, "model") and self.metadata["head"] != "RTDETRDecoder":
+        if self.metadata["head"] != "RTDETRDecoder":  # RT-DETR has no per-level head convs
             return f"/model.{len(self.model.model) - 1}/"
 
     @try_export

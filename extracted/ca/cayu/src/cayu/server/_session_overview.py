@@ -12,8 +12,14 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Annotated, Any
 
-from fastapi import APIRouter, HTTPException, Query, Response
 from pydantic import ValidationError
+
+from cayu.server._extra import reraise_missing_server_extra
+
+try:
+    from fastapi import APIRouter, HTTPException, Query, Response
+except ModuleNotFoundError as exc:
+    reraise_missing_server_extra(exc)
 
 from cayu._time_buckets import BucketUnit, TimeSeriesSpec
 from cayu.artifacts.base import ArtifactStore, ArtifactStoreUnavailableError
@@ -41,6 +47,7 @@ from cayu.session_metadata import (
     validate_display_text,
 )
 from cayu.sessions._browser_control_checkpoint import browser_control_checkpoint_read_scope
+from cayu.sessions._call_inspection import redact_inspection_value
 from cayu.sessions._label_filter_syntax import parse_label_filters, parse_label_selectors
 from cayu.sessions._run_identity import is_eval_trial, session_run_id
 from cayu.sessions.checkpoints import BROWSER_CONTROLS_CHECKPOINT_KEY
@@ -330,10 +337,12 @@ class SessionOverviewService:
         # secret split across parts is still caught. Cut only after redacting.
         text = self.redact(
             "".join(
-                str(self.redact(part.text)) for part in message.content if type(part) is TextPart
+                redact_inspection_value(str(self.redact(part.text)))
+                for part in message.content
+                if type(part) is TextPart
             )
         )
-        text = text.strip() if type(text) is str else ""
+        text = redact_inspection_value(text).strip() if type(text) is str else ""
         if not text:
             return None
         if len(text) > MAX_SESSION_FIRST_MESSAGE_LENGTH:

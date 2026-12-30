@@ -92,6 +92,23 @@ def limit(
     return x
 
 
+def limit_off_blends(
+    x: np.ndarray, lower: float, upper: float, inside: bool = False
+) -> np.ndarray | None:
+    """
+    Return `limit()` of NumPy's x if no entry is in a blend, as usual, else None. Then it is a clip,
+    which takes less time, and its slopes are 1 where it returns x, and 0 elsewhere.
+    """
+    # In a blend, `_at_least()` has u in [-w, 0), or [0, w) inside. Here, upper - x stands for
+    # upper - limit(x): they differ only for x below lower, and give the same answer there for limits
+    # at least LIMIT_WIDTH apart, as all of NeuralFoil's are
+    u, u_upper = x - lower, upper - x
+    start, stop = (0.0, LIMIT_WIDTH) if inside else (-LIMIT_WIDTH, 0.0)
+    if np.all(((u < start) | (u >= stop)) & ((u_upper < start) | (u_upper >= stop))):
+        return x.clip(lower, upper)
+    return None
+
+
 def limit_transitions(x: Array) -> Array:
     """Limit the transition outputs to [0, 1]."""
     return limit(x, 0.0, 1.0, inside=True)
@@ -110,6 +127,8 @@ def encode_inputs(
     n_crit: Array | float,
     xtr_upper: Array | float,
     xtr_lower: Array | float,
+    *,
+    within_limits: bool = False,
 ) -> list[Array | float]:
     """
     Transform physical inputs into the schema-ordered input latent columns.
@@ -117,11 +136,16 @@ def encode_inputs(
     Values beyond a physical limit count as the limit. For example, a forced transition behind the
     trailing edge is none. The networks have never seen such values, and can give absurd results.
     Within `LIMIT_WIDTH` beyond the limit, in the units of the network's inputs, a smooth blend
-    keeps the slopes continuous.
+    keeps the slopes continuous. A caller that knows that all values are `within_limits`, where the
+    limits return them unchanged, can leave these out to save time.
 
     Columns are returned unstacked (each is a scalar or vector of case values),
     since vectorization/broadcasting policy is the caller's concern.
     """
+
+    def limited(x: Array, lower: float, upper: float | None = None) -> Array:
+        return x if within_limits else limit(x, lower, upper)
+
     return _spec.pack_columns(
         _spec.SCHEMA.inputs,
         {
@@ -135,16 +159,16 @@ def encode_inputs(
                 kulfan_parameters["leading_edge_weight"],
             ),
             ("kulfan_parameters", "TE_thickness"): (
-                limit(kulfan_parameters["TE_thickness"] * _spec.TE_THICKNESS_SCALE, lower=0.0),
+                limited(kulfan_parameters["TE_thickness"] * _spec.TE_THICKNESS_SCALE, lower=0.0),
             ),
             ("alpha",): (sind(2 * alpha), cosd(alpha), 1 - cosd(alpha) ** 2),
             ("Re",): ((library(Re).log(Re) - _spec.LN_RE_CENTER) / _spec.LN_RE_SCALE,),
             ("mach",): (mach,),
             ("n_crit",): (
-                limit((n_crit - _spec.N_CRIT_CENTER) / _spec.N_CRIT_SCALE, lower=N_CRIT_LIMIT),
+                limited((n_crit - _spec.N_CRIT_CENTER) / _spec.N_CRIT_SCALE, lower=N_CRIT_LIMIT),
             ),
-            ("xtr_upper",): (limit(xtr_upper, *XTR_LIMITS),),
-            ("xtr_lower",): (limit(xtr_lower, *XTR_LIMITS),),
+            ("xtr_upper",): (limited(xtr_upper, *XTR_LIMITS),),
+            ("xtr_lower",): (limited(xtr_lower, *XTR_LIMITS),),
         },
     )
 

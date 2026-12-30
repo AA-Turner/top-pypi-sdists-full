@@ -7,7 +7,12 @@ use pyo3::{
     BoundObject,
 };
 
-use crate::container::utils::{py_any_to_loro_values, slice_indices_positions, SliceOrInt};
+use crate::container::utils::{
+    plain_slice, py_any_to_loro_values, read_slice, replace_items, slice_indices_positions,
+    Replace, SliceOrInt,
+};
+use crate::convert::{is_too_deep_for_python, too_deep};
+use crate::gil::{core, quick, Callback, Handle};
 use crate::{
     doc::LoroDoc,
     err::{PyLoroError, PyLoroResult},
@@ -17,9 +22,9 @@ use crate::{
 
 use super::{Container, Cursor, Side};
 
-#[pyclass(frozen, sequence)]
+#[pyclass(frozen, sequence, from_py_object)]
 #[derive(Debug, Clone, Default)]
-pub struct LoroList(pub LoroListInner);
+pub struct LoroList(pub Handle<LoroListInner>);
 
 #[pymethods]
 impl LoroList {
@@ -38,32 +43,32 @@ impl LoroList {
     /// To attach the container to the document, please insert it into an attached container.
     #[getter]
     pub fn is_attached(&self) -> bool {
-        self.0.is_attached()
+        quick(|| self.0.is_attached())
     }
 
     /// Insert a value at the given position.
     pub fn insert(&self, pos: usize, v: LoroValue) -> PyLoroResult<()> {
-        self.0.insert(pos, &v)?;
+        quick(|| self.0.insert(pos, &v))?;
         Ok(())
     }
 
     /// Delete values at the given position.
     #[inline]
     pub fn delete(&self, pos: usize, len: usize) -> PyLoroResult<()> {
-        self.0.delete(pos, len)?;
+        quick(|| self.0.delete(pos, len))?;
         Ok(())
     }
 
     /// Get the value at the given position.
     #[inline]
     pub fn get(&self, index: usize) -> Option<ValueOrContainer> {
-        self.0.get(index).map(ValueOrContainer::from)
+        quick(|| self.0.get(index)).map(ValueOrContainer::from)
     }
 
     /// Get the deep value of the container.
     #[inline]
     pub fn get_deep_value(&self) -> LoroValue {
-        self.0.get_deep_value().into()
+        quick(|| self.0.get_deep_value()).into()
     }
 
     /// Get the shallow value of the container.
@@ -71,44 +76,57 @@ impl LoroList {
     /// This does not convert the state of sub-containers; instead, it represents them as [LoroValue::Container].
     #[inline]
     pub fn get_value(&self) -> LoroValue {
-        self.0.get_value().into()
+        quick(|| self.0.get_value()).into()
     }
 
     /// Get the ID of the container.
     #[getter]
     #[inline]
     pub fn id(&self) -> ContainerID {
-        self.0.id().into()
+        quick(|| self.0.id()).into()
     }
 
     /// Pop the last element of the list.
     #[inline]
     pub fn pop(&self) -> PyLoroResult<Option<LoroValue>> {
-        let ans = self.0.pop()?.map(LoroValue::from);
+        // An error after the element is deleted would lose it.
+        let last = quick(|| self.0.len().checked_sub(1).and_then(|i| self.0.get(i)));
+        if let Some(loro::ValueOrContainer::Value(last)) = last {
+            if is_too_deep_for_python(&last) {
+                return Err(too_deep().into());
+            }
+        }
+        let ans = quick(|| self.0.pop())?.map(LoroValue::from);
         Ok(ans)
     }
 
     /// Push a value to the list.
     #[inline]
     pub fn push(&self, v: LoroValue) -> PyLoroResult<()> {
-        self.0.push(&v)?;
+        quick(|| self.0.push(&v))?;
         Ok(())
     }
 
     /// Push a container to the list.
     #[inline]
     pub fn push_container(&self, child: Container) -> PyLoroResult<Container> {
-        let container = self.0.push_container(loro::Container::from(child))?;
+        let container = quick(|| self.0.push_container(loro::Container::from(child)))?;
         Ok(container.into())
     }
 
     /// Iterate over the elements of the list.
-    pub fn for_each(&self, f: Py<PyAny>) {
-        Python::attach(|py| {
+    pub fn for_each(&self, f: Py<PyAny>) -> PyResult<()> {
+        let f = Callback::new(f);
+        let mut is_ok = true;
+        core(|| {
             self.0.for_each(&mut |v| {
-                f.call1(py, (ValueOrContainer::from(v),)).unwrap();
-            });
-        })
+                // Stop calling it once it raises.
+                is_ok = is_ok
+                    && f.call(|| (ValueOrContainer::from(v),), |_| Ok(()))
+                        .is_some();
+            })
+        })?;
+        Ok(())
     }
 
     pub fn __getitem__<'py>(
@@ -118,25 +136,11 @@ impl LoroList {
     ) -> PyResult<Bound<'py, PyAny>> {
         match index {
             SliceOrInt::Slice(slice) => {
-                let indices = slice.indices(self.0.len() as isize)?;
-                let mut i = indices.start;
-                let mut list: Vec<ValueOrContainer> = Vec::with_capacity(indices.slicelength);
-
-                for _ in 0..indices.slicelength {
-                    list.push(
-                        self.0
-                            .get(i as usize)
-                            .ok_or(PyIndexError::new_err("index out of range"))?
-                            .into(),
-                    );
-                    i += indices.step;
-                }
+                let list = read_slice(&slice, &*self.0)?;
                 list.into_pyobject(py)
             }
             SliceOrInt::Int(idx) => {
-                let value: ValueOrContainer = self
-                    .0
-                    .get(idx)
+                let value: ValueOrContainer = quick(|| self.0.get(idx))
                     .ok_or(PyIndexError::new_err("index out of range"))?
                     .into();
                 Ok(value.into_pyobject(py)?.into_any().into_bound())
@@ -152,27 +156,27 @@ impl LoroList {
         match index {
             SliceOrInt::Int(idx) => {
                 let extracted: LoroValue = value.extract().map_err(PyLoroError::from)?;
-                self.0.delete(idx, 1).map_err(PyLoroError::from)?;
-                self.0.insert(idx, extracted.0).map_err(PyLoroError::from)?;
-                Ok(())
+                let edit = Replace {
+                    pos: idx,
+                    delete: 1,
+                    insert: vec![extracted.0],
+                };
+                replace_items(value.py(), &*self.0, vec![edit])
             }
             SliceOrInt::Slice(slice) => {
+                let slice = plain_slice(&slice).map_err(PyLoroError::from)?;
                 let len = self.__len__() as isize;
                 let indices = slice.indices(len).map_err(PyLoroError::from)?;
 
                 let values = py_any_to_loro_values(&value).map_err(PyLoroError::from)?;
 
                 if indices.step == 1 {
-                    self.0
-                        .delete(indices.start as usize, indices.slicelength)
-                        .map_err(PyLoroError::from)?;
-
-                    let mut pos = indices.start as usize;
-                    for v in values {
-                        self.0.insert(pos, v).map_err(PyLoroError::from)?;
-                        pos += 1;
-                    }
-                    Ok(())
+                    let edit = Replace {
+                        pos: indices.start as usize,
+                        delete: indices.slicelength,
+                        insert: values,
+                    };
+                    replace_items(value.py(), &*self.0, vec![edit])
                 } else {
                     if values.len() != indices.slicelength {
                         return Err(PyValueError::new_err(format!(
@@ -183,12 +187,15 @@ impl LoroList {
                         .into());
                     }
 
-                    let positions = slice_indices_positions(&indices);
-                    for (pos, v) in positions.into_iter().zip(values.into_iter()) {
-                        self.0.delete(pos, 1).map_err(PyLoroError::from)?;
-                        self.0.insert(pos, v).map_err(PyLoroError::from)?;
-                    }
-                    Ok(())
+                    let positions = slice_indices_positions(&indices).into_iter();
+                    let edits = positions.zip(values).map(|(pos, v)| Replace {
+                        pos,
+                        delete: 1,
+                        insert: vec![v],
+                    });
+                    let mut edits: Vec<_> = edits.collect();
+                    edits.sort_unstable_by_key(|edit| edit.pos);
+                    replace_items(value.py(), &*self.0, edits)
                 }
             }
         }
@@ -198,6 +205,7 @@ impl LoroList {
         match index {
             SliceOrInt::Int(idx) => self.delete(idx, 1),
             SliceOrInt::Slice(slice) => {
+                let slice = plain_slice(&slice).map_err(PyLoroError::from)?;
                 let len = self.__len__() as isize;
                 let indices = slice.indices(len).map_err(PyLoroError::from)?;
 
@@ -210,10 +218,12 @@ impl LoroList {
                 } else {
                     let mut positions = slice_indices_positions(&indices);
                     positions.sort_unstable();
-                    for pos in positions.into_iter().rev() {
-                        self.delete(pos, 1)?;
-                    }
-                    Ok(())
+                    let edits = positions.into_iter().map(|pos| Replace {
+                        pos,
+                        delete: 1,
+                        insert: vec![],
+                    });
+                    replace_items(slice.py(), &*self.0, edits.collect())
                 }
             }
         }
@@ -222,13 +232,13 @@ impl LoroList {
     /// Get the length of the list.
     #[inline]
     pub fn __len__(&self) -> usize {
-        self.0.len()
+        quick(|| self.0.len())
     }
 
     /// Whether the list is empty.
     #[inline]
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        quick(|| self.0.is_empty())
     }
 
     /// Insert a container with the given type at the given index.
@@ -247,7 +257,7 @@ impl LoroList {
     /// ```
     #[inline]
     pub fn insert_container(&self, pos: usize, child: Container) -> PyLoroResult<Container> {
-        let container = self.0.insert_container(pos, loro::Container::from(child))?;
+        let container = quick(|| self.0.insert_container(pos, loro::Container::from(child)))?;
         Ok(container.into())
     }
 
@@ -285,7 +295,7 @@ impl LoroList {
     /// assert_eq!(doc.get_cursor_pos(&cursor).unwrap().current.pos, 3);
     /// ```
     pub fn get_cursor(&self, pos: usize, side: Side) -> Option<Cursor> {
-        self.0.get_cursor(pos, side.into()).map(Cursor::from)
+        quick(|| self.0.get_cursor(pos, side.into())).map(Cursor::from)
     }
 
     /// Converts the LoroList to a Vec of LoroValue.
@@ -311,22 +321,25 @@ impl LoroList {
     /// let vec = list.to_vec();
     /// ```
     pub fn to_vec(&self) -> Vec<LoroValue> {
-        self.0.to_vec().into_iter().map(LoroValue::from).collect()
+        quick(|| self.0.to_vec())
+            .into_iter()
+            .map(LoroValue::from)
+            .collect()
     }
 
     /// Delete all elements in the list.
     pub fn clear(&self) -> PyLoroResult<()> {
-        self.0.clear()?;
+        quick(|| self.0.clear())?;
         Ok(())
     }
 
     /// Get the ID of the list item at the given position.
     pub fn get_id_at(&self, pos: usize) -> Option<ID> {
-        self.0.get_id_at(pos).map(ID::from)
+        quick(|| self.0.get_id_at(pos)).map(ID::from)
     }
 
-    pub fn doc(&self) -> Option<LoroDoc> {
-        self.0.doc().map(|doc| doc.into())
+    pub fn doc(&self) -> PyResult<Option<LoroDoc>> {
+        Ok(core(|| self.0.doc())?.map(|doc| doc.into()))
     }
 
     /// Subscribe the events of a container.
@@ -340,12 +353,13 @@ impl LoroList {
     /// - `doc.export(mode)` is called.
     /// - `doc.import(data)` is called.
     /// - `doc.checkout(version)` is called.
-    pub fn subscribe(&self, callback: Py<PyAny>) -> Option<Subscription> {
-        let subscription = self.0.subscribe(Arc::new(move |e| {
-            Python::attach(|py| {
-                callback.call1(py, (DiffEvent::from(e),)).unwrap();
-            });
-        }));
-        subscription.map(|s| s.into())
+    pub fn subscribe(&self, callback: Py<PyAny>) -> PyResult<Option<Subscription>> {
+        let callback = Callback::new(callback);
+        let subscription = core(|| {
+            self.0.subscribe(Arc::new(move |e| {
+                callback.call(|| (DiffEvent::from(e),), |_| Ok(()));
+            }))
+        })?;
+        Ok(subscription.map(|s| s.into()))
     }
 }

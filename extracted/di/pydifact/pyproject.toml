@@ -14,6 +14,11 @@ classifiers = [
     "Operating System :: Microsoft :: Windows",
     "Operating System :: POSIX",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Topic :: Software Development :: Libraries"
 ]
 requires-python = ">=3.10"
@@ -25,18 +30,29 @@ dev = [
     "pytest-cov>=4.1.0",
     "pytest-profiling>=1.7.0",
     "keyring>=24.3.0",
-    "Sphinx>=7.2.0",
+    "Sphinx>=9.2.0; python_version >= '3.13'",
     "setuptools>=69.1.0",
     "wheel>=0.42.0",
-    "black>=25.1.0",
-    "sphinx-rtd-theme>=2.0.0",
+    "ruff>=0.11.0",
+    "sphinx-rtd-theme>=2.0.0; python_version >= '3.13'",
     "build",
     "twine",
-    "mypy>=1.15.0"
+    "mypy>=1.15.0",
+    "defusedxml>=0.7.1",
+    "bandit>=1.9.4",
 ]
 
-[tool.black]
-target_version = ["py310", "py311", "py312", "py313"]
+[tool.ruff]
+target-version = "py310"
+
+[tool.ruff.lint]
+# Limit linting to import sorting (isort) for now; ruff format handles
+# code style. Additional rule sets (e.g. "F" for pyflakes) can be enabled later.
+select = ["I"]
+
+[tool.mypy]
+# The generator is a dev-only tool with untyped third-party deps (bs4, defusedxml).
+exclude = ["pydifact/generator/"]
 
 [project.urls]
 Documentation = "https://pydifact.readthedocs.io"
@@ -54,3 +70,7 @@ version = {attr = "pydifact.__version__"}
 where = ["."]  # TODO use src layout
 include = ["pydifact*"]
 exclude = ["pydifact.generator*"]
+
+[tool.setuptools.package-data]
+# EDIFACT directory/service definitions used for validation
+"pydifact.syntax" = ["**/*.xml"]

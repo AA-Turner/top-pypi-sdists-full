@@ -7,27 +7,27 @@ import contextlib
 import functools
 import html
 import http.server
-import gzip
 import io
-import json
+import ipaddress
 import os
+import pathlib
+import signal
 import socket
 import socketserver
 import subprocess
 import sys
-import traceback
 import threading
 import time
+import traceback
 import urllib.parse
 from http import HTTPStatus
-from typing import Any, Callable
-
+from typing import Any, Callable, Iterator
 
 dir_lock = threading.Lock()
 
 
 @contextlib.contextmanager
-def chdir_temp(d: str):
+def chdir_temp(d: str) -> Iterator[None]:
     with dir_lock:
         curr_cwd = os.getcwd()
         os.chdir(d)
@@ -37,115 +37,130 @@ def chdir_temp(d: str):
             os.chdir(curr_cwd)
 
 
-class HttpHandler(http.server.SimpleHTTPRequestHandler):
-    def end_headers(self):
-        self.send_header('Access-Control-Allow-Origin', '*')
-        self.send_header('Cache-Control', 'no-store')
-        return super().end_headers()
+def is_port_in_use(host: str, port: int) -> bool:
+    with contextlib.closing(socket.socket(socket.AF_INET, socket.SOCK_STREAM)) as sock:
+        # The host may not be local, don't wait long for it
+        sock.settimeout(1)
+        return sock.connect_ex((host, port)) == 0
 
-    def log_message(self, format, *args):
+
+class HttpHandler(http.server.SimpleHTTPRequestHandler):
+    server: "VizViewerTCPServer"
+    loopback_hostnames = ("localhost", "127.0.0.1", "::1")
+
+    def parse_request(self) -> bool:
+        if not super().parse_request():
+            return False
+        # A web page can point its own domain at 127.0.0.1 (DNS rebinding),
+        # so a loopback server must also be addressed by a loopback name.
+        if self.server.check_host and self.hostname not in self.loopback_hostnames:
+            self.send_error(
+                HTTPStatus.FORBIDDEN,
+                "vizviewer only accepts localhost, use --host to serve other hosts",
+            )
+            return False
+        return True
+
+    @property
+    def hostname(self) -> str | None:
+        """The hostname in the Host header, without the port"""
+        try:
+            return urllib.parse.urlsplit(f"//{self.headers.get('Host', '')}").hostname
+        except ValueError:
+            return None
+
+    def end_headers(self) -> None:
+        self.send_header("Cache-Control", "no-store")
+        super().end_headers()
+
+    def log_message(self, format: str, *args: Any) -> None:
         # To quiet the http server
         pass
 
 
 class ExternalProcessorHandler(HttpHandler):
     def __init__(
-            self,
-            server_thread: "ServerThread",
-            *args, **kwargs) -> None:
+        self, server_thread: "ServerThread", *args: Any, **kwargs: Any
+    ) -> None:
         self.server_thread = server_thread
         super().__init__(*args, **kwargs)
 
-    def do_GET(self):
+    def do_GET(self) -> None:
         self.server.last_request = self.path
         self.server_thread.notify_active()
         self.directory = os.path.join(os.path.dirname(__file__), "web_dist")
         with chdir_temp(self.directory):
-            return super().do_GET()
+            super().do_GET()
 
 
 class PerfettoHandler(HttpHandler):
     def __init__(
-            self,
-            server_thread: "ServerThread",
-            *args, **kwargs) -> None:
+        self, server_thread: "ServerThread", *args: Any, **kwargs: Any
+    ) -> None:
         self.server_thread = server_thread
         super().__init__(*args, **kwargs)
 
-    def do_GET(self):
+    def do_GET(self) -> None:
         self.server.last_request = self.path
         self.server_thread.notify_active()
-        if self.path.endswith("vizviewer_info"):
-            info = {}
-            self.send_response(200)
-            self.send_header("Content-type", "application/json")
-            self.end_headers()
-            self.wfile.write(json.dumps(info).encode("utf-8"))
-            self.wfile.flush()
-        elif self.path.endswith("file_info"):
-            self.send_response(200)
-            self.send_header("Content-type", "application/json")
-            self.end_headers()
-            self.wfile.write(json.dumps(self.server_thread.file_info).encode("utf-8"))
-            self.wfile.flush()
-            # Since v1.1, file_info is the last request from the frontend
-            self.server.trace_served = True
-        elif self.path.endswith("localtrace"):
+        if self.path.endswith("localtrace"):
             # self.directory is used after 3.8
             # os.getcwd() is used on 3.6
             self.directory = os.path.dirname(self.server_thread.path)
             with chdir_temp(self.directory):
                 filename = os.path.basename(self.server_thread.path)
-                self.path = f"/{filename}"
-                return super().do_GET()
+                self.path = f"/{urllib.parse.quote(filename, errors='surrogatepass')}"
+                super().do_GET()
+                self.server.trace_served = True
         else:
             self.directory = os.path.join(os.path.dirname(__file__), "web_dist")
             with chdir_temp(self.directory):
-                return super().do_GET()
-
-
-class HtmlHandler(HttpHandler):
-    def __init__(self, server_thread: "ServerThread", *args, **kwargs) -> None:
-        self.server_thread = server_thread
-        super().__init__(*args, **kwargs)
-
-    def do_GET(self):
-        self.directory = os.path.dirname(self.server_thread.path)
-        with chdir_temp(self.directory):
-            filename = os.path.basename(self.server_thread.path)
-            self.path = f"/{filename}"
-            self.server.trace_served = True
-            return super().do_GET()
+                super().do_GET()
 
 
 class DirectoryHandler(HttpHandler):
-    def __init__(self, directory_viewer: "DirectoryViewer", *args, **kwargs) -> None:
+    def __init__(
+        self, directory_viewer: "DirectoryViewer", *args: Any, **kwargs: Any
+    ) -> None:
         self.directory_viewer = directory_viewer
         kwargs["directory"] = directory_viewer.base_path
         super().__init__(*args, **kwargs)
 
-    def do_GET(self):
+    def do_GET(self) -> None:
         if self.path.endswith("json"):
-            # self.path starts with '/', we need to remove it
+            path = self.translate_path(self.path)
+            if not os.path.isfile(path) or not self.is_in_directory(path):
+                self.send_error(HTTPStatus.NOT_FOUND, "File not found")
+                return
+            port = self.directory_viewer.get_server(path).port
+            host = self.hostname or "127.0.0.1"
+            if ":" in host:
+                host = f"[{host}]"
             self.send_response(302)
-            self.send_header("Location", self.directory_viewer.get_link(self.path[1:]))
+            self.send_header("Location", f"http://{host}:{port}/")
             self.end_headers()
         else:
             with chdir_temp(self.directory):
                 super().do_GET()
 
-    def send_head(self):  # pragma: no cover
+    def is_in_directory(self, path: str) -> bool:
+        # Resolve symlinks so the target is checked, not the name
+        return pathlib.Path(os.path.realpath(path)).is_relative_to(self.directory)
+
+    def send_head(self) -> Any:  # pragma: no cover
         """
         Return list_directory even if there's an index.html in the dir
         """
         path = self.translate_path(self.path)
+        if not self.is_in_directory(path):
+            self.send_error(HTTPStatus.NOT_FOUND, "File not found")
+            return None
         if os.path.isdir(path):
             parts = urllib.parse.urlsplit(self.path)
-            if not parts.path.endswith('/'):
+            if not parts.path.endswith("/"):
                 # redirect browser - doing basically what apache does
                 self.send_response(HTTPStatus.MOVED_PERMANENTLY)
-                new_parts = (parts[0], parts[1], parts[2] + '/',
-                             parts[3], parts[4])
+                new_parts = (parts[0], parts[1], parts[2] + "/", parts[3], parts[4])
                 new_url = urllib.parse.urlunsplit(new_parts)
                 self.send_header("Location", new_url)
                 self.send_header("Content-Length", "0")
@@ -155,7 +170,7 @@ class DirectoryHandler(HttpHandler):
                 return self.list_directory(path)
         return super().send_head()
 
-    def list_directory(self, path):  # pragma: no cover
+    def list_directory(self, path: Any) -> Any:  # pragma: no cover
         """
         Almost the same as SimpleHTTPRequestHandler.list_directory, but
             * Does not display file that does not end with json
@@ -164,28 +179,28 @@ class DirectoryHandler(HttpHandler):
         try:
             list = os.listdir(path)
         except OSError:
-            self.send_error(
-                HTTPStatus.NOT_FOUND,
-                "No permission to list directory")
+            self.send_error(HTTPStatus.NOT_FOUND, "No permission to list directory")
             return None
         list.sort(key=lambda a: a.lower())
         r = []
         try:
-            displaypath = urllib.parse.unquote(self.path,
-                                               errors='surrogatepass')
+            displaypath = urllib.parse.unquote(self.path, errors="surrogatepass")
         except UnicodeDecodeError:
             displaypath = urllib.parse.unquote(path)
         displaypath = html.escape(displaypath, quote=False)
         enc = sys.getfilesystemencoding()
-        title = f'Directory listing for {displaypath}'
-        r.append('<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01//EN" '
-                 '"http://www.w3.org/TR/html4/strict.dtd">')
-        r.append('<html>\n<head>')
-        r.append('<meta http-equiv="Content-Type" '
-                 'content="text/html; charset=%s">' % enc)
-        r.append(f'<title>{title}</title>\n</head>')
-        r.append(f'<body>\n<h1>{title}</h1>')
-        r.append('<hr>\n<ul>')
+        title = f"Directory listing for {displaypath}"
+        r.append(
+            '<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01//EN" '
+            '"http://www.w3.org/TR/html4/strict.dtd">'
+        )
+        r.append("<html>\n<head>")
+        r.append(
+            '<meta http-equiv="Content-Type" content="text/html; charset=%s">' % enc
+        )
+        r.append(f"<title>{title}</title>\n</head>")
+        r.append(f"<body>\n<h1>{title}</h1>")
+        r.append("<hr>\n<ul>")
         for name in list:
             fullname = os.path.join(path, name)
             displayname = linkname = name
@@ -193,25 +208,31 @@ class DirectoryHandler(HttpHandler):
             if os.path.isdir(fullname):
                 displayname = name + "/"
                 linkname = name + "/"
-            elif not name.endswith("json") and not name.endswith("html"):
+            elif not name.endswith("json"):
                 # Do not display files that we can't handle
                 continue
             if os.path.islink(fullname):
                 displayname = name + "@"
                 # Note: a link to a directory displays with @ and links with /
             if os.path.isdir(fullname):
-                r.append('<li><a href="%s">%s</a></li>'
-                         % (urllib.parse.quote(linkname,
-                                               errors='surrogatepass'),
-                            html.escape(displayname, quote=False)))
+                r.append(
+                    '<li><a href="%s">%s</a></li>'
+                    % (
+                        urllib.parse.quote(linkname, errors="surrogatepass"),
+                        html.escape(displayname, quote=False),
+                    )
+                )
             else:
                 # Open a new tab
-                r.append('<li><a href="%s" target="_blank">%s</a></li>'
-                         % (urllib.parse.quote(linkname,
-                                               errors='surrogatepass'),
-                            html.escape(displayname, quote=False)))
-        r.append('</ul>\n<hr>\n</body>\n</html>\n')
-        encoded = '\n'.join(r).encode(enc, 'surrogateescape')
+                r.append(
+                    '<li><a href="%s" target="_blank">%s</a></li>'
+                    % (
+                        urllib.parse.quote(linkname, errors="surrogatepass"),
+                        html.escape(displayname, quote=False),
+                    )
+                )
+        r.append("</ul>\n<hr>\n</body>\n</html>\n")
+        encoded = "\n".join(r).encode(enc, "surrogateescape")
         f = io.BytesIO()
         f.write(encoded)
         f.seek(0)
@@ -223,10 +244,19 @@ class DirectoryHandler(HttpHandler):
 
 
 class ExternalProcessorProcess:
-    trace_processor_path = os.path.join(os.path.dirname(__file__), "web_dist", "trace_processor")
+    # Hardcoded in the Perfetto UI
+    port = 9001
+    trace_processor_path = os.path.join(
+        os.path.dirname(__file__), "web_dist", "trace_processor"
+    )
 
     def __init__(self, path: str) -> None:
         self.path = path
+        if is_port_in_use("127.0.0.1", self.port):
+            raise RuntimeError(
+                f"Port {self.port} is already in use, "
+                "but the external trace processor needs it"
+            )
         self._process = subprocess.Popen(
             [
                 sys.executable,
@@ -235,19 +265,24 @@ class ExternalProcessorProcess:
                 "-D",
             ],
             stderr=subprocess.PIPE,
+            encoding="utf-8",
+            errors="replace",
         )
         atexit.register(self.stop)
         self._wait_start()
 
-    def _wait_start(self):
+    def _wait_start(self) -> None:
         print("Loading and parsing trace data, this could take a while...")
         assert self._process.stderr is not None
-        while True:
-            line = self._process.stderr.readline().decode("utf-8")
+        output = ""
+        for line in self._process.stderr:
+            output += line
             if "This server can be used" in line:
-                break
+                return
+        self.stop()
+        raise RuntimeError(f"The external trace processor failed to start:\n{output}")
 
-    def stop(self):
+    def stop(self) -> None:
         self._process.terminate()
         try:
             self._process.wait(timeout=2)
@@ -257,30 +292,65 @@ class ExternalProcessorProcess:
 
 
 class VizViewerTCPServer(socketserver.TCPServer):
+    timed_out = False
+    # Only set on the instance once the trace is served or the server timed out
+    trace_served: bool
+    # The path of the last GET request
+    last_request: str
+    page = ""
+
+    def __init__(
+        self, host: str | None, port: int, handler: Callable[..., HttpHandler]
+    ) -> None:
+        # Only an explicit host opens the server to other machines and names
+        self.check_host = host is None
+        super().__init__(("127.0.0.1" if host is None else host, port), handler)
+        # The bound address, so "localhost" is "127.0.0.1" and "" is "0.0.0.0"
+        self.host, self.port = self.socket.getsockname()[:2]
+
+    @property
+    def url(self) -> str:
+        host = "127.0.0.1" if self.host == "0.0.0.0" else self.host
+        return f"http://{host}:{self.port}{self.page}"
+
+    def warn_if_exposed(self) -> None:
+        if not ipaddress.ip_address(self.host).is_loopback:
+            print(
+                f"Warning: vizviewer on {self.host}:{self.port} is reachable from the "
+                "network; anyone who can reach this address can read the trace"
+            )
+
+    def print_banner(self) -> None:
+        print("Running vizviewer")
+        print(f"You can also view your trace on {self.url}")
+        print("Press Ctrl+C to quit", flush=True)
+
     def handle_timeout(self) -> None:
         self.trace_served = True
+        self.timed_out = True
         return super().handle_timeout()
 
 
 class ServerThread(threading.Thread):
     def __init__(
-            self,
-            path: str,
-            port: int = 9001,
-            once: bool = False,
-            use_external_processor: bool = False,
-            timeout: float = 10,
-            quiet: bool = False) -> None:
+        self,
+        path: str,
+        port: int = 9001,
+        host: str | None = None,
+        once: bool = False,
+        use_external_processor: bool = False,
+        timeout: float = 10,
+        quiet: bool = False,
+    ) -> None:
         self.path = path
         self.port = port
+        self.host = host
         self.once = once
         self.timeout = timeout
         self.quiet = quiet
-        self.link = f"http://127.0.0.1:{self.port}"
         self.use_external_procesor = use_external_processor
         self.externel_processor_process: ExternalProcessorProcess | None = None
         self.fg_data: list[dict[str, Any]] | None = None
-        self.file_info = None
         self.httpd: VizViewerTCPServer | None = None
         self.last_active = time.time()
         self.retcode: int | None = None
@@ -304,39 +374,45 @@ class ServerThread(threading.Thread):
 
         Handler: Callable[..., HttpHandler]
         if filename.endswith("json") or filename.endswith("gz"):
-            trace_data = None
             if self.use_external_procesor:
                 Handler = functools.partial(ExternalProcessorHandler, self)
-                self.externel_processor_process = ExternalProcessorProcess(self.path)
+                try:
+                    self.externel_processor_process = ExternalProcessorProcess(
+                        self.path
+                    )
+                except RuntimeError as e:
+                    print(f"Error! {e}")
+                    return 1
             else:
-                if filename.endswith("gz"):
-                    with gzip.open(self.path, "rt", encoding="utf-8", errors="ignore") as f:
-                        trace_data = json.load(f)
-                else:
-                    with open(self.path, encoding="utf-8", errors="ignore") as f:
-                        trace_data = json.load(f)
-                self.file_info = trace_data.get("file_info", {})
                 Handler = functools.partial(PerfettoHandler, self)
-        elif filename.endswith("html"):
-            Handler = functools.partial(HtmlHandler, self)
         else:
             print(f"Do not support file type {filename}")
             return 1
 
-        if self.is_port_in_use():
-            print(f'Error! Port {self.port} is already in use, try another port with "--port"')
+        host = "127.0.0.1" if self.host in (None, "", "0.0.0.0") else self.host
+        if is_port_in_use(host, self.port):
+            print(
+                f'Error! Port {self.port} is already in use, try another port with "--port"'
+            )
             return 1
 
         socketserver.TCPServer.allow_reuse_address = True
-        with VizViewerTCPServer(('0.0.0.0', self.port), Handler) as self.httpd:
-            if not self.once and not self.quiet:
-                print("Running vizviewer")
-                print(f"You can also view your trace on http://localhost:{self.port}")
-                print("Press Ctrl+C to quit", flush=True)
+        with VizViewerTCPServer(self.host, self.port, Handler) as self.httpd:
+            if self.use_external_procesor:
+                # Without a page, the UI replaces the trace with /localtrace
+                self.httpd.page = "/#!/viewer"
+            if not self.quiet:
+                self.httpd.warn_if_exposed()
+                if not self.once:
+                    self.httpd.print_banner()
             self.ready.set()
             if self.once:
                 self.httpd.timeout = self.timeout
                 while not self.httpd.__dict__.get("trace_served", False):
+                    self.httpd.handle_request()
+                # Allow the frontend to fetch late assets before shutting down.
+                self.httpd.timeout = 1
+                while not self.httpd.timed_out:
                     self.httpd.handle_request()
             else:
                 self.httpd.serve_forever()
@@ -349,36 +425,30 @@ class ServerThread(threading.Thread):
     def notify_active(self) -> None:
         self.last_active = time.time()
 
-    def is_port_in_use(self) -> bool:
-        with contextlib.closing(
-                socket.socket(socket.AF_INET,
-                              socket.SOCK_STREAM)) as sock:
-            return sock.connect_ex(('127.0.0.1', self.port)) == 0
-
 
 class DirectoryViewer:
     def __init__(
-            self,
-            path: str,
-            port: int,
-            server_only: bool,
-            timeout: int,
-            use_external_processor: bool) -> None:
-        self.base_path = os.path.abspath(path)
+        self,
+        path: str,
+        port: int,
+        host: str | None,
+        server_only: bool,
+        timeout: int,
+        use_external_processor: bool,
+    ) -> None:
+        self.base_path = os.path.realpath(path)
         self.port = port
+        self.host = host
         self.server_only = server_only
         self.timeout = timeout
         self.use_external_processor = use_external_processor
         self.max_port_number = 10
         self.servers: dict[str, ServerThread] = {}
 
-    def get_link(self, path: str) -> str:
-        path = os.path.join(self.base_path, path)
+    def get_server(self, path: str) -> ServerThread:
         if path not in self.servers:
             self.servers[path] = self.create_server(path)
-
-        server = self.servers[path]
-        return server.link
+        return self.servers[path]
 
     def create_server(self, path: str) -> ServerThread:
         max_port_number = self.max_port_number
@@ -393,8 +463,10 @@ class DirectoryViewer:
                 t = ServerThread(
                     path,
                     port=port,
+                    host=self.host,
                     use_external_processor=self.use_external_processor,
-                    quiet=True)
+                    quiet=True,
+                )
                 t.start()
                 t.ready.wait()
                 return t
@@ -424,14 +496,14 @@ class DirectoryViewer:
     def run(self) -> int:
         Handler = functools.partial(DirectoryHandler, self)
         socketserver.TCPServer.allow_reuse_address = True
-        with VizViewerTCPServer(('0.0.0.0', self.port), Handler) as httpd:
-            print("Running vizviewer")
-            print(f"You can also view your trace on http://localhost:{self.port}")
-            print("Press Ctrl+C to quit", flush=True)
+        with VizViewerTCPServer(self.host, self.port, Handler) as httpd:
+            httpd.warn_if_exposed()
+            httpd.print_banner()
             if not self.server_only:
                 # import webbrowser only if necessary
                 import webbrowser
-                webbrowser.open_new_tab(f'http://127.0.0.1:{self.port}')
+
+                webbrowser.open_new_tab(httpd.url)
             try:
                 httpd.serve_forever()
             except KeyboardInterrupt:
@@ -445,27 +517,49 @@ class DirectoryViewer:
 
 def viewer_main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("file", nargs=1, help="html/json/gz file to open")
-    parser.add_argument("--server_only", "-s", default=False, action="store_true",
-                        help="Only start the server, do not open webpage")
-    parser.add_argument("--port", "-p", nargs="?", type=int, default=9001,
-                        help="Specify the port vizviewer will use")
-    parser.add_argument("--once", default=False, action="store_true",
-                        help="Only serve trace data once, then exit.")
-    parser.add_argument("--timeout", nargs="?", type=int, default=10,
-                        help="Timeout in seconds to stop the server without trace data requests")
-    parser.add_argument("--flamegraph", default=False, action="store_true",
-                        help=argparse.SUPPRESS)
-    parser.add_argument("--use_external_processor", default=False, action="store_true",
-                        help="Use the more powerful external trace processor instead of WASM")
+    parser.add_argument("file", nargs=1, help="json/gz file to open")
+    parser.add_argument(
+        "--server_only",
+        "-s",
+        default=False,
+        action="store_true",
+        help="Only start the server, do not open webpage",
+    )
+    parser.add_argument(
+        "--port",
+        "-p",
+        nargs="?",
+        type=int,
+        default=9001,
+        help="Specify the port vizviewer will use",
+    )
+    parser.add_argument(
+        "--host",
+        default=None,
+        help="Address to listen on, e.g. 0.0.0.0 for all interfaces (default: 127.0.0.1)",
+    )
+    parser.add_argument(
+        "--once",
+        default=False,
+        action="store_true",
+        help="Only serve trace data once, then exit.",
+    )
+    parser.add_argument(
+        "--timeout",
+        nargs="?",
+        type=int,
+        default=10,
+        help="Timeout in seconds to stop the server without trace data requests",
+    )
+    parser.add_argument(
+        "--use_external_processor",
+        default=False,
+        action="store_true",
+        help="Use the more powerful external trace processor instead of WASM",
+    )
 
     options = parser.parse_args(sys.argv[1:])
     f = options.file[0]
-
-    if options.flamegraph:
-        print("--flamegraph is removed because the front-end supports native flamegraph now.")
-        print("You can select slices in the UI and do 'Slice Flamegraph'.")
-        return 1
 
     if options.use_external_processor:
         # Perfetto trace processor only accepts requests from localhost:10000
@@ -477,6 +571,8 @@ def viewer_main() -> int:
         if os.path.isdir(f):
             print("You can't use --use_external_processor on a directory")
             return 1
+        # Stop the trace processor on SIGTERM too, the same way as Ctrl+C
+        signal.signal(signal.SIGTERM, signal.default_int_handler)
 
     if os.path.isdir(f):
         cwd = os.getcwd()
@@ -484,6 +580,7 @@ def viewer_main() -> int:
             directory_viewer = DirectoryViewer(
                 path=f,
                 port=options.port,
+                host=options.host,
                 server_only=options.server_only,
                 timeout=options.timeout,
                 use_external_processor=options.use_external_processor,
@@ -498,6 +595,7 @@ def viewer_main() -> int:
             server = ServerThread(
                 path,
                 port=options.port,
+                host=options.host,
                 once=options.once,
                 timeout=options.timeout,
                 use_external_processor=options.use_external_processor,
@@ -509,7 +607,9 @@ def viewer_main() -> int:
             if not options.server_only:
                 # import webbrowser only if necessary
                 import webbrowser
-                webbrowser.open_new_tab(f'http://127.0.0.1:{options.port}')
+
+                assert server.httpd is not None
+                webbrowser.open_new_tab(server.httpd.url)
             while server.is_alive():
                 server.join(timeout=1)
         except KeyboardInterrupt:

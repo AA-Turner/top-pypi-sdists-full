@@ -8,6 +8,7 @@ pub use comparison::{
 mod boolean_input;
 mod boolean_validation;
 mod canonical;
+mod exceptions;
 mod extension_host;
 mod host_values;
 #[cfg(test)]
@@ -18,10 +19,17 @@ mod regex_policy;
 #[cfg(test)]
 mod regex_policy_tests;
 mod selected_report;
+mod shape_functions;
+pub use shape_functions::{FoundFunctions, PythonCalls, ShapeFunctions};
 mod shape_terms;
 mod shape_warnings;
-pub use shape_warnings::log_shape_warnings;
+pub use shape_warnings::{log_left_out_facts, log_shape_warnings};
 mod terms;
+pub use exceptions::{
+    ConstraintLoadFailure, MalformedConstraint, MalformedDeclaration, MalformedRule,
+    MalformedShape, ReportableRuntimeFailure, RuleLoadFailure, ShapeLoadFailure, UnknownRuleType,
+    ValidationFailure, malformed, register_exceptions,
+};
 
 use std::sync::Arc;
 
@@ -41,11 +49,6 @@ pub use regex_policy::{
 pub mod host_unicode;
 pub use host_unicode::decimal as python_decimal_digit;
 
-pyo3::create_exception!(_native, ValidationFailure, PyValueError);
-pyo3::create_exception!(_native, ShapeLoadFailure, PyValueError);
-pyo3::create_exception!(_native, ConstraintLoadFailure, PyValueError);
-pyo3::create_exception!(_native, ReportableRuntimeFailure, PyRuntimeError);
-
 fn error(error: Error) -> PyErr {
     match error {
         Error::Comparison(failure) => Python::attach(|py| comparison_error(py, failure)),
@@ -54,8 +57,10 @@ fn error(error: Error) -> PyErr {
         Error::ConstraintLoad { message, link } => ConstraintLoadFailure::new_err((message, link)),
         Error::TypeError(message) => PyTypeError::new_err(message),
         Error::Unsupported(_) => PyNotImplementedError::new_err(error.to_string()),
-        Error::Invalid(_) => PyValueError::new_err(error.to_string()),
+        Error::Invalid(_) | Error::RecursiveList => PyValueError::new_err(error.to_string()),
+        Error::Malformed { kind, message } => malformed(kind, message),
         Error::Runtime(_) => ReportableRuntimeFailure::new_err(error.to_string()),
+        Error::RuleLoad { .. } => RuleLoadFailure::new_err(error.to_string()),
         _ => PyRuntimeError::new_err(error.to_string()),
     }
 }
@@ -251,8 +256,8 @@ fn query_result_term(term: &Term) -> pyshacl_turbo_engine::Result<serde_json::Va
         }
         Term::Literal(value) => {
             let mut result = json!({"type": "literal", "value": value.value()});
-            if let Some(language) = value.language() {
-                result["xml:lang"] = json!(language);
+            if let Some(language) = value.language_tag() {
+                result["xml:lang"] = json!(language.text());
             } else if value.has_explicit_datatype() {
                 // The standard Oxigraph JSON writer omits xsd:string, losing
                 // the explicit datatype required by RDFLib term identity.
@@ -480,7 +485,8 @@ impl PyCompiledShapes {
         skip: Vec<String>,
     ) -> PyResult<String> {
         conformance::require_match(&self.conformance, &data.conformance)?;
-        py.detach(|| {
+        let functions = FoundFunctions::find(py, &self.inner)?;
+        let result = py.detach(|| {
             let skip: std::collections::HashSet<_> = skip.into_iter().collect();
             let skipped = self
                 .inner
@@ -488,7 +494,11 @@ impl PyCompiledShapes {
                 .filter(|node| skip.contains(&node.to_string()))
                 .cloned()
                 .collect();
-            let index = self.inner.targeting_index(&data.inner, &skipped)?;
+            let index = self.inner.targeting_index(
+                &data.inner,
+                &skipped,
+                functions.registered().as_ref(),
+            )?;
             let mut output = Dataset::new();
             for (focus, shapes) in index {
                 for shape in shapes {
@@ -510,8 +520,9 @@ impl PyCompiledShapes {
                 }
             }
             serialize_graph(&output)
-        })
-        .map_err(error)
+        });
+        functions.raised()?;
+        result.map_err(error)
     }
 
     fn focus_nodes(
@@ -522,8 +533,12 @@ impl PyCompiledShapes {
         advanced: bool,
     ) -> PyResult<String> {
         conformance::require_match(&self.conformance, &data.conformance)?;
-        py.detach(|| {
-            let nodes = self.inner.shape_focus_nodes(node, &data.inner, advanced)?;
+        let functions = FoundFunctions::find(py, &self.inner)?;
+        let result = py.detach(|| {
+            let registered = functions.registered();
+            let nodes =
+                self.inner
+                    .shape_focus_nodes(node, &data.inner, advanced, registered.as_ref())?;
             let mut output = Dataset::new();
             for node in nodes {
                 output.insert(&Quad::new(
@@ -534,8 +549,9 @@ impl PyCompiledShapes {
                 ));
             }
             serialize_graph(&output)
-        })
-        .map_err(error)
+        });
+        functions.raised()?;
+        result.map_err(error)
     }
 
     /// Whether validation needs an extension host (SHACL-JS, unresolved
@@ -572,6 +588,7 @@ impl PyCompiledShapes {
         extensions: Option<Py<PyAny>>,
     ) -> PyResult<ReportOutput> {
         let extensions = extension_host::PythonExtensions::new(extensions);
+        let functions = FoundFunctions::find(py, &self.inner)?;
         let direct = rdf_format == "terms";
         let input = terms::Input::read(source, rdf_format, base)?;
         if let terms::Input::Boolean(data, source) = input {
@@ -603,9 +620,11 @@ impl PyCompiledShapes {
                     focus_nodes: selected_terms(focus_nodes)?,
                     use_shapes: selected_terms(use_shapes)?,
                     extensions: extensions.as_ref().map(|e| e.handle()),
+                    registered: functions.registered(),
                 })
             })();
             let result = self.validate_boolean(py, data, source, options, include_data, comparison);
+            functions.raised()?;
             return match (result, &extensions) {
                 (Err(error), Some(extensions)) => Err(extensions.python_error(py, error)),
                 (result, _) => result,
@@ -631,6 +650,7 @@ impl PyCompiledShapes {
                     focus_nodes: selected_terms(focus_nodes)?,
                     use_shapes: selected_terms(use_shapes)?,
                     extensions: extensions.as_ref().map(|e| e.handle()),
+                    registered: functions.registered(),
                 },
             )?;
             Ok((
@@ -643,15 +663,23 @@ impl PyCompiledShapes {
                     None
                 },
                 report.recursion_warnings,
+                report.left_out,
             ))
         });
-        let (conforms, report, text, expanded, warnings) = match (result, &extensions) {
+        if let Err(raised) = functions.raised() {
+            comparison.publisher.publish(py)?;
+            return Err(raised);
+        }
+        let (conforms, report, text, expanded, warnings, left_out) = match (result, &extensions) {
             (Err(error), Some(extensions)) => {
                 comparison.publisher.publish(py)?;
                 return Err(extensions.error(error));
             }
             (result, _) => comparison.finish(py, result)?,
         };
+        if expanded.is_some() {
+            log_left_out_facts(py, &left_out);
+        }
         Ok((
             conforms,
             report.into_python(py)?,
@@ -679,6 +707,7 @@ impl PyCompiledShapes {
         extensions: Option<Py<PyAny>>,
     ) -> PyResult<(Py<PyAny>, Vec<String>)> {
         let extensions = extension_host::PythonExtensions::new(extensions);
+        let functions = FoundFunctions::find(py, &self.inner)?;
         let direct = rdf_format == "terms";
         let input = terms::Input::read(source, rdf_format, base)?;
         let comparison = capture_comparison(py, _comparison_policy)?;
@@ -693,6 +722,7 @@ impl PyCompiledShapes {
                 focus_nodes: selected_terms(focus_nodes)?,
                 use_shapes: selected_terms(use_shapes)?,
                 extensions: extensions.as_ref().map(|e| e.handle()),
+                registered: functions.registered(),
                 ..Options::default()
             };
             if additions_only {
@@ -700,19 +730,25 @@ impl PyCompiledShapes {
                 Ok((
                     terms::Output::graph(&delta.graph, direct)?,
                     delta.recursion_warnings,
+                    delta.left_out,
                 ))
             } else {
-                let warnings = self.inner.expand_rules(&mut data, options)?;
-                Ok((terms::Output::graph(&data, direct)?, warnings))
+                let (warnings, left_out) = self.inner.expand_rules_noting(&mut data, options)?;
+                Ok((terms::Output::graph(&data, direct)?, warnings, left_out))
             }
         });
-        let (output, warnings) = match (result, &extensions) {
+        if let Err(raised) = functions.raised() {
+            comparison.publisher.publish(py)?;
+            return Err(raised);
+        }
+        let (output, warnings, left_out) = match (result, &extensions) {
             (Err(error), Some(extensions)) => {
                 comparison.publisher.publish(py)?;
                 return Err(extensions.error(error));
             }
             (result, _) => comparison.finish(py, result)?,
         };
+        log_left_out_facts(py, &left_out);
         Ok((output.into_python(py)?, warnings))
     }
 }
@@ -758,21 +794,5 @@ pub fn register(
     module.add_function(wrap_pyfunction!(additions, module)?)?;
     module.add_function(wrap_pyfunction!(inoculate, module)?)?;
     module.add_function(wrap_pyfunction!(query, module)?)?;
-    module.add(
-        "ConstraintLoadFailure",
-        module.py().get_type::<ConstraintLoadFailure>(),
-    )?;
-    module.add(
-        "ShapeLoadFailure",
-        module.py().get_type::<ShapeLoadFailure>(),
-    )?;
-    module.add(
-        "ValidationFailure",
-        module.py().get_type::<ValidationFailure>(),
-    )?;
-    module.add(
-        "ReportableRuntimeFailure",
-        module.py().get_type::<ReportableRuntimeFailure>(),
-    )?;
-    Ok(())
+    register_exceptions(module)
 }

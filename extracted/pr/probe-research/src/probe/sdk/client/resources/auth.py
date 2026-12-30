@@ -35,9 +35,11 @@ class AuthMixin:
             )
         if not interactive:
             return False
-        from ...settings.settings import ensure_this_device_id, save_machine_sign_in
+        from ...settings.key_home import check_move, drop_left_keys
+        from ...settings.settings import ensure_this_device_id, load_context, save_machine_sign_in
         from ...settings.device import DeviceLoginError, device_login
 
+        check_move(self.settings.base_url, key="")
         print(
             f"no Probe token found — opening {self.settings.base_url} for browser approval…",
             file=sys.stderr,
@@ -52,6 +54,7 @@ class AuthMixin:
         except DeviceLoginError as exc:
             warnings.warn(f"automatic device login failed: {exc}", stacklevel=2)
             return False
+        drop_left_keys(self.settings, load_context())
         save_machine_sign_in(ensure_this_device_id(), token, {"base_url": self.settings.base_url},
                              is_minted_here=True)
         # Settings is shared with the transport; mutating it authenticates both.

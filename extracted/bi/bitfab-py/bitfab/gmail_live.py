@@ -1067,7 +1067,7 @@ def _recorded_accounts(ctx: SandboxStartCtx) -> list[dict[str, Any]]:
 def live_start(ctx: SandboxStartCtx, live: LiveGmail) -> dict[str, Any]:
     if _millis(ctx.trace_started_at) is None:
         raise GmailCutoffError(
-            "The Gmail sandbox cannot read the real mailbox for this replay: "
+            "The Gmail sandbox cannot read the real mailbox for this run: "
             "the original trace's start time is not known, so mail that "
             "arrived after it cannot be hidden."
         )

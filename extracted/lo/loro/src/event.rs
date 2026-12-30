@@ -1,3 +1,5 @@
+use crate::convert::is_too_deep_to_print;
+use crate::gil::{core, core_in_drop, Handle};
 use crate::value::{ContainerID, LoroValue, TreeID, TreeParentId, ValueOrContainer};
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyTuple};
@@ -56,7 +58,7 @@ impl fmt::Display for DiffEvent {
 }
 
 /// The kind of the event trigger.
-#[pyclass(eq, eq_int)]
+#[pyclass(eq, eq_int, from_py_object)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum EventTriggerKind {
     /// The event is triggered by a local transaction.
@@ -77,7 +79,7 @@ impl fmt::Display for EventTriggerKind {
     }
 }
 
-#[pyclass(get_all, str)]
+#[pyclass(get_all, str, from_py_object)]
 #[derive(Debug, Clone)]
 pub struct PathItem {
     pub container: ContainerID,
@@ -94,7 +96,7 @@ impl fmt::Display for PathItem {
     }
 }
 
-#[pyclass(get_all, str)]
+#[pyclass(get_all, str, from_py_object)]
 #[derive(Debug, Clone)]
 /// A diff of a container.
 pub struct ContainerDiff {
@@ -125,7 +127,7 @@ impl fmt::Display for ContainerDiff {
     }
 }
 
-#[pyclass(str, get_all)]
+#[pyclass(str, get_all, from_py_object)]
 #[derive(Debug, Clone)]
 pub enum Index {
     Key { key: String },
@@ -143,7 +145,7 @@ impl fmt::Display for Index {
     }
 }
 
-#[pyclass(get_all)]
+#[pyclass(get_all, from_py_object)]
 #[derive(Debug, Clone)]
 pub enum Diff {
     /// A list diff.
@@ -187,16 +189,29 @@ impl fmt::Display for Diff {
     }
 }
 
-#[pyclass(str, get_all)]
+#[derive(Debug, Clone, IntoPyObject)]
+#[pyo3(transparent)]
+pub struct Attributes(pub HashMap<String, LoroValue>);
+
+impl<'py> FromPyObject<'_, 'py> for Attributes {
+    type Error = PyErr;
+
+    fn extract(obj: Borrowed<'_, 'py, PyAny>) -> PyResult<Self> {
+        // A copy, because iterating panics if another thread changes the dict meanwhile.
+        obj.cast::<PyDict>()?.copy()?.extract().map(Self)
+    }
+}
+
+#[pyclass(str, get_all, from_py_object)]
 #[derive(Debug, Clone)]
 pub enum TextDelta {
     Retain {
         retain: usize,
-        attributes: Option<HashMap<String, LoroValue>>,
+        attributes: Option<Attributes>,
     },
     Insert {
         insert: String,
-        attributes: Option<HashMap<String, LoroValue>>,
+        attributes: Option<Attributes>,
     },
     Delete {
         delete: usize,
@@ -213,7 +228,7 @@ impl fmt::Display for TextDelta {
                     retain,
                     attributes.as_ref().map_or("None".to_string(), |a| format!(
                         "{{{}}}",
-                        a.iter()
+                        a.0.iter()
                             .map(|(k, v)| format!("'{}': {:?}", k, v))
                             .collect::<Vec<_>>()
                             .join(", ")
@@ -227,7 +242,7 @@ impl fmt::Display for TextDelta {
                     insert,
                     attributes.as_ref().map_or("None".to_string(), |a| format!(
                         "{{{}}}",
-                        a.iter()
+                        a.0.iter()
                             .map(|(k, v)| format!("'{}': {:?}", k, v))
                             .collect::<Vec<_>>()
                             .join(", ")
@@ -241,7 +256,7 @@ impl fmt::Display for TextDelta {
     }
 }
 
-#[pyclass(str, get_all)]
+#[pyclass(str, get_all, from_py_object)]
 #[derive(Debug, Clone)]
 pub enum ListDiffItem {
     /// Insert a new element into the list.
@@ -290,7 +305,7 @@ impl fmt::Display for ListDiffItem {
     }
 }
 
-#[pyclass(str, get_all)]
+#[pyclass(str, get_all, from_py_object)]
 #[derive(Debug, Clone)]
 pub struct MapDelta {
     /// All the updated keys and their new values.
@@ -315,7 +330,7 @@ impl fmt::Display for MapDelta {
     }
 }
 
-#[pyclass(str, get_all)]
+#[pyclass(str, get_all, from_py_object)]
 #[derive(Debug, Clone)]
 pub struct TreeDiff {
     pub diff: Vec<TreeDiffItem>,
@@ -335,7 +350,7 @@ impl fmt::Display for TreeDiff {
     }
 }
 
-#[pyclass(str, get_all)]
+#[pyclass(str, get_all, from_py_object)]
 #[derive(Debug, Clone)]
 pub struct TreeDiffItem {
     pub target: TreeID,
@@ -352,7 +367,7 @@ impl fmt::Display for TreeDiffItem {
     }
 }
 
-#[pyclass(str, get_all)]
+#[pyclass(str, get_all, from_py_object)]
 #[derive(Debug, Clone)]
 pub enum TreeExternalDiff {
     Create {
@@ -417,20 +432,31 @@ impl fmt::Display for TreeExternalDiff {
 #[pyclass(frozen)]
 pub struct Subscription(pub(crate) Mutex<Option<loro::Subscription>>);
 
-#[pymethods]
-impl Subscription {
-    pub fn detach(&self) {
-        let s = self.0.lock().unwrap().take();
+impl Drop for Subscription {
+    fn drop(&mut self) {
+        let s = self.0.get_mut().unwrap_or_else(|e| e.into_inner()).take();
         if let Some(s) = s {
-            s.detach();
+            core_in_drop(|| s.unsubscribe());
         }
     }
+}
 
-    pub fn unsubscribe(&self) {
+#[pymethods]
+impl Subscription {
+    pub fn detach(&self) -> PyResult<()> {
         let s = self.0.lock().unwrap().take();
         if let Some(s) = s {
-            s.unsubscribe();
-        }
+            core(|| s.detach())?;
+        };
+        Ok(())
+    }
+
+    pub fn unsubscribe(&self) -> PyResult<()> {
+        let s = self.0.lock().unwrap().take();
+        if let Some(s) = s {
+            core(|| s.unsubscribe())?;
+        };
+        Ok(())
     }
 
     #[pyo3(signature = (*_args, **_kwargs))]
@@ -440,22 +466,47 @@ impl Subscription {
         _args: &Bound<'_, PyTuple>,
         _kwargs: Option<&Bound<'_, PyDict>>,
     ) -> PyResult<()> {
-        if let Ok(mut subscription) = self.0.lock() {
-            if let Some(subscription) = std::mem::take(&mut *subscription) {
-                subscription.unsubscribe();
-            }
-        }
-        Ok(())
+        self.unsubscribe()
     }
 }
 
-#[pyclass(str)]
+#[pyclass(str, from_py_object)]
 #[derive(Debug, Clone, Default)]
-pub struct DiffBatch(loro::event::DiffBatch);
+/// Its containers keep their document alive.
+pub struct DiffBatch(Handle<loro::event::DiffBatch>);
+
+fn is_value_too_deep_to_print(value: &loro::ValueOrContainer) -> bool {
+    matches!(value, loro::ValueOrContainer::Value(value) if is_too_deep_to_print(value))
+}
 
 impl fmt::Display for DiffBatch {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "DiffBatch({:?})", self.0)
+        let is_too_deep = self.0.iter().any(|(_, diff)| match diff {
+            loro::event::Diff::List(items) => items.iter().any(|item| match item {
+                loro::event::ListDiffItem::Insert { insert, .. } => {
+                    insert.iter().any(is_value_too_deep_to_print)
+                }
+                _ => false,
+            }),
+            loro::event::Diff::Map(map) => map
+                .updated
+                .values()
+                .flatten()
+                .any(is_value_too_deep_to_print),
+            loro::event::Diff::Text(items) => items.iter().any(|item| match item {
+                loro::TextDelta::Retain { attributes, .. }
+                | loro::TextDelta::Insert { attributes, .. } => attributes
+                    .iter()
+                    .flat_map(|attributes| attributes.values())
+                    .any(is_too_deep_to_print),
+                _ => false,
+            }),
+            _ => false,
+        });
+        if is_too_deep {
+            return write!(f, "DiffBatch(..)");
+        }
+        write!(f, "DiffBatch({:?})", *self.0)
     }
 }
 
@@ -495,12 +546,12 @@ impl DiffBatch {
 
 impl From<DiffBatch> for loro::event::DiffBatch {
     fn from(value: DiffBatch) -> Self {
-        value.0
+        value.0.into_inner()
     }
 }
 
 impl From<loro::event::DiffBatch> for DiffBatch {
     fn from(value: loro::event::DiffBatch) -> Self {
-        Self(value)
+        Self(value.into())
     }
 }

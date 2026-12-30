@@ -211,7 +211,7 @@ def _quality_findings(
         if annotation_coverage is not None:
             annotation_coverage.clear()
         return [], analysis_error_payload(file, error, kind="quality_scan_error")
-    if Path(file).suffix == ".pyi":
+    if Path(file).suffix.lower() == ".pyi":
         findings = [
             finding
             for finding in findings
@@ -243,6 +243,7 @@ def _danger_findings(
     )
 
     taint_findings = []
+    cli_paths = []
     analysis_error = None
     scan_trojan_source_text(prepared.source, Path(file), taint_findings)
     try:
@@ -252,6 +253,7 @@ def _danger_findings(
             taint_findings,
             source=prepared.source,
             project_root=getattr(options, "project_root", None),
+            cli_paths=cli_paths,
         )
     except Exception as error:
         logger.debug("Taint analysis failed for %s", file, exc_info=True)
@@ -265,6 +267,8 @@ def _danger_findings(
         if cfg_taint is not None:
             cfg_taint.evict_cfg_taint_engine(prepared.tree)
     findings.extend(taint_findings)
+    # Existing reports must win if two passes reach the same location.
+    findings.extend(cli_paths)
     findings = drop_unreachable_sinks(findings, prepared.tree)
     return dedupe_findings(findings), analysis_error
 
@@ -488,6 +492,7 @@ def _empty_success_result(
 def _receiver_facts(visitor) -> dict:
     return {
         "receivers": getattr(visitor, "_attr_receivers", set()),
+        "attribute_writes": getattr(visitor, "_attribute_writes", set()),
         "module_objects": getattr(visitor, "_module_object_refs", set()),
         "direct_module_imports": getattr(visitor, "_direct_module_imports", set()),
         "star_sources": getattr(visitor, "_star_import_sources", set()),
@@ -750,7 +755,7 @@ def process_file(
         test_aware_visitor_class=test_aware_visitor_class,
         framework_aware_visitor_class=framework_aware_visitor_class,
     )
-    if str(file).endswith((".py", ".pyi", ".pyw")):
+    if str(file).lower().endswith((".py", ".pyi", ".pyw")):
         return _process_python_entry(file, mod, config_file, options)
 
     cfg = load_config(file, config_file=config_file)

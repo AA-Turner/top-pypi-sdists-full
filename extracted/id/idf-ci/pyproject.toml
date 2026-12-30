@@ -1,20 +1,19 @@
 [build-system]
-requires = ["setuptools"]
-build-backend = "setuptools.build_meta"
+requires = ["flit_core>=3.12,<4"]
+build-backend = "flit_core.buildapi"
 
 [project]
 name = "idf-ci"
-version = "1.7.0"
+version = "1.7.1"
 description = "The python library for CI/CD of ESP-IDF projects"
 readme = "README.md"
 requires-python = ">=3.7"
 authors = [{ name = "Fu Hanxi", email = "fuhanxi@espressif.com" }]
-license = { file = "LICENSE" }
+license = "Apache-2.0 AND PSF-2.0"
 classifiers = [
     "Development Status :: 4 - Beta",
     "Framework :: Pytest",
     "Intended Audience :: Developers",
-    "License :: OSI Approved :: Apache Software License",
     "Programming Language :: Python :: 3",
     "Topic :: Software Development :: Testing",
 ]
@@ -51,7 +50,7 @@ Changelog = "https://github.com/espressif/idf-ci/blob/master/CHANGELOG.md"
 
 [project.optional-dependencies]
 # esp-emu support requires python 3.10+ and esptool 5.x
-espemu = ["pytest-embedded-espemu>=2.9,<3"]
+espemu = ["pytest-embedded-espemu>=2.9,<3; python_version >= '3.10'"]
 test = ["pytest", "pytest-cov", "beautifulsoup4"]
 
 doc = [
@@ -79,19 +78,8 @@ check-tests-missing-config = "idf_ci.hooks.check_tests_missing_config:main"
 [project.entry-points.pytest11]
 idf-ci = "idf_ci.idf_pytest.plugin"
 
-[tool.setuptools.packages.find]
-include = [
-    "idf_ci*",
-]
-
-[tool.setuptools.package-data]
-idf_ci = [
-    "py.typed",
-    "templates/.idf_build_apps.toml",
-    "templates/.idf_ci.toml",
-    "templates/*",
-    "build_collect/template.html",
-]
+[tool.flit.sdist]
+include = ["tests/*.py"]
 
 [tool.black]
 # stop docstrfmt from normalizing quotes in python code blocks inside docstrings,
@@ -108,15 +96,21 @@ target-version = "py37"
 
 [tool.ruff.lint]
 select = [
-    'F',   # Pyflakes
-    'E',   # pycodestyle
-    'W',   # pycodestyle
-    'I',   # isort
-    'UP',  # pyupgrade
-    'YTT', # flake8-2020
-    'A',   # flake8-builtins
-    'ARG', # flake8-unused-arguments
-    'RUF', # ruff
+    'F',      # Pyflakes
+    'E',      # pycodestyle
+    'W',      # pycodestyle
+    'I',      # isort
+    'UP',     # pyupgrade
+    'YTT',    # flake8-2020
+    'A',      # flake8-builtins
+    'ARG',    # flake8-unused-arguments
+    'RUF',    # ruff
+    'FBT001', # flake8-boolean-trap: positional bool arg
+    'FBT002', # flake8-boolean-trap: positional bool default
+    'RET504', # flake8-return: unnecessary assign before return
+    'S110',   # flake8-bandit: try-except-pass
+    'S112',   # flake8-bandit: try-except-continue
+    'TRY203', # tryceratops: useless try-except
 ]
 
 [tool.ruff.lint.flake8-unused-arguments]

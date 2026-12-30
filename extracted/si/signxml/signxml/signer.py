@@ -14,7 +14,13 @@ from cryptography.hazmat.primitives.hmac import HMAC
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat, load_pem_private_key
 from lxml.etree import Comment, Element, QName, SubElement, _Element, strip_tags
 
-from ._signature_keys import _check_signing_key, _MessagePrivateKey, _private_key_types, _validate_signature_context
+from ._signature_keys import (
+    _check_hmac_key,
+    _check_signing_key,
+    _MessagePrivateKey,
+    _private_key_types,
+    _validate_signature_context,
+)
 from .algorithms import (
     CanonicalizationMethod,
     DigestAlgorithm,
@@ -282,9 +288,15 @@ class XMLSigner(XMLSignatureProcessor):
             cert_chain=cert_chain,
         )
 
+        hmac_key = None
         if key is None:
             raise InvalidInput('Parameter "key" is required')
-        elif not self.sign_alg.name.startswith("HMAC_"):
+        elif self.sign_alg.name.startswith("HMAC_"):
+            if not isinstance(key, (str, bytes)):
+                raise InvalidInput('Parameter "key" must be bytes or a string when signing with HMAC')
+            hmac_key = ensure_bytes(key)
+            _check_hmac_key(hmac_key)
+        else:
             if isinstance(key, (str, bytes)):
                 signing_settings.key = load_pem_private_key(ensure_bytes(key), password=passphrase)
             else:
@@ -292,7 +304,8 @@ class XMLSigner(XMLSignatureProcessor):
             if not isinstance(key, ExternalSigningKey):
                 _check_signing_key(signing_settings.key)
                 expected_key_type = _private_key_types.get(
-                    self.sign_alg, (rsa.RSAPrivateKey, ec.EllipticCurvePrivateKey)
+                    self.sign_alg,
+                    ec.EllipticCurvePrivateKey if self.sign_alg.name.startswith("ECDSA_") else rsa.RSAPrivateKey,
                 )
                 if not isinstance(signing_settings.key, expected_key_type):
                     raise InvalidInput(f"Signature method {self.sign_alg.name} requires a matching private key")
@@ -320,12 +333,8 @@ class XMLSigner(XMLSignatureProcessor):
         signed_info_c14n = self._c14n(
             signed_info_node, algorithm=self.c14n_alg, inclusive_ns_prefixes=inclusive_ns_prefixes
         )
-        if self.sign_alg.name.startswith("HMAC_"):
-            if isinstance(key, str):
-                key = key.encode()
-            elif not isinstance(key, bytes):
-                raise InvalidInput('Parameter "key" must be bytes when signing with HMAC')
-            signer = HMAC(key=key, algorithm=digest_algorithm_implementations[self.sign_alg]())
+        if hmac_key is not None:
+            signer = HMAC(key=hmac_key, algorithm=digest_algorithm_implementations[self.sign_alg]())
             signer.update(signed_info_c14n)
             signature_value_node.text = b64encode(signer.finalize()).decode()
             sig_root.append(signature_value_node)

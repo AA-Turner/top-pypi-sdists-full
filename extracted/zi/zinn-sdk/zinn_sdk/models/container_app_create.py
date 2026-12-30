@@ -23,11 +23,17 @@ class ContainerAppCreate:
     Attributes:
         name (str):
         plan (ContainerAppCreatePlan):
+        device_id (str | Unset): The random id our dashboard keeps in this browser. Only a free app uses it, to keep the
+            free plan at one app per person; stored as a keyed hash. Leave it out elsewhere.
         location (str | Unset): A `code` of `listContainers`' `locations`; Nuremberg (`nbg1`) without it.
         port (int | Unset):
         health_path (str | Unset):
         volume (bool | Unset):
         custom_domains (list[str] | Unset):
+        git_url (str | Unset): The repository you will build next with `createContainerBuild`. Its git website is asked
+            first, and the request is refused with 400 before the app exists when the repository cannot be read, is empty or
+            has no such branch. This field stores and builds nothing.
+        git_ref (str | Unset): The branch, tag or commit to look for in `git_url`; without it, the main branch.
         env (ContainerAppCreateEnv | Unset):
         source (ContainerAppCreateSource | Unset): How the app came to exist. The dashboard sends `readme_button` when
             the create form was opened by a "Deploy to Zinn®" README button, and `builder_<tool>` when the app came from an
@@ -36,11 +42,14 @@ class ContainerAppCreate:
 
     name: str
     plan: ContainerAppCreatePlan
+    device_id: str | Unset = UNSET
     location: str | Unset = UNSET
     port: int | Unset = UNSET
     health_path: str | Unset = UNSET
     volume: bool | Unset = UNSET
     custom_domains: list[str] | Unset = UNSET
+    git_url: str | Unset = UNSET
+    git_ref: str | Unset = UNSET
     env: ContainerAppCreateEnv | Unset = UNSET
     source: ContainerAppCreateSource | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -49,6 +58,8 @@ class ContainerAppCreate:
         name = self.name
 
         plan = self.plan.value
+
+        device_id = self.device_id
 
         location = self.location
 
@@ -61,6 +72,10 @@ class ContainerAppCreate:
         custom_domains: list[str] | Unset = UNSET
         if not isinstance(self.custom_domains, Unset):
             custom_domains = self.custom_domains
+
+        git_url = self.git_url
+
+        git_ref = self.git_ref
 
         env: dict[str, Any] | Unset = UNSET
         if not isinstance(self.env, Unset):
@@ -78,6 +93,8 @@ class ContainerAppCreate:
                 "plan": plan,
             }
         )
+        if device_id is not UNSET:
+            field_dict["device_id"] = device_id
         if location is not UNSET:
             field_dict["location"] = location
         if port is not UNSET:
@@ -88,6 +105,10 @@ class ContainerAppCreate:
             field_dict["volume"] = volume
         if custom_domains is not UNSET:
             field_dict["custom_domains"] = custom_domains
+        if git_url is not UNSET:
+            field_dict["git_url"] = git_url
+        if git_ref is not UNSET:
+            field_dict["git_ref"] = git_ref
         if env is not UNSET:
             field_dict["env"] = env
         if source is not UNSET:
@@ -104,6 +125,8 @@ class ContainerAppCreate:
 
         plan = ContainerAppCreatePlan(d.pop("plan"))
 
+        device_id = d.pop("device_id", UNSET)
+
         location = d.pop("location", UNSET)
 
         port = d.pop("port", UNSET)
@@ -113,6 +136,10 @@ class ContainerAppCreate:
         volume = d.pop("volume", UNSET)
 
         custom_domains = cast(list[str], d.pop("custom_domains", UNSET))
+
+        git_url = d.pop("git_url", UNSET)
+
+        git_ref = d.pop("git_ref", UNSET)
 
         _env = d.pop("env", UNSET)
         env: ContainerAppCreateEnv | Unset
@@ -131,11 +158,14 @@ class ContainerAppCreate:
         container_app_create = cls(
             name=name,
             plan=plan,
+            device_id=device_id,
             location=location,
             port=port,
             health_path=health_path,
             volume=volume,
             custom_domains=custom_domains,
+            git_url=git_url,
+            git_ref=git_ref,
             env=env,
             source=source,
         )

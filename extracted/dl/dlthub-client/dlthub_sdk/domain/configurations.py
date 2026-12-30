@@ -3,17 +3,10 @@
 from __future__ import annotations
 
 # Python internals
+from collections.abc import AsyncIterable, Awaitable, Iterable
 from dataclasses import dataclass
 from datetime import datetime
-from typing import (
-    TYPE_CHECKING,
-    Any,
-    AsyncIterable,
-    Awaitable,
-    BinaryIO,
-    Iterable,
-    overload,
-)
+from typing import TYPE_CHECKING, Any, BinaryIO, overload
 
 # Current package
 from dlthub_sdk._glue.base import Collection, Entity

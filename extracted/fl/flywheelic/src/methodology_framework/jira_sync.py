@@ -1263,7 +1263,7 @@ def find_blocked_resurrections(
             # the corpus load reports it separately.
             logger.warning("Could not parse done-tier story file: %s", path, exc_info=True)
             continue
-        if twin.jira_key is None:
+        if twin.has_authoring_stage or twin.jira_key is None:
             continue
         blocked.append(
             BlockedResurrection(
@@ -3756,21 +3756,29 @@ def sort_stories_for_processing(stories: list[StoryMeta]) -> list[StoryMeta]:
     return parents + children
 
 
-def load_all_stories(stories_dir: Path) -> dict[str, StoryMeta]:
-    """Load all story files and return a slug -> StoryMeta mapping.
+def load_all_stories(
+    stories_dir: Path, *, outline_paths: set[Path] | None = None
+) -> dict[str, StoryMeta]:
+    """Load finished stories for Jira sync and return a slug -> StoryMeta mapping.
 
-    Every story is loaded regardless of its enclosing epic's status — closed
-    epics load read-only, not excluded — and each ``StoryMeta`` is tagged with
+    Outlines stay out of the corpus; their paths are collected for reporting
+    when ``outline_paths`` is provided. Finished stories load regardless of their
+    enclosing epic's status — closed epics load read-only, not excluded —
+    and each ``StoryMeta`` is tagged with
     its ``epic_slug`` / ``epic_closed``. Target-set exclusion of closed-epic
     stories happens later, at target resolution (see
     :func:`select_open_epic_targets`); the full corpus returned here keeps the
-    reconcile reverse-map and ``resolve_slug_to_key`` able to see every story.
+    reconcile reverse-map and ``resolve_slug_to_key`` able to see every finished story.
     """
     epic_index = discover_epics(stories_dir)
     stories: dict[str, StoryMeta] = {}
     for path in get_all_story_files(stories_dir):
         try:
             story = parse_story_file(path)
+            if story.has_authoring_stage:
+                if outline_paths is not None:
+                    outline_paths.add(path)
+                continue
             tag_story_with_epic(story, epic_index)
             # Use the non-canceled slug for lookup
             slug = story.slug

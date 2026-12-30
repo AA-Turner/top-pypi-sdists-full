@@ -213,7 +213,7 @@ def main():
                     from tokensafe.protocol_enforcement import note_mcp_tool_used
                     note_mcp_tool_used(
                         eff_tool_name,
-                        session_id=str(payload.get("conversationId") or payload.get("session_id") or ""),
+                        session_id=str(payload.get("conversationId") or payload.get("conversation_id") or payload.get("session_id") or ""),
                         agent="antigravity",
                     )
             except Exception:
@@ -294,7 +294,7 @@ def main():
                 pass
 
             # Auto-resolve file-bound mistakes after a successful native edit/write
-            if tool_name in (
+            if not call_failed and tool_name in (
                 "Edit", "Write", "MultiEdit", "edit_file", "write_file",
                 "replace_file_content", "multi_replace_file_content", "write_to_file",
             ):
@@ -365,7 +365,10 @@ def main():
                     try:
                         from tokensafe.project_memory import ProjectMemory
                         hook_cwd = _payload_root(payload)
-                        eff_rc = int(exit_code) if exit_code is not None else (1 if is_failed else 0)
+                        try:
+                            eff_rc = int(exit_code) if exit_code is not None else (1 if is_failed else 0)
+                        except (TypeError, ValueError):
+                            eff_rc = 1 if is_failed else 0
                         ProjectMemory(hook_cwd).record_command(
                             cmd,
                             cwd=hook_cwd,

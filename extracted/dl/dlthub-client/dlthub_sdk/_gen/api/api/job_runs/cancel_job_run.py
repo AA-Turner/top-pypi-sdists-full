@@ -1,8 +1,10 @@
+# Python internals
 from http import HTTPStatus
 from typing import Any
 from urllib.parse import quote
 from uuid import UUID
 
+# Other libraries
 import httpx
 
 from ... import errors
@@ -16,6 +18,7 @@ def _get_kwargs(
     workspace_id: UUID,
     job_run_id: UUID,
 ) -> dict[str, Any]:
+
     _kwargs: dict[str, Any] = {
         "method": "post",
         "url": "/api/v1/workspaces/{workspace_id}/job-runs/{job_run_id}/-cancel".format(
@@ -91,11 +94,11 @@ def sync_detailed(
     """CancelJobRun
 
     Requests cancellation of a run. The run moves to `cancelling` and then to `cancelled` once
-    stopped. A run that is already finished or cancelling answers 400. An active external run
+    stopped. A failed run that is waiting to retry stays `failed`, and that retry does not
+    start; cancelling any attempt of that run does the same. A finished run with no retry
+    waiting answers 400. An active external run
     (one with an `external_id`) answers 409 with `externally_controlled`: its external runner
     cancels it.
-
-    Requires the developer role (or higher) in the workspace.
 
     Args:
         workspace_id (UUID):
@@ -129,11 +132,11 @@ def sync(
     """CancelJobRun
 
     Requests cancellation of a run. The run moves to `cancelling` and then to `cancelled` once
-    stopped. A run that is already finished or cancelling answers 400. An active external run
+    stopped. A failed run that is waiting to retry stays `failed`, and that retry does not
+    start; cancelling any attempt of that run does the same. A finished run with no retry
+    waiting answers 400. An active external run
     (one with an `external_id`) answers 409 with `externally_controlled`: its external runner
     cancels it.
-
-    Requires the developer role (or higher) in the workspace.
 
     Args:
         workspace_id (UUID):
@@ -162,11 +165,11 @@ async def asyncio_detailed(
     """CancelJobRun
 
     Requests cancellation of a run. The run moves to `cancelling` and then to `cancelled` once
-    stopped. A run that is already finished or cancelling answers 400. An active external run
+    stopped. A failed run that is waiting to retry stays `failed`, and that retry does not
+    start; cancelling any attempt of that run does the same. A finished run with no retry
+    waiting answers 400. An active external run
     (one with an `external_id`) answers 409 with `externally_controlled`: its external runner
     cancels it.
-
-    Requires the developer role (or higher) in the workspace.
 
     Args:
         workspace_id (UUID):
@@ -198,11 +201,11 @@ async def asyncio(
     """CancelJobRun
 
     Requests cancellation of a run. The run moves to `cancelling` and then to `cancelled` once
-    stopped. A run that is already finished or cancelling answers 400. An active external run
+    stopped. A failed run that is waiting to retry stays `failed`, and that retry does not
+    start; cancelling any attempt of that run does the same. A finished run with no retry
+    waiting answers 400. An active external run
     (one with an `external_id`) answers 409 with `externally_controlled`: its external runner
     cancels it.
-
-    Requires the developer role (or higher) in the workspace.
 
     Args:
         workspace_id (UUID):

@@ -212,8 +212,8 @@ def calculated_value(sheet: Worksheet, formula: str, first_row: int, row: int) -
 def _set_formula(
     sheet: Worksheet, table: Table, column: TableColumn, position: int, formula: str, max_cells: int
 ) -> None:
-    text = qualify_formula(f"={formula.removeprefix('=')}", table.displayName).removeprefix("=")
-    storable_formula(f"={text}", sheet_names(sheet))  # also when the table has no data rows
+    checked = storable_formula(f"={formula.removeprefix('=')}", sheet_names(sheet))
+    text = qualify_formula(checked, table.displayName).removeprefix("=")
     first, last = _data_rows(table)
     if last - first + 1 > max_cells:
         raise LimitExceededError(f"The column has more than {max_cells:,} rows.")
@@ -237,7 +237,8 @@ def _set_total(
         column.totalsRowLabel = options.total_label
         store_value(cell, options.total_label)
     elif total is not None and total.startswith("="):
-        text = qualify_formula(total, table.displayName)
+        checked = storable_formula(total, sheet_names(sheet))
+        text = qualify_formula(checked, table.displayName)
         column.totalsRowFunction = "custom"
         column.totalsRowFormula = TableFormula(attr_text=text.removeprefix("="))
         cell.value = to_cell(text, sheet_names(sheet))
@@ -274,7 +275,7 @@ def _resize(sheet: Worksheet, table: Table, new: CellRange, max_cells: int) -> N
     if new.rows < 1 + (table.headerRowCount != 0) + totals:
         raise InvalidArgumentError("A table needs at least one data row.")
     if totals:
-        _move_totals_row(sheet, table, old, new)
+        _move_totals_row(sheet, old, new)
     columns = table.tableColumns
     del columns[new.cols :]
     for index in range(len(columns), new.cols):
@@ -294,7 +295,7 @@ def _resize(sheet: Worksheet, table: Table, new: CellRange, max_cells: int) -> N
                 )
 
 
-def _move_totals_row(sheet: Worksheet, table: Table, old: CellRange, new: CellRange) -> None:
+def _move_totals_row(sheet: Worksheet, old: CellRange, new: CellRange) -> None:
     columns = range(old.min_col, old.max_col + 1)
     kept = [(c, sheet.cell(old.max_row, c)) for c in columns if c <= new.max_col]
     saved = [(c, cell.value, cell.data_type, cell._style) for c, cell in kept]

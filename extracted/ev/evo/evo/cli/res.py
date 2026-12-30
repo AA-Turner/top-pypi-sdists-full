@@ -18,14 +18,21 @@ You should have received a copy of the GNU General Public License
 along with evo.  If not, see <http://www.gnu.org/licenses/>.
 """
 
-import argparse
+from __future__ import annotations
+
 import logging
 import sys
+from typing import TYPE_CHECKING
 
 import pandas as pd
 
-from evo.tools import log, user, pandas_bridge
+from evo.tools import log, pandas_bridge, user
 from evo.tools.settings import SETTINGS
+
+if TYPE_CHECKING:
+    import argparse
+
+    from rerun.experimental import ViewerClient
 
 logger = logging.getLogger(__name__)
 
@@ -112,10 +119,7 @@ def run(args: argparse.Namespace) -> None:
         error_df.sort_index(inplace=True)
 
     # check titles
-    if args.ignore_title:
-        first_title = ""
-    else:
-        first_title = df.loc["info", "title"].iloc[0]
+    first_title = "" if args.ignore_title else df.loc["info", "title"].iloc[0]
     first_file = args.result_files[0]
     if not args.no_warnings and not args.ignore_title:
         checks = df.loc["info", "title"] != first_title
@@ -183,10 +187,12 @@ def run(args: argparse.Namespace) -> None:
                 "raw value plot might not be correctly aligned"
             )
 
-        from evo.tools import plot
+        import math
+
         import matplotlib.pyplot as plt
         import seaborn as sns
-        import math
+
+        from evo.tools import plot
 
         # use default plot settings
         figsize = (SETTINGS.plot_figsize[0], SETTINGS.plot_figsize[1])
@@ -265,20 +271,18 @@ def run(args: argparse.Namespace) -> None:
 
         # box plot
         fig_box = plt.figure(figsize=figsize)
-        ax = sns.boxplot(
+        sns.boxplot(
             x=raw_tidy["estimate"], y=raw_tidy[metric_label], ax=fig_box.gca()
         )
-        # ax.set_xticklabels(labels=[item.get_text() for item in ax.get_xticklabels()], rotation=30)
         plot_collection.add_figure("box_plot", fig_box)
 
         # violin plot
         fig_violin = plt.figure(figsize=figsize)
-        ax = sns.violinplot(
+        sns.violinplot(
             x=raw_tidy["estimate"],
             y=raw_tidy[metric_label],
             ax=fig_violin.gca(),
         )
-        # ax.set_xticklabels(labels=[item.get_text() for item in ax.get_xticklabels()], rotation=30)
         plot_collection.add_figure("violin_histogram", fig_violin)
 
         if args.plot:
@@ -301,7 +305,6 @@ def send_to_rerun(
         import pyarrow as pa
         import rerun as rr
         import rerun.blueprint as rrb
-        from rerun.experimental import ViewerClient
     except ImportError:
         logger.error(
             "Optional dependency rerun-sdk is not installed. "
@@ -309,7 +312,6 @@ def send_to_rerun(
         )
         sys.exit(1)
 
-    from evo.tools.plot import color_cycle
     from evo.tools import rerun_bridge as revo
 
     evo_app_name = "evo_res"
@@ -363,13 +365,13 @@ def send_to_rerun(
                 grid_columns=1,
                 row_shares=[2.0, 1.0],
             ),
-            rrb.SelectionPanel(expanded=False),
-            rrb.TimePanel(expanded=False),
+            rrb.SelectionPanel(state="collapsed"),
+            rrb.TimePanel(state="collapsed"),
         )
     )
 
     # Send error time series and statistics per result.
-    colors = color_cycle()
+    colors = revo.color_cycle()
     for i, key in enumerate(keys):
         color_rgba = colors[i % len(colors)]
         error_array = df.loc["np_arrays", "error_array"][key]

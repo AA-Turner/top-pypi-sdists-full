@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: dioptrin
-Version: 0.21.1
+Version: 0.22.0
 Requires-Dist: numpy>=1.23
 Requires-Dist: h5py ; extra == 'benchmark'
 Requires-Dist: fabio ; extra == 'benchmark'
@@ -18,7 +18,6 @@ License-File: LICENSE
 License-File: licenses/pyFAI-detectors.txt
 License-File: licenses/pyFAI-pixel-splitting.txt
 Summary: Fast open-source 1D/2D diffraction integration, calibration, and simulation powered by Rust
-Home-Page: https://dioptrin.readthedocs.io/
 License-Expression: MIT
 Requires-Python: >=3.11, <3.16
 Description-Content-Type: text/markdown; charset=UTF-8; variant=GFM

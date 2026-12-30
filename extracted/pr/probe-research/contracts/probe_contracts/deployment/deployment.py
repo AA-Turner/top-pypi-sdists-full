@@ -8,8 +8,9 @@ None = the feature is hidden; a reader never puts one of Probe's hosted addresse
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, StringConstraints
 
 from ..compat import StrEnum
 
@@ -17,6 +18,9 @@ from ..compat import StrEnum
 SCHEMA_VERSION = 1
 #: One example document per operator (`hosted.json`, `self_hosted.json`), for readers in other languages.
 EXAMPLES_FOLDER = Path(__file__).parent / "examples"
+#: How every key a self-hosted server mints ends. Clients never send such a key to one of our addresses; the stdlib-only
+#: ones restate it (`machine_slot.SELF_HOSTED_TAG`). It starts with "-", which ends the word every secret scrubber matches.
+SELF_HOSTED_KEY_TAG = "-selfhosted"
 
 
 class Operator(StrEnum):
@@ -67,6 +71,19 @@ class DeploymentSwitches(_Part):
     email: bool
 
 
+#: Goes into a Content-Security-Policy as it is, so nothing that would end or quote a rule there.
+_SourceHost = Annotated[str, StringConstraints(pattern=r"^https://[A-Za-z0-9][A-Za-z0-9.:-]*(/[A-Za-z0-9._~/-]*)?$")]
+
+
+class PageSources(_Part):
+    """The `https://` hosts (with a path or not) a pane or overview page may load each kind of file from. An empty
+    list = none: those pages use only what is in them."""
+
+    script: list[_SourceHost] = []
+    style: list[_SourceHost] = []
+    font: list[_SourceHost] = []
+
+
 class DeploymentDocument(_Part):
     """The body of `GET /v1/deployment`."""
 
@@ -76,3 +93,5 @@ class DeploymentDocument(_Part):
     links: DeploymentLinks
     sign_in: DeploymentSignIn
     switches: DeploymentSwitches
+    # None = the public list every client ships (`probe_contracts.overview_csp`).
+    page_sources: PageSources | None = None

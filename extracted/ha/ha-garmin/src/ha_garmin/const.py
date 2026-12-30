@@ -18,6 +18,9 @@ ACTIVITIES_URL = (
 ACTIVITY_DETAILS_URL = f"{GARMIN_CONNECT_API}/activity-service/activity"
 WORKOUTS_URL = f"{GARMIN_CONNECT_API}/workout-service/workouts"
 WORKOUT_URL = f"{GARMIN_CONNECT_API}/workout-service/workout"
+# A plan's workouts have a UUID instead of a workout ID; this reads them.
+ADAPTIVE_WORKOUT_URL = f"{GARMIN_CONNECT_API}/workout-service/fbt-adaptive"
+GRAPHQL_URL = f"{GARMIN_CONNECT_API}/graphql-gateway/graphql"
 WORKOUT_SCHEDULE_URL = f"{GARMIN_CONNECT_API}/workout-service/schedule"
 CALENDAR_URL = f"{GARMIN_CONNECT_API}/calendar-service/year"
 CALENDAR_EVENTS_URL = f"{GARMIN_CONNECT_API}/calendar-service/events"
@@ -35,6 +38,8 @@ ADAPTIVE_TRAINING_PLAN_URL = (
 HRV_URL = f"{GARMIN_CONNECT_API}/hrv-service/hrv"
 SLEEP_URL = f"{GARMIN_CONNECT_API}/sleep-service/sleep/dailySleepData"
 DAILY_HEART_RATE_URL = f"{GARMIN_CONNECT_API}/wellness-service/wellness/dailyHeartRate"
+# The day's stress and Body Battery samples
+DAILY_STRESS_URL = f"{GARMIN_CONNECT_API}/wellness-service/wellness/dailyStress"
 # Move IQ: walks, runs, rides... the watch detects without an activity started
 DAILY_EVENTS_URL = f"{GARMIN_CONNECT_API}/wellness-service/wellness/dailyEvents"
 HYDRATION_URL = f"{GARMIN_CONNECT_API}/usersummary-service/usersummary/hydration/daily"
@@ -98,6 +103,8 @@ UPLOAD_URL = f"{GARMIN_CONNECT_API}/upload-service/upload"
 ACTIVITY_CREATE_URL = f"{GARMIN_CONNECT_API}/activity-service/activity"
 ACTIVITY_DOWNLOAD_URL = f"{GARMIN_CONNECT_API}/download-service/files/activity"
 ACTIVITY_EXPORT_URL = f"{GARMIN_CONNECT_API}/download-service/export"
+COURSE_URL = f"{GARMIN_CONNECT_API}/course-service/course"
+COURSE_IMPORT_URL = f"{COURSE_URL}/import"
 GEAR_LINK_URL = f"{GARMIN_CONNECT_API}/gear-service/gear/link"
 ANIMAL_URL = f"{GARMIN_CONNECT_API}/animal-service/animal"
 

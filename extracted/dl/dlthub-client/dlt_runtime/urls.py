@@ -2,7 +2,6 @@
 
 # Python internals
 import re
-from typing import Union
 from urllib.parse import quote, urlparse
 from uuid import UUID
 
@@ -32,24 +31,24 @@ def web_ui_base() -> str:
     return f"{parsed.scheme}://{host}"
 
 
-def _seg(value: Union[str, UUID]) -> str:
+def _seg(value: str | UUID) -> str:
     # safe="" percent-encodes every reserved char so callers never produce broken URLs.
     return quote(str(value), safe="")
 
 
-def workspace_url(ws_id: Union[str, UUID]) -> str:
+def workspace_url(ws_id: str | UUID) -> str:
     return f"{web_ui_base()}/w/{_seg(ws_id)}"
 
 
-def pipeline_url(ws_id: Union[str, UUID], pipeline_name: str) -> str:
+def pipeline_url(ws_id: str | UUID, pipeline_name: str) -> str:
     return f"{web_ui_base()}/w/{_seg(ws_id)}/pipelines/{_seg(pipeline_name)}"
 
 
-def job_url(ws_id: Union[str, UUID], job_ref_or_id: Union[str, UUID]) -> str:
+def job_url(ws_id: str | UUID, job_ref_or_id: str | UUID) -> str:
     return f"{web_ui_base()}/w/{_seg(ws_id)}/jobs/{_seg(job_ref_or_id)}"
 
 
-def job_run_url(ws_id: Union[str, UUID], run_id: Union[str, UUID]) -> str:
+def job_run_url(ws_id: str | UUID, run_id: str | UUID) -> str:
     return f"{web_ui_base()}/w/{_seg(ws_id)}/runs/{_seg(run_id)}"
 
 

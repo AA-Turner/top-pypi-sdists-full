@@ -31,6 +31,7 @@ class CodeCareState:
         terms_version (str): The current Development services & Code Care terms; an estimate approval sends it back as
             `terms_version`.
         min_term_ends_on (datetime.date | None | Unset):
+        min_term_months (int | Unset): The minimum term of every Code Care plan, in months.
         renews_on (datetime.date | None | Unset):
         ends_on (datetime.date | None | Unset):
     """
@@ -42,6 +43,7 @@ class CodeCareState:
     may_request: bool
     terms_version: str
     min_term_ends_on: datetime.date | None | Unset = UNSET
+    min_term_months: int | Unset = UNSET
     renews_on: datetime.date | None | Unset = UNSET
     ends_on: datetime.date | None | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -76,6 +78,8 @@ class CodeCareState:
         else:
             min_term_ends_on = self.min_term_ends_on
 
+        min_term_months = self.min_term_months
+
         renews_on: None | str | Unset
         if isinstance(self.renews_on, Unset):
             renews_on = UNSET
@@ -106,6 +110,8 @@ class CodeCareState:
         )
         if min_term_ends_on is not UNSET:
             field_dict["min_term_ends_on"] = min_term_ends_on
+        if min_term_months is not UNSET:
+            field_dict["min_term_months"] = min_term_months
         if renews_on is not UNSET:
             field_dict["renews_on"] = renews_on
         if ends_on is not UNSET:
@@ -167,6 +173,8 @@ class CodeCareState:
 
         min_term_ends_on = _parse_min_term_ends_on(d.pop("min_term_ends_on", UNSET))
 
+        min_term_months = d.pop("min_term_months", UNSET)
+
         def _parse_renews_on(data: object) -> datetime.date | None | Unset:
             if data is None:
                 return data
@@ -209,6 +217,7 @@ class CodeCareState:
             may_request=may_request,
             terms_version=terms_version,
             min_term_ends_on=min_term_ends_on,
+            min_term_months=min_term_months,
             renews_on=renews_on,
             ends_on=ends_on,
         )

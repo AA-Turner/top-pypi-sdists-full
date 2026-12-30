@@ -1,12 +1,13 @@
 //! RDF/XML.
 
-use std::borrow::Cow;
 use std::sync::Mutex;
 
 use iri_rfc3987::Iri;
 use oxrdf::QuadRef;
-use rdf_structural_model::{BlankNodeOrigin, GraphName};
-use rdf_xml_codec::{CharacterEncoding, Config, Error, RdfXmlReader, ReaderBuffers, Writer};
+use rdf_structural_model::{BlankNodeLabel, GraphName};
+use rdf_xml_codec::{
+    CharacterEncoding, Config, Error, RdfXmlReader, ReaderBuffers, Writer, XmlLiteralMode,
+};
 
 use super::ready::ready;
 use super::statements::Statements;
@@ -66,7 +67,9 @@ impl<'a> XmlDocument<'a> {
         }
         .with_state_limits(LENGTH_LIMIT, LENGTH_LIMIT)
         .with_max_depth(LENGTH_LIMIT)
-        .with_declared_prefixes(LENGTH_LIMIT);
+        .with_declared_prefixes(LENGTH_LIMIT)
+        // The text nearest to RDFLib's, whatever the default of the codec is.
+        .with_xml_literals(XmlLiteralMode::ExclusiveCanonical);
         if let Some(encoding) = encoding {
             config = config.with_encoding(encoding);
         }
@@ -106,8 +109,7 @@ impl<'a> XmlDocument<'a> {
                 Ok(Some(lent)) => {
                     let origin = lent.datatype_origin();
                     statements.accept(&lent.triple(), &GraphName::Default, origin, |node| {
-                        (lent.blank_node_origin(node) == BlankNodeOrigin::Labelled)
-                            .then(|| Cow::Borrowed(node.label()))
+                        BlankNodeLabel::document_label(node.label())
                     })?;
                 }
                 Ok(None) => return Ok(()),

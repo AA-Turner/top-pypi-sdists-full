@@ -9,6 +9,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
+from cayu.cli._knowledge_merges import merged_note_rows
 from cayu.cli._knowledge_readers import MAX_KNOWLEDGE_PAGE
 from cayu.cli._output import (
     add_output_options,
@@ -97,15 +98,14 @@ def add_knowledge_parser(subparsers: Any) -> None:
                 else f"Why you {name} it, recorded with the decision."
             ),
         )
-        if name == "archive":
-            action.add_argument(
-                "--revision",
-                type=_revision,
-                help=(
-                    "Archive only if the entry is still at this revision (from "
-                    "`cayu knowledge show`)."
-                ),
-            )
+        action.add_argument(
+            "--revision",
+            type=_revision,
+            help=(
+                f"{name.capitalize()} only if the entry is still at this revision (from "
+                "`cayu knowledge show`)."
+            ),
+        )
         add_action_target_options(action)
 
     prune = commands.add_parser(
@@ -390,12 +390,14 @@ def add_knowledge_parser(subparsers: Any) -> None:
     add_output_options(check_parser, formats=("table", "json"), default="table")
 
     from cayu.cli._knowledge_changes import add_knowledge_change_parser
+    from cayu.cli._knowledge_erasure import add_knowledge_delete_parser
     from cayu.cli._knowledge_flags import add_knowledge_flag_parsers
     from cayu.cli._knowledge_outcomes import add_knowledge_outcome_parsers
 
     add_knowledge_flag_parsers(commands)
     add_knowledge_outcome_parsers(commands)
     add_knowledge_change_parser(commands)
+    add_knowledge_delete_parser(commands)
 
 
 def run_knowledge(args: argparse.Namespace) -> int:
@@ -403,6 +405,10 @@ def run_knowledge(args: argparse.Namespace) -> int:
         from cayu.cli._knowledge_flags import run_knowledge_flags
 
         return run_knowledge_flags(args)
+    if args.knowledge_command == "delete":
+        from cayu.cli._knowledge_erasure import run_knowledge_delete
+
+        return run_knowledge_delete(args)
     if args.knowledge_command == "outcomes":
         from cayu.cli._knowledge_outcomes import run_knowledge_outcomes
 
@@ -750,6 +756,10 @@ async def _show_entry(args: argparse.Namespace, reader: KnowledgeReader) -> int:
     if isinstance(text, str) and text:
         print("\nText")
         print(terminal_safe(text, keep_lines=True))
+    for heading, merged_text in merged_note_rows(entry.get("merges") or ()):
+        print("\n" + terminal_safe(heading))
+        if merged_text:
+            print(terminal_safe(merged_text, keep_lines=True))
     chunks = entry.get("chunks")
     if isinstance(chunks, list) and len(chunks) > 1:
         print(f"\n{len(chunks)} chunks; --json prints each.")

@@ -12,7 +12,7 @@ from PIL import Image
 from sahi.annotation import BoundingBox
 from sahi.logger import logger
 from sahi.utils.coco import Coco, CocoAnnotation, CocoImage, create_coco_dict, measure_areas
-from sahi.utils.cv import IMAGE_EXTENSIONS_LOSSY, read_image_as_pil
+from sahi.utils.cv import IMAGE_EXTENSIONS_LOSSY, _imwrite, read_image_as_pil, rgb_to_bgr
 from sahi.utils.file import load_json, save_json
 from sahi.utils.progress import progress
 
@@ -408,11 +408,11 @@ def slice_image(
     verboselog = logger.info if verbose else lambda *a, **k: None
 
     def _export_single_slice(image: np.ndarray, output_dir: str, slice_file_name: str) -> None:
-        image_pil = read_image_as_pil(image, exif_fix=exif_fix)
         slice_file_path = str(Path(output_dir) / slice_file_name)
-        # export sliced image
-        image_pil.save(slice_file_path, compress_level=2)
-        image_pil.close()  # to fix https://github.com/obss/sahi/issues/565
+        if not slice_file_path.lower().endswith(".png"):
+            Image.fromarray(image).save(slice_file_path)
+        elif not _imwrite(slice_file_path, rgb_to_bgr(image)):  # twice as fast as Pillow
+            raise OSError(f"Failed to write the slice: {slice_file_path}")
         verboselog("sliced image path: " + slice_file_path)
 
     # create outdir if not present
@@ -685,8 +685,10 @@ def calc_slice_and_overlap_params(
         overlap_width_ratio = 1
         overlap_height_ratio = 1
 
-    slice_height = height // split_col
-    slice_width = width // split_row
+    # an image thinner than the split count (a long strip) would otherwise
+    # get a zero slice size, and get_slice_bboxes would never advance
+    slice_height = max(1, height // split_col)
+    slice_width = max(1, width // split_row)
 
     x_overlap = int(slice_width * overlap_width_ratio)
     y_overlap = int(slice_height * overlap_height_ratio)

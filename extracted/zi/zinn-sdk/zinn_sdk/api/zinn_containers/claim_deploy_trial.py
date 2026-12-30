@@ -7,14 +7,14 @@ import httpx
 from ... import errors
 from ...client import AuthenticatedClient, Client
 from ...models.container_app import ContainerApp
-from ...models.deploy_trial_token import DeployTrialToken
+from ...models.deploy_trial_claim import DeployTrialClaim
 from ...models.error import Error
 from ...types import UNSET, Response, Unset
 
 
 def _get_kwargs(
     *,
-    body: DeployTrialToken,
+    body: DeployTrialClaim,
     org_id: UUID | Unset = UNSET,
 ) -> dict[str, Any]:
     headers: dict[str, Any] = {}
@@ -88,7 +88,7 @@ def _build_response(
 def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
-    body: DeployTrialToken,
+    body: DeployTrialClaim,
     org_id: UUID | Unset = UNSET,
 ) -> Response[ContainerApp | Error]:
     """Keep a trial app - move it into your organisation.
@@ -101,7 +101,7 @@ def sync_detailed(
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        body (DeployTrialToken):
+        body (DeployTrialClaim):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -126,7 +126,7 @@ def sync_detailed(
 def sync(
     *,
     client: AuthenticatedClient | Client,
-    body: DeployTrialToken,
+    body: DeployTrialClaim,
     org_id: UUID | Unset = UNSET,
 ) -> ContainerApp | Error | None:
     """Keep a trial app - move it into your organisation.
@@ -139,7 +139,7 @@ def sync(
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        body (DeployTrialToken):
+        body (DeployTrialClaim):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -159,7 +159,7 @@ def sync(
 async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
-    body: DeployTrialToken,
+    body: DeployTrialClaim,
     org_id: UUID | Unset = UNSET,
 ) -> Response[ContainerApp | Error]:
     """Keep a trial app - move it into your organisation.
@@ -172,7 +172,7 @@ async def asyncio_detailed(
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        body (DeployTrialToken):
+        body (DeployTrialClaim):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -195,7 +195,7 @@ async def asyncio_detailed(
 async def asyncio(
     *,
     client: AuthenticatedClient | Client,
-    body: DeployTrialToken,
+    body: DeployTrialClaim,
     org_id: UUID | Unset = UNSET,
 ) -> ContainerApp | Error | None:
     """Keep a trial app - move it into your organisation.
@@ -208,7 +208,7 @@ async def asyncio(
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
-        body (DeployTrialToken):
+        body (DeployTrialClaim):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

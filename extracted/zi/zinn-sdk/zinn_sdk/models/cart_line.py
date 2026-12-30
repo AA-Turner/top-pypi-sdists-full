@@ -12,6 +12,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.cart_line_metadata import CartLineMetadata
+    from ..models.money_amount import MoneyAmount
 
 
 T = TypeVar("T", bound="CartLine")
@@ -38,6 +39,8 @@ class CartLine:
             period_years (int | None | Unset):
             privacy (bool | Unset):
             auto_renew (bool | Unset):
+            renew_price (MoneyAmount | None | Unset): What ONE more year of this premium name costs, in the line's currency:
+                its own renewal price, which is not its purchase price. Null on every ordinary line.
             is_premium (bool | Unset): This line is bound to a live per-name registrar quote rather than to the TLD
                 catalogue. Its price expires with the availability token it was bought under, so a UI should treat it as time-
                 limited and re-search rather than assume it can sit in a basket indefinitely.
@@ -82,6 +85,7 @@ class CartLine:
     period_years: int | None | Unset = UNSET
     privacy: bool | Unset = UNSET
     auto_renew: bool | Unset = UNSET
+    renew_price: MoneyAmount | None | Unset = UNSET
     is_premium: bool | Unset = UNSET
     included_domain_applied: bool | Unset = UNSET
     plan_version_id: None | Unset | UUID = UNSET
@@ -93,6 +97,8 @@ class CartLine:
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.money_amount import MoneyAmount  # noqa: PLC0415
+
         id = str(self.id)
 
         kind = self.kind.value
@@ -138,6 +144,14 @@ class CartLine:
         privacy = self.privacy
 
         auto_renew = self.auto_renew
+
+        renew_price: dict[str, Any] | None | Unset
+        if isinstance(self.renew_price, Unset):
+            renew_price = UNSET
+        elif isinstance(self.renew_price, MoneyAmount):
+            renew_price = self.renew_price.to_dict()
+        else:
+            renew_price = self.renew_price
 
         is_premium = self.is_premium
 
@@ -196,6 +210,8 @@ class CartLine:
             field_dict["privacy"] = privacy
         if auto_renew is not UNSET:
             field_dict["auto_renew"] = auto_renew
+        if renew_price is not UNSET:
+            field_dict["renew_price"] = renew_price
         if is_premium is not UNSET:
             field_dict["is_premium"] = is_premium
         if included_domain_applied is not UNSET:
@@ -218,6 +234,7 @@ class CartLine:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.cart_line_metadata import CartLineMetadata  # noqa: PLC0415
+        from ..models.money_amount import MoneyAmount  # noqa: PLC0415
 
         d = dict(src_dict)
         id = UUID(d.pop("id"))
@@ -280,6 +297,23 @@ class CartLine:
         privacy = d.pop("privacy", UNSET)
 
         auto_renew = d.pop("auto_renew", UNSET)
+
+        def _parse_renew_price(data: object) -> MoneyAmount | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                renew_price_type_0 = MoneyAmount.from_dict(data)
+
+                return renew_price_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(MoneyAmount | None | Unset, data)
+
+        renew_price = _parse_renew_price(d.pop("renew_price", UNSET))
 
         is_premium = d.pop("is_premium", UNSET)
 
@@ -346,6 +380,7 @@ class CartLine:
             period_years=period_years,
             privacy=privacy,
             auto_renew=auto_renew,
+            renew_price=renew_price,
             is_premium=is_premium,
             included_domain_applied=included_domain_applied,
             plan_version_id=plan_version_id,

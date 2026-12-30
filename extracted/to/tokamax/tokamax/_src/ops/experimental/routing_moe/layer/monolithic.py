@@ -46,6 +46,9 @@ def apply_scoring_fn(scoring_fn: str, x: jax.Array) -> jax.Array:
         "use_sp",
         "reduce_output",
         "plan",
+        "logical_weight_dtype",
+        "w1_decontiguize",
+        "w2_decontiguize",
     )
 )
 def gated_routing_moe(
@@ -68,6 +71,10 @@ def gated_routing_moe(
     reduce_output: bool = True,
     plan: moe_plan_lib.RoutingMoEPlan | None = None,
     ep_shard_idx: jax.Array | None = None,
+    *,
+    logical_weight_dtype: jax.typing.DTypeLike | None = None,
+    w1_decontiguize: bool = False,
+    w2_decontiguize: bool = False,
 ) -> jax.Array:
   """Route tokens in hidden_state into each experts based on routing.
 
@@ -76,9 +83,8 @@ def gated_routing_moe(
     gating_output: routing information of tokens [num_tokens, num_experts]
     w1: first moe weights [num_experts, hidden_size, intermediate_size * 2]
     w2: second moe weights [num_experts, intermediate_size, hidden_size]
-    w1_scale: optional w1 scale, `[num_experts, num_blocks, 1,
-      intermediate_size * 2]` or block-scaled `[num_experts, scale_rows,
-      intermediate_size * 2]`.
+    w1_scale: optional w1 scale, `[num_experts, num_blocks, 1, intermediate_size
+      * 2]` or block-scaled `[num_experts, scale_rows, intermediate_size * 2]`.
     w2_scale: optional w2 scale, `[num_experts, num_blocks, 1, hidden_size]` or
       block-scaled `[num_experts, scale_rows, hidden_size]`.
     w1_bias: optional bias of w1 [num_experts, 1, intermediate_size * 2]
@@ -94,6 +100,13 @@ def gated_routing_moe(
     reduce_output: reduce output across devices.
     plan: optional MoE layer execution plan.
     ep_shard_idx: optional int32 [num_shards] that holds each ep_shard's index.
+    logical_weight_dtype: optional logical weight dtype to bitcast w1 and w2 to
+      inside the kernel without an HBM copy. Storage bitwidth must be an integer
+      multiple of logical bitwidth, with packed elements along axis 1.
+    w1_decontiguize: whether to permute `w1` activations online for
+      decontiguized block-scaled `w1`.
+    w2_decontiguize: whether to permute `w2` activations online for
+      decontiguized block-scaled `w2`.
 
   Returns:
     Output of moe operation. [num_tokens, hidden_size] if reduce_output=True,
@@ -122,4 +135,7 @@ def gated_routing_moe(
       reduce_output=reduce_output,
       plan=plan,
       ep_shard_idx=ep_shard_idx,
+      logical_weight_dtype=logical_weight_dtype,
+      w1_decontiguize=w1_decontiguize,
+      w2_decontiguize=w2_decontiguize,
   )

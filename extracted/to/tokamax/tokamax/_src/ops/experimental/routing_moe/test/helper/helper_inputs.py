@@ -287,23 +287,76 @@ def sub_channel_quantize(
   return jnp.concat(w_lst, axis=1), jnp.concat(scale_lst, axis=1)[:, :, None]
 
 
-@jax.jit(static_argnames=("quant_dtype", "k_shards"))
+def nvfp4_quantize(
+    w: jax.Array, block_size: int = 16
+) -> tuple[jax.Array, jax.Array, jax.Array]:
+  """Quantizes `[group, k, n]` `w` to NVFP4 along k.
+
+  Args:
+    w: Weights to quantize.
+    block_size: Number of k rows sharing one block scale.
+
+  Returns:
+    `(q, scale, global_scale)`: `float4_e2m1fn` `[group, k, n]` values,
+    `float8_e4m3fn` `[group, k // block_size, n]` block scales and a float32
+    `[group, 1, n]` per-output-channel global scale, with
+    `x ~= q * scale * global_scale`.
+  """
+  e2m1_max = float(jnp.finfo(jnp.float4_e2m1fn).max)
+  e4m3_max = float(jnp.finfo(jnp.float8_e4m3fn).max)
+  group, k, n = w.shape
+  w = w.astype(jnp.float32)
+  global_scale = jnp.abs(w).max(axis=1, keepdims=True) / (e2m1_max * e4m3_max)
+  global_scale = jnp.where(global_scale == 0, 1.0, global_scale)
+  blocks = w.reshape(group, k // block_size, block_size, n)
+  scale = jnp.abs(blocks).max(axis=2) / e2m1_max / global_scale
+  scale = scale.astype(jnp.float8_e4m3fn)
+  full_scale = scale.astype(jnp.float32)[:, :, None] * global_scale[:, None]
+  full_scale = jnp.where(full_scale == 0, 1.0, full_scale)
+  q = (blocks / full_scale).astype(jnp.float4_e2m1fn).reshape(group, k, n)
+  packing = layout_util.get_packing(jnp.dtype(jnp.float8_e4m3fn))
+  return q, scale.reshape(group, -1, packing, n), global_scale
+
+
+def default_block_scaled_lhs_dtype(
+    w_dtype: jax.typing.DTypeLike,
+) -> jnp.dtype:
+  """Returns the default FP8 LHS dtype for a block-scaled weight dtype."""
+  resolved = jnp.dtype(w_dtype)
+  if resolved in block_scaled_lib.FP4_DTYPES:
+    return jnp.dtype(jnp.float8_e4m3fn)
+  return resolved
+
+
+@jax.jit(static_argnames=("quant_dtype", "k_shards", "lhs_dtype"))
 def block_scaled_quantize(
     x: jax.Array,
     quant_dtype: jax.typing.DTypeLike,
     *,
     k_shards: int = 1,
+    lhs_dtype: jax.typing.DTypeLike | None = None,
 ) -> tuple[jax.Array, jax.Array]:
-  """Quantizes `x` into strided block-scaled FP8 data and `e8m0` scales."""
+  """Quantizes `x` into strided block-scaled data and `e8m0` scales.
+
+  Args:
+    x: Weight tensor of shape `[..., k, n]`.
+    quant_dtype: Quantized weight dtype in `block_scaled.DTYPES`.
+    k_shards: Number of shards along `k` to quantize independently.
+    lhs_dtype: Optional FP8 LHS dtype selecting the block-scale layout. When
+      `None`, defaults to `quant_dtype` (required when `quant_dtype` is FP4).
+
+  Returns:
+    A `(weights, scales)` tuple of quantized weights and `e8m0` scales.
+  """
   if k_shards < 1 or x.shape[-2] % k_shards != 0:
     raise ValueError(
         f"k_shards={k_shards} must be >= 1 and divide k={x.shape[-2]}."
     )
   if k_shards == 1:
-    return block_scaled_lib.quantize(x, quant_dtype)
+    return block_scaled_lib.quantize(x, quant_dtype, lhs_dtype=lhs_dtype)
   q_parts, scale_parts = zip(
       *(
-          block_scaled_lib.quantize(part, quant_dtype)
+          block_scaled_lib.quantize(part, quant_dtype, lhs_dtype=lhs_dtype)
           for part in jnp.split(x, k_shards, axis=-2)
       ),
       strict=True,
@@ -311,6 +364,51 @@ def block_scaled_quantize(
   return (
       jnp.concatenate(q_parts, axis=-2),
       jnp.concatenate(scale_parts, axis=-2),
+  )
+
+
+def block_scaled_quantize_contiguous(
+    x: jax.Array,
+    quant_dtype: jax.typing.DTypeLike,
+    *,
+    block_size: int = 32,
+) -> tuple[jax.Array, jax.Array, jax.Array]:
+  """Quantizes `x` in contiguous `block_size` blocks; returns `(q, s, deq)`."""
+  del x, quant_dtype, block_size
+  raise NotImplementedError(
+      "Block-scaled matmul is not available in this build."
+  )
+
+
+def block_scaled_decontiguize_weight(
+    w_q: jax.Array,
+    w_scale: jax.Array,
+    *,
+    lhs_dtype: jax.typing.DTypeLike,
+    fused_gate_up: bool = False,
+    permute_output: bool = False,
+) -> tuple[jax.Array, jax.Array]:
+  """Converts contiguous `(w_q, w_scale)` via `decontiguize_rhs` (and output)."""
+  w_q, w_scale = block_scaled_lib.decontiguize_rhs(
+      w_q, w_scale, lhs_dtype=lhs_dtype
+  )
+  if not permute_output:
+    return w_q, w_scale
+  if not fused_gate_up:
+    return block_scaled_lib.decontiguize_rhs_output(
+        w_q, w_scale, lhs_dtype=lhs_dtype
+    )
+  parts = [
+      block_scaled_lib.decontiguize_rhs_output(q, s, lhs_dtype=lhs_dtype)
+      for q, s in zip(
+          jnp.split(w_q, 2, axis=-1),
+          jnp.split(w_scale, 2, axis=-1),
+          strict=True,
+      )
+  ]
+  return (
+      jnp.concatenate([p[0] for p in parts], axis=-1),
+      jnp.concatenate([p[1] for p in parts], axis=-1),
   )
 
 
@@ -426,12 +524,16 @@ class MoEInputs:
       if fold_shared:
         inputs = inputs.fold_shared_expert()
       if quantize and shape.w_dtype is not None:
+        lhs_dtype = None
+        if shape.w_block_scaled:
+          lhs_dtype = default_block_scaled_lhs_dtype(shape.w_dtype)
         inputs = inputs.quantize(
             shape.w_dtype,
             shape.w_quant_block_size,
             block_scaled=shape.w_block_scaled,
             w2_k_shards=w2_k_shards,
             shared_w2_k_shards=shared_w2_k_shards,
+            block_scaled_lhs_dtype=lhs_dtype,
         )
       return inputs
 
@@ -456,6 +558,7 @@ class MoEInputs:
       block_scaled: bool = False,
       w2_k_shards: int = 1,
       shared_w2_k_shards: int = 1,
+      block_scaled_lhs_dtype: jax.typing.DTypeLike | None = None,
   ) -> Self:
     """Quantizes every weight to `w_dtype` with attached scales.
 
@@ -471,6 +574,8 @@ class MoEInputs:
         sub-channel quantization.
       w2_k_shards: Number of K-dimension shards for `w2`.
       shared_w2_k_shards: Number of K-dimension shards for `w2_shared`.
+      block_scaled_lhs_dtype: Optional FP8 LHS dtype for block-scaled layout.
+        When `None`, defaults to `w_dtype` (required for FP4 `w_dtype`).
 
     Returns:
       A copy of `self` with weights quantized to `w_dtype` and scales attached.
@@ -488,7 +593,9 @@ class MoEInputs:
         derive_block_size: bool = False,
     ) -> tuple[jax.Array, jax.Array]:
       if block_scaled:
-        return block_scaled_quantize(w, w_dtype, k_shards=k_shards)
+        return block_scaled_quantize(
+            w, w_dtype, k_shards=k_shards, lhs_dtype=block_scaled_lhs_dtype
+        )
       quant_block_size = block_size
       if derive_block_size:
         quant_block_size = resolve_quant_block_size(

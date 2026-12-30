@@ -18,6 +18,7 @@ import warnings
 from typing import Any
 
 from ...core.connections import get_connection
+from ...core.model_selection import select_model_id
 from ...core.types import (
     AsyncPromptyStream,
     ContentPart,
@@ -385,7 +386,7 @@ def _output_schema_to_wire(agent: Agent) -> dict[str, Any] | None:
 
 def _build_chat_args(agent: Agent, messages: list[Message]) -> dict[str, Any]:
     """Build Anthropic Messages API arguments."""
-    model = agent.model.id or "claude-sonnet-4-5-20250929"
+    model = select_model_id(agent, "agent" if agent.model.api_type == "agent" else "chat")
 
     system_parts: list[str] = []
     conversation: list[dict[str, Any]] = []
@@ -441,8 +442,9 @@ class AnthropicExecutor:
 
     @trace
     def execute(self, agent: Agent, data: Any) -> Any:
-        client = self._resolve_client(agent)
         api_type = agent.model.api_type or "chat"
+        select_model_id(agent, api_type)
+        client = self._resolve_client(agent)
 
         if api_type == "chat":
             return self._execute_chat(client, agent, data)
@@ -453,8 +455,9 @@ class AnthropicExecutor:
 
     @trace
     async def execute_async(self, agent: Agent, data: Any) -> Any:
-        client = self._resolve_client_async(agent)
         api_type = agent.model.api_type or "chat"
+        select_model_id(agent, api_type)
+        client = self._resolve_client_async(agent)
 
         if api_type == "chat":
             return await self._execute_chat_async(client, agent, data)
@@ -560,18 +563,22 @@ class AnthropicExecutor:
         result_messages: list[Message] = []
 
         # --- Assistant message with ALL content blocks (text + tool_use) ---
-        raw_content: list[dict[str, Any]] = []
-        if text_content:
-            raw_content.append({"type": "text", "text": text_content})
-        for tc in tool_calls:
-            raw_content.append(
-                {
-                    "type": "tool_use",
-                    "id": tc.id,
-                    "name": tc.name,
-                    "input": json.loads(tc.arguments),
-                }
-            )
+        # Replay the response's own blocks verbatim (spec §9.4) so interleaved
+        # text and thinking signatures survive; rebuild only when unavailable.
+        raw_content = _response_content_blocks(raw_response)
+        if raw_content is None:
+            raw_content = []
+            if text_content:
+                raw_content.append({"type": "text", "text": text_content})
+            for tc in tool_calls:
+                raw_content.append(
+                    {
+                        "type": "tool_use",
+                        "id": tc.id,
+                        "name": tc.name,
+                        "input": json.loads(tc.arguments) if tc.arguments else {},
+                    }
+                )
         result_messages.append(
             Message(
                 role="assistant",
@@ -599,3 +606,21 @@ class AnthropicExecutor:
         )
 
         return result_messages
+
+
+def _response_content_blocks(raw_response: Any) -> list[dict[str, Any]] | None:
+    """Return a deep copy of a Messages API response's content blocks, or ``None``."""
+    import copy
+
+    content = raw_response.get("content") if isinstance(raw_response, dict) else getattr(raw_response, "content", None)
+    if not isinstance(content, list) or not content:
+        return None
+    blocks: list[dict[str, Any]] = []
+    for block in content:
+        if isinstance(block, dict):
+            blocks.append(copy.deepcopy(block))
+        elif hasattr(block, "model_dump"):
+            blocks.append(block.model_dump(mode="json", exclude_none=True))
+        else:
+            return None
+    return blocks

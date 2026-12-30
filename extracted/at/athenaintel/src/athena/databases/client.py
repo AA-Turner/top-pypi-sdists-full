@@ -251,6 +251,7 @@ class DatabasesClient:
         table_name: str,
         *,
         force: typing.Optional[bool] = None,
+        expected_rows: typing.Optional[int] = None,
         request: typing.Optional[DeleteDataRequest] = None,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> DatabaseMutationResponse:
@@ -269,7 +270,7 @@ class DatabasesClient:
         - `?column=in.(a,b,c)` - IN list
         - `?column=is.null` - IS NULL
 
-        **Safety:** Filters are required by default to prevent accidental bulk deletes. To delete all rows intentionally, pass `?force=true`.
+        **Safety:** Filters are required by default to prevent accidental bulk deletes. To delete all rows intentionally, pass `?force=true&expected_rows=<n>`, where `<n>` is how many rows the table has. The request runs only when that is the table's exact row count; otherwise it is refused, nothing changes, and the answer says how many rows it would have reached.
 
         **Sending it again is up to you.** The SDKs do not repeat this request by themselves, because a change sent twice can be made twice. After a 429, or a 503 that says the database is starting, suspended or busy, wait for `Retry-After` and send it again. When the answer says it is not known whether it took effect, check the data before repeating it. (The TypeScript SDK up to 4.3.2373 does repeat it, after a 408, a 429 or a 5xx: pass `maxRetries: 0`.)
 
@@ -280,7 +281,10 @@ class DatabasesClient:
         table_name : str
 
         force : typing.Optional[bool]
-            Set to true to delete all rows (required when no filters provided)
+            Set to true, with expected_rows, to delete all rows (both are required when no filters are provided)
+
+        expected_rows : typing.Optional[int]
+            How many rows the table has. Only for a request with force=true and no filters, which runs only when this is the exact count
 
         request : typing.Optional[DeleteDataRequest]
 
@@ -309,7 +313,12 @@ class DatabasesClient:
         )
         """
         _response = self._raw_client.delete(
-            asset_id, table_name, force=force, request=request, request_options=request_options
+            asset_id,
+            table_name,
+            force=force,
+            expected_rows=expected_rows,
+            request=request,
+            request_options=request_options,
         )
         return _response.data
 
@@ -320,6 +329,7 @@ class DatabasesClient:
         *,
         data: typing.Dict[str, typing.Optional[typing.Any]],
         force: typing.Optional[bool] = None,
+        expected_rows: typing.Optional[int] = None,
         return_representation: typing.Optional[bool] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> DatabaseMutationResponse:
@@ -338,7 +348,7 @@ class DatabasesClient:
         - `?column=in.(a,b,c)` - IN list
         - `?column=is.null` - IS NULL
 
-        **Safety:** Filters are required by default to prevent accidental bulk updates. To update all rows intentionally, pass `?force=true`.
+        **Safety:** Filters are required by default to prevent accidental bulk updates. To update all rows intentionally, pass `?force=true&expected_rows=<n>`, where `<n>` is how many rows the table has. The request runs only when that is the table's exact row count; otherwise it is refused, nothing changes, and the answer says how many rows it would have reached.
 
         **Sending it again is up to you.** The SDKs do not repeat this request by themselves, because a change sent twice can be made twice. After a 429, or a 503 that says the database is starting, suspended or busy, wait for `Retry-After` and send it again. When the answer says it is not known whether it took effect, check the data before repeating it. (The TypeScript SDK up to 4.3.2373 does repeat it, after a 408, a 429 or a 5xx: pass `maxRetries: 0`.)
 
@@ -352,7 +362,10 @@ class DatabasesClient:
             Column values to update
 
         force : typing.Optional[bool]
-            Set to true to update all rows (required when no filters provided)
+            Set to true, with expected_rows, to update all rows (both are required when no filters are provided)
+
+        expected_rows : typing.Optional[int]
+            How many rows the table has. Only for a request with force=true and no filters, which runs only when this is the exact count
 
         return_representation : typing.Optional[bool]
             If true, return the updated rows in the response
@@ -385,6 +398,7 @@ class DatabasesClient:
             table_name,
             data=data,
             force=force,
+            expected_rows=expected_rows,
             return_representation=return_representation,
             request_options=request_options,
         )
@@ -842,6 +856,7 @@ class AsyncDatabasesClient:
         table_name: str,
         *,
         force: typing.Optional[bool] = None,
+        expected_rows: typing.Optional[int] = None,
         request: typing.Optional[DeleteDataRequest] = None,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> DatabaseMutationResponse:
@@ -860,7 +875,7 @@ class AsyncDatabasesClient:
         - `?column=in.(a,b,c)` - IN list
         - `?column=is.null` - IS NULL
 
-        **Safety:** Filters are required by default to prevent accidental bulk deletes. To delete all rows intentionally, pass `?force=true`.
+        **Safety:** Filters are required by default to prevent accidental bulk deletes. To delete all rows intentionally, pass `?force=true&expected_rows=<n>`, where `<n>` is how many rows the table has. The request runs only when that is the table's exact row count; otherwise it is refused, nothing changes, and the answer says how many rows it would have reached.
 
         **Sending it again is up to you.** The SDKs do not repeat this request by themselves, because a change sent twice can be made twice. After a 429, or a 503 that says the database is starting, suspended or busy, wait for `Retry-After` and send it again. When the answer says it is not known whether it took effect, check the data before repeating it. (The TypeScript SDK up to 4.3.2373 does repeat it, after a 408, a 429 or a 5xx: pass `maxRetries: 0`.)
 
@@ -871,7 +886,10 @@ class AsyncDatabasesClient:
         table_name : str
 
         force : typing.Optional[bool]
-            Set to true to delete all rows (required when no filters provided)
+            Set to true, with expected_rows, to delete all rows (both are required when no filters are provided)
+
+        expected_rows : typing.Optional[int]
+            How many rows the table has. Only for a request with force=true and no filters, which runs only when this is the exact count
 
         request : typing.Optional[DeleteDataRequest]
 
@@ -908,7 +926,12 @@ class AsyncDatabasesClient:
         asyncio.run(main())
         """
         _response = await self._raw_client.delete(
-            asset_id, table_name, force=force, request=request, request_options=request_options
+            asset_id,
+            table_name,
+            force=force,
+            expected_rows=expected_rows,
+            request=request,
+            request_options=request_options,
         )
         return _response.data
 
@@ -919,6 +942,7 @@ class AsyncDatabasesClient:
         *,
         data: typing.Dict[str, typing.Optional[typing.Any]],
         force: typing.Optional[bool] = None,
+        expected_rows: typing.Optional[int] = None,
         return_representation: typing.Optional[bool] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> DatabaseMutationResponse:
@@ -937,7 +961,7 @@ class AsyncDatabasesClient:
         - `?column=in.(a,b,c)` - IN list
         - `?column=is.null` - IS NULL
 
-        **Safety:** Filters are required by default to prevent accidental bulk updates. To update all rows intentionally, pass `?force=true`.
+        **Safety:** Filters are required by default to prevent accidental bulk updates. To update all rows intentionally, pass `?force=true&expected_rows=<n>`, where `<n>` is how many rows the table has. The request runs only when that is the table's exact row count; otherwise it is refused, nothing changes, and the answer says how many rows it would have reached.
 
         **Sending it again is up to you.** The SDKs do not repeat this request by themselves, because a change sent twice can be made twice. After a 429, or a 503 that says the database is starting, suspended or busy, wait for `Retry-After` and send it again. When the answer says it is not known whether it took effect, check the data before repeating it. (The TypeScript SDK up to 4.3.2373 does repeat it, after a 408, a 429 or a 5xx: pass `maxRetries: 0`.)
 
@@ -951,7 +975,10 @@ class AsyncDatabasesClient:
             Column values to update
 
         force : typing.Optional[bool]
-            Set to true to update all rows (required when no filters provided)
+            Set to true, with expected_rows, to update all rows (both are required when no filters are provided)
+
+        expected_rows : typing.Optional[int]
+            How many rows the table has. Only for a request with force=true and no filters, which runs only when this is the exact count
 
         return_representation : typing.Optional[bool]
             If true, return the updated rows in the response
@@ -992,6 +1019,7 @@ class AsyncDatabasesClient:
             table_name,
             data=data,
             force=force,
+            expected_rows=expected_rows,
             return_representation=return_representation,
             request_options=request_options,
         )

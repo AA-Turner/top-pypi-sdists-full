@@ -19,6 +19,7 @@ from tplinkrouterc6u.common.dataclass import (
     SMS,
     ServingCell,
     VPNStatus,
+    DSLStatus,
     MeshNode,
     MeshApClients,
 )
@@ -126,6 +127,8 @@ class TPLinkEXClient(TPLinkMRClientBase):
         # Per-client metrics (signal, packets, rates, wired online time) come from extra
         # objects queried without an attribute filter. A source latches off when the reply
         # has no data block or raises unexpectedly. Timeout / ClientError are retried next poll.
+        # Some HX510 firmware answers DEV2_ADT_WIFI_CLIENT only after wirelessStat.htm;
+        # a transient page GET must not latch that probe off.
         self._client_wifi_stats_support = True
         self._client_wifi_rates_support = True
         self._client_eth_stats_support = True
@@ -133,6 +136,11 @@ class TPLinkEXClient(TPLinkMRClientBase):
         # firmwares reject unknown attribute names, so a miss must not drop the
         # radio serving-cell fields. Timeout / connection errors stay unlatched.
         self._lte_serving_cell_identity = None
+        # None until DEV2_DSL_LINE returns a usable line record. Some EX firmwares,
+        # including LTE models, have no DSL objects; a conclusive miss latches the
+        # inherited WAN_DSL_INTF_CFG reader. Timeout / ClientError stay unlatched.
+        # After a usable DEV2 line, a later empty answer does not switch readers.
+        self._dsl_dev2_support = None
 
     def supports(self) -> bool:
         try:
@@ -584,6 +592,117 @@ class TPLinkEXClient(TPLinkMRClientBase):
 
         return status
 
+    # TR-181 line objects also carry stack keys; only these fields prove a DSL record.
+    _DSL_LINE_FIELDS = (
+        'linkStatus', 'X_TP_ModulationTypeUsed', 'X_TP_ModulationType', 'X_TP_AnnexType',
+        'upstreamMaxBitRate', 'downstreamMaxBitRate',
+        'upstreamNoiseMargin', 'downstreamNoiseMargin',
+        'upstreamAttenuation', 'downstreamAttenuation',
+        'upstreamCurrRate', 'downstreamCurrRate',
+    )
+
+    def get_dsl_status(self) -> DSLStatus:
+        """Return DSL line status from the EX-family DEV2 data model.
+
+        EX DSL-capable firmware exposes line and channel records separately.
+        The PTM channel is selected by its encapsulation because record order
+        is not stable and other EX models may return no DSL records at all.
+        """
+        if self._dsl_dev2_support is False:
+            return TPLinkMRClientBase.get_dsl_status(self)
+
+        dsl_status = DSLStatus()
+        line_values = self.req_act([self.ActItem(self.ActItem.GL, 'DEV2_DSL_LINE')])[1]
+        line_records = self._to_list(line_values[0] if line_values else None)
+        line = self._dsl_line_record(line_records)
+        if line is None:
+            if self._dsl_dev2_support is True:
+                return dsl_status
+            # Some EX firmware exposes DSL only through the inherited WAN object.
+            # req_act has already completed successfully here; transport and API
+            # failures above are deliberately not converted into a fallback.
+            self._dsl_dev2_support = False
+            return TPLinkMRClientBase.get_dsl_status(self)
+
+        self._dsl_dev2_support = True
+        try:
+            channel_values = self.req_act([self.ActItem(self.ActItem.GL, 'DEV2_DSL_CHANNEL')])[1]
+            channel_records = self._to_list(channel_values[0] if channel_values else None)
+        except (Timeout, RequestsConnectionError):
+            raise
+        except ClientError:
+            # Line metrics are already known; a missing channel object must not drop them.
+            channel_records = []
+
+        def as_int(value):
+            if value in (None, ''):
+                return None
+            try:
+                return int(value)
+            except (TypeError, ValueError):
+                return None
+
+        def as_tenths(value):
+            number = as_int(value)
+            return number / 10 if number is not None else None
+
+        dsl_status.status = line.get('linkStatus') or None
+        dsl_status.modulation = (line.get('X_TP_ModulationTypeUsed')
+                                 or line.get('X_TP_ModulationType') or None)
+        dsl_status.annex = line.get('X_TP_AnnexType') or None
+        dsl_status.upstream_max_rate = as_int(line.get('upstreamMaxBitRate'))
+        dsl_status.downstream_max_rate = as_int(line.get('downstreamMaxBitRate'))
+        dsl_status.upstream_noise_margin = as_tenths(line.get('upstreamNoiseMargin'))
+        dsl_status.downstream_noise_margin = as_tenths(line.get('downstreamNoiseMargin'))
+        dsl_status.upstream_attenuation = as_tenths(line.get('upstreamAttenuation'))
+        dsl_status.downstream_attenuation = as_tenths(line.get('downstreamAttenuation'))
+
+        channel = self._dsl_rate_channel(channel_records, line)
+        if channel is not None:
+            dsl_status.upstream_curr_rate = as_int(channel.get('upstreamCurrRate'))
+            dsl_status.downstream_curr_rate = as_int(channel.get('downstreamCurrRate'))
+
+        return dsl_status
+
+    @classmethod
+    def _dsl_line_record(cls, records: list) -> dict | None:
+        # Prefer a live or down line over a Disabled slot, and ignore empty dicts
+        # so a placeholder object does not hide the inherited WAN reader.
+        pending = None
+        for item in records:
+            if not isinstance(item, dict):
+                continue
+            if not any(item.get(field) not in (None, '') for field in cls._DSL_LINE_FIELDS):
+                continue
+            status = item.get('linkStatus')
+            if status == 'Disabled':
+                continue
+            if status in (None, ''):
+                if pending is None:
+                    pending = item
+                continue
+            return item
+        return pending
+
+    @staticmethod
+    def _dsl_rate_channel(channel_records: list, line: dict) -> dict | None:
+        ptm = next((item for item in channel_records
+                    if isinstance(item, dict)
+                    and item.get('linkEncapsulationSupported') == 'G.993.2_Annex_K_PTM'), None)
+        if ptm is not None:
+            return ptm
+        # ADSL and similar EX lines may expose current rates on a non-PTM channel
+        # or on the line record itself.
+        channel = next((item for item in channel_records
+                        if isinstance(item, dict)
+                        and (item.get('upstreamCurrRate') not in (None, '')
+                             or item.get('downstreamCurrRate') not in (None, ''))), None)
+        if channel is not None:
+            return channel
+        if line.get('upstreamCurrRate') not in (None, '') or line.get('downstreamCurrRate') not in (None, ''):
+            return line
+        return None
+
     @staticmethod
     def _metric_int(value) -> int | None:
         try:
@@ -642,17 +761,48 @@ class TPLinkEXClient(TPLinkMRClientBase):
             return None
         return by_mac.get(self._client_mac_key(item.get('MACAddress')))
 
-    def _probe_client_list(self, flag: str, oid: str) -> list:
+    def _probe_client_list(self, flag: str, oid: str, page: str | None = None,
+                           page_key: str | None = None) -> list:
         """Optional probe of one object used only for per-client metrics.
 
         Latches off (until restart) on an unexpected exception or a reply without a data
         block. A timeout, connection error or ClientError stays enabled and is retried on
         the next poll. An empty list is a valid answer and keeps the probe on.
+
+        With `page`, a reply without a data block is retried once after opening that web UI
+        page (page-ACL firmwares). A transient page failure, including HTTP 5xx, leaves the
+        probe enabled. The probe latches off only if the page never helped; once it has
+        worked (`page_key` in _ui_page_proven) a later miss is retried on the next poll.
         """
         if not getattr(self, flag):
             return []
+        acts = [self.ActItem(self.ActItem.GL, oid)]
+        page_opened = False
         try:
-            _, values = self.req_act([self.ActItem(self.ActItem.GL, oid)])
+            _, values = self.req_act(acts)
+            data = values[0] if values else None
+            if self._act_data_missing(data) and page:
+                # Page GET failures stay retried: 5xx raises ClientException, which the
+                # outer handler would otherwise treat as an unsupported object.
+                try:
+                    self._request_ui_page(page)
+                    page_opened = True
+                    values = self._refetch_acts(acts)
+                    data = values[0] if values else None
+                    if not self._act_data_missing(data):
+                        self._ui_page_access_quirk = True
+                except Exception as e:
+                    if self._logger:
+                        self._logger.debug(
+                            'TplinkRouter - EX - UI page retry (%s) failed, will retry: %s', page, e)
+                    return []
+                finally:
+                    if page_opened:
+                        # wirelessStat.htm switches page-access context; restore the home page.
+                        try:
+                            self._request_ui_page('main/networkMap.htm')
+                        except Exception:
+                            pass
         except (Timeout, RequestsConnectionError, ClientError) as e:
             if self._logger:
                 self._logger.debug('TplinkRouter - EX - %s probe failed, will retry: %s', oid, e)
@@ -662,12 +812,14 @@ class TPLinkEXClient(TPLinkMRClientBase):
             if self._logger:
                 self._logger.debug('TplinkRouter - EX - %s not available: %s', oid, e)
             return []
-        data = values[0] if values else None
         if self._act_data_missing(data):
-            setattr(self, flag, False)
+            if not (page and page_key in self._ui_page_proven):
+                setattr(self, flag, False)
             if self._logger:
                 self._logger.debug('TplinkRouter - EX - %s not available: no data', oid)
             return []
+        if page and page_key:
+            self._ui_page_proven.add(page_key)
         return self._to_list(data)
 
     def _metric_source_rows(self, flag: str, oid: str, reuse: bool, rows: list | None) -> list:
@@ -725,9 +877,6 @@ class TPLinkEXClient(TPLinkMRClientBase):
             if key:
                 by_mac[key] = device
 
-        # Wi-Fi clients: signal (already in dBm) and packet counters (Wireless > Statistics).
-        self._apply_wifi_client_stats(by_mac, self._probe_client_list(
-            '_client_wifi_stats_support', 'DEV2_ADT_WIFI_CLIENT'))
         # Link rates in kbit/s (router TX = downlink toward the client). associationTime is
         # not used for Wi-Fi: it is not stable for those clients.
         self._apply_wifi_rates(by_mac, self._metric_source_rows(
@@ -736,6 +885,11 @@ class TPLinkEXClient(TPLinkMRClientBase):
         # they are shared (nearly identical for most clients, and they move together).
         self._apply_wired_online_time(by_mac, self._metric_source_rows(
             '_client_eth_stats_support', 'DEV2_WIFI_APDEV_ETHASSOCDEV', reuse_assoc, eth_rows))
+        # Read last: opening wirelessStat.htm switches the page-access context.
+        # Wi-Fi clients: signal (already in dBm) and packet counters (Wireless > Statistics).
+        self._apply_wifi_client_stats(by_mac, self._probe_client_list(
+            '_client_wifi_stats_support', 'DEV2_ADT_WIFI_CLIENT',
+            page='main/wirelessStat.htm', page_key='wifi_stats'))
 
     def get_ipv4_reservations(self) -> [IPv4Reservation]:
         acts = [

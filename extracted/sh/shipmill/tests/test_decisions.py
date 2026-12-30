@@ -6,17 +6,17 @@ from pathlib import Path
 
 import pytest
 
-from shipmill.commands import script_decisions_add
+from shipmill.commands import adr_add
 from shipmill.domain.errors import ShipmillError
 from shipmill.policy.decide import DecisionPolicy, Level, Zone
 from shipmill.policy.table import Table, raw
 
-from .repo_scripts import script
+from .repo_scripts import cli
 
 
 def decisions(cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    """`script decisions <args>` run on cwd in this process"""
-    return script(cwd, "decisions", *args)
+    """`adr <args>` run on cwd in this process"""
+    return cli(cwd, "adr", *args)
 
 
 def add(cwd: Path, title: str, applies: str, *extra: str) -> subprocess.CompletedProcess[str]:
@@ -30,6 +30,7 @@ def add(cwd: Path, title: str, applies: str, *extra: str) -> subprocess.Complete
         "--enforced", "review",
         "--source", "romamo/demo#12",
         "--date", "2026-10-03",
+        "--unreserved",
         *extra,
     )  # fmt: skip
 
@@ -37,8 +38,8 @@ def add(cwd: Path, title: str, applies: str, *extra: str) -> subprocess.Complete
 def test_add_creates_the_log_and_numbers_entries(tmp_path: Path) -> None:
     assert add(tmp_path, "Representation is --format", "src/cli/*, CLI flags").stdout == "D-1\n"
     assert add(tmp_path, "One handler catch", "src/handler.py").stdout == "D-2\n"
-    log = (tmp_path / "docs" / "decisions.md").read_text()
-    assert "## D-2: One handler catch\n\n- Decided: 2026-10-03, in romamo/demo#12\n" in log
+    log = (tmp_path / "docs" / "decisions" / "D-2.md").read_text()
+    assert log.startswith("## D-2: One handler catch\n\n- Decided: 2026-10-03, in romamo/demo#12\n")
     assert decisions(tmp_path, "check").returncode == 0
 
 
@@ -46,8 +47,8 @@ def test_supersede_links_both_ways_and_hides_the_old_rule(tmp_path: Path) -> Non
     add(tmp_path, "Old rule", "src/a.py")
     add(tmp_path, "Unrelated", "src/b.py")
     assert add(tmp_path, "New rule", "src/a.py", "--supersedes", "D-1").stdout == "D-3\n"
-    log = (tmp_path / "docs" / "decisions.md").read_text()
-    assert "- Enforced by: review\n- Superseded by: D-3\n\n## D-2" in log
+    old = (tmp_path / "docs" / "decisions" / "D-1.md").read_text()
+    assert old.endswith("- Enforced by: review\n- Superseded by: D-3\n")
     assert decisions(tmp_path, "check").returncode == 0
     assert decisions(tmp_path, "find", "src/a.py").stdout.startswith("D-3: New rule")
     assert "D-1" in decisions(tmp_path, "find", "--all", "src/a.py").stdout
@@ -67,7 +68,7 @@ def test_check_reports_each_problem(tmp_path: Path) -> None:
     (tmp_path / "DECISIONS.md").write_text(
         "# Decisions\n\n## D-1: First\n\n- Decided: yesterday\n- Rule: r\n- Rule: again\n"
         "- Why: w\n- Applies to: x\n\n## D-3: Gap\n\n- Decided: 2026-10-03, in o/r#1\n- Rule: r\n"
-        "- Why: w\n- Applies to: x\n- Enforced by: review\n- Supersedes: D-1\n## Notes\n"
+        "- Why: w\n- Applies to: x\n- Enforced by: review\n- Supersedes: D-1\n## Notes\n## D-1: Again\n"
     )
     out = decisions(tmp_path, "check")
     assert out.returncode == 1
@@ -75,7 +76,7 @@ def test_check_reports_each_problem(tmp_path: Path) -> None:
         "repeats 'Rule'",
         "D-1 (line 3): missing 'Enforced by'",
         "Decided must read",
-        "expected D-2",
+        "D-1 (line 20): the id is there twice, first on line 3",
         "lacks 'Superseded by: D-3'",
         "a heading that isn't",
     ):
@@ -97,7 +98,7 @@ def zoned(cwd: Path, title: str, zone: str, *extra: str) -> subprocess.Completed
 def test_s030_17_add_zone_writes_the_zone_line_and_check_accepts_it(tmp_path: Path) -> None:
     out = zoned(tmp_path, "Read S-001-2 as per item", "interpretation")
     assert (out.returncode, out.stdout) == (0, "D-1\n"), out.stderr
-    log = (tmp_path / "docs" / "decisions.md").read_text()
+    log = (tmp_path / "docs" / "decisions" / "D-1.md").read_text()
     # veto_hours defaults to 24 without a config; the time is in UTC
     assert "- Enforced by: review\n- Zone: interpretation (notify, veto until 2026-10-04T12:00:00Z)\n" in log
     assert decisions(tmp_path, "check").returncode == 0
@@ -110,7 +111,7 @@ def test_s030_17_the_veto_window_is_the_configs_veto_hours(tmp_path: Path) -> No
     assert zoned(tmp_path, "A reading", "interpretation").returncode == 0
     assert (
         "- Zone: interpretation (notify, veto until 2026-10-05T12:00:00Z)"
-        in (tmp_path / "docs/decisions.md").read_text()
+        in (tmp_path / "docs/decisions/D-1.md").read_text()
     )
     # a zone the config doesn't keep at notify carries no Zone line
     refused = zoned(tmp_path, "An addition", "contract-addition")
@@ -124,11 +125,11 @@ def test_s030_17_the_veto_window_is_the_configs_veto_hours(tmp_path: Path) -> No
 
 def test_s030_17_check_fails_a_zone_that_names_no_zone_id(tmp_path: Path) -> None:
     assert zoned(tmp_path, "A reading", "interpretation").returncode == 0
-    log = tmp_path / "docs" / "decisions.md"
+    log = tmp_path / "docs" / "decisions" / "D-1.md"
     log.write_text(log.read_text().replace("Zone: interpretation", "Zone: interpretations"))
     out = decisions(tmp_path, "check")
     assert out.returncode == 1
-    assert "D-1 (line 7): Zone names no zone id 'interpretations'; zone ids: direction," in out.stdout
+    assert "D-1 (D-1.md line 1): Zone names no zone id 'interpretations'; zone ids: direction," in out.stdout
     log.write_text(log.read_text().replace("Zone: interpretations (notify, ", "Zone: interpretation (ask, "))
     assert "Zone must read" in decisions(tmp_path, "check").stdout
 
@@ -165,10 +166,10 @@ protected = "act"
 # proves: S-171-10, S-030-17, S-057-10, S-067-3, S-083-2
 def test_s171_10_the_logs_script_reads_decisions_by_the_policys_parser(tmp_path: Path) -> None:
     path = written(tmp_path, SETS)
-    found = script_decisions_add.policy(path, path)
+    found = adr_add.policy(path, path)
     assert found == DecisionPolicy.parse(Table(raw(SETS, str(path)), str(path)).table("decisions"))
     assert (int(found.veto_hours), found.level(Zone.TRIAGE_VERDICT)) == (12, Level.ASK)
-    assert script_decisions_add.policy(tmp_path / "none.toml", Path("none.toml")) == DecisionPolicy()
+    assert adr_add.policy(tmp_path / "none.toml", Path("none.toml")) == DecisionPolicy()
 
 
 # proves: S-171-10, S-057-10, S-067-3, S-083-2
@@ -185,6 +186,6 @@ def test_s171_10_the_logs_script_reads_decisions_by_the_policys_parser(tmp_path:
 def test_s171_10_a_malformed_table_is_the_scripts_refusal(tmp_path: Path, text: str, message: str) -> None:
     path = written(tmp_path, text)
     with pytest.raises(ShipmillError, match=re.escape(message)):
-        script_decisions_add.policy(path, path)
+        adr_add.policy(path, path)
     refused = add(tmp_path, "A reading", "src/a.py", "--zone", "interpretation", "--config", str(path))
     assert refused.returncode == 2 and message in refused.stderr

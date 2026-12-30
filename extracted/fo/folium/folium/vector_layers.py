@@ -3,7 +3,10 @@ Wraps leaflet Polyline, Polygon, Rectangle, Circle, and CircleMarker
 
 """
 
+import math
 from collections.abc import Sequence
+from numbers import Real
+from typing import Any
 
 from branca.element import MacroElement
 
@@ -22,7 +25,7 @@ from folium.utilities import (
 
 def path_options(
     line: bool = False, radius: float | None = None, **kwargs: TypePathOptions
-):
+) -> dict[str, Any]:
     """
     Contains options and constants shared between vector overlays
     (Polygon, Polyline, Circle, CircleMarker, and Rectangle).
@@ -85,16 +88,16 @@ def path_options(
             "smoothFactor": kwargs.pop("smoothFactor", 1.0),
             "noClip": kwargs.pop("noClip", False),
         }
-    if radius:
+    if radius is not None:
         extra_options.update({"radius": radius})
 
     color = kwargs.pop("color", "#3388ff")
     fill_color = kwargs.pop("fillColor", False)
+    fill = kwargs.pop("fill", False)
     if fill_color:
         fill = True
-    elif not fill_color:
+    else:
         fill_color = color
-        fill = kwargs.pop("fill", False)  # type: ignore
 
     gradient = kwargs.pop("gradient", None)
     if gradient is not None:
@@ -136,6 +139,8 @@ class BaseMultiLocation(MacroElement):
     :meta private:
 
     """
+
+    locations: list[list[float]] | list[list[list[float]]]
 
     def __init__(
         self,
@@ -187,15 +192,23 @@ class PolyLine(BaseMultiLocation):
         {% macro script(this, kwargs) %}
             var {{ this.get_name() }} = L.polyline(
                 {{ this.locations|tojson }},
-                {{ this.options|tojson }}
+                {{ this.options|tojavascript }}
             ).addTo({{this._parent.get_name()}});
         {% endmacro %}
         """)
 
-    def __init__(self, locations, popup=None, tooltip=None, **kwargs):
+    options: dict[str, Any]
+
+    def __init__(
+        self,
+        locations: TypeMultiLine,
+        popup: Popup | str | None = None,
+        tooltip: Tooltip | str | None = None,
+        **kwargs: TypePathOptions,
+    ):
         super().__init__(locations, popup=popup, tooltip=tooltip)
         self._name = "PolyLine"
-        self.options = path_options(line=True, **kwargs)
+        self.options = path_options(line=True, **kwargs)  # type: ignore[arg-type]
 
 
 class Polygon(BaseMultiLocation):
@@ -224,10 +237,12 @@ class Polygon(BaseMultiLocation):
         {% macro script(this, kwargs) %}
             var {{ this.get_name() }} = L.polygon(
                 {{ this.locations|tojson }},
-                {{ this.options|tojson }}
+                {{ this.options|tojavascript }}
             ).addTo({{this._parent.get_name()}});
         {% endmacro %}
         """)
+
+    options: dict[str, Any]
 
     def __init__(
         self,
@@ -264,10 +279,13 @@ class Rectangle(MacroElement):
         {% macro script(this, kwargs) %}
             var {{this.get_name()}} = L.rectangle(
                 {{ this.locations|tojson }},
-                {{ this.options|tojson }}
+                {{ this.options|tojavascript }}
             ).addTo({{this._parent.get_name()}});
         {% endmacro %}
         """)
+
+    options: dict[str, Any]
+    locations: list[list[float]]
 
     def __init__(
         self,
@@ -322,7 +340,7 @@ class Circle(Marker):
         {% macro script(this, kwargs) %}
             var {{ this.get_name() }} = L.circle(
                 {{ this.location|tojson }},
-                {{ this.options|tojson }}
+                {{ this.options|tojavascript }}
             ).addTo({{ this._parent.get_name() }});
         {% endmacro %}
         """)
@@ -338,6 +356,35 @@ class Circle(Marker):
         super().__init__(location, popup=popup, tooltip=tooltip)
         self._name = "circle"
         self.options = path_options(line=False, radius=radius, **kwargs)
+
+    def _get_self_bounds(self) -> list[list[float | None]]:
+        """Compute the bounds of the circle, including its radius."""
+        assert self.location is not None
+        lat, lng = self.location
+        radius = self.options.get("radius")
+        # A JsCode radius is only known in the browser, so leave it out.
+        radius = float(radius) if isinstance(radius, Real) else 0.0
+
+        parent = self._parent
+        while parent is not None and not hasattr(parent, "crs"):
+            parent = parent._parent
+        if parent is not None and parent.crs == "Simple":
+            # Leaflet takes the radius in map units here, not in meters.
+            return [[lat - radius, lng - radius], [lat + radius, lng + radius]]
+
+        # Angular radius on a sphere with the Earth radius Leaflet uses.
+        angle = radius / 6371000
+        south = max(lat - math.degrees(angle), -90)
+        north = min(lat + math.degrees(angle), 90)
+        if abs(lat) + math.degrees(angle) >= 90:
+            # The circle holds a pole, so it spans all longitudes.
+            west, east = -180.0, 180.0
+        else:
+            half_width = math.degrees(
+                math.asin(math.sin(angle) / math.cos(math.radians(lat)))
+            )
+            west, east = lng - half_width, lng + half_width
+        return [[south, west], [north, east]]
 
 
 class CircleMarker(Marker):
@@ -366,7 +413,7 @@ class CircleMarker(Marker):
         {% macro script(this, kwargs) %}
             var {{ this.get_name() }} = L.circleMarker(
                 {{ this.location|tojson }},
-                {{ this.options|tojson }}
+                {{ this.options|tojavascript }}
             ).addTo({{ this._parent.get_name() }});
         {% endmacro %}
         """)

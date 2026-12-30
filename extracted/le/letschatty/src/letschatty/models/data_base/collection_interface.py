@@ -34,6 +34,10 @@ class ChattyAssetCollectionInterface(Generic[T, P], ABC):
     def create_instance(self, data: dict) -> T:
         pass
 
+    def create_instances(self, docs: List[Dict[str, Any]]) -> List[T]:
+        """The instances of a list read. A polymorphic collection overrides it to tolerate what it cannot build."""
+        return [self.create_instance(doc) for doc in docs]
+
     async def insert(self, asset: T) -> StrObjectId:
         if not isinstance(asset, self.type):
             raise ValueError(f"Asset must be of type {self.type.__name__}")
@@ -99,7 +103,7 @@ class ChattyAssetCollectionInterface(Generic[T, P], ABC):
             cursor = cursor.limit(limit)
         docs = await cursor.to_list(None)
         logger.debug(f"Found {len(docs)} documents in collection {self.collection.name}")
-        return [self.create_instance(doc) for doc in docs]
+        return self.create_instances(docs)
 
     async def get_preview_docs(self, projection={}, all=True, company_id: Optional[StrObjectId] = None) -> List[P]:
         if not self.preview_type:
@@ -135,7 +139,7 @@ class ChattyAssetCollectionInterface(Generic[T, P], ABC):
 
     async def get_by_query(self, query={}) -> List[T]:
         docs = await self.collection.find(query).to_list(None)
-        return [self.create_instance(doc) for doc in docs]
+        return self.create_instances(docs)
 
     async def partial_update(self, doc_id: str, fields: dict) -> str:
         """$set only the given fields + updated_at. All other fields are untouched."""

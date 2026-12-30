@@ -200,10 +200,10 @@ def _refuse_real_database(host_of: Callable[[], str | None]) -> None:
         return
     raise refuse(
         ServiceCallHeldBackError(
-            f"A Postgres query to {found} was not sent during this replay: that is "
-            f"the database {env_key} names, not the replay's copy of it. This "
-            "usually means the connection or pool was created before the replay, "
-            "such as when the module loaded. Create it inside the replayed function "
+            f"A Postgres query to {found} was not sent during this run: that is "
+            f"the database {env_key} names, not the run's copy of it. This "
+            "usually means the connection or pool was created before the run, "
+            "such as when the module loaded. Create it inside the function under test "
             "from postgres_sandbox_url(). To let a query really reach that "
             'database, run it inside `with without_sandbox("postgres"):`.'
         )
@@ -249,8 +249,8 @@ def _points_at_lease(
         return False
     warn_once(
         f"postgres-sandbox-other-host:{host}",
-        f"a Postgres statement during replay went to {host}, not the Postgres "
-        "sandbox, so it was not recorded on the replay trace. Build the "
+        f"a Postgres statement during a scenario run went to {host}, not the Postgres "
+        "sandbox, so it was not recorded on the run's trace. Build the "
         "connection from postgres_sandbox_url() so it runs against the "
         "sandbox's copy of your database.",
     )
@@ -1047,7 +1047,7 @@ def install() -> None:
             except Exception as error:
                 warn_once(
                     f"postgres-sandbox-install:{driver}",
-                    f"Bitfab could not record {driver} statements during replay "
+                    f"Bitfab could not record {driver} statements during a scenario run "
                     f"({type(error).__name__}: {error}); they still run.",
                 )
             _installed.add(driver)

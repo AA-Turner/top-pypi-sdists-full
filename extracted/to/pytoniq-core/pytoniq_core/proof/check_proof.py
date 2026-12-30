@@ -1,10 +1,14 @@
+import functools
 import hashlib
 import typing
 
 
 from ..tlb.block import Block, ShardStateUnsplit
 from ..tlb.config import ValidatorDescr, CatchainConfig, ValidatorSet
+from ..tlb.tlb import TlbError
+from ..tlb.utils import CompactMerkleUpdate
 from ..tl.block import BlockId, BlockIdExt
+from ..tl.generator import TlError, TlGenerator, TlSchemas
 from ..crypto.signature import verify_sign
 from ..boc.tvm_bitarray import TvmBitarray
 from ..boc.exotic import CellTypes
@@ -29,14 +33,25 @@ def check_proof(cell: "Cell", hash_: bytes) -> None:
     return
 
 
+def get_new_state_hash(state_update: "Cell") -> bytes:
+    if state_update.type_ == CellTypes.merkle_update:
+        return state_update[1].get_hash(0)
+    try:
+        compact_update = CompactMerkleUpdate.deserialize(state_update)
+    except TlbError as e:
+        raise ProofError('Block header proof error: invalid state update') from e
+    if compact_update is None or state_update[1].type_ != CellTypes.merkle_proof:
+        raise ProofError('Block header proof error: invalid state update')
+    return compact_update.new_hash
+
+
 # https://github.com/ton-blockchain/ton/blob/master/crypto/block/check-proof.cpp
 def check_block_header_proof(root_cell: "Cell", block_hash: bytes, store_state_hash=False):
     root_hash = root_cell.get_hash(0)
     if root_hash != block_hash:
         raise ProofError('Block header proof error: hashes unmatch')
     if store_state_hash:
-        state_update = root_cell[2][1]
-        return state_update.get_hash(0)
+        return get_new_state_hash(root_cell[2])
     return
 
 
@@ -54,13 +69,13 @@ def check_shard_proof(shard_proof: bytes, blk: BlockIdExt, shrd_blk: BlockIdExt)
     mc_block_cell = shard_proof_cells[0]
     mc_state_root = shard_proof_cells[1]
 
+    state_hash = check_block_header_proof(mc_block_cell[0], blk.root_hash, True)
     block_info = Block.deserialize(mc_block_cell[0].begin_parse()).info
 
     if not (block_info.seqno == blk.seqno and block_info.shard.workchain_id == blk.workchain):
         raise ProofError('block info mismatch')
 
     mc_state_hash = mc_state_root[0].get_hash(0)
-    state_hash = check_block_header_proof(mc_block_cell[0], blk.root_hash, True)
 
     if mc_state_hash != state_hash:
         raise ProofError('mc state hashes mismatch')
@@ -119,7 +134,52 @@ def calculate_node_id_short(pub_key: bytes):
     return hashlib.sha256(b'\xc6\xb4\x13H' + pub_key).digest()
 
 
-def check_block_signatures(nodes: typing.List[ValidatorDescr], signatures: typing.List[dict], blk: BlockIdExt):
+@functools.lru_cache(maxsize=1)
+def get_tl_schemas() -> TlSchemas:
+    return TlGenerator.with_default_schemas().generate()
+
+
+# https://github.com/ton-blockchain/ton/blob/master/crypto/block/signature-set.cpp
+def get_simplex_data_to_sign(signature_set: dict, blk: BlockIdExt) -> bytes:
+    schemas = get_tl_schemas()
+    candidate = signature_set['candidate']
+    if isinstance(candidate, bytes):
+        candidate_len = len(candidate)
+        try:
+            candidate, parsed_len = schemas.deserialize(candidate)
+        except TlError as e:
+            raise ProofError('invalid candidate in simplex signature set') from e
+        if parsed_len != candidate_len:
+            raise ProofError('invalid candidate in simplex signature set')
+    if not isinstance(candidate, dict) or candidate.get('@type') not in ('consensus.candidateHashDataOrdinary',
+                                                                         'consensus.candidateHashDataEmpty'):
+        raise ProofError('invalid candidate in simplex signature set')
+    if BlockIdExt.from_dict(candidate['block']) != blk:
+        raise ProofError('candidate block mismatch in simplex signature set')
+
+    candidate_hash = hashlib.sha256(schemas.serialize(candidate['@type'], candidate)).hexdigest()
+    vote = {
+        '@type': 'consensus.simplex.finalizeVote',
+        'id': {'slot': signature_set['slot'], 'hash': candidate_hash}
+    }
+    return schemas.serialize('consensus.dataToSign', {'session_id': signature_set['session_id'], 'data': vote})
+
+
+def check_block_signatures(nodes: typing.List[ValidatorDescr], signatures: typing.Union[typing.List[dict], dict], blk: BlockIdExt):
+    """
+    :param nodes: validators of the block
+    :param signatures: liteServer.SignatureSet or a list of ordinary signatures
+    :param blk: signed block
+    """
+    to_sign = b'pn\x0b\xc5' + blk.root_hash + blk.file_hash  # bytes.fromhex('c50b6e70')[::-1] - magic
+    if isinstance(signatures, dict):
+        type_ = signatures.get('@type')
+        if type_ == 'liteServer.signatureSet.simplex':
+            to_sign = get_simplex_data_to_sign(signatures, blk)
+        elif type_ != 'liteServer.signatureSet.ordinary':
+            raise ProofError(f'unknown signature set type: {type_}')
+        signatures = signatures['signatures']
+
     node_map: typing.Dict[bytes, ValidatorDescr] = {}
 
     total_weight = 0
@@ -131,14 +191,19 @@ def check_block_signatures(nodes: typing.List[ValidatorDescr], signatures: typin
 
         node_map[calculate_node_id_short(node.public_key.pubkey)] = node
 
-    to_sign = b'pn\x0b\xc5' + blk.root_hash + blk.file_hash  # bytes.fromhex('c50b6e70')[::-1] - magic
+    signed_nodes = set()
     i = 0
     for sig in signatures:
-        node = node_map.get(bytes.fromhex(sig['node_id_short']))
+        node_id = bytes.fromhex(sig['node_id_short'])
+        node = node_map.get(node_id)
         i += 1
 
         if node is None:
             raise ProofError('cannot find node_id_short in validator list')
+
+        if node_id in signed_nodes:
+            raise ProofError('duplicate node in signature set')
+        signed_nodes.add(node_id)
 
         result = verify_sign(public_key=node.public_key.pubkey, signed_message=to_sign, signature=sig['signature'])
 
@@ -147,10 +212,10 @@ def check_block_signatures(nodes: typing.List[ValidatorDescr], signatures: typin
 
         signed_weight += node.weight
 
-    if signed_weight * 3 >= total_weight * 2:  # >= 2/3
+    if signed_weight * 3 > total_weight * 2:
         return
 
-    raise ProofError(f'Block {blk} has not been signed by 2/3 of validators')
+    raise ProofError(f'Block {blk} has not been signed by more than 2/3 of validators')
 
 
 def compute_validator_set(ccv_conf: CatchainConfig, blk: BlockIdExt, vset: ValidatorSet, cc_seqno: typing.Optional[int] = None):

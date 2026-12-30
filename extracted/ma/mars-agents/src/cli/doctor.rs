@@ -28,8 +28,17 @@ pub fn run(_args: &DoctorArgs, ctx: &super::MarsContext, json: bool) -> Result<i
         }
     };
 
-    let lock = match crate::lock::load(&ctx.layout) {
-        Ok(l) => l,
+    let read = crate::lock::load_shared(&ctx.layout, crate::lock::OnCorrupt::Fail);
+    let mut lock = match read {
+        Ok(read) => {
+            if let Some(loaded) = &project_config
+                && let Err(e) =
+                    crate::sync::shared::check(&ctx.layout, &loaded.config, &read, false)
+            {
+                diag.error("lock-error", e.to_string());
+            }
+            read.lock
+        }
         Err(e) => {
             diag.error("lock-error", format!("lock file error: {e}"));
             output::print_doctor(&diag.drain(), json);
@@ -41,18 +50,15 @@ pub fn run(_args: &DoctorArgs, ctx: &super::MarsContext, json: bool) -> Result<i
     // does not manage (retired `.cursor`) keeps its records and its
     // `.mars/<surface>/<target>/` copies, which nothing reinstalls; one no config file names
     // is removed by the next sync.
-    let lock = match &project_config {
-        Some(loaded) => {
-            let managed = crate::config::targets::managed_targets(&loaded.effective.settings);
-            lock.split_targets(|target| managed.iter().any(|m| m == target))
-                .0
-        }
-        None => lock,
-    };
+    if let Some(loaded) = &project_config {
+        let managed = crate::config::targets::managed_targets(&loaded.effective.settings);
+        (lock.installed, _) =
+            (lock.installed).split_targets(|target| managed.iter().any(|m| m == target));
+    }
 
     let mars_dir = ctx.layout.store();
     let ignore_rules = crate::fs::ignore::InstalledIgnoreRules::load(mars_dir);
-    for (dest_path_str, item) in lock.canonical_flat_items() {
+    for (dest_path_str, item) in lock.installed.canonical_flat_items() {
         let disk_path = dest_path_str.resolve(mars_dir);
 
         if !disk_path.exists() {
@@ -101,7 +107,7 @@ pub fn run(_args: &DoctorArgs, ctx: &super::MarsContext, json: bool) -> Result<i
         ) {
             Ok((effective, _diagnostics)) => {
                 for source_name in effective.dependencies.keys() {
-                    if !lock.dependencies.contains_key(source_name) {
+                    if !lock.versions.contains_key(source_name) {
                         diag.error(
                             "dependency-not-locked",
                             format!(
@@ -154,14 +160,14 @@ pub fn run(_args: &DoctorArgs, ctx: &super::MarsContext, json: bool) -> Result<i
         project_config
             .as_ref()
             .map(|loaded| &loaded.effective.settings),
-        &lock,
+        &lock.installed,
         &mut diag,
     );
 
     if let Some(project_config) = &project_config {
         let divergence = check_target_divergence(
             &ctx.layout,
-            &lock,
+            &lock.installed,
             &ignore_rules,
             &crate::config::targets::managed_targets(&project_config.effective.settings),
             &mut diag,
@@ -193,7 +199,7 @@ pub fn run(_args: &DoctorArgs, ctx: &super::MarsContext, json: bool) -> Result<i
 fn check_legacy_agents_directory(
     layout: &crate::layout::Layout,
     settings: Option<&crate::config::Settings>,
-    lock: &crate::lock::LockFile,
+    lock: &crate::lock::InstalledRecords,
     diag: &mut DiagnosticCollector,
 ) {
     let agents_dir = layout.target(".agents");
@@ -317,7 +323,7 @@ impl TargetDivergence {
 /// Check managed target directories against lockfile-installed checksums.
 fn check_target_divergence(
     layout: &crate::layout::Layout,
-    lock: &crate::lock::LockFile,
+    lock: &crate::lock::InstalledRecords,
     ignore_rules: &crate::fs::ignore::InstalledIgnoreRules,
     targets: &[String],
     diag: &mut DiagnosticCollector,
@@ -563,7 +569,7 @@ mod tests {
         let temp = TempDir::new().expect("create temp dir");
         let root = temp.path();
 
-        let mut lock = crate::lock::LockFile::empty();
+        let mut lock = crate::lock::InstalledRecords::default();
         let (k, v) = make_locked_agent(
             "missing",
             "agents/missing.md",
@@ -612,7 +618,7 @@ mod tests {
         let temp = TempDir::new().expect("create temp dir");
         let root = temp.path();
 
-        let mut lock = crate::lock::LockFile::empty();
+        let mut lock = crate::lock::InstalledRecords::default();
         let (k, v) = make_locked_agent(
             "test",
             "agents/test.md",
@@ -652,7 +658,7 @@ mod tests {
         check_legacy_agents_directory(
             &crate::layout::Layout::project(temp.path()),
             Some(&crate::config::Settings::default()),
-            &crate::lock::LockFile::empty(),
+            &crate::lock::InstalledRecords::default(),
             &mut diag,
         );
         assert!(
@@ -664,7 +670,7 @@ mod tests {
         check_legacy_agents_directory(
             &crate::layout::Layout::project(temp.path()),
             Some(&crate::config::Settings::default()),
-            &crate::lock::LockFile::empty(),
+            &crate::lock::InstalledRecords::default(),
             &mut diag,
         );
 
@@ -688,7 +694,7 @@ mod tests {
         check_legacy_agents_directory(
             &crate::layout::Layout::project(temp.path()),
             Some(&settings),
-            &crate::lock::LockFile::empty(),
+            &crate::lock::InstalledRecords::default(),
             &mut diag,
         );
 
@@ -696,8 +702,8 @@ mod tests {
         assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
     }
 
-    fn agy_lock() -> crate::lock::LockFile {
-        let mut lock = crate::lock::LockFile::empty();
+    fn agy_lock() -> crate::lock::InstalledRecords {
+        let mut lock = crate::lock::InstalledRecords::default();
         let data = crate::hash::hash_bytes(b"data");
         lock.items.insert(
             "hook/guard@agy".into(),

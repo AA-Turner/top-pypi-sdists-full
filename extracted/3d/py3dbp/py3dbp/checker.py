@@ -1,0 +1,412 @@
+"""An independent proof that a result is correct.
+
+It shares no code with the search, so a bug there cannot hide itself. All the numbers
+are exact and there is no tolerance.
+"""
+
+from bisect import bisect_left, bisect_right
+from collections import Counter
+from collections.abc import Collection, Iterable, Iterator, Sequence
+from decimal import Decimal
+from fractions import Fraction
+from math import lcm
+
+from .models import Bin, Goal, Placement, Space
+from .result import PackedBin, PackingResult
+
+# In whole numbers: the lowest corner, then the opposite one.
+Region = tuple[int, int, int, int, int, int]
+
+# For each item, the ones that its base touches and the area they share.
+Contacts = list[list[tuple[int, int]]]
+
+AXES = ("width", "height", "depth")
+
+
+def find_problems(result: PackingResult) -> list[str]:
+    """Return readable problems. An empty list means that the result is correct."""
+    problems = []
+    for number, packed in enumerate(result.bins, 1):
+        for problem in find_bin_problems(packed, result.min_support):
+            problems.append(f"bin {number} ({packed.bin.name}): {problem}")
+
+        for problem in _check_apart(packed, result.apart):
+            problems.append(f"bin {number} ({packed.bin.name}): {problem}")
+    problems += _check_together(result)
+
+    # Equal items are interchangeable, so what matters is how many there are.
+    given = Counter(result.items)
+    found = Counter(p.item for packed in result.bins for p in packed.placements)
+    found.update(result.unplaced)
+    for item in given | found:
+        if given[item] != found[item]:
+            problems.append(
+                f"item {item.name}: {given[item]} given, "
+                f"but {found[item]} in the result"
+            )
+
+    available = Counter(result.given_bins)
+    for bin, used in Counter(packed.bin for packed in result.bins).items():
+        if used > available[bin]:
+            problems.append(f"bin {bin.name}: {available[bin]} given, but {used} used")
+
+    if result.goal is Goal.FILL_BIN and len(result.bins) > 1:
+        problems.append(f"the goal is to fill one bin, but {len(result.bins)} are used")
+
+    # A result that beats its own bounds shows that what it says was proved is false.
+    if result.cost < result.cost_bound:
+        problems.append(f"it costs less than its bound of {result.cost_bound:f}")
+    if result.placed_volume > result.volume_bound:
+        problems.append(
+            f"it places more volume than its bound of {result.volume_bound:f}"
+        )
+
+    return problems
+
+
+def find_bin_problems(
+    packed_bin: PackedBin, min_support: Decimal | float | str = 0
+) -> list[str]:
+    """Return the readable problems of one bin, or an empty list."""
+    if not packed_bin.placements:
+        return ["it is used, but it has no items"]
+
+    bin = packed_bin.bin
+    return _find_problems(bin, packed_bin.placements, Fraction(str(min_support)))
+
+
+def find_empty_bin_problems(bin: Bin) -> list[str]:
+    """Return the readable problems of a bin before anything new goes in."""
+    return _find_problems(bin, (), Fraction(0))
+
+
+def _find_problems(bin: Bin, new: Sequence[Placement], support: Fraction) -> list[str]:
+    placements = (*bin.fixed, *new)
+    size, regions, shelves, zones = _measure(bin, placements)
+    floors = {0, *(region[4] for region in shelves)}
+    contacts: Contacts = []
+    if support > 0 or any(p.item.max_weight_on_top is not None for p in placements):
+        contacts = _find_contacts(regions, floors)
+
+    first_new = len(bin.fixed)  # the fixed ones do not need support
+    return [
+        *([] if new else _check_empty_bin(bin, size, shelves, zones)),
+        *_check_names(bin, new),
+        *_check_rotations(placements),
+        *_check_bounds(placements, regions, size),
+        *_check_overlaps(placements, regions),
+        *_check_taken(bin, placements, regions, shelves, zones),
+        *_check_weight(bin, placements, "items" if new else "fixed items"),
+        *_check_shelves(bin, placements, regions, shelves),
+        *_check_support(
+            new, regions[first_new:], contacts[first_new:], support, floors
+        ),
+        *_check_stackable(placements, regions, shelves),
+        *_check_weight_on_top(placements, regions, contacts),
+    ]
+
+
+def _check_apart(packed: PackedBin, apart: Iterable[tuple[str, str]]) -> Iterator[str]:
+    """Look for groups that share the bin. Two fixed items can: the user knows why."""
+    new = Counter(p.item.group for p in packed.placements)
+    fixed = Counter(p.item.group for p in packed.bin.fixed)
+    for one, other in apart:
+        if one == other:
+            total = new[one] + fixed[one]
+            if new[one] and total > 1:
+                yield f"it has {total} items of {one!r}, which go apart"
+        elif (new[one] and new[other] + fixed[other]) or (new[other] and fixed[one]):
+            yield f"it has items of {one!r} and {other!r}, which go apart"
+
+
+def _check_together(result: PackingResult) -> Iterator[str]:
+    for group in result.together:
+        places = {
+            n
+            for n, packed in enumerate(result.bins)
+            for p in packed.placements
+            if p.item.group == group
+        }
+        # The bins are not used only because of what is fixed in them.
+        fixed = {
+            bin
+            for bin in result.given_bins
+            if any(p.item.group == group for p in bin.fixed)
+        }
+        is_far = fixed and any(result.bins[n].bin not in fixed for n in places)
+        is_missing = any(item.group == group for item in result.unplaced)
+        if places and (len(places) > 1 or is_missing or is_far):
+            yield f"the items of {group!r} are not all in the same bin"
+
+
+def _check_names(bin: Bin, placements: Sequence[Placement]) -> Iterator[str]:
+    for placement in placements:
+        names = placement.item.only_in
+        if names is not None and bin.name not in names:
+            yield f"{_describe(placement)} cannot go in this bin"
+
+
+def _check_empty_bin(
+    bin: Bin, size: Sequence[int], shelves: Sequence[Region], zones: Sequence[Region]
+) -> Iterator[str]:
+    for shelf, region in zip(bin.shelves, shelves, strict=True):
+        if region[4] > size[1]:
+            yield f"the shelf at {shelf.height:f} is out of the bin"
+    for first, second in sorted(_find_pairs(shelves, shelves)):
+        if first < second:
+            yield (
+                f"the shelf at {bin.shelves[second].height:f} overlaps "
+                f"the one at {bin.shelves[first].height:f}"
+            )
+    for zone, region in zip(bin.blocked, zones, strict=True):
+        if min(region) < 0 or any(region[n + 3] > size[n] for n in range(3)):
+            yield f"the blocked zone at {_describe_position(zone)} is out of the bin"
+
+
+def _check_taken(
+    bin: Bin,
+    placements: Sequence[Placement],
+    regions: Sequence[Region],
+    shelves: Sequence[Region],
+    zones: Sequence[Region],
+) -> Iterator[str]:
+    """Look for items in the room of a shelf or of a blocked zone."""
+    for n, m in sorted(_find_pairs(regions, shelves)):
+        shelf = bin.shelves[m]
+        yield f"{_describe(placements[n])} overlaps the shelf at {shelf.height:f}"
+    for n, m in sorted(_find_pairs(regions, zones)):
+        zone = _describe_position(bin.blocked[m])
+        yield f"{_describe(placements[n])} is in the blocked zone at {zone}"
+
+
+def _check_shelves(
+    bin: Bin,
+    placements: Sequence[Placement],
+    regions: Sequence[Region],
+    shelves: Sequence[Region],
+) -> Iterator[str]:
+    """Look for shelves with too much weight, until the next one."""
+    for shelf, region in zip(bin.shelves, shelves, strict=True):
+        if shelf.max_weight is None:
+            continue
+        top = region[4]
+        higher = [other[1] for other in shelves if other[1] >= top]
+        weight = sum(
+            Fraction(placement.item.weight)
+            for placement, (_, y, *_) in zip(placements, regions, strict=True)
+            if y >= top and (not higher or y < min(higher))
+        )
+        if weight > Fraction(shelf.max_weight):
+            yield (
+                f"the shelf at {shelf.height:f} holds more weight than its limit "
+                f"of {shelf.max_weight:f}"
+            )
+
+
+def _check_rotations(placements: Sequence[Placement]) -> Iterator[str]:
+    for placement in placements:
+        if placement.rotation not in placement.item.rotations:
+            name = placement.rotation.name
+            yield f"{_describe(placement)} has a rotation that is not allowed: {name}"
+
+
+def _check_bounds(
+    placements: Sequence[Placement], regions: Sequence[Region], size: Sequence[int]
+) -> Iterator[str]:
+    for placement, region in zip(placements, regions, strict=True):
+        out = [
+            name
+            for axis, name in enumerate(AXES)
+            if region[axis] < 0 or region[axis + 3] > size[axis]
+        ]
+        if out:
+            yield f"{_describe(placement)} is out of the bin in {', '.join(out)}"
+
+
+def _check_overlaps(
+    placements: Sequence[Placement], regions: Sequence[Region]
+) -> Iterator[str]:
+    for first, second in sorted(_find_pairs(regions, regions)):
+        if first < second:
+            yield (
+                f"{_describe(placements[first])} overlaps "
+                f"{_describe(placements[second])}"
+            )
+
+
+def _check_weight(
+    bin: Bin, placements: Sequence[Placement], what: str
+) -> Iterator[str]:
+    limit = bin.max_weight
+    if limit is not None:
+        *weights, most = _to_whole([*(p.item.weight for p in placements), limit])
+        if sum(weights) > most:
+            yield f"the {what} weigh more than the limit of {limit:f}"
+
+
+def _check_support(
+    placements: Sequence[Placement],
+    regions: Sequence[Region],
+    contacts: Contacts,
+    support: Fraction,
+    floors: Collection[int],
+) -> Iterator[str]:
+    if support <= 0:
+        return
+
+    for placement, region, below in zip(placements, regions, contacts, strict=True):
+        x1, y1, z1, x2, _, z2 = region
+        if y1 not in floors:
+            held = sum(area for _, area in below)
+            if held < support * ((x2 - x1) * (z2 - z1)):
+                yield f"{_describe(placement)} has less support than {float(support)}"
+
+
+def _check_stackable(
+    placements: Sequence[Placement],
+    regions: Sequence[Region],
+    shelves: Sequence[Region],
+) -> Iterator[str]:
+    fragile = [n for n, p in enumerate(placements) if not p.item.stackable]
+    if not fragile:
+        return
+
+    # All the room above each one, which has to be free until the next shelf.
+    highest = max(region[4] for region in regions) + 1
+    above = []
+    for n in fragile:
+        x1, _, z1, x2, y2, z2 = regions[n]
+        over = [shelf[1] for shelf in shelves if shelf[1] >= y2]
+        ceiling = min(over, default=highest)
+        above.append((x1, y2, z1, x2, ceiling, z2))
+
+    for lower, upper in sorted(_find_pairs(above, regions)):
+        # One that starts lower is not above: it overlaps, and that is reported.
+        if regions[upper][1] >= above[lower][1]:
+            yield (
+                f"{_describe(placements[upper])} is above "
+                f"{_describe(placements[fragile[lower]])}, which is not stackable"
+            )
+
+
+def _check_weight_on_top(
+    placements: Sequence[Placement], regions: Sequence[Region], contacts: Contacts
+) -> Iterator[str]:
+    limits = {
+        n: Fraction(p.item.max_weight_on_top)
+        for n, p in enumerate(placements)
+        if p.item.max_weight_on_top is not None
+    }
+    if not limits:
+        return
+
+    # From top to bottom, so that each item already has everything it holds.
+    loads = [Fraction(0)] * len(placements)
+    for n in sorted(range(len(placements)), key=lambda n: -regions[n][1]):
+        total = sum(area for _, area in contacts[n])
+        weight = loads[n] + Fraction(placements[n].item.weight)
+        if total and weight:
+            for below, area in contacts[n]:
+                loads[below] += weight * area / total
+
+    for n, limit in limits.items():
+        if loads[n] > limit:
+            yield (
+                f"{_describe(placements[n])} holds more weight than its limit "
+                f"of {placements[n].item.max_weight_on_top:f}"
+            )
+
+
+def _describe(placement: Placement) -> str:
+    return f"{placement.item.name} at {_describe_position(placement)}"
+
+
+def _describe_position(thing: Placement | Space) -> str:
+    x, y, z = thing.position
+    return f"({x:f}, {y:f}, {z:f})"
+
+
+def _to_whole(numbers: Iterable[Decimal]) -> list[int]:
+    """Return the numbers multiplied by their common denominator."""
+    ratios = [number.as_integer_ratio() for number in numbers]
+    common = lcm(*{bottom for _, bottom in ratios})
+    return [top * (common // bottom) for top, bottom in ratios]
+
+
+def _measure(
+    bin: Bin, placements: Sequence[Placement]
+) -> tuple[list[int], list[Region], list[Region], list[Region]]:
+    """Return the size of the bin and the room of each item, shelf and blocked zone.
+
+    All of them are in the same unit.
+    """
+    zero = Decimal(0)
+    things = [(p.position, p.size) for p in placements]
+    things += [
+        ((zero, shelf.height, zero), (bin.width, shelf.thickness, bin.depth))
+        for shelf in bin.shelves
+    ]
+    things += [(zone.position, zone.size) for zone in bin.blocked]
+    whole = _to_whole(
+        [*bin.size, *(n for pair in things for side in pair for n in side)]
+    )
+
+    regions = []
+    for start in range(3, len(whole), 6):
+        x, y, z, width, height, depth = whole[start : start + 6]
+        regions.append((x, y, z, x + width, y + height, z + depth))
+    items, shelves = len(placements), len(placements) + len(bin.shelves)
+    return whole[:3], regions[:items], regions[items:shelves], regions[shelves:]
+
+
+def _find_contacts(regions: Sequence[Region], floors: Collection[int]) -> Contacts:
+    # Layers of one unit under each base and under each top. In whole numbers, they
+    # only meet when the base and the top are at exactly the same height.
+    bases = [(x1, y1 - 1, z1, x2, y1, z2) for x1, y1, z1, x2, _, z2 in regions]
+    tops = [(x1, y2 - 1, z1, x2, y2, z2) for x1, _, z1, x2, y2, z2 in regions]
+
+    contacts: Contacts = [[] for _ in regions]
+    for upper, lower in _find_pairs(bases, tops):
+        a, b = regions[upper], regions[lower]
+        if a[1] not in floors:  # the floor holds everything that is on it
+            width = min(a[3], b[3]) - max(a[0], b[0])
+            depth = min(a[5], b[5]) - max(a[2], b[2])
+            contacts[upper].append((lower, width * depth))
+    return contacts
+
+
+def _find_pairs(
+    first: Sequence[Region], second: Sequence[Region]
+) -> Iterator[tuple[int, int]]:
+    """Find which regions of the first list share some room with one of the second.
+
+    It goes along one axis and only compares the regions that are there at the same
+    time. Touching is not sharing.
+    """
+    sweep = min(range(3), key=lambda axis: _count_pairs(first, second, axis))
+    a, b = (axis for axis in range(3) if axis != sweep)
+
+    entries = [(region[sweep], 0, n, region) for n, region in enumerate(first)]
+    entries += [(region[sweep], 1, n, region) for n, region in enumerate(second)]
+    entries.sort()
+
+    active: tuple[list[tuple[int, Region]], list[tuple[int, Region]]] = ([], [])
+    for start, side, n, region in entries:
+        others = [other for other in active[1 - side] if other[1][sweep + 3] > start]
+        active[1 - side][:] = others
+        a1, a2, b1, b2 = region[a], region[a + 3], region[b], region[b + 3]
+        for m, other in others:
+            if other[a] < a2 and other[b] < b2 and other[a + 3] > a1:
+                if other[b + 3] > b1:
+                    yield (m, n) if side else (n, m)
+        active[side].append((n, region))
+
+
+def _count_pairs(first: Sequence[Region], second: Sequence[Region], axis: int) -> int:
+    """Count the pairs that share some room along one axis."""
+    starts = sorted(region[axis] for region in second)
+    ends = sorted(region[axis + 3] for region in second)
+    return sum(
+        bisect_left(starts, region[axis + 3]) - bisect_right(ends, region[axis])
+        for region in first
+    )

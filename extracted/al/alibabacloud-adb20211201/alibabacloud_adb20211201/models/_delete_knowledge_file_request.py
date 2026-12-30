@@ -17,7 +17,7 @@ class DeleteKnowledgeFileRequest(DaraModel):
         self.dbcluster_id = dbcluster_id
         # The file ID.
         self.file_id = file_id
-        # The location of the knowledge base document.
+        # The path of the knowledge base document.
         self.file_location = file_location
 
     def validate(self):

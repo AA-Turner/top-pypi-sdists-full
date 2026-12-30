@@ -90,10 +90,14 @@ def transformers_keys(path: Path) -> bool:
 
 
 def is_torchscript(path: Path) -> bool:
+    """Whether ``path`` holds a TorchScript program; a damaged file does not say."""
     if not zipfile.is_zipfile(path):
         return False
-    with zipfile.ZipFile(path) as archive:
-        names = archive.namelist()
+    try:
+        with zipfile.ZipFile(path) as archive:
+            names = archive.namelist()
+    except (zipfile.BadZipFile, OSError, ValueError, NotImplementedError):
+        return False
     return any(n.endswith("/constants.pkl") or "/code/" in n for n in names)
 
 

@@ -1,6 +1,6 @@
-Metadata-Version: 2.1
+Metadata-Version: 2.4
 Name: empty-files
-Version: 0.0.9
+Version: 0.0.10
 Summary: Serves empty files of many types
 Home-page: https://github.com/approvals/EmptyFiles.Python
 Author: empty_files Contributors
@@ -22,6 +22,16 @@ Classifier: Topic :: Utilities
 Requires-Python: >=3.7.1
 Description-Content-Type: text/markdown
 License-File: LICENSE
+Requires-Dist: requests
+Dynamic: author
+Dynamic: classifier
+Dynamic: description
+Dynamic: description-content-type
+Dynamic: home-page
+Dynamic: license-file
+Dynamic: requires-dist
+Dynamic: requires-python
+Dynamic: summary
 
 # EmptyFiles.Python
 
@@ -57,7 +67,7 @@ This code:
 from empty_files.empty_files import create_empty_file
 create_empty_file("temp/empty.jpg")
 ```
-<sup><a href='/tests/test_empty_files.py#L23-L26' title='Snippet source file'>snippet source</a> | <a href='#snippet-create_empty_jpg' title='Start of snippet'>anchor</a></sup>
+<sup><a href='/tests/test_empty_files.py#L24-L27' title='Snippet source file'>snippet source</a> | <a href='#snippet-create_empty_jpg' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 will create the following [image](tests/test_empty_files.test_sample.approved.jpg)

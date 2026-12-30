@@ -7,6 +7,7 @@ use crate::render::dimension::Pt;
 use crate::render::emoji::cluster::EmojiCluster;
 use crate::render::geometry::PtSize;
 use crate::render::resolve::color::RgbColor;
+use crate::render::resolve::shading::{resolve_shading, ResolvedShading};
 
 use super::segment::{build_inline_units, InlineUnit, SegmentPiece};
 use super::text::{
@@ -162,16 +163,13 @@ where
         })
         .cloned()
         .unwrap_or(default_color);
-    // §17.3.2.32 / §17.3.2.15: shading or highlight as background.
+    // §17.3.2.32 / §17.3.2.15: shading (flat or a §17.18.78 pattern) or
+    // highlight as background. A highlight has no pattern of its own — the
+    // fixed ST_HighlightColor palette — so it folds in as `Flat`.
     let shading = effective_props
         .shading
         .get()
-        .map(|s| {
-            crate::render::resolve::color::resolve_color(
-                s.fill,
-                crate::render::resolve::color::ColorContext::Background,
-            )
-        })
+        .and_then(resolve_shading)
         // §17.18.40: HighlightColor::None is the explicit "no highlight"
         // override and yields no fill, so use `and_then` to thread the
         // Option through.
@@ -180,6 +178,7 @@ where
                 .highlight
                 .cloned()
                 .and_then(resolve_highlight_color)
+                .map(ResolvedShading::Flat)
         });
 
     // §17.3.2.42: vertical alignment (super/sub).
@@ -403,6 +402,7 @@ fn emit_field_substitution<F>(
         ),
         _ => (
             FontProps {
+                effects: Default::default(),
                 rtl: crate::render::fonts::Toggle::Absent,
                 family: Rc::from(default_family),
                 size: auto_fit.scale_font(default_size),
@@ -450,6 +450,7 @@ where
     F: Fn(&str, &FontProps) -> (Pt, TextMetrics),
 {
     let font = FontProps {
+        effects: Default::default(),
         rtl: crate::render::fonts::Toggle::Absent,
         family: Rc::from(default_family),
         size: default_size,
@@ -1024,6 +1025,7 @@ where
                 }
                 Inline::Symbol(sym) => {
                     let font = FontProps {
+                        effects: Default::default(),
                         rtl: crate::render::fonts::Toggle::Absent,
                         family: Rc::from(sym.font.as_str()),
                         size: default_size,
@@ -1076,6 +1078,7 @@ where
                     // §17.11.12: footnote reference uses superscript sizing.
                     let ref_size = default_size * super::SUPERSCRIPT_FONT_SIZE_RATIO;
                     let ref_font = FontProps {
+                        effects: Default::default(),
                         rtl: crate::render::fonts::Toggle::Absent,
                         family: std::rc::Rc::from(default_family),
                         size: ref_size,
@@ -1118,6 +1121,7 @@ where
                     let num_text = to_roman_lower(*endnote_counter);
                     let ref_size = default_size * super::SUPERSCRIPT_FONT_SIZE_RATIO;
                     let ref_font = FontProps {
+                        effects: Default::default(),
                         rtl: crate::render::fonts::Toggle::Absent,
                         family: std::rc::Rc::from(default_family),
                         size: ref_size,

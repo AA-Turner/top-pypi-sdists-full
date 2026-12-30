@@ -12,7 +12,7 @@ import httpx
 
 from boss_agent_cli.config import DEFAULT_REQUEST_DELAY
 from boss_agent_cli.api.browser_source import CHANNEL_CDP, resolve_policy
-from boss_agent_cli.api.browser_urls import DEFAULT_CDP_URL, is_secure_zhipin_url
+from boss_agent_cli.api.browser_urls import DEFAULT_CDP_URL, is_secure_zhipin_url, safe_cdp_endpoint
 from boss_agent_cli.api.cdp_risk_lock import unlock_operator_actions
 from boss_agent_cli.api.request_budget import risk_lock_status as lock_status
 from boss_agent_cli.auth.browser import probe_cdp
@@ -40,6 +40,10 @@ from boss_agent_cli.services.browser_runtime import (
 	unreadable_browser_cache_dirs,
 )
 from boss_agent_cli.services.json_files import path_mode
+
+def _exception_type_detail(error: Exception) -> str:
+	"""Return the exception class without exposing its message."""
+	return type(error).__name__
 
 
 #: 实测：15 秒间隔连续 3 次 search 会在第 3 次命中 code 37，90 秒间隔 3/3 通过。
@@ -210,7 +214,7 @@ def doctor_cmd(ctx: click.Context, live_probe: bool, probe_cookies: bool) -> Non
 			ctx,
 			"doctor",
 			code="LOCAL_IO_ERROR",
-			message=f"doctor 无法读取登录态: {e}",
+			message=f"doctor 无法读取登录态（{_exception_type_detail(e)}）",
 			data={
 				"summary": "broken",
 				"data_dir": str(data_dir),
@@ -240,7 +244,7 @@ def doctor_cmd(ctx: click.Context, live_probe: bool, probe_cookies: bool) -> Non
 	try:
 		salt_mode = path_mode(salt_path)
 	except OSError as e:
-		salt_problem = f"salt 路径状态无法读取: {e}"
+		salt_problem = f"salt 路径状态无法读取（{_exception_type_detail(e)}）"
 	if salt_problem is not None:
 		add_check("auth_salt", "error", salt_problem, "确认数据目录权限后重试；登录会 fail-closed")
 	elif salt_mode is None:
@@ -297,14 +301,14 @@ def doctor_cmd(ctx: click.Context, live_probe: bool, probe_cookies: bool) -> Non
 			# （Issue #2869）。probe_cdp 自身已校验 ws(s) 地址，这里兜住外部打桩。
 			if ws_url is not None and (not isinstance(ws_url, str) or not ws_url.strip()):
 				ws_url = None
-			cdp_detail = ws_url or f"CDP 不可用（目标: {cdp_url or DEFAULT_CDP_URL}）"
+			cdp_detail = safe_cdp_endpoint(ws_url) if ws_url else f"CDP 不可用（目标: {safe_cdp_endpoint(cdp_url or DEFAULT_CDP_URL)}）"
 			if ws_url:
 				try:
 					resp = httpx.get(f"{cdp_url or DEFAULT_CDP_URL}/json/version", timeout=3)
 					meta = resp.json()
 					browser_name = meta.get("Browser") or "unknown-browser"
 					user_agent = meta.get("User-Agent") or "unknown-ua"
-					cdp_detail = f"{browser_name} | {user_agent} | {ws_url}"
+					cdp_detail = f"{browser_name} | {user_agent} | {safe_cdp_endpoint(ws_url)}"
 				except Exception:
 					pass
 			add_check(
@@ -314,7 +318,12 @@ def doctor_cmd(ctx: click.Context, live_probe: bool, probe_cookies: bool) -> Non
 				"如需复用用户 Chrome，请以远程调试模式启动浏览器",
 			)
 		except Exception as e:
-			add_check("cdp", "error", f"CDP 探测失败: {e}", "检查浏览器和调试端口配置")
+			add_check(
+				"cdp",
+				"error",
+				f"CDP 探测失败（{_exception_type_detail(e)}）",
+				"检查浏览器和调试端口配置",
+			)
 
 	# 4.5) BOSS 本地风险锁（沿用历史字段，只读本地文件）
 	risk_lock = lock_status(Path(data_dir)) if platform_name == "zhipin" else {"locked": False}
@@ -342,7 +351,12 @@ def doctor_cmd(ctx: click.Context, live_probe: bool, probe_cookies: bool) -> Non
 				status = "ok" if 200 <= resp.status_code < 300 else "warn"
 				add_check("network", status, f"访问 {config.site_host} 返回 HTTP {resp.status_code}")
 		except Exception as e:
-			add_check("network", "warn", f"访问 {config.site_host} 失败: {e}", "检查网络、代理或风控拦截")
+			add_check(
+				"network",
+				"warn",
+				f"访问 {config.site_host} 失败（{_exception_type_detail(e)}）",
+				"检查网络、代理或风控拦截",
+			)
 
 	# 5.5) Browser channel risk assessment
 	cdp_ok = cdp_enabled and any(item["name"] == "cdp" and item["status"] == "ok" for item in checks)
@@ -406,12 +420,17 @@ def doctor_cmd(ctx: click.Context, live_probe: bool, probe_cookies: bool) -> Non
 	except Exception as e:
 		# 写探针失败是确定性本地 IO 问题：按 LOCAL_IO_ERROR 出错误信封，同时
 		# 保留已完成的检查项，不能静默当成 ok 通过。
-		add_check("data_dir", "error", f"数据目录不可写: {e}", "修改 --data-dir 或目录权限")
+		add_check(
+			"data_dir",
+			"error",
+			f"数据目录不可写（{_exception_type_detail(e)}）",
+			"修改 --data-dir 或目录权限",
+		)
 		handle_error_output(
 			ctx,
 			"doctor",
 			code="LOCAL_IO_ERROR",
-			message=f"doctor 无法写入数据目录: {e}",
+			message=f"doctor 无法写入数据目录（{_exception_type_detail(e)}）",
 			data={
 				"summary": "broken",
 				"auth_state": auth_health.auth_state,

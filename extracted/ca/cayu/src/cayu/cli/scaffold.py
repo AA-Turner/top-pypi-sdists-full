@@ -37,6 +37,8 @@ from cayu.cli._guarded_tree_publication import (
     DestinationPolicy,
     GuardedTreePublicationError,
     GuardedTreeStage,
+    _tag_filesystem_operation,
+    filesystem_operation_name,
     publish_guarded_tree,
 )
 from cayu.cli._identity import identity_markdown
@@ -91,14 +93,64 @@ class _ScaffoldCodingPreflightError(_ScaffoldCommandError):
     """Coding dependencies failed before stage population began."""
 
 
+_SCAFFOLD_OTHER_FILESYSTEM_HINT = (
+    "Generate the project in a directory on another filesystem, such as /tmp, and move it here."
+)
+
+
+def _scaffold_publication_directory(target: Path) -> Path:
+    parent = target.parent
+    if parent.is_absolute():
+        return parent
+    try:
+        return parent.resolve()
+    except OSError:
+        return parent
+
+
+def _first_os_error_cause(error: BaseException) -> OSError | None:
+    seen: set[int] = set()
+    current: BaseException | None = error.__cause__
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, OSError):
+            return current
+        current = current.__cause__
+    return None
+
+
+def _scaffold_publication_os_error_message(error: OSError, *, target: Path) -> str:
+    operation = filesystem_operation_name(error) or "filesystem publication"
+    directory = _scaffold_publication_directory(target)
+    return (
+        f"could not publish scaffold in {directory}: "
+        f"{operation} failed ({_scaffold_error_message(error)}). "
+        f"{_SCAFFOLD_OTHER_FILESYSTEM_HINT}"
+    )
+
+
 def _translated_scaffold_publication_error(
     error: GuardedTreePublicationError,
+    *,
+    target: Path | None = None,
 ) -> _ScaffoldCommandError:
     """Retain bounded shared-owner diagnostics at the scaffold boundary."""
 
     message = str(error)
     if error.paths:
         message += "; affected paths: " + ", ".join(repr(path) for path in error.paths)
+    if target is not None and error.code in {
+        "stable_identity_unavailable",
+        "no_replace_unavailable",
+        "parent_inspection_failed",
+    }:
+        cause = _first_os_error_cause(error)
+        directory = _scaffold_publication_directory(target)
+        operation = (filesystem_operation_name(cause) if cause is not None else None) or error.code
+        reason = message if cause is None else f"{message}; system error: {cause}"
+        message = (
+            f"in {directory}: {operation} failed ({reason}). {_SCAFFOLD_OTHER_FILESYSTEM_HINT}"
+        )
     translated = _ScaffoldCommandError(message)
     for note in getattr(error, "__notes__", ()):
         translated.add_note(note)
@@ -1095,15 +1147,15 @@ that keeps that record instead.
 | --- | --- | --- |
 | A chat, follow-up questions, "remember what I said" | Keep `outcome.session_id`, then `run_to_completion(app, ResumeRequest(session_id=..., messages=[...]))`. A new `RunRequest` always starts an empty conversation. | `cayu guide references#sessions` |
 | Approval before the agent acts, "let me confirm first" | __EXTERNAL_APPROVAL_GENERATOR__. Listed external tools pause for approval under `policies/tools.py`; resolve pauses on the Developer dashboard's Pending page. Do not build a separate approve button or approval table. | `cayu guide durable-operations` |
-| Changes that wait for a person once a mail, web page or other outside text was read | `TaintAwareToolPolicy` from `cayu.tools`: name the reading tools and the tools that change something. Its labels last with the session, across runs and processes. Do not keep a flag of your own or scan the events. | `cayu guide outside-text` |
+| Changes that wait for a person once a mail, web page or other outside text was read | `TaintAwareToolPolicy` from `cayu.tools`: name the reading tools and the tools that change something. Its labels last with the session, across runs and processes. Do not keep a flag of your own or scan the events. When the conversation must go on while a change waits, set `decision=ToolPolicyDecision.HOLD`. | `cayu guide outside-text` |
 | Approval for a call your own code decides on, and where it stands | Set the agent's tool policy to require approval for the tool first: `app.propose_tool_call(...)` raises the call without a model turn, and a call the policy allows runs at once. `app.read_tool_call_proposal(session_id)` reads where it stands. For the same question on every pass, `app.propose_tool_call_once(..., subject=...)` returns the current proposal and asks only when there is none. Do not keep a pending or approved column of your own. | `cayu guide long-running#approval-without-a-model-turn` |
 | Telling a person something needs attention, with nothing to approve | `app.raise_notice(key, title, ...)` puts it in Cayu's Inbox, once per key; `app.resolve_notice(key)` takes it out. Do not build a warnings table or banner state. | `cayu guide human-attention` |
 | The agent asking the user a question mid-task | The `ask_user` tool, a durable user-input pause | `cayu guide references#approvals` |
 | Structured data back (JSON, fields, a list) | `RunRequest(structured_output=StructuredOutputSpec(...))`, then `outcome.structured_output.output`. Do not parse JSON out of `final_text`. | `cayu guide structured-output` |
 | A new capability: call an API, read data, compute | A Cayu part when one exists (the rows here, `cayu.tools`, `cayu.connectors`); otherwise a typed tool with a declared `ToolEffect` | `cayu guide references#domain-tool` |
 | The current date or time, in a timezone | The agent already has `current_time`; your own tools call `ctx.now()`, which follows the app's clock in tests. Do not call `datetime.now()` in a tool or put the date in the prompt. | `cayu guide tool-effects#the-current-time` |
-| Reading a web page | `cayu.tools.WebFetchTool`: public HTTPS only, each redirect hop admitted, a bounded result, HTML turned into text and marked untrusted. Pass a `WebFetchHttpTransport` to change how it fetches. Do not put an HTTP client in a tool of your own. | `cayu guide tool-effects` |
-| Posting to GitHub once (a comment, an issue), with a dry run | `comment_once` and `file_issue_once` from `cayu.connectors.github` look for a hidden `Marker` before they write. GitHub lists a new write a few seconds late, so keep the comment id or issue number a call returns and pass it as `known=` when another process may retry at once. `GitHubClient.read_only_view()` refuses writes for a dry run and lists them in `refused`. Do not keep sent flags, scan comments by hand, or branch around each write. | `cayu guide durable-service-tools` |
+| Reading a web page | `cayu.tools.WebFetchTool`: public HTTPS only, each redirect hop admitted, a bounded result, HTML turned into text and marked untrusted. Pass a `WebFetchHttpTransport` to change how it fetches. Do not put an HTTP client in a tool of your own. For your own code, give its HTTPX client `cayu.egress.PublicHttpTransport`, or use `cayu.egress.fetch_hops` for a site audit that records every hop. | `cayu guide references#public-pages` |
+| Posting to GitHub once (a comment, an issue, a pull request review, a reply in a review thread), with a dry run | `comment_once`, `file_issue_once`, `review_once` and `reply_once` from `cayu.connectors.github` look for a hidden `Marker` before they write. GitHub lists a new write a few seconds late, so keep the comment id or issue number a call returns and pass it as `known=` when another process may retry at once. `GitHubClient.read_only_view()` refuses writes for a dry run and lists them in `refused`. Do not keep sent flags, scan comments by hand, or branch around each write. | `cayu guide durable-service-tools` |
 | A side effect that must happen once even if the worker dies (a message, a payment, any outside call) | `task_steps(step_store, task).act_once(step, act, reconcile=...)` from `cayu.tasks` claims the step before the effect and asks `reconcile` after a lost worker; for one of the agent's tools, called by your code, `app.run_tool_call_once(agent, tool, arguments, session_id=...)`; for a model run, `run_once(app, RunRequest(session_id=...))` from `cayu.sessions` with a session id built from the task, not a random one. Do not add status rows or resume flags. | `cayu guide lost-worker` |
 | A web UI that shows progress or live results | `mount_cayu(...)` and `connect()` from the served `client.js`. Do not poll on a fixed timer. | `cayu guide app-ui` |
 | Work that runs in the background or later | `TaskStore`, dispatcher and worker, run as a `[tool.cayu.workers]` entry (`cayu worker NAME`), not only inside the web server | `cayu guide references#background-work` |
@@ -3841,7 +3893,11 @@ def _publish_new_project(
     plan: ApplicationPlan,
     target_not_empty: bool = False,
 ) -> None:
-    target.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        _tag_filesystem_operation(exc, "mkdir")
+        raise
     _require_safe_scaffold_parent(target.parent)
     try:
         request_digest = _scaffold_publication_request_digest(
@@ -3872,7 +3928,7 @@ def _publish_new_project(
                 in {"publication_request_conflict", "unsafe_tree_entry", "unsupported_tree_entry"}
             ):
                 raise _ScaffoldTargetNotEmpty from None
-            raise _translated_scaffold_publication_error(error) from error
+            raise _translated_scaffold_publication_error(error, target=target) from error
         raise
 
 
@@ -4159,7 +4215,13 @@ def run_new(args: argparse.Namespace) -> int:
             message=f"{target} already exists and is not empty",
             as_json=args.json,
         )
-    except (_ScaffoldCommandError, OSError, ValueError) as exc:
+    except OSError as exc:
+        return _new_error(
+            code="SCAFFOLD_PUBLICATION_FAILED",
+            message=_scaffold_publication_os_error_message(exc, target=target),
+            as_json=args.json,
+        )
+    except (_ScaffoldCommandError, ValueError) as exc:
         return _new_error(
             code="SCAFFOLD_PUBLICATION_FAILED",
             message=f"could not publish scaffold: {_scaffold_error_message(exc)}",

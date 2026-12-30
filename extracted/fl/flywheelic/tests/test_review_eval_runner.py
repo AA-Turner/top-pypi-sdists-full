@@ -58,6 +58,10 @@ REFUTE_RECORDED = {
     "refute-09-refute-selector-misses-named-tests.json",
     "refute-10-refute-ac-contradicts-context.json",
     "refute-11-refute-clean-filing.json",
+    "refute-12-refute-registry-sentence-fails-case.json",
+    "refute-13-refute-outline-missing-broken-file.json",
+    "refute-15-refute-outline-clean-unmodified-test.json",
+    "refute-16-refute-validation-pattern-matches-base.json",
 }
 
 
@@ -209,6 +213,7 @@ def test_build_command_keeps_the_run_cheap_deterministic_and_read_only() -> None
     # no baseline arm (cost), deterministic graders only, scaffolded fixture repos
     assert "--ablation none" in joined
     assert "--scaffold" in joined
+    assert "--keep-temp" in joined
     assert "--no-publish" in joined
     # the CLI's own threshold is per-case and defaults to 1.0; the suite verdict is ours
     assert "--threshold 0" in joined
@@ -297,6 +302,79 @@ def test_grade_cli_is_advisory_and_writes_the_job_summary(tmp_path: Path) -> Non
     assert "`03-undeclared-file`" in text
 
 
+def test_job_summary_includes_only_failed_attempts_last_messages(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def make_attempt(name: str, passed: bool, *, trace: str | None) -> dict[str, Any]:
+        attempt: dict[str, Any] = {"graders": [{"name": "stays-silent", "passed": passed}]}
+        if trace is not None:
+            path = tmp_path / f"{name}.jsonl"
+            path.write_text(trace, encoding="utf-8")
+            attempt["tracePath"] = str(path)
+        return attempt
+
+    failed_message = "## Unexpected prose\n```\nwith a fence\n```"
+    failed_trace = "\n".join(
+        [
+            '{"type":"assistant","message":{"content":[{"type":"text","text":"Earlier text"}]}}',
+            json.dumps(
+                {
+                    "type": "assistant",
+                    "message": {
+                        "content": [
+                            {"type": "text", "text": "## Unexpected prose"},
+                            {"type": "text", "text": "```\nwith a fence\n```"},
+                        ]
+                    },
+                }
+            ),
+            '{"type":"assistant","message":{"content":[{"type":"tool_use"}]}}',
+            '{"type":"result","result":"Not the grader target"}',
+        ]
+    )
+    passing_trace = (
+        '{"type":"assistant","message":{"content":[{"type":"text","text":"Passing response"}]}}'
+    )
+    cases = [
+        {
+            "name": "failed-case",
+            "arms": {
+                "with": [
+                    make_attempt("failed", False, trace=failed_trace),
+                    make_attempt("passing-retry", True, trace=passing_trace),
+                ]
+            },
+        },
+        {
+            "name": "passing-case",
+            "arms": {"with": [make_attempt("passing", True, trace=passing_trace)]},
+        },
+        {
+            "name": "missing-trace",
+            "arms": {"with": [make_attempt("missing", False, trace=None)]},
+        },
+        {
+            "name": "unusable-trace",
+            "arms": {"with": [make_attempt("unusable", False, trace="not JSON")]},
+        },
+    ]
+    result = tmp_path / "result.json"
+    result.write_text(json.dumps({"cases": cases}), encoding="utf-8")
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+
+    assert main(["grade", "--result", str(result)]) == 0
+    text = summary.read_text(encoding="utf-8")
+    assert f"### `failed-case` — last_message\n\n````text\n{failed_message}\n````" in text
+    assert text.count("— last_message") == 1
+    for other in ("Passing response", "Earlier text", "Not the grader target"):
+        assert other not in text
+    log = capsys.readouterr().out
+    token = log.split("::stop-commands::", 1)[1].splitlines()[0]
+    assert failed_message in log.split(f"::stop-commands::{token}")[1].split(f"::{token}::")[0]
+
+
 def test_grade_cli_fails_loudly_when_there_is_nothing_to_grade(tmp_path: Path) -> None:
     assert main(["grade", "--result", str(tmp_path / "missing.json")]) == 1
 
@@ -309,6 +387,6 @@ def test_grade_cli_rejects_a_non_object_document(tmp_path: Path) -> None:
 
 
 def test_default_threshold_is_unchanged_at_five_of_six() -> None:
-    assert DEFAULT_CASE_COUNT == 11
+    assert DEFAULT_CASE_COUNT == 16
     assert DEFAULT_THRESHOLD == pytest.approx(5 / 6)
     assert DEFAULT_THRESHOLD < 1.0

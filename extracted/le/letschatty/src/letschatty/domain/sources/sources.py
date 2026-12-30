@@ -40,7 +40,8 @@ class SourceRepository(Protocol):
 
     async def list_for_validation(self, company_id: StrObjectId) -> List[SourceBase]:
         """Live sources of the company with only what the uniqueness checks read (name, type, checker, trigger, ad,
-        topic, template, url, utm campaign, ads ids, post, entrada, account), read fresh."""
+        topic, template, url, utm campaign, ads ids, post, entrada, account, and what an Instagram comment source
+        requires and compares: private message, publication, words, active), read fresh."""
         ...
 
     async def add(self, source: SourceBase) -> SourceBase:

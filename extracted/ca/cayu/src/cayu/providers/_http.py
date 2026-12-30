@@ -42,6 +42,7 @@ from cayu.providers._credential_boundary import (
     _raise_detached_provider_stream_cleanup_error,
     aclosing_provider_stream,
     credential_safe_provider_cancellation,
+    preserve_cleanup_only_provider_stream_error,
     provider_cancellation_failures,
     stream_cleanup_cancelled_after_provider_failure,
 )
@@ -110,6 +111,8 @@ _PROVIDER_ERROR_REQUEST_REDACTORS: WeakKeyDictionary[ModelProviderError, SecretR
 )
 _PROVIDER_CA_BUNDLE_ENV = "CAYU_PROVIDER_CA_BUNDLE"
 _POST_TERMINAL_DRAIN_SECONDS = 0.05
+# Shorter than base._STREAM_CLOSE_GRACE_S, so the stream around it can still report this outcome.
+_HTTP_CLOSE_GRACE_S = 0.05
 # httpx closes a pooled connection after 5 idle seconds. An agent's next model
 # call usually follows a tool round longer than that (half of a coding hunt's
 # calls did), so each such call paid a new TCP and TLS handshake (about 0.14 s to
@@ -301,6 +304,7 @@ async def _aiter_unclosed_response_bytes(
             deadline = asyncio.timeout_at(drain_deadline) if drain_deadline is not None else None
             read_cancelled = False
             read_cleanup_failed = False
+            read_operation_failed = False
             try:
                 if deadline is None:
                     chunk = await anext(iterator)
@@ -313,7 +317,15 @@ async def _aiter_unclosed_response_bytes(
                             # own cancellation to TimeoutError. A transport's own
                             # TimeoutError must never acquire drain-expiry authority.
                             read_cancelled = True
-                            read_cleanup_failed = bool(provider_cancellation_failures(exc)) or (
+                            cancellation_failures = provider_cancellation_failures(exc)
+                            read_operation_failed = any(
+                                failure.get("phase") != "provider_stream_cleanup"
+                                for failure in cancellation_failures
+                            ) or (
+                                not cancellation_failures
+                                and stream_cleanup_cancelled_after_provider_failure(exc)
+                            )
+                            read_cleanup_failed = bool(cancellation_failures) or (
                                 stream_cleanup_cancelled_after_provider_failure(exc)
                             )
                             raise
@@ -323,7 +335,13 @@ async def _aiter_unclosed_response_bytes(
                 if deadline is not None and deadline.expired() and read_cancelled:
                     if read_cleanup_failed:
                         _raise_detached_provider_stream_cleanup_error(
-                            _provider_stream_cleanup_error()
+                            _provider_stream_cleanup_error(
+                                RuntimeError(
+                                    "Provider stream failed before post-terminal drain cleanup."
+                                )
+                                if read_operation_failed
+                                else None
+                            )
                         )
                     return
                 raise
@@ -763,6 +781,10 @@ async def stream_sse_json_events(
     fields) while the shared layer supplies the parsed ``Retry-After`` delay.
     ``raise_context_overflow_from_status`` is reserved for provider statuses
     that are authoritative when the response body cannot be read safely.
+    When an error body cannot be safely read, ``api_error_from_response``
+    receives a header-only unread ``httpx.Response`` (whose ``content`` raises
+    ``httpx.ResponseNotRead``) so adapters can classify response headers
+    without reading or decoding the original body.
     """
     method = require_clean_nonblank(method, "method").upper()
     deadlines = ProviderStreamDeadlines(
@@ -820,7 +842,7 @@ async def stream_sse_json_events(
             retain_cleanup=deadline_controller.retain_dispatched_operation,
             # Socket cancellation can require several event-loop turns.
             # Retain anything still pending after this local-close grace.
-            cancellation_grace_s=0.05,
+            cancellation_grace_s=_HTTP_CLOSE_GRACE_S,
         ):
             response, response_bytes = await deadline_controller.wait_for(
                 anext(responses),
@@ -868,21 +890,21 @@ async def stream_sse_json_events(
                     f"{response.status_code}: "
                     f"{error_response_text(error_response) if error_response is not None else OMITTED_PROVIDER_ERROR_BODY}"
                 )
-                if error_response is None:
-                    # The HTTP status and Retry-After header are authoritative
-                    # even when a provider or intermediary supplied a body Cayu
-                    # could not safely read. Do not decode that body.
-                    raise _response_api_error(
-                        httpx.Response(response.status_code, headers=response.headers),
-                        message,
-                        streaming=True,
-                        method=method,
-                        api_error=api_error,
-                        api_error_from_response=None,
-                        request_redactor=request_credential_redactor(response),
+                # The HTTP status and response headers remain authoritative
+                # when a provider or intermediary supplied a body Cayu could
+                # not safely read. Pass an unread header-only response so
+                # adapters read headers without reading or decoding that body.
+                response_for_error = (
+                    error_response
+                    if error_response is not None
+                    else httpx.Response(
+                        response.status_code,
+                        headers=response.headers,
+                        stream=httpx.AsyncByteStream(),
                     )
+                )
                 raise _response_api_error(
-                    error_response,
+                    response_for_error,
                     message,
                     streaming=True,
                     method=method,
@@ -916,8 +938,11 @@ async def stream_sse_json_events(
             ):
                 envelope = _TrustedSseJsonEvent(event, retry_after_s=retry_after_s)
                 envelope._error_redactor = error_redactor
-                envelope._request_id = response.headers.get("x-request-id") or response.headers.get(
-                    "request-id"
+                # The Cayu Gateway's own header first: a proxy may add an ``x-request-id``.
+                envelope._request_id = (
+                    response.headers.get("x-cayu-request-id")
+                    or response.headers.get("x-request-id")
+                    or response.headers.get("request-id")
                 )
                 if structure is not None:
                     structure.record(event)
@@ -1647,11 +1672,14 @@ def credential_safe_provider_exception(
             stream_cleanup_failed=exc.stream_cleanup_failed,
         )
     if isinstance(exc, ProviderStreamCleanupError):
-        return ProviderStreamCleanupError(
-            message,
-            **common,
-            retryable=False,
-            retry_after_s=source.retry_after_s if source is not None else None,
+        return preserve_cleanup_only_provider_stream_error(
+            exc,
+            ProviderStreamCleanupError(
+                message,
+                **common,
+                retryable=False,
+                retry_after_s=source.retry_after_s if source is not None else None,
+            ),
         )
     safe = ModelProviderError(
         message,

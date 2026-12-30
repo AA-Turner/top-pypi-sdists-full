@@ -7,7 +7,7 @@ from functools import cache
 from html.parser import HTMLParser
 from pathlib import Path
 from stat import S_ISREG
-from urllib.parse import unquote, urljoin, urlsplit
+from urllib.parse import unquote, urldefrag, urljoin, urlsplit
 
 from abx_plugins.plugins.base.filesystem import resolve_contained_file
 from abx_plugins.plugins.jsonld.metadata import Page as StructuredPage
@@ -39,25 +39,150 @@ class Page(StructuredPage):
             self.cover = self.cover or fields.get("content") or ""
 
 
+def plain(value, limit):
+    # Repeated Open Graph properties are ordered by preference.
+    if isinstance(value, list) and value:
+        value = value[0]
+    if not isinstance(value, str):
+        return ""
+    parser = _Text()
+    parser.feed(value)
+    text = " ".join("".join(parser.parts).split())
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+
+
+def first_plain(*values):
+    return next((text for value in values if (text := plain(value, 300))), "")
+
+
+def page_metadata(nodes, url=""):
+    unkeyed = {}
+    # A page can embed structured data for many unrelated things. An
+    # organization logo or a recommended product is not the article cover.
+    for item in nodes if isinstance(nodes, list) else [nodes]:
+        if not isinstance(item, dict):
+            continue
+        if "@graph" in item:
+            if page := page_metadata(item["@graph"], url):
+                return page
+        types = item.get("@type")
+        if any(
+            isinstance(kind, str)
+            and kind.rsplit("/", 1)[-1]
+            in {"Article", "NewsArticle", "BlogPosting", "TechArticle", "WebPage"}
+            for kind in (types if isinstance(types, list) else [types])
+        ):
+            main = item.get("mainEntityOfPage")
+            target = (
+                item.get("url")
+                or (main.get("@id") if isinstance(main, dict) else main)
+                or item.get("@id")
+            )
+            if not url:
+                return item
+            if not target:
+                unkeyed = unkeyed or item
+                continue
+            if isinstance(target, str):
+                try:
+                    if urldefrag(urljoin(url, target)).url == urldefrag(url).url:
+                        return item
+                except ValueError:
+                    continue
+    return unkeyed
+
+
+def article_fields(seo, url=""):
+    # The reader should never present a capture timestamp, snapshot title,
+    # or screenshot as the publisher's own article metadata.
+    page = page_metadata(seo.get("@graph"), seo.get("url") or url)
+    byline = page.get("author")
+    # Open Graph can point to a profile. Prefer a name from the page
+    # graph or HTML author tag to displaying that URL as a byline.
+    author = ""
+    for raw in (
+        seo.get("article:author"),
+        byline.get("name") if isinstance(byline, dict) else byline,
+        seo.get("author"),
+        seo.get("citation_author"),
+    ):
+        name = first_plain(raw)
+        if name and not name.lower().startswith(("http:", "https:", "//")):
+            author = name
+            break
+    published = ""
+    for raw in (
+        seo.get("article:published_time"),
+        page.get("datePublished"),
+        seo.get("datePublished"),
+        seo.get("pubdate"),
+        seo.get("citation_publication_date"),
+    ):
+        if not (value := first_plain(raw)):
+            continue
+        try:
+            # Citation metadata also uses YYYY/MM/DD. Keep the publisher's
+            # calendar day without applying a timezone conversion.
+            published = date.fromisoformat(value[:10].replace("/", "-")).isoformat()
+            break
+        except ValueError:
+            continue
+    fields = {
+        "title": first_plain(
+            seo.get("og:title"),
+            page.get("headline"),
+            page.get("name"),
+            seo.get("title"),
+        ),
+        "author": author,
+        "published": published,
+        "alt": first_plain(seo.get("og:image:alt")),
+    }
+    return {key: value for key, value in fields.items() if value}
+
+
+def read_article(data, url):
+    if len(data) > 262144:
+        return {}
+    value = json.loads(data)
+    return article_fields(value, url) if isinstance(value, dict) else {}
+
+
+snapshot_preview_metadata = {"seo/seo.json": read_article}
+
+
 def template_context(slot, context):
-    outputs = []
     if slot == "snapshot_header":
-        # Only the two article readers need this fragment. Most snapshots
-        # have no SEO capture or no reader, so skip even the metadata read.
-        outputs = [
-            item["path"]
-            for item in context["archiveresults"]
-            if (item.get("path") or "").startswith(("readability/", "defuddle/"))
-            and item["path"].endswith((".html", ".md", ".txt"))
-        ]
-        if not outputs or "seo/seo.json" not in context["output_files"]:
+        if context.get("output_path_raw") not in context.get("article_outputs", ()):
             return {}
-        # The same article may also be opened in its saved Markdown or text format.
-        for output in outputs.copy():
-            stem = output.rsplit(".", 1)[0]
-            for suffix in (".html", ".md", ".txt"):
-                if stem + suffix in context["output_files"] and stem + suffix != output:
-                    outputs.append(stem + suffix)
+        # Only the selected reader requests saved fields. A web node may
+        # have no local copy, so use the library's bounded metadata reader.
+        if not context.get("STATIC_EXPORT"):
+            fields, files = context["snapshot_preview_metadata"]("seo/seo.json")
+            image = next(
+                (
+                    path
+                    for path in files
+                    if path and path.startswith("seo/featured-image.")
+                ),
+                "",
+            )
+            if image:
+                fields["image"] = image
+            return {"article": fields}
+    elif (
+        slot == "snapshot_head"
+        and context.get("archive_remote")
+        and not context.get("STATIC_EXPORT")
+    ):
+        # A web node's local cache is partial. Never probe it to build
+        # the document head or delay every card on object storage.
+        return {
+            "social": {
+                "title": context["title"] or context["url"],
+                "description": context["url"],
+            },
+        }
     elif slot not in {"snapshot_head", "snapshot_thumbnail"}:
         return {}
     root = Path(context["output_dir"])
@@ -104,20 +229,6 @@ def template_context(slot, context):
         except (ValueError, RecursionError):
             return {}
 
-    def plain(value, limit):
-        # Repeated Open Graph properties are ordered by preference.
-        if isinstance(value, list) and value:
-            value = value[0]
-        if not isinstance(value, str):
-            return ""
-        parser = _Text()
-        parser.feed(value)
-        text = " ".join("".join(parser.parts).split())
-        return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
-
-    def first_plain(*values):
-        return next((text for value in values if (text := plain(value, 300))), "")
-
     @cache
     def article():
         # Most pages already have both social fields; only read the saved
@@ -125,38 +236,11 @@ def template_context(slot, context):
         return metadata("readability/Article.jsonld")
 
     seo = metadata("seo/seo.json")
-    title = first_plain(
-        seo.get("og:title"),
-        seo.get("title"),
-    )
-    if outputs:
+    fields = article_fields(seo, context.get("url", ""))
+    title = fields.get("title")
+    if slot == "snapshot_header":
         if not seo:
             return {}
-        # The reader should never present a capture timestamp, snapshot title,
-        # or screenshot as the publisher's own article metadata.
-        author = first_plain(
-            seo.get("author"),
-            seo.get("article:author"),
-            seo.get("citation_author"),
-        )
-        if author.startswith(("http://", "https://")):
-            author = ""
-        published = ""
-        for key in (
-            "article:published_time",
-            "datePublished",
-            "pubdate",
-            "citation_publication_date",
-        ):
-            if not (value := first_plain(seo.get(key))):
-                continue
-            try:
-                # Citation metadata also uses YYYY/MM/DD. Keep the publisher's
-                # calendar day without applying a timezone conversion.
-                published = date.fromisoformat(value[:10].replace("/", "-")).isoformat()
-                break
-            except ValueError:
-                continue
         image = next(
             (path for path in files if path.startswith("seo/featured-image.")),
             "",
@@ -180,20 +264,9 @@ def template_context(slot, context):
                 if path in files:
                     image = path
                     break
-        fields = {
-            "title": title,
-            "author": author,
-            "published": published,
-            "image": image,
-        }
         if image:
-            fields["alt"] = first_plain(
-                seo.get("og:image:alt"),
-            )
-        return {
-            "article": {key: value for key, value in fields.items() if value},
-            "article_outputs": json.dumps(outputs),
-        }
+            fields["image"] = image
+        return {"article": fields} if fields else {}
     title = title or first_plain(
         article().get("headline"),
         context["title"],

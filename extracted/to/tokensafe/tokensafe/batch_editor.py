@@ -1328,12 +1328,40 @@ def _normalize_hunks(
     for edit in edits:
         if not isinstance(edit, dict):
             continue
+        if (not isinstance(edit.get("hunks"), list) or not edit.get("hunks")):
+            if isinstance(edit.get("replacements"), list) and edit.get("replacements"):
+                edit["hunks"] = edit.pop("replacements")
+            elif (
+                not edit.get("create")
+                and not edit.get("op")
+                and not edit.get("overwrite")
+                and (
+                    any(edit.get(k) is not None for k in ("target", "old", "old_text", "search"))
+                    or (edit.get("start_line") is not None and edit.get("end_line") is not None)
+                )
+                and any(edit.get(k) is not None for k in ("replacement", "new", "new_text", "replace", "replacement_file"))
+            ):
+                _lifted = {}
+                for _lk in ("target", "old", "old_text", "search", "replacement", "new", "new_text", "replace", "start_line", "end_line", "match_whitespace", "replace_all", "replacement_file"):
+                    if _lk in edit:
+                        _lifted[_lk] = edit.pop(_lk)
+                edit["hunks"] = [_lifted]
         hunks = edit.get("hunks")
         if not isinstance(hunks, list):
             continue
         for hunk in hunks:
             if not isinstance(hunk, dict):
                 continue
+            if "target" not in hunk:
+                for _tk in ("old", "old_text", "search"):
+                    if _tk in hunk:
+                        hunk["target"] = hunk.pop(_tk)
+                        break
+            if "replacement" not in hunk:
+                for _rk in ("new", "new_text", "replace"):
+                    if _rk in hunk:
+                        hunk["replacement"] = hunk.pop(_rk)
+                        break
             rel = str(edit.get("path") or "")
             file_spec = hunk.get("replacement_file")
             file_path = file_spec.strip() if isinstance(file_spec, str) else ""
@@ -1364,23 +1392,54 @@ def _normalize_hunks(
                     hunk[key] = _normalize_hunk_text(hunk[key])
             if not file_path:
                 continue
-            if current is not None and not placeholder and current != "":
-                if warnings is not None:
-                    warnings.append({
-                        "message": REPLACEMENT_FILE_WINS,
-                        "path": rel,
-                        "code": "REPLACEMENT_FILE_WINS",
-                    })
-            path = file_path if os.path.isabs(file_path) else os.path.join(
-                base_dir or os.getcwd(), file_path)
+            effective_base = os.path.realpath(base_dir or os.getcwd())
+            raw_path = file_path if os.path.isabs(file_path) else os.path.join(effective_base, file_path)
+            real_rep = os.path.realpath(raw_path)
             try:
-                with open(path, "r", encoding="utf-8", newline="") as handle:
-                    data = handle.read(MAX_REPLACEMENT_FILE_BYTES + 1)
-            except OSError as exc:
+                inside = os.path.commonpath([effective_base, real_rep]) == effective_base
+            except ValueError:
+                inside = False
+            if not inside:
+                return f"replacement_file '{file_path}' escapes workspace root '{effective_base}'."
+            try:
+                from tokensafe.mcp.read_tools import is_sensitive_credential_basename
+                if is_sensitive_credential_basename(real_rep) or is_sensitive_credential_basename(file_path):
+                    return f"replacement_file '{file_path}' refuses sensitive credential file."
+            except ImportError:
+                _low_names = (os.path.basename(real_rep).lower(), os.path.basename(file_path).lower())
+                _sens_exact = (".env", "id_rsa", "id_ed25519", "id_ecdsa", ".npmrc", ".pypirc", ".netrc", "credentials", "credentials.json")
+                _sens_ext = (".pem", ".key", ".p12", ".pfx")
+                if any(n in _sens_exact or n.startswith(".env.") or n.endswith(_sens_ext) for n in _low_names):
+                    return f"replacement_file '{file_path}' refuses sensitive credential file."
+            try:
+                import stat as _stat
+                _open_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+                _fd = os.open(real_rep, _open_flags)
+                try:
+                    st_rep = os.fstat(_fd)
+                    if not _stat.S_ISREG(st_rep.st_mode):
+                        return f"replacement_file '{file_path}' is not a regular file."
+                    with os.fdopen(_fd, "r", encoding="utf-8", newline="") as handle:
+                        _fd = -1
+                        data = handle.read(MAX_REPLACEMENT_FILE_BYTES + 1)
+                finally:
+                    if _fd >= 0:
+                        os.close(_fd)
+            except (OSError, UnicodeDecodeError) as exc:
                 return f"replacement_file '{file_path}' is not readable: {exc}"
             if len(data) > MAX_REPLACEMENT_FILE_BYTES:
                 return (f"replacement_file '{file_path}' is larger than "
                         f"{MAX_REPLACEMENT_FILE_BYTES} bytes; split the edit.")
+            _had_nonempty = (
+                (isinstance(current, str) and bool(current.strip()))
+                or (isinstance(current, list) and any(isinstance(x, str) and bool(x.strip()) for x in current))
+            )
+            if _had_nonempty and warnings is not None:
+                warnings.append({
+                    "message": REPLACEMENT_FILE_WINS,
+                    "path": rel,
+                    "code": "REPLACEMENT_FILE_WINS",
+                })
             hunk["replacement"] = data
     return None
 
@@ -1732,7 +1791,14 @@ def _execute_batch_edits_impl(
             })
             continue
         if not isinstance(hunks, list) or not hunks:
-            failed_files.append({"path": rel_path, "error": "Must specify either 'create' string or non-empty 'hunks' array."})
+            failed_files.append({
+                "path": rel_path,
+                "error": (
+                    "Must specify either 'create' string or non-empty 'hunks' array. "
+                    "Example: {\"path\": \"" + rel_path + "\", \"hunks\": [{\"start_line\": 1, \"end_line\": 1, "
+                    "\"replacement\": [\"...\"]}]} (or pass replacement_file for multi-line/regex edits)."
+                ),
+            })
             continue
 
         prior_prepared = prepared_files.get(abs_path)
@@ -2144,7 +2210,7 @@ def _execute_batch_edits_impl(
             _check_syntax = None
         if _check_syntax is not None:
             for _syntax_path, _syntax_info in prepared_files.items():
-                if int(_syntax_info.get("hunk_count") or 0) == 0 and not _syntax_info.get("is_create"):
+                if int(_syntax_info.get("hunk_count") or 0) == 0 and not _syntax_info.get("is_create") and not _syntax_info.get("new_content"):
                     continue
                 _syntax_result = _check_syntax(
                     _syntax_path, str(_syntax_info.get("new_content") or "")
@@ -2279,6 +2345,10 @@ def _execute_batch_edits_impl(
                     break
         if write_aborted:
             _restore_backups()
+            if rollback_conflicts:
+                warnings.append({"message": f"Rollback conflicts: {len(rollback_conflicts)}", "code": "ROLLBACK_CONFLICTS"})
+            if rollback_errors:
+                warnings.append({"message": f"Rollback errors: {len(rollback_errors)}", "code": "ROLLBACK_ERRORS"})
             rolled_back = True
             applied_files_info = []
     else:
@@ -2365,6 +2435,15 @@ def _execute_batch_edits_impl(
         result["applied_files"] = []
         result["changed_hunks"] = 0
         result["edits_kept"] = False
+        try:
+            from tokensafe.graph_engine import GraphEngine
+            _rb_paths = [os.path.relpath(entry[0], cwd or ".") for entry in backups if entry and entry[0]]
+            if _rb_paths:
+                GraphEngine.invalidate_paths(cwd or ".", _rb_paths)
+            else:
+                GraphEngine.invalidate(cwd or ".")
+        except Exception as _ts_exc:
+            _ts_record_swallowed('batch_editor', _ts_exc)
         if isinstance(result.get("verify"), dict):
             result["verify"]["rolled_back"] = True
 
@@ -2379,7 +2458,7 @@ def _execute_batch_edits_impl(
             _verify_cache_hit = verify_cache.lookup(_verify_cache_key)
             if _verify_cache_hit is None:
                 _sem_pairs = [
-                    (pf.get("rel_path") or p, pf.get("original_text") or "", pf.get("new_text") or "")
+                    (pf.get("rel_path") or p, pf.get("original_text") or "", pf.get("new_content") or "")
                     for p, pf in prepared_files.items()
                     if isinstance(pf, dict) and not pf.get("is_create")
                 ]
@@ -2454,9 +2533,9 @@ def _execute_batch_edits_impl(
             try:
                 from tokensafe import verify_cache
 
-                verify_cache.note_command(real_base, verified_argv, elapsed)
+                verify_cache.note_command(real_base, verified_argv, elapsed, passed=(proc.returncode == 0))
                 if proc.returncode == 0:
-                    verify_cache.store(_verify_cache_key, elapsed)
+                    verify_cache.store(_verify_cache_key, elapsed, real_base=real_base, argv=verified_argv)
                 _slow = verify_cache.slow_hint(real_base, verified_argv, elapsed)
                 if _slow:
                     result['verify']['slow_seconds'] = _slow
@@ -2618,7 +2697,12 @@ _STRUCTURAL_MAX_HUNKS = 150
 
 
 def _structural_lines(text: str) -> List[str]:
-    return text.splitlines()
+    if not text:
+        return []
+    parts = text.split("\n")
+    if parts and parts[-1] == "":
+        parts.pop()
+    return [p[:-1] if p.endswith("\r") else p for p in parts]
 
 
 def plan_delete_range(text: str, start: Any, end: Any):

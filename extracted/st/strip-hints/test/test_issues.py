@@ -174,3 +174,117 @@ def test_fstring_escaped_braces_do_not_change_nesting(fstring):
     """Escaped braces in an f-string do not affect stripping of later lines."""
     code = 'a = {0}\nd["k"]: int = 1\n'.format(fstring)
     assert strip(code) == 'a = {0}\nd["k"]      = 1\n'.format(fstring)
+
+
+@pytest.mark.parametrize("code, expected", [
+    # The reported case.
+    ("item: int | \\\n      str\n", "pass #item: int | \\\n      #str\n"),
+    # Several continuations, before the colon and with a comment at the end.
+    ("a.b \\\n  : \\\n  int | \\\n  str # \\\nx = 1\n",
+     "pass #a.b \\\n  #: \\\n  #int | \\\n  #str # \\\nx = 1\n"),
+    # A continuation line with only a backslash.
+    ("x: int | \\\n   \\\n   str\n", "pass #x: int | \\\n   #\\\n   #str\n"),
+    ("x: A[int,\n  \\\n  str]\n", "pass #x: A[int,\n#  \\\n  #str]\n"),
+    # Both kinds of line break.
+    ("x: dict[int,\n  str] | \\\n  None\n", "pass #x: dict[int,\n#  str] | \\\n  #None\n"),
+    # Line breaks inside strings.
+    ('x: """int |\n  str"""\n', 'pass #x: """int |\n#  str"""\n'),
+    ("x: 'int | \\\n  str'\n", "pass #x: 'int | \\\n#  str'\n"),
+    ('x: A[int, f"""a\n{b}\n"""]\n', 'pass #x: A[int, f"""a\n#{b}\n#"""]\n'),
+    # Line endings are kept, as is a missing final newline.
+    ("x: A[int,\r\n  str] | \\\r\n  None", "pass #x: A[int,\r\n#  str] | \\\r\n  #None"),
+    # Comments above the declaration, and after a continuation, are not changed.
+    ("# Above.\nx: int \\\n  # Below.\n", "# Above.\npass #x: int \\\n  # Below.\n"),
+])
+def test_issue_24_multiline_declaration_commented_out(code, expected):
+    """Every physical line of a declaration without a value is commented out."""
+    assert strip(code) == expected
+
+
+def test_issue_24_continuation_line_not_run():
+    """A continuation line with the same indentation as the declaration is not left
+    behind as a statement, which would still parse."""
+    code = ("def f():\n"
+            "    x: int | \\\n"
+            "    undefined_name\n"
+            "    return 1\n")
+    assert exec_code(strip(code))["f"]() == 1
+    assert exec_code(strip(code, legacy_output=True))["f"]() == 1
+
+
+@pytest.mark.parametrize("code, expected", [
+    ("a: int; b = 1\n", "pass     ; b = 1\n"),
+    ("a: int; b: str; c: int = 1\n", "pass     ; pass     ; c      = 1\n"),
+    ("b = 1; a: int\n", "b = 1; pass #a: int\n"),
+    # Nothing would be lost, so these are still commented out.
+    ("a: int;\n", "pass #a: int;\n"),
+    ("a: int; # End.\n", "pass #a: int; # End.\n"),
+    # The semicolon would be left on its own line.
+    ("a: int \\\n;\n", "pass      \\\n;\n"),
+    # Comments above are kept, and line breaks become line continuations.
+    ("# Above.\na: A[int, # Inside.\n  str]; b = 1\n",
+     "# Above.\npass         \\\n      ; b = 1\n"),
+    ("a: int | \\\n  str; b = 1\n", "pass        \\\n     ; b = 1\n"),
+    # Line breaks moved to the end of a value.
+    ("a: A[int,\n  str] = 3; b = 1\n", "a               = 3\\\n; b = 1\n"),
+    ("a: A[int,\n  str] = 3;\n", "a               = 3\\\n;\n"),
+])
+def test_code_after_semicolon_kept(code, expected):
+    """Code after a semicolon is not commented out along with a declaration."""
+    assert strip(code) == expected
+    for options in [{"to_empty": True}, {"strip_nl": True}, {"legacy_output": True}]:
+        stripped = strip(code, **options)
+        assert len(stripped.splitlines()) == len(code.splitlines())
+        assert ast.dump(ast.parse(stripped)) == ast.dump(ast.parse(expected))
+
+
+DOC = 'A[int, """x\n  y"""]'
+
+@pytest.mark.parametrize("code, expected", [
+    ("def f(a: " + DOC + " = 3, b=2):\n    pass\n",
+     "def f(a             \n        = 3, b=2):\n    pass\n"),
+    ("a: " + DOC + " = 3\nb = 1\n", "a             \\\n        = 3\nb = 1\n"),
+    ("def f() -> " + DOC + ":\n    pass\n",
+     "def f()               \\\n       :\n    pass\n"),
+    # The colon is moved when there is also a line break inside the brackets.
+    ('def f() -> A[int,\n  """x\n  y"""]:\n    pass\n',
+     "def f():          \n      \n       \n    pass\n"),
+])
+def test_line_breaks_inside_hint_strings_kept(code, expected):
+    """Line breaks inside a multi-line string in a hint are kept, so the line numbers
+    of the code after it do not change."""
+    assert strip(code) == expected
+    for options in [{"to_empty": True}, {"strip_nl": True}, {"no_equal_move": True},
+                    {"legacy_output": True}]:
+        stripped = strip(code, **options)
+        assert ast.dump(ast.parse(stripped)) == ast.dump(ast.parse(expected))
+        if not options.get("strip_nl"):
+            assert stripped.count("\n") == code.count("\n")
+
+
+@pytest.mark.parametrize("hint", ["A[int, # Inside.\n int]", 'A[int,\n"""x\n"""]', DOC])
+def test_return_hint_line_breaks_with_one_line_body(hint):
+    """A function body on the same line as the `def` keeps a valid indentation."""
+    code = "class C:\n        def f(self) -> {0}: return 1\n        x = 2\n"
+    expected = ast.dump(ast.parse(code.replace(" -> {0}", "")))
+    for options in [{}, {"to_empty": True}, {"strip_nl": True}, {"legacy_output": True}]:
+        assert ast.dump(ast.parse(strip(code.format(hint), **options))) == expected
+
+
+@pytest.mark.parametrize("code, expected", [
+    ("def f(x): return lambda: x\n", None),
+    ("def f(x): return x[1:]\n", None),
+    ("def f(x): return {'a': x}\n", None),
+    ("def f(x) -> int: return x[1:]\n", "def f(x)       : return x[1:]\n"),
+    ("def f(x: int) -> A[1:2]: y = {1: 2}; return lambda a: a\n",
+     "def f(x     )          : y = {1: 2}; return lambda a: a\n"),
+    # Hints in a function body on the same line are not stripped.
+    ("def f(x: int): y: int = 1\n", "def f(x     ): y: int = 1\n"),
+    # Colons of lambdas inside the return hint.
+    ("def f() -> lambda: 1: pass\n", "def f()             : pass\n"),
+    ("def f() -> lambda x=lambda: 1: x:\n    return x[1:]\n",
+     "def f()                         :\n    return x[1:]\n"),
+])
+def test_colons_in_one_line_function_body(code, expected):
+    """Only the colon ending the signature is used, not later ones in the body."""
+    assert strip(code) == (expected or code)

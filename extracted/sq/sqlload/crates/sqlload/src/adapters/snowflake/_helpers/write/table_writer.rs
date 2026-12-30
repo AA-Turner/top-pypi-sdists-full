@@ -5,6 +5,7 @@ use arrow_array::RecordBatch;
 use crate::adapters::contract::constants::{BEGIN_STATEMENT, COMMIT_STATEMENT};
 use crate::adapters::contract::models::WriteTarget;
 use crate::adapters::contract::types::TableWriter;
+use crate::adapters::snowflake::_helpers::dialect::values::{non_json_text, parsed_json};
 use crate::adapters::snowflake::_helpers::write::row_stream::settle_stream;
 use crate::adapters::snowflake::constants::{
     CONCURRENT_UPLOADS, EXTERNAL_STAGE_FOLDER, STAGE_FOLDER,
@@ -38,6 +39,9 @@ impl TableWriter for SnowflakeWriter {
         target: &WriteTarget<'_>,
         batch: RecordBatch,
     ) -> Result<(), LoaderError> {
+        if let Some(problem) = non_json_text(&batch, target.columns) {
+            return Err(LoaderError::Invalid(problem));
+        }
         let batch = lists_as_json(batch).map_err(LoaderError::Invalid)?;
         if sends_rows(self.route.as_ref()) {
             return self.send_rows(target, &batch).await;
@@ -209,9 +213,10 @@ impl SnowflakeWriter {
         let stage = stage_reference(self, target)?;
         let folder = batch_folder(self, target);
         let holds_json = (target.direct || target.builds)
-            && target.columns.iter().any(|column| {
-                matches!(column.column_type, ColumnType::Json | ColumnType::Array(_))
-            });
+            && target
+                .columns
+                .iter()
+                .any(|column| parsed_json("", &column.column_type).is_some());
         let copies = copy_staged(&CopyStaged {
             table: target.staging.unwrap_or(target.table),
             stage: &stage,
@@ -259,31 +264,38 @@ impl SnowflakeWriter {
     }
 }
 
-/// An error naming the first row of float list column `name` that holds NaN or an infinity, which a Snowflake array of JSON values cannot keep.
-fn refuse_non_finite(name: &str, column: &arrow_array::ArrayRef) -> Result<(), String> {
+/// Float list column `column` as the JSON text Snowflake's `PARSE_JSON` reads back exactly: each float as the shortest number text that reads back as the same double (a 32-bit one widened, as a float column widens it), NaN and infinities as `NaN`, `Infinity` and `-Infinity`, which standard JSON has no form for but Snowflake keeps as doubles, and a NULL list or element as `null`.
+fn float_lists_text(column: &arrow_array::ArrayRef) -> Result<arrow_array::ArrayRef, String> {
     use arrow_array::Array;
     use arrow_array::cast::AsArray;
+    use arrow_array::types::Float64Type;
     let lists = column.as_list::<i32>();
-    let offsets = lists.offsets();
-    let first = usize::try_from(offsets[0]).map_err(|error| error.to_string())?;
-    let last = usize::try_from(offsets[offsets.len() - 1]).map_err(|error| error.to_string())?;
-    let values = arrow_cast::cast(
-        &lists.values().slice(first, last - first),
-        &arrow_schema::DataType::Float64,
-    )
-    .map_err(|error| error.to_string())?;
-    let Some(position) = values
-        .as_primitive::<arrow_array::types::Float64Type>()
-        .iter()
-        .position(|value| matches!(value, Some(value) if !value.is_finite()))
-    else {
-        return Ok(());
-    };
-    let found = i32::try_from(first + position).map_err(|error| error.to_string())?;
-    let row = offsets.partition_point(|offset| *offset <= found);
-    Err(format!(
-        "column {name}, row {row}: an array holds NaN or an infinity, which a Snowflake array holds as JSON and cannot keep; pin array(text) to keep such values as text"
-    ))
+    let mut builder = arrow_array::builder::StringBuilder::with_capacity(lists.len(), 0);
+    let mut writer = crate::row_batches::models::JsonWriter::new();
+    for row in 0..lists.len() {
+        if lists.is_null(row) {
+            builder.append_null();
+            continue;
+        }
+        let values = arrow_cast::cast(&lists.value(row), &arrow_schema::DataType::Float64)
+            .map_err(|error| error.to_string())?;
+        writer.raw("[");
+        for (position, value) in values.as_primitive::<Float64Type>().iter().enumerate() {
+            if position > 0 {
+                writer.raw(",");
+            }
+            match value {
+                None => writer.raw("null"),
+                Some(value) if value.is_nan() => writer.raw("NaN"),
+                Some(value) if value == f64::INFINITY => writer.raw("Infinity"),
+                Some(value) if value == f64::NEG_INFINITY => writer.raw("-Infinity"),
+                Some(value) => writer.float(value),
+            }
+        }
+        writer.raw("]");
+        builder.append_value(writer.take());
+    }
+    Ok(std::sync::Arc::new(builder.finish()))
 }
 
 /// `batch` with each list column as its JSON text, the way Snowflake reads an array exactly (its own reading of a Parquet list cuts timestamps to milliseconds and decimals to their digits).
@@ -300,10 +312,24 @@ pub(crate) fn lists_as_json(batch: RecordBatch) -> Result<RecordBatch, String> {
     let mut columns: Vec<arrow_array::ArrayRef> = Vec::with_capacity(schema.fields().len());
     for (field, column) in schema.fields().iter().zip(batch.columns()) {
         match field.data_type() {
-            arrow_schema::DataType::List(item) => {
-                if item.data_type().is_floating() {
-                    refuse_non_finite(field.name(), column)?;
-                }
+            arrow_schema::DataType::List(item)
+                if matches!(
+                    item.data_type(),
+                    arrow_schema::DataType::Float32 | arrow_schema::DataType::Float64
+                ) =>
+            {
+                fields.push(
+                    crate::column_types::main::arrow_field::arrow_field(
+                        field.name(),
+                        &ColumnType::Json,
+                    )
+                    .unwrap_or_else(|| {
+                        arrow_schema::Field::new(field.name(), arrow_schema::DataType::Utf8, true)
+                    }),
+                );
+                columns.push(float_lists_text(column)?);
+            }
+            arrow_schema::DataType::List(_) => {
                 let one = RecordBatch::try_from_iter([(field.name().as_str(), column.clone())])
                     .map_err(|error| error.to_string())?;
                 let text = normalise_batch(&one, &[])?;

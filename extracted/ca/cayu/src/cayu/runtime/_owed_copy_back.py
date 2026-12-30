@@ -7,12 +7,13 @@ import logging
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
-from cayu._validation import copy_durable_record
+from cayu._validation import copy_durable_record, copy_json_value
 from cayu.events import EventType
 from cayu.runtime._binding_cleanup import (
     binding_finalize_explicit_cancellation,
     binding_finalize_fatal_signal,
 )
+from cayu.runtime._copy_back_claim import next_turn_runs
 from cayu.runtime._environment_allocation import _factory_reconnect_state_from_checkpoint
 from cayu.runtime._environment_egress_parking import parks_for_egress_adoption
 from cayu.runtime._stopped_turn_copy_back import (
@@ -25,9 +26,14 @@ from cayu.runtime._stopped_turn_copy_back import (
 )
 from cayu.sessions._completion_finalization import (
     COPY_BACK_ENDED_KEY,
+    DISCARD_KEY,
     PENDING_COMPLETION_FINALIZATION_CHECKPOINT_KEY,
+    checkpoint_with_owed_copy_back,
+    checkpoint_with_settled_copy_back,
+    fails_its_task,
     pending_completion_finalization_from_checkpoint,
     same_completion_marker,
+    still_has_files_to_copy,
 )
 from cayu.sessions._invocation_terminal_decision import (
     InvocationTerminalOutcome,
@@ -35,7 +41,7 @@ from cayu.sessions._invocation_terminal_decision import (
 )
 from cayu.sessions.event_queries import EventOrder, EventQuery
 from cayu.sessions.interactions import INTERACTION_LIFECYCLE_EVENT_TYPES
-from cayu.sessions.records import SessionStatus
+from cayu.sessions.recovery import GO_ON_WITHOUT_FILES
 
 if TYPE_CHECKING:
     from cayu.execution_profiles import ExecutionProfileIdentity
@@ -44,14 +50,24 @@ if TYPE_CHECKING:
         _ActiveEnvironmentSetup,
     )
     from cayu.runtime._runtime_records import RegisteredEnvironment
-    from cayu.runtime._session_outcome_publication import SessionOutcomeContext
-    from cayu.sessions.records import Session
+    from cayu.sessions.records import CheckpointTransform, Session
     from cayu.sessions.store import SessionStore
 
 logger = logging.getLogger(__name__)
 
-# A completed turn's session fails from ``running``.
-_FAILING_STATUSES = (SessionStatus.RUNNING, SessionStatus.FAILED)
+
+async def way_on_after_failed_recovery(store: SessionStore, session_id: str) -> str:
+    """What to add to a failed recovery's error while the session still owes its files."""
+
+    try:
+        marker = pending_completion_finalization_from_checkpoint(
+            await store.load_checkpoint(session_id)
+        )
+    except Exception:
+        return ""  # The failure itself is what has to be reported.
+    if not still_has_files_to_copy(marker):
+        return ""
+    return f"The session still has to copy its workspace back. {GO_ON_WITHOUT_FILES}"
 
 
 async def completed_turn_marker(
@@ -79,7 +95,10 @@ async def decided_outcome(
 
 
 async def failed_run_marker(
-    lifecycle: EnvironmentLifecycle, context: SessionOutcomeContext
+    lifecycle: EnvironmentLifecycle,
+    session_id: str,
+    registered_environment: RegisteredEnvironment | None,
+    execution_profile: ExecutionProfileIdentity,
 ) -> dict[str, Any] | None:
     """The marker of a failing run's bound workspace, until its finalization begins.
 
@@ -88,15 +107,14 @@ async def failed_run_marker(
     never finish that marker, nor end the session.
     """
 
-    session_id = context.state.session.id
     owner = lifecycle._active_environment_setups.get(session_id)
-    environment = context.registered_environment if owner is None else owner.registered_environment
+    environment = registered_environment if owner is None else owner.registered_environment
     if (
         environment is None
         or environment.bound_workspace is None
         or environment.environment.binding is None
         or environment.preserve_factory_allocation
-        or parks_for_egress_adoption(lifecycle, environment, context.execution_profile)
+        or parks_for_egress_adoption(lifecycle, environment, execution_profile)
         or (owner is not None and owner.cleanup_started)
     ):
         return None
@@ -108,7 +126,7 @@ async def failed_run_marker(
             return None
         return lifecycle._completion_finalization_marker(
             registered_environment=environment,
-            execution_profile=context.execution_profile,
+            execution_profile=execution_profile,
             task_id=None,
             outcome="failed",
         )
@@ -121,6 +139,30 @@ async def failed_run_marker(
             type(error).__name__,
         )
         return None
+
+
+def stores_marker(
+    marker: dict[str, Any] | None, stored: list[dict[str, Any]]
+) -> CheckpointTransform | None:
+    """Store ``marker`` in the write that ends the session, unless one is owed already.
+
+    The last of ``stored`` is the marker that the session then has. It is only to be noted
+    once that write is made.
+    """
+
+    if marker is None:
+        return None
+
+    def store_marker(_: Session, checkpoint: dict[str, Any] | None) -> dict[str, Any]:
+        copied = {} if checkpoint is None else copy_durable_record(checkpoint, "checkpoint")
+        owed = pending_completion_finalization_from_checkpoint(copied)
+        if owed is None:
+            owed = copy_json_value(marker, "pending completion finalization")
+            checkpoint_with_owed_copy_back(copied, owed)
+        stored.append(owed)
+        return copied
+
+    return store_marker
 
 
 async def another_process_can_finish(
@@ -239,7 +281,9 @@ async def settle_ended_marker(
         # A governed task is settled by its own verified owner.
         or (context is not None and context.work_attempt is not None)
     ):
-        await lifecycle.clear_completion_finalization(session_id=session_id, expected_marker=marker)
+        await lifecycle.clear_completion_finalization(
+            session_id=session_id, expected_marker=marker, copied=saved
+        )
         return
     expected = {key: value for key, value in marker.items() if key != COPY_BACK_ENDED_KEY}
     kept: dict[str, Any] | None = None
@@ -255,23 +299,23 @@ async def settle_ended_marker(
         if not same_completion_marker(current, expected):
             raise RuntimeError("Completion finalization marker changed before cleanup.")
         copied = copy_durable_record(checkpoint, "checkpoint")
-        if session.status in _FAILING_STATUSES:
+        if fails_its_task(current, session.status, next_turn_runs=next_turn_runs(owner, session)):
             kept = {**current, COPY_BACK_ENDED_KEY: ended}
             copied[PENDING_COMPLETION_FINALIZATION_CHECKPOINT_KEY] = kept
         else:
-            # A stop leaves the task as it is.
-            copied.pop(PENDING_COMPLETION_FINALIZATION_CHECKPOINT_KEY)
-        return copied or None
+            checkpoint_with_settled_copy_back(copied, current, copied=ended == "saved")
+        return copied
 
     store = lifecycle._session_store
     await store.transform_checkpoint(session_id, settle)
+    await lifecycle.workspace_claims.let_go(session_id, settled=True)
     if kept is None:
         return
     # Whoever stored the failure, or a stop, before the write above did not find it.
     session = await store.load(session_id)
     if (
         session is None
-        or session.status not in _FAILING_STATUSES
+        or not fails_its_task(kept, session.status)
         or await task_failure_is_stored(store, session_id, task_id)
     ):
         await lifecycle.clear_completion_finalization(session_id=session_id, expected_marker=kept)
@@ -419,7 +463,12 @@ async def settle_swept_copy_back(
     if latest is None or latest.type is EventType.ENVIRONMENT_BINDING_STARTED:
         return False
     marker = await completed_turn_marker(store, session_id, registered_environment)
-    if marker is not None and await copy_back_is_done(store, session_id, marker):
+    if (
+        marker is not None
+        # A recovery still has to record files that were given up, and remove their sandbox.
+        and DISCARD_KEY not in marker
+        and await copy_back_is_done(store, session_id, marker)
+    ):
         await lifecycle.clear_completion_finalization(session_id=session_id, expected_marker=marker)
     return True
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 from ..exceptions import InvalidResponseException
+from ..helpers import _get_data
 from .video import Video
 
 from typing import TYPE_CHECKING, AsyncIterator
@@ -25,13 +26,14 @@ class Trending:
             async iterator/generator: Yields TikTokApi.video objects.
 
         Raises:
+            EmptyResponseException: If TikTok refuses the request.
             InvalidResponseException: If TikTok returns an invalid response, or one we don't understand.
 
-        Example Usage:
+        Example:
             .. code-block:: python
 
                 async for video in api.trending.videos():
-                    # do something
+                    print(video.id)
         """
         found = 0
         while found < count:
@@ -52,9 +54,11 @@ class Trending:
                     resp, "TikTok returned an invalid response."
                 )
 
-            for video in resp.get("itemList", []):
+            for video in _get_data(resp, "itemList", found) or []:
                 yield Trending.parent.video(data=video)
                 found += 1
+                if found >= count:
+                    return
 
-            if not resp.get("hasMore", False):
+            if not found or not resp.get("hasMore", False):
                 return

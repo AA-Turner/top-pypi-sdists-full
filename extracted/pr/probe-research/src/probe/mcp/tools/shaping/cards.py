@@ -5,6 +5,7 @@ import json
 from typing import Any
 from ....sdk import errors
 from ....shared.reads.search_contract import EntityType
+from ....shared.reads.status_labels import STATUS_LABEL_FIELD, add_status_labels
 
 
 # (entity kind, view) -> builder method. Explicit and greppable: this table IS the
@@ -25,6 +26,7 @@ _ENTITY_IDENTITY_FIELDS = (
     "title",
     "kind",
     "status",
+    STATUS_LABEL_FIELD,
     "project_id",
     "experiment_id",
     "run_id",
@@ -109,7 +111,7 @@ _CARD_FIELDS: dict[str, tuple[str, ...]] = {
     # The data catalog (C4). `ref` is the server's canonical address, the one
     # a run's use names; a dataset's version, a checkpoint's facts and a
     # source's counts are what a reader decides with.
-    EntityType.DATASET: ("ref", "registered"),
+    EntityType.DATASET: ("ref", "display_name", "registered"),
     EntityType.SOURCE: (
         "ref",
         "canonical_key",
@@ -126,9 +128,11 @@ _CARD_FIELDS: dict[str, tuple[str, ...]] = {
         "ref",
         "step",
         "best",
+        "is_best",
         "score",
         "monitor_key",
         "rewound",
+        "rewound_to_step",
         "stored",
         "location",
         "size_bytes",
@@ -216,10 +220,11 @@ def _card_summary(value: Any) -> tuple[Any, bool]:
 
 def _entity_projection(kind: str, entity: dict, *, card: bool, document: bool = False) -> dict:
     """Per-kind useful glance, or minimal identity beside an explicit detail read."""
+    entity = add_status_labels(entity, kind)
     keys = _ENTITY_IDENTITY_FIELDS if card else _ENTITY_REF_FIELDS
     out = {key: entity[key] for key in keys if key in entity}
-    if document and "status" in entity:
-        out["status"] = entity["status"]
+    if document:
+        out.update({key: entity[key] for key in ("status", STATUS_LABEL_FIELD) if key in entity})
     # `summary_metrics` since the rename; `summary` is the deprecated alias an
     # older server still emits. Reading both keeps this client working across a
     # server that has already dropped the alias AND one that has not.
@@ -293,7 +298,7 @@ def _entity_projection(kind: str, entity: dict, *, card: bool, document: bool = 
                 out[key] = None
                 continue
             out[key] = [
-                {field: row[field] for field in ("id", "name", "slug", "status") if field in row}
+                {field: row[field] for field in ("id", "name", "slug", "status", STATUS_LABEL_FIELD) if field in row}
                 for row in rows[:_CARD_LIST_ITEMS]
             ]
             out[f"{key}_count"] = len(rows)

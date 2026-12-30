@@ -35,8 +35,9 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 """
 
-from libc.stdlib cimport malloc, free
+from libc.stdlib cimport calloc, free
 from libc.string cimport strlen, memcpy
+from libc.stdint cimport uintptr_t
 from cython      cimport boundscheck, wraparound
 from cpython.float      cimport PyFloat_Check
 from cpython.long       cimport PyLong_Check
@@ -44,6 +45,7 @@ from cpython.unicode    cimport PyUnicode_DecodeUTF8, PyUnicode_Check, PyUnicode
 from cpython.bool       cimport PyBool_Check, PyBool_FromLong
 from cpython.tuple      cimport PyTuple_GET_SIZE
 
+import ctypes
 import functools
 from typing import Annotated, Literal
 
@@ -95,6 +97,8 @@ Double_8    = Annotated[DoubleArray, Literal[8]]
 Double_10   = Annotated[DoubleArray, Literal[10]]
 Double_N_8  = Annotated[DoubleArray, Literal["N", 8]]
 Double_N_10 = Annotated[DoubleArray, Literal["N", 10]]
+Double_N_2  = Annotated[DoubleArray, Literal["N", 2]]
+Int_N_3     = Annotated[IntArray, Literal["N", 3]]
 Vector      = Annotated[DoubleArray, Literal[3]]
 Vector_N    = Annotated[DoubleArray, Literal["N", 3]]
 Cylindrical_N    = Annotated[DoubleArray, Literal["N", 3]]
@@ -114,6 +118,7 @@ Matrix_N_6  = Annotated[DoubleArray, Literal["N", 6, 6]]
 
 from . cimport cyice
 from spiceypy import config
+from spiceypy.utils import support_types as stypes
 from spiceypy.utils.exceptions import dynamically_instantiate_spiceyerror, NotFoundError, SpiceyError
 
 
@@ -233,20 +238,166 @@ cdef inline int _check_dim(Py_ssize_t got, Py_ssize_t expected, str name) except
 
 @boundscheck(False)
 @wraparound(False)
-cdef inline char[:, ::1] make_char_array(np.ndarray input_array, int max_len):
-    cdef const char *c_encoded
-    cdef bytes encoded
-    cdef Py_ssize_t elen, i, n = input_array.shape[0]
-    cdef char[:, ::1] output = np.zeros((n, max_len), dtype=np.uint8, order='C') 
+cdef np.ndarray _c_string_rows(np.ndarray arr, Py_ssize_t row_len=0):
+    # Copy a 1-D array of strings into a zero-filled (n, row_len) char buffer,
+    # one null-terminated C string per row, so the CSPICE loops in the string
+    # _v functions read straight from memory the buffer owns, with the GIL
+    # released. This replaces np.char.encode plus a Python object per element,
+    # which cost more than the CSPICE calls for fast routines, and made it easy
+    # to hand CSPICE a char* into an already freed temporary.
+    #
+    # U arrays are converted from their UCS4 code points directly; a non-ASCII
+    # character raises the same UnicodeEncodeError as encoding to ASCII would.
+    # S arrays are copied as is. Object arrays of str/bytes are encoded per item.
+    # row_len 0 sizes rows to fit the longest string; otherwise every string
+    # must fit in row_len - 1 characters, else ValueError.
+    if np.PyArray_NDIM(arr) != 1:
+        raise ValueError(f"expected a 1-D array of strings, got {np.PyArray_NDIM(arr)}-D")
+    cdef int typenum = np.PyArray_TYPE(arr)
+    cdef Py_ssize_t i, j, width, n = arr.shape[0]
+    cdef const char* src
+    cdef const Py_UCS4* usrc
+    cdef Py_UCS4 cp
+    cdef unsigned char[:, ::1] dst
+    cdef np.ndarray out
+    cdef list items
+    cdef object item
+    cdef bytes bitem
+    if typenum == np.NPY_OBJECT:
+        items = []
+        for item in arr:
+            if isinstance(item, str):
+                item = (<str> item).encode('ascii')
+            elif not isinstance(item, bytes):
+                raise TypeError(f"expected str or bytes, got {type(item).__name__}")
+            items.append(item)
+        width = max([len(<bytes> item) for item in items], default=0)
+        if row_len == 0:
+            row_len = width + 1
+        out = np.zeros((n, row_len), dtype=np.uint8, order='C')
+        dst = out
+        for i in range(n):
+            bitem = items[i]
+            width = len(bitem)
+            if width >= row_len:
+                raise ValueError(f"String at index {i} is too long for max_len={row_len}")
+            memcpy(&dst[i, 0], <const char*> bitem, width)
+        return out
+    elif typenum == np.NPY_UNICODE or typenum == np.NPY_STRING:
+        # the UCS4 reads below need native byte order and aligned elements
+        if not (np.PyArray_ISNOTSWAPPED(arr) and np.PyArray_ISALIGNED(arr)):
+            arr = np.ascontiguousarray(arr, dtype=arr.dtype.newbyteorder('='))
+        width = np.PyArray_ITEMSIZE(arr) // 4 if typenum == np.NPY_UNICODE else np.PyArray_ITEMSIZE(arr)
+    else:
+        raise TypeError(f"expected an array of str or bytes, got dtype {arr.dtype}")
+    if row_len == 0:
+        row_len = width + 1
+    out = np.zeros((n, row_len), dtype=np.uint8, order='C')
+    dst = out
+    # arr may be any strided S or U array; memoryviews cannot type U arrays
+    cdef Py_ssize_t stride = np.PyArray_STRIDE(arr, 0)
+    cdef const char* data = <const char*> np.PyArray_DATA(arr)
     for i in range(n):
-        encoded = input_array[i].encode('ascii') 
-        elen = len(encoded)
-        c_encoded = encoded 
-        if elen >= max_len:
-            raise ValueError(f"String at index {i} is too long for max_len={max_len}")
-        memcpy(&output[i, 0], c_encoded, min(elen, max_len - 1))
-        output[i, min(elen, max_len - 1)] = 0  # null-terminate
-    return output
+        src = data + i*stride
+        if typenum == np.NPY_STRING:
+            for j in range(width):
+                if src[j] == 0:
+                    break
+                if j >= row_len - 1:
+                    raise ValueError(f"String at index {i} is too long for max_len={row_len}")
+                dst[i, j] = <unsigned char> src[j]
+        else:
+            usrc = <const Py_UCS4*> src
+            for j in range(width):
+                cp = usrc[j]
+                if cp == 0:
+                    break
+                if cp > 127:
+                    # raises the UnicodeEncodeError for the offending string
+                    str(arr[i]).encode('ascii')
+                if j >= row_len - 1:
+                    raise ValueError(f"String at index {i} is too long for max_len={row_len}")
+                dst[i, j] = <unsigned char> cp
+    return out
+
+
+cdef inline bint _is_space(unsigned char c) noexcept nogil:
+    # the characters bytes.rstrip() strips
+    return c == 32 or (9 <= c <= 13)
+
+
+@boundscheck(False)
+@wraparound(False)
+cdef np.ndarray _c_string_rows_to_unicode(np.ndarray buf):
+    # Convert the zero-filled (n, width) uint8 C-contiguous buffer a string _v
+    # function had CSPICE write into to a U{width} array in one pass: each row
+    # up to its null terminator, with trailing whitespace stripped as
+    # np.char.rstrip did. A non-ASCII byte raises the same UnicodeDecodeError
+    # the S to U cast did. Replaces view(S) -> np.char.rstrip -> astype(U),
+    # which built two intermediate arrays.
+    cdef Py_ssize_t i, j, ln, n = buf.shape[0], width = buf.shape[1]
+    cdef const unsigned char[:, ::1] rows = buf
+    cdef np.ndarray out = np.zeros(n, dtype=np.dtype(('U', width)))
+    # memoryviews cannot type U arrays
+    cdef Py_UCS4* dst = <Py_UCS4*> np.PyArray_DATA(out)
+    for i in range(n):
+        ln = 0
+        while ln < width and rows[i, ln] != 0:
+            ln += 1
+        while ln > 0 and _is_space(rows[i, ln - 1]):
+            ln -= 1
+        for j in range(ln):
+            if rows[i, j] > 127:
+                (<bytes> (&rows[i, 0])[:ln]).decode('ascii')
+            dst[i*width + j] = rows[i, j]
+    return out
+
+
+cdef np.ndarray _as_surface_list(object srflst):
+    # Coerce a DSK surface ID list to a 1-D int32 array, which is what CSPICE
+    # reads as SpiceInt on every platform. An empty list means all surfaces;
+    # np.asarray([]) is float64, which the same_kind cast would reject.
+    # NumPy always gives an array, even an empty one, a valid data pointer.
+    cdef np.ndarray arr = np.asarray(srflst)
+    if arr.size == 0:
+        return np.zeros(0, dtype=np.int32)
+    if arr.ndim != 1:
+        raise ValueError(f"srflst must be a 1-D list of surface IDs, got {arr.ndim}-D")
+    return arr.astype(np.int32, order='C', casting='same_kind', copy=False)
+
+
+# ctypes lays out Structure fields with the platform C rules, the same as the
+# CSPICE headers, so the ctypes structs in support_types can be handed to
+# CSPICE in place; their sizes are checked against CSPICE's structs once, here
+if (ctypes.sizeof(stypes.SpiceDLADescr) != sizeof(SpiceDLADescr)
+        or ctypes.sizeof(stypes.SpiceDSKDescr) != sizeof(SpiceDSKDescr)
+        or ctypes.sizeof(stypes.SpiceCell) != sizeof(SpiceCell)):
+    raise ImportError("support_types struct sizes do not match CSPICE's SpiceDLADescr/SpiceDSKDescr/SpiceCell")
+
+
+cdef void* _struct_ptr(object obj, object cls) except NULL:
+    # Pointer to the struct inside a ctypes Structure (such as a SpiceDLADescr
+    # from spiceypy.dlabfs, or a SpiceCell from spiceypy.cell_int), so CSPICE
+    # reads or writes it in place. The exact class has the size checked above;
+    # a subclass (such as Cell_Int) is accepted only if it adds no fields. The
+    # pointer is valid while the caller holds obj.
+    if type(obj) is not cls and not (isinstance(obj, cls) and ctypes.sizeof(obj) == ctypes.sizeof(cls)):
+        raise TypeError(f"expected a {cls.__name__}, got {type(obj).__name__}")
+    return <void*> <uintptr_t> ctypes.addressof(obj)
+
+
+cdef inline char[:, ::1] make_char_array(np.ndarray input_array, int max_len):
+    return _c_string_rows(input_array, max_len)
+
+
+cdef inline char[:, ::1] make_tle_array(np.ndarray lines):
+    # getelm_c has no row-count argument: it always reads exactly two lines of
+    # TLELEN chars. make_char_array sizes its buffer from the input, so a pair
+    # must be enforced here or CSPICE would read past the end of the buffer.
+    cdef char[:, ::1] c_lines = make_char_array(lines, TLELEN)
+    if c_lines.shape[0] != 2:
+        raise ValueError(f"getelm requires exactly 2 TLE lines, got {c_lines.shape[0]}")
+    return c_lines
 
 
 @wraparound(False)
@@ -610,7 +761,425 @@ def b1950() -> float:
     """
     return b1950_c()
 
+
+@cyice_found_exception_thrower
+def bodc2n_s(
+    int code,
+    int lenout = _default_len_out
+    ) -> tuple[str, bool] | str:
+    """
+    Scalar version of :py:meth:`~spiceypy.cyice.cyice.bodc2n`
+
+    Translate the SPICE integer code of a body into a common name
+    for that body.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/bodc2n_c.html
+
+    :param code: Integer ID code to be translated into a name.
+    :param lenout: Maximum length of output name.
+    :return:
+            A common name for the body identified by code,
+            Found flag (possibly)
+    """
+    cdef SpiceInt c_code = code
+    cdef SpiceInt c_lenout = lenout
+    cdef SpiceBoolean c_found = SPICEFALSE
+    # zero-filled and at least one byte, so the buffer is a valid, terminated
+    # string even when bodc2n_c signals SPICE(STRINGTOOSHORT) for a lenout
+    # below 2 and leaves it unwritten
+    cdef char* c_name = <char*> calloc(max(c_lenout, 1), sizeof(char))
+    if c_name == NULL:
+        raise MemoryError("Unable to allocate memory for name string in bodc2n.")
+    try:
+        bodc2n_c(
+            c_code,
+            c_lenout,
+            c_name,
+            &c_found
+        )
+        check_for_spice_error()
+        p_name = PyUnicode_DecodeUTF8(c_name, strlen(c_name), "replace")
+        return p_name, PyBool_FromLong(c_found)
+    finally:
+        free(c_name)
+
+
+@boundscheck(False)
+@wraparound(False)
+@cyice_found_exception_thrower
+def bodc2n_v(
+    codes: Int_N,
+    int lenout = _default_len_out
+    ) -> tuple[String_N, Found_N] | String_N:
+    """
+    Vectorized version of :py:meth:`~spiceypy.cyice.cyice.bodc2n`
+
+    Translate the SPICE integer codes of bodies into common names
+    for those bodies.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/bodc2n_c.html
+
+    :param codes: Integer ID codes to be translated into names.
+    :param lenout: Maximum length of output names.
+    :return:
+            Common names for the bodies identified by codes,
+            Found flags (possibly)
+    """
+    cdef const SpiceInt[::1] c_codes = np.asarray(codes).astype(np.int32, order='C', casting='same_kind', copy=False)
+    cdef Py_ssize_t i, n = c_codes.shape[0]
+    cdef SpiceInt c_lenout = lenout
+    # each row holds at least one byte so every row pointer stays in bounds,
+    # even when bodc2n_c signals SPICE(STRINGTOOSHORT) for a lenout below 2
+    cdef Py_ssize_t width = max(c_lenout, 1)
+    # initialize output arrays
+    cdef np.ndarray[np.uint8_t, ndim=2, mode='c'] p_names = np.zeros((n, width), dtype=np.uint8, order='C')
+    cdef np.uint8_t[:, ::1] c_names = p_names
+    # CSPICE writes a full SpiceBoolean per found flag, so the buffer must be int32
+    cdef np.ndarray[np.int32_t, ndim=1, mode='c'] p_found = np.empty(n, dtype=np.int32, order='C')
+    cdef np.int32_t[::1] c_found = p_found
+    with nogil:
+        for i in range(n):
+            bodc2n_c(
+                c_codes[i],
+                c_lenout,
+                <char*> &c_names[i, 0],
+                <SpiceBoolean *> &c_found[i]
+            )
+    check_for_spice_error()
+    # return values
+    py_names = _c_string_rows_to_unicode(p_names)
+    return py_names, p_found.astype(np.uint8)
+
+
+def bodc2n(
+    code: int | Int_N,
+    lenout: int = _default_len_out
+    ) -> tuple[str, bool] | str | tuple[String_N, Found_N] | String_N:
+    """
+    Translate the SPICE integer code of a body into a common name
+    for that body.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/bodc2n_c.html
+
+    :param code: Integer ID code(s) to be translated into a name.
+    :param lenout: Maximum length of output name.
+    :return:
+            A common name for the body identified by code,
+            Found flag(s) (possibly)
+    """
+    if is_scalar(code):
+        return bodc2n_s(code, lenout)
+    else:
+        return bodc2n_v(code, lenout)
+
+
+def bodfnd(
+    int body,
+    const char* item
+    ) -> bool:
+    """
+    Determine whether values exist for some item for any body
+    in the kernel pool.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/bodfnd_c.html
+
+    :param body: ID code of body.
+    :param item: Item to find ("RADII", "NUT_AMP_RA", etc.).
+    :return: True if the item is in the kernel pool, and is False if it is not.
+    """
+    cdef SpiceInt c_body = body
+    cdef SpiceBoolean c_found = bodfnd_c(
+        c_body,
+        item
+    )
+    check_for_spice_error()
+    return PyBool_FromLong(c_found)
+
+
+@cyice_found_exception_thrower
+def bodn2c_s(
+    const char* name
+    ) -> tuple[int, bool] | int:
+    """
+    Scalar version of :py:meth:`~spiceypy.cyice.cyice.bodn2c`
+
+    Translate the name of a body or object to the corresponding SPICE
+    integer ID code.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/bodn2c_c.html
+
+    :param name: Body name to be translated into a SPICE ID code.
+    :return:
+            SPICE integer ID code for the named body,
+            Found flag (possibly)
+    """
+    cdef SpiceInt c_code = 0
+    cdef SpiceBoolean c_found = SPICEFALSE
+    bodn2c_c(
+        name,
+        &c_code,
+        &c_found
+    )
+    check_for_spice_error()
+    return c_code, PyBool_FromLong(c_found)
+
+
+@boundscheck(False)
+@wraparound(False)
+@cyice_found_exception_thrower
+def bodn2c_v(
+    np.ndarray names
+    ) -> tuple[Int_N, Found_N] | Int_N:
+    """
+    Vectorized version of :py:meth:`~spiceypy.cyice.cyice.bodn2c`
+
+    Translate the names of bodies or objects to the corresponding SPICE
+    integer ID codes.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/bodn2c_c.html
+
+    :param names: Body names to be translated into SPICE ID codes.
+    :return:
+            SPICE integer ID codes for the named bodies,
+            Found flags (possibly)
+    """
+    if names.ndim != 1:
+        raise ValueError(f'in bodn2c_v, names had ndim {names.ndim}, expected a 1-D array of strings')
+    # initialize c variables
+    cdef Py_ssize_t i, n = names.shape[0]
+    # initialize output arrays
+    cdef np.ndarray[np.int32_t, ndim=1, mode='c'] p_codes = np.empty(n, dtype=np.int32, order='C')
+    cdef SpiceInt[::1] c_codes = p_codes
+    # CSPICE writes a full SpiceBoolean per found flag, so the buffer must be int32
+    cdef np.ndarray[np.int32_t, ndim=1, mode='c'] p_found = np.empty(n, dtype=np.int32, order='C')
+    cdef np.int32_t[::1] c_found = p_found
+    # one null-terminated row per string, owned by the buffer
+    cdef const unsigned char[:, ::1] c_rows = _c_string_rows(names)
+    with nogil:
+        for i in range(n):
+            bodn2c_c(
+                <const char*> &c_rows[i, 0],
+                &c_codes[i],
+                <SpiceBoolean *> &c_found[i]
+            )
+    check_for_spice_error()
+    return p_codes, p_found.astype(np.uint8)
+
+
+def bodn2c(
+    name: str | String_N
+    ) -> tuple[int, bool] | int | tuple[Int_N, Found_N] | Int_N:
+    """
+    Translate the name of a body or object to the corresponding SPICE
+    integer ID code.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/bodn2c_c.html
+
+    :param name: Body name(s) to be translated into a SPICE ID code.
+    :return:
+            SPICE integer ID code for the named body,
+            Found flag(s) (possibly)
+    """
+    s = scalar_string(name)
+    if s is not None:
+        return bodn2c_s(s)
+    else:
+        return bodn2c_v(name)
+
+
+def bodvrd(
+    const char* bodynm,
+    const char* item,
+    int maxn
+    ) -> tuple[int, Double_N]:
+    """
+    Fetch from the kernel pool the double precision values
+    of an item associated with a body.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/bodvrd_c.html
+
+    :param bodynm: Body name.
+    :param item:
+                Item for which values are desired,
+                ("RADII", "NUT_PREC_ANGLES", etc.)
+    :param maxn: Maximum number of values that may be returned.
+    :return: tuple of (dim, values), values holds the dim values returned
+    """
+    cdef SpiceInt c_maxn = maxn
+    cdef SpiceInt c_dim = 0
+    # at least one element, so the pointer handed to CSPICE is always valid;
+    # bodvrd_c signals SPICE(ARRAYTOOSMALL) itself when maxn cannot hold the item
+    cdef np.ndarray[np.double_t, ndim=1, mode='c'] p_values = np.empty(max(c_maxn, 1), dtype=np.double, order='C')
+    cdef np.double_t[::1] c_values = p_values
+    bodvrd_c(
+        bodynm,
+        item,
+        c_maxn,
+        &c_dim,
+        &c_values[0]
+    )
+    check_for_spice_error()
+    return c_dim, p_values[:c_dim]
+
+
 # C
+
+
+@cyice_found_exception_thrower
+def cidfrm_s(
+    int cent,
+    int lenout = _default_len_out
+    ) -> tuple[int, str, bool] | tuple[int, str]:
+    """
+    Scalar version of :py:meth:`~spiceypy.cyice.cyice.cidfrm`
+
+    Retrieve frame ID code and name to associate with a frame center.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/cidfrm_c.html
+
+    :param cent: An object to associate a frame with.
+    :param lenout: Available space in output string frname.
+    :return:
+            Frame ID code,
+            Name to associate with a frame center,
+            Found flag (possibly)
+    """
+    cdef SpiceInt c_cent = cent
+    cdef SpiceInt c_lenout = lenout
+    cdef SpiceInt c_frcode = 0
+    cdef SpiceBoolean c_found = SPICEFALSE
+    # zero-filled and at least one byte, so the buffer is a valid, terminated
+    # string even when cidfrm_c signals SPICE(STRINGTOOSHORT) for a lenout
+    # below 2 and leaves it unwritten
+    cdef char* c_frname = <char*> calloc(max(c_lenout, 1), sizeof(char))
+    if c_frname == NULL:
+        raise MemoryError("Unable to allocate memory for frame name string in cidfrm.")
+    try:
+        cidfrm_c(
+            c_cent,
+            c_lenout,
+            &c_frcode,
+            c_frname,
+            &c_found
+        )
+        check_for_spice_error()
+        p_frname = PyUnicode_DecodeUTF8(c_frname, strlen(c_frname), "replace")
+        return c_frcode, p_frname, PyBool_FromLong(c_found)
+    finally:
+        free(c_frname)
+
+
+@boundscheck(False)
+@wraparound(False)
+@cyice_found_exception_thrower
+def cidfrm_v(
+    cents: Int_N,
+    int lenout = _default_len_out
+    ) -> tuple[Int_N, String_N, Found_N] | tuple[Int_N, String_N]:
+    """
+    Vectorized version of :py:meth:`~spiceypy.cyice.cyice.cidfrm`
+
+    Retrieve frame ID codes and names to associate with frame centers.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/cidfrm_c.html
+
+    :param cents: Objects to associate frames with.
+    :param lenout: Available space in each output frame name.
+    :return:
+            Frame ID codes,
+            Names to associate with the frame centers,
+            Found flags (possibly)
+    """
+    cdef const SpiceInt[::1] c_cents = np.asarray(cents).astype(np.int32, order='C', casting='same_kind', copy=False)
+    cdef Py_ssize_t i, n = c_cents.shape[0]
+    cdef SpiceInt c_lenout = lenout
+    # each row holds at least one byte so every row pointer stays in bounds,
+    # even when cidfrm_c signals SPICE(STRINGTOOSHORT) for a lenout below 2
+    cdef Py_ssize_t width = max(c_lenout, 1)
+    # initialize output arrays
+    cdef np.ndarray[np.int32_t, ndim=1, mode='c'] p_frcodes = np.zeros(n, dtype=np.int32, order='C')
+    cdef SpiceInt[::1] c_frcodes = p_frcodes
+    cdef np.ndarray[np.uint8_t, ndim=2, mode='c'] p_frnames = np.zeros((n, width), dtype=np.uint8, order='C')
+    cdef unsigned char[:, ::1] c_frnames = p_frnames
+    # CSPICE writes a full SpiceBoolean per found flag, so the buffer must be int32
+    cdef np.ndarray[np.int32_t, ndim=1, mode='c'] p_found = np.empty(n, dtype=np.int32, order='C')
+    cdef np.int32_t[::1] c_found = p_found
+    with nogil:
+        for i in range(n):
+            cidfrm_c(
+                c_cents[i],
+                c_lenout,
+                &c_frcodes[i],
+                <char*> &c_frnames[i, 0],
+                <SpiceBoolean *> &c_found[i]
+            )
+    check_for_spice_error()
+    return p_frcodes, _c_string_rows_to_unicode(p_frnames), p_found.astype(np.uint8)
+
+
+def cidfrm(
+    cent: int | Int_N,
+    lenout: int = _default_len_out
+    ) -> tuple[int, str, bool] | tuple[int, str] | tuple[Int_N, String_N, Found_N] | tuple[Int_N, String_N]:
+    """
+    Retrieve frame ID code and name to associate with a frame center.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/cidfrm_c.html
+
+    :param cent: An object (or objects) to associate a frame with.
+    :param lenout: Available space in output string frname.
+    :return:
+            Frame ID code(s),
+            Name(s) to associate with a frame center,
+            Found flag(s) (possibly)
+    """
+    if is_scalar(cent):
+        return cidfrm_s(cent, lenout)
+    else:
+        return cidfrm_v(cent, lenout)
+
+
+def ckcov(
+    const char* ck,
+    int idcode,
+    bint needav,
+    const char* level,
+    double tol,
+    const char* timsys,
+    cover: stypes.SpiceCell | None = None
+    ) -> stypes.SpiceCell:
+    """
+    Find the coverage window for a specified object in a specified CK file.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/ckcov_c.html
+
+    :param ck: Name of CK file.
+    :param idcode: ID code of object.
+    :param needav: Flag indicating whether angular velocity is needed.
+    :param level: Coverage level: (SEGMENT OR INTERVAL)
+    :param tol: Tolerance in ticks.
+    :param timsys: Time system used to represent coverage.
+    :param cover: Window giving coverage for idcode; a new double cell of
+        20000 elements if not given, else unioned with the new coverage.
+    :return: coverage window for idcode
+    """
+    if cover is None:
+        cover = stypes.SPICEDOUBLE_CELL(20000)
+    cdef SpiceCell* c_cover = <SpiceCell*> _struct_ptr(cover, stypes.SpiceCell)
+    cdef SpiceInt c_idcode = idcode
+    cdef SpiceBoolean c_needav = SPICETRUE if needav else SPICEFALSE
+    with nogil:
+        ckcov_c(
+            ck,
+            c_idcode,
+            c_needav,
+            level,
+            tol,
+            timsys,
+            c_cover
+        )
+    check_for_spice_error()
+    return cover
 
 
 @boundscheck(False)
@@ -877,6 +1446,29 @@ def ckgpav(
         return ckgpav_v(inst, sclkdp, tol, ref)
 
 
+def ckobj(
+    const char* ck,
+    out_cell: stypes.SpiceCell | None = None
+    ) -> stypes.SpiceCell:
+    """
+    Find the set of ID codes of all objects in a specified CK file.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/ckobj_c.html
+
+    :param ck: Name of CK file.
+    :param out_cell: Set of ID codes of objects in the file; a new int cell
+        of 1000 elements if not given, else the codes are added to it.
+    :return: Set of ID codes of objects in the file.
+    """
+    if out_cell is None:
+        out_cell = stypes.SPICEINT_CELL(1000)
+    cdef SpiceCell* c_ids = <SpiceCell*> _struct_ptr(out_cell, stypes.SpiceCell)
+    with nogil:
+        ckobj_c(ck, c_ids)
+    check_for_spice_error()
+    return out_cell
+
+
 def clight() -> float:
     """
     Return the speed of light in a vacuum (IAU official value, in km/sec).
@@ -886,6 +1478,123 @@ def clight() -> float:
     :return: The function returns the speed of light in vacuum (km/sec).
     """
     return clight_c()
+
+
+@cyice_found_exception_thrower
+def cnmfrm_s(
+    const char* cname,
+    int lenout = _default_len_out
+    ) -> tuple[int, str, bool] | tuple[int, str]:
+    """
+    Scalar version of :py:meth:`~spiceypy.cyice.cyice.cnmfrm`
+
+    Retrieve frame ID code and name to associate with an object.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/cnmfrm_c.html
+
+    :param cname: Name of the object to find a frame for.
+    :param lenout: Maximum length available for frame name.
+    :return:
+            The ID code of the frame associated with cname,
+            The name of the frame with ID frcode,
+            Found flag (possibly)
+    """
+    cdef SpiceInt c_lenout = lenout
+    cdef SpiceInt c_frcode = 0
+    cdef SpiceBoolean c_found = SPICEFALSE
+    # zero-filled and at least one byte, so the buffer is a valid, terminated
+    # string even when cnmfrm_c signals SPICE(STRINGTOOSHORT) for a lenout
+    # below 2 and leaves it unwritten
+    cdef char* c_frname = <char*> calloc(max(c_lenout, 1), sizeof(char))
+    if c_frname == NULL:
+        raise MemoryError("Unable to allocate memory for frame name string in cnmfrm.")
+    try:
+        cnmfrm_c(
+            cname,
+            c_lenout,
+            &c_frcode,
+            c_frname,
+            &c_found
+        )
+        check_for_spice_error()
+        p_frname = PyUnicode_DecodeUTF8(c_frname, strlen(c_frname), "replace")
+        return c_frcode, p_frname, PyBool_FromLong(c_found)
+    finally:
+        free(c_frname)
+
+
+@boundscheck(False)
+@wraparound(False)
+@cyice_found_exception_thrower
+def cnmfrm_v(
+    np.ndarray cnames,
+    int lenout = _default_len_out
+    ) -> tuple[Int_N, String_N, Found_N] | tuple[Int_N, String_N]:
+    """
+    Vectorized version of :py:meth:`~spiceypy.cyice.cyice.cnmfrm`
+
+    Retrieve frame ID codes and names to associate with objects.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/cnmfrm_c.html
+
+    :param cnames: Names of the objects to find frames for.
+    :param lenout: Maximum length available for each frame name.
+    :return:
+            The ID codes of the frames associated with cnames,
+            The names of those frames,
+            Found flags (possibly)
+    """
+    if cnames.ndim != 1:
+        raise ValueError(f'in cnmfrm_v, cnames had ndim {cnames.ndim}, expected a 1-D array of strings')
+    cdef Py_ssize_t i, n = cnames.shape[0]
+    cdef SpiceInt c_lenout = lenout
+    # each row holds at least one byte so every row pointer stays in bounds,
+    # even when cnmfrm_c signals SPICE(STRINGTOOSHORT) for a lenout below 2
+    cdef Py_ssize_t width = max(c_lenout, 1)
+    # one null-terminated row per input string, owned by the buffer
+    cdef const unsigned char[:, ::1] c_rows = _c_string_rows(cnames)
+    # initialize output arrays
+    cdef np.ndarray[np.int32_t, ndim=1, mode='c'] p_frcodes = np.zeros(n, dtype=np.int32, order='C')
+    cdef SpiceInt[::1] c_frcodes = p_frcodes
+    cdef np.ndarray[np.uint8_t, ndim=2, mode='c'] p_frnames = np.zeros((n, width), dtype=np.uint8, order='C')
+    cdef unsigned char[:, ::1] c_frnames = p_frnames
+    # CSPICE writes a full SpiceBoolean per found flag, so the buffer must be int32
+    cdef np.ndarray[np.int32_t, ndim=1, mode='c'] p_found = np.empty(n, dtype=np.int32, order='C')
+    cdef np.int32_t[::1] c_found = p_found
+    with nogil:
+        for i in range(n):
+            cnmfrm_c(
+                <const char*> &c_rows[i, 0],
+                c_lenout,
+                &c_frcodes[i],
+                <char*> &c_frnames[i, 0],
+                <SpiceBoolean *> &c_found[i]
+            )
+    check_for_spice_error()
+    return p_frcodes, _c_string_rows_to_unicode(p_frnames), p_found.astype(np.uint8)
+
+
+def cnmfrm(
+    cname: str | String_N,
+    lenout: int = _default_len_out
+    ) -> tuple[int, str, bool] | tuple[int, str] | tuple[Int_N, String_N, Found_N] | tuple[Int_N, String_N]:
+    """
+    Retrieve frame ID code and name to associate with an object.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/cnmfrm_c.html
+
+    :param cname: Name(s) of the object(s) to find a frame for.
+    :param lenout: Maximum length available for frame name.
+    :return:
+            The ID code(s) of the frame associated with cname,
+            The name(s) of the frame with ID frcode,
+            Found flag(s) (possibly)
+    """
+    s = scalar_string(cname)
+    if s is not None:
+        return cnmfrm_s(s, lenout)
+    else:
+        return cnmfrm_v(cname, lenout)
 
 
 @boundscheck(False)
@@ -1459,6 +2168,328 @@ def dpr() -> float:
     return dpr_c()
 
 
+def dskobj(
+    const char* dsk,
+    bodids: stypes.SpiceCell | None = None
+    ) -> stypes.SpiceCell:
+    """
+    Find the set of body ID codes of all objects for which
+    topographic data are provided in a specified DSK file.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/dskobj_c.html
+
+    :param dsk: Name of DSK file.
+    :param bodids: Set of ID codes of objects in the file; a new int cell of
+        10000 elements if not given, else the codes are added to it.
+    :return: Set of ID codes of objects in the file.
+    """
+    if bodids is None:
+        bodids = stypes.SPICEINT_CELL(10000)
+    cdef SpiceCell* c_bodids = <SpiceCell*> _struct_ptr(bodids, stypes.SpiceCell)
+    with nogil:
+        dskobj_c(dsk, c_bodids)
+    check_for_spice_error()
+    return bodids
+
+
+@boundscheck(False)
+@wraparound(False)
+def dskp02(
+    int handle,
+    dladsc: stypes.SpiceDLADescr,
+    int start,
+    int room
+    ) -> Int_N_3:
+    """
+    Fetch triangular plates from a type 2 DSK segment.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/dskp02_c.html
+
+    :param handle: DSK file handle.
+    :param dladsc: DLA descriptor.
+    :param start: Start index.
+    :param room: Amount of room in output array.
+    :return: Array containing plates.
+    """
+    cdef const SpiceDLADescr* c_dladsc = <SpiceDLADescr*> _struct_ptr(dladsc, stypes.SpiceDLADescr)
+    cdef SpiceInt c_handle = handle
+    cdef SpiceInt c_start = start
+    cdef SpiceInt c_room = room
+    cdef SpiceInt c_n = 0
+    # at least one row, so the pointer is valid when dskp02_c signals
+    # SPICE(VALUEOUTOFRANGE) for a room below 1; it writes at most room plates
+    cdef np.ndarray[np.int32_t, ndim=2, mode='c'] p_plates = np.zeros((max(c_room, 1), 3), dtype=np.int32, order='C')
+    cdef SpiceInt[:, ::1] c_plates = p_plates
+    with nogil:
+        dskp02_c(
+            c_handle,
+            c_dladsc,
+            c_start,
+            c_room,
+            &c_n,
+            <SpiceInt (*)[3]> &c_plates[0, 0]
+        )
+    check_for_spice_error()
+    return p_plates[:c_n]
+
+
+def dsksrf(
+    const char* dsk,
+    int bodyid,
+    srfids: stypes.SpiceCell | None = None
+    ) -> stypes.SpiceCell:
+    """
+    Find the set of surface ID codes for all surfaces associated with
+    a given body in a specified DSK file.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/dsksrf_c.html
+
+    :param dsk: Name of DSK file.
+    :param bodyid: Integer body ID code.
+    :param srfids: Set of ID codes of surfaces in the file; a new int cell of
+        10000 elements if not given, else the codes are added to it.
+    :return: Set of ID codes of surfaces in the file.
+    """
+    if srfids is None:
+        srfids = stypes.SPICEINT_CELL(10000)
+    cdef SpiceCell* c_srfids = <SpiceCell*> _struct_ptr(srfids, stypes.SpiceCell)
+    cdef SpiceInt c_bodyid = bodyid
+    with nogil:
+        dsksrf_c(dsk, c_bodyid, c_srfids)
+    check_for_spice_error()
+    return srfids
+
+
+@boundscheck(False)
+@wraparound(False)
+def dskv02(
+    int handle,
+    dladsc: stypes.SpiceDLADescr,
+    int start,
+    int room
+    ) -> Vector_N:
+    """
+    Fetch vertices from a type 2 DSK segment.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/dskv02_c.html
+
+    :param handle: DSK file handle.
+    :param dladsc: DLA descriptor.
+    :param start: Start index.
+    :param room: Amount of room in output array.
+    :return: Array containing vertices.
+    """
+    cdef const SpiceDLADescr* c_dladsc = <SpiceDLADescr*> _struct_ptr(dladsc, stypes.SpiceDLADescr)
+    cdef SpiceInt c_handle = handle
+    cdef SpiceInt c_start = start
+    cdef SpiceInt c_room = room
+    cdef SpiceInt c_n = 0
+    # at least one row, so the pointer is valid when dskv02_c signals
+    # SPICE(VALUEOUTOFRANGE) for a room below 1; it writes at most room vertices
+    cdef np.ndarray[np.double_t, ndim=2, mode='c'] p_vrtces = np.zeros((max(c_room, 1), 3), dtype=np.double, order='C')
+    cdef np.double_t[:, ::1] c_vrtces = p_vrtces
+    with nogil:
+        dskv02_c(
+            c_handle,
+            c_dladsc,
+            c_start,
+            c_room,
+            &c_n,
+            <SpiceDouble (*)[3]> &c_vrtces[0, 0]
+        )
+    check_for_spice_error()
+    return p_vrtces[:c_n]
+
+
+@boundscheck(False)
+@wraparound(False)
+@cyice_found_exception_thrower
+def dskxsi(
+    pri: bool,
+    const char* target,
+    srflst: Int_N,
+    double et,
+    const char* fixref,
+    vertex: Vector,
+    raydir: Vector
+    ) -> tuple[Vector, int, stypes.SpiceDLADescr, stypes.SpiceDSKDescr, Double_N, Int_N, bool] | tuple[Vector, int, stypes.SpiceDLADescr, stypes.SpiceDSKDescr, Double_N, Int_N]:
+    """
+    Compute a ray-surface intercept using data provided by
+    multiple loaded DSK segments. Return information about
+    the source of the data defining the surface on which the
+    intercept was found: DSK handle, DLA and DSK descriptors,
+    and DSK data type-dependent parameters.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/dskxsi_c.html
+
+    :param pri: Data prioritization flag.
+    :param target: Target body name.
+    :param srflst: Surface ID list.
+    :param et: Epoch, expressed as seconds past J2000 TDB.
+    :param fixref: Name of target body-fixed reference frame.
+    :param vertex: Vertex of ray.
+    :param raydir: Direction vector of ray.
+    :return:
+            Intercept point,
+            Handle of segment contributing surface data,
+            DLA descriptor of that segment,
+            DSK descriptor of that segment,
+            Double precision component of source info,
+            Integer component of source info,
+            Found flag (possibly)
+    """
+    cdef SpiceBoolean c_pri = SPICETRUE if pri else SPICEFALSE
+    cdef np.ndarray p_srflst = _as_surface_list(srflst)
+    cdef SpiceInt c_nsurf = p_srflst.shape[0]
+    # srflst is often empty (all surfaces), which a memoryview cannot take an
+    # element address of; NumPy's data pointer is valid even then
+    cdef const SpiceInt* c_srflst = <const SpiceInt*> np.PyArray_DATA(p_srflst)
+    cdef const np.double_t[::1] c_vertex = _as_double_array(vertex, 1)
+    cdef const np.double_t[::1] c_raydir = _as_double_array(raydir, 1)
+    _check_dim(c_vertex.shape[0], 3, "vertex")
+    _check_dim(c_raydir.shape[0], 3, "raydir")
+    # outputs; the dc and ic sizes come from SpiceDSK.h
+    cdef np.ndarray[np.double_t, ndim=1, mode='c'] p_xpt = np.zeros(3, dtype=np.double, order='C')
+    cdef np.double_t[::1] c_xpt = p_xpt
+    cdef np.ndarray[np.double_t, ndim=1, mode='c'] p_dc = np.zeros(SPICE_DSKXSI_DCSIZE, dtype=np.double, order='C')
+    cdef np.double_t[::1] c_dc = p_dc
+    cdef np.ndarray[np.int32_t, ndim=1, mode='c'] p_ic = np.zeros(SPICE_DSKXSI_ICSIZE, dtype=np.int32, order='C')
+    cdef SpiceInt[::1] c_ic = p_ic
+    cdef SpiceInt c_handle = 0
+    # CSPICE writes the descriptors straight into these ctypes objects
+    p_dladsc = stypes.SpiceDLADescr()
+    p_dskdsc = stypes.SpiceDSKDescr()
+    cdef SpiceDLADescr* c_dladsc = <SpiceDLADescr*> _struct_ptr(p_dladsc, stypes.SpiceDLADescr)
+    cdef SpiceDSKDescr* c_dskdsc = <SpiceDSKDescr*> _struct_ptr(p_dskdsc, stypes.SpiceDSKDescr)
+    cdef SpiceBoolean c_found = SPICEFALSE
+    with nogil:
+        dskxsi_c(
+            c_pri,
+            target,
+            c_nsurf,
+            c_srflst,
+            et,
+            fixref,
+            &c_vertex[0],
+            &c_raydir[0],
+            SPICE_DSKXSI_DCSIZE,
+            SPICE_DSKXSI_ICSIZE,
+            &c_xpt[0],
+            &c_handle,
+            c_dladsc,
+            c_dskdsc,
+            &c_dc[0],
+            &c_ic[0],
+            &c_found
+        )
+    check_for_spice_error()
+    return (
+        p_xpt,
+        c_handle,
+        p_dladsc,
+        p_dskdsc,
+        p_dc,
+        p_ic,
+        PyBool_FromLong(c_found),
+    )
+
+
+@boundscheck(False)
+@wraparound(False)
+def dskxv(
+    pri: bool,
+    const char* target,
+    srflst: Int_N,
+    double et,
+    const char* fixref,
+    vtxarr: Vector_N,
+    dirarr: Vector_N
+    ) -> tuple[Vector_N, Found_N]:
+    """
+    Compute ray-surface intercepts for a set of rays, using data
+    provided by multiple loaded DSK segments.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/dskxv_c.html
+
+    :param pri: Data prioritization flag.
+    :param target: Target body name.
+    :param srflst: Surface ID list.
+    :param et: Epoch, expressed as seconds past J2000 TDB.
+    :param fixref: Name of target body-fixed reference frame.
+    :param vtxarr: Array of vertices of rays.
+    :param dirarr: Array of direction vectors of rays.
+    :return: Intercept point array and Found flag array.
+    """
+    cdef SpiceBoolean c_pri = SPICETRUE if pri else SPICEFALSE
+    cdef np.ndarray p_srflst = _as_surface_list(srflst)
+    cdef SpiceInt c_nsurf = p_srflst.shape[0]
+    # srflst is often empty (all surfaces), which a memoryview cannot take an
+    # element address of; NumPy's data pointer is valid even then
+    cdef const SpiceInt* c_srflst = <const SpiceInt*> np.PyArray_DATA(p_srflst)
+    cdef np.ndarray p_vtxarr = _as_double_array(vtxarr, 2)
+    cdef np.ndarray p_dirarr = _as_double_array(dirarr, 2)
+    _check_dim(p_vtxarr.shape[1], 3, "vtxarr")
+    _check_dim(p_dirarr.shape[1], 3, "dirarr")
+    cdef Py_ssize_t n = p_vtxarr.shape[0]
+    _check_same_len(n, p_dirarr.shape[0], "vtxarr", "dirarr")
+    cdef SpiceInt c_nrays = n
+    # no rays is passed on for dskxv_c to signal SPICE(INVALIDCOUNT); a
+    # memoryview cannot take an element address of an empty array
+    cdef const void* c_vtxarr = np.PyArray_DATA(p_vtxarr)
+    cdef const void* c_dirarr = np.PyArray_DATA(p_dirarr)
+    # outputs hold at least one row, so the pointers are valid even when
+    # dskxv_c signals SPICE(INVALIDCOUNT) for no rays
+    cdef np.ndarray[np.double_t, ndim=2, mode='c'] p_xptarr = np.zeros((max(n, 1), 3), dtype=np.double, order='C')
+    # CSPICE writes a full SpiceBoolean per found flag, so the buffer must be int32
+    cdef np.ndarray[np.int32_t, ndim=1, mode='c'] p_fndarr = np.zeros(max(n, 1), dtype=np.int32, order='C')
+    cdef np.double_t[:, ::1] c_xptarr = p_xptarr
+    cdef np.int32_t[::1] c_fndarr = p_fndarr
+    with nogil:
+        dskxv_c(
+            c_pri,
+            target,
+            c_nsurf,
+            c_srflst,
+            et,
+            fixref,
+            c_nrays,
+            c_vtxarr,
+            c_dirarr,
+            <SpiceDouble (*)[3]> &c_xptarr[0, 0],
+            <SpiceBoolean*> &c_fndarr[0]
+        )
+    check_for_spice_error()
+    return p_xptarr[:n], p_fndarr[:n].astype(np.uint8)
+
+
+def dskz02(
+    int handle,
+    dladsc: stypes.SpiceDLADescr
+    ) -> tuple[int, int]:
+    """
+    Return plate model size parameters---plate count and
+    vertex count---for a type 2 DSK segment.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/dskz02_c.html
+
+    :param handle: DSK file handle.
+    :param dladsc: DLA descriptor.
+    :return: Number of vertices, Number of plates.
+    """
+    cdef const SpiceDLADescr* c_dladsc = <SpiceDLADescr*> _struct_ptr(dladsc, stypes.SpiceDLADescr)
+    cdef SpiceInt c_handle = handle
+    cdef SpiceInt c_nv = 0
+    cdef SpiceInt c_np = 0
+    dskz02_c(
+        c_handle,
+        c_dladsc,
+        &c_nv,
+        &c_np
+    )
+    check_for_spice_error()
+    return c_nv, c_np
+
+
 # E
 
 
@@ -1552,8 +2583,6 @@ def et2lst_v(
     cdef int c_body = body
     cdef double c_lon = lon
     # initialize output arrays
-    p_np_s_dtype = np.dtype(('S', TIMELEN))
-    p_np_u_dtype = np.dtype(('U', TIMELEN))
     cdef np.ndarray[np.int32_t, ndim=1, mode='c'] p_hrs = np.empty(n, dtype=np.int32, order='C')
     cdef np.ndarray[np.int32_t, ndim=1, mode='c'] p_mns = np.empty(n, dtype=np.int32, order='C')
     cdef np.ndarray[np.int32_t, ndim=1, mode='c'] p_scs = np.empty(n, dtype=np.int32, order='C')
@@ -1584,10 +2613,8 @@ def et2lst_v(
             )
     check_for_spice_error()
     # return values
-    py_times = p_times.view(p_np_s_dtype).reshape(n)
-    py_times = np.char.rstrip(py_times).astype(p_np_u_dtype)
-    py_ampms = p_ampms.view(p_np_s_dtype).reshape(n)
-    py_ampms = np.char.rstrip(py_ampms).astype(p_np_u_dtype)
+    py_times = _c_string_rows_to_unicode(p_times)
+    py_ampms = _c_string_rows_to_unicode(p_ampms)
     return p_hrs, p_mns, p_scs, py_times, py_ampms
 
 
@@ -1683,11 +2710,8 @@ def et2utc_v(
     # convert the strings to pointers once
     cdef const char* c_format_str = format_str
     # initialize output arrays
-    p_np_s_dtype = np.dtype(('S', TIMELEN))
-    p_np_u_dtype = np.dtype(('U', TIMELEN))
     cdef np.ndarray[np.uint8_t, ndim=2, mode='c'] p_utcstr = np.zeros((n, TIMELEN), dtype=np.uint8, order='C')
     cdef np.uint8_t[:, ::1] c_utcstr = p_utcstr
-    cdef char* base = <char*> &c_utcstr[0, 0]
     # main loop
     with nogil:
         for i in range(n):
@@ -1696,12 +2720,11 @@ def et2utc_v(
                 c_format_str,
                 c_prec,
                 TIMELEN,
-                base + i*TIMELEN,
+                <char*> &c_utcstr[i, 0],
             )
     check_for_spice_error()
     # return values
-    py_utcstr = p_utcstr.view(p_np_s_dtype).reshape(n)
-    py_utcstr = np.char.rstrip(py_utcstr).astype(p_np_u_dtype)
+    py_utcstr = _c_string_rows_to_unicode(p_utcstr)
     return py_utcstr
 
 
@@ -1777,22 +2800,18 @@ def etcal_v(
     cdef Py_ssize_t i, n = c_ets.shape[0]
     # Allocate a 2D buffer of shape (n, TIMELEN) with dtype np.uint8; etcal_c
     # silently truncates output that does not fit (e.g. B.C. or 5 digit years)
-    p_np_s_dtype = np.dtype(('S', TIMELEN))
-    p_np_u_dtype = np.dtype(('U', TIMELEN))
     cdef np.ndarray[np.uint8_t, ndim=2, mode='c'] p_results = np.zeros((n, TIMELEN), dtype=np.uint8, order='C')
     cdef np.uint8_t[:, ::1] c_results = p_results
-    cdef char* base = <char*> &c_results[0, 0]
     with nogil:
         for i in range(n):
             etcal_c(
                 c_ets[i],
                 TIMELEN,
-                base + i*TIMELEN
+                <char*> &c_results[i, 0]
             )
     check_for_spice_error()
     # return values
-    py_results = p_results.view(p_np_s_dtype).reshape(n)
-    py_results = np.char.rstrip(py_results).astype(p_np_u_dtype)
+    py_results = _c_string_rows_to_unicode(p_results)
     return py_results
 
 
@@ -2233,6 +3252,93 @@ def furnsh(
 
 
 # G
+
+@cyice_found_exception_thrower
+def gcpool(
+    const char* name,
+    int start,
+    int room,
+    int lenout = _default_len_out
+    ) -> tuple[String_N, bool] | String_N:
+    """
+    Return the character value of a kernel variable from the kernel pool.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/gcpool_c.html
+
+    :param name: Name of the variable whose value is to be returned.
+    :param start: Which component to start retrieving for name.
+    :param room: The largest number of values to return.
+    :param lenout: The length of the output string.
+    :return:
+            Values associated with name,
+            Found flag (possibly)
+    """
+    cdef SpiceInt c_start = start
+    cdef SpiceInt c_room = room
+    cdef SpiceInt c_lenout = lenout
+    cdef SpiceInt c_n = 0
+    cdef SpiceBoolean c_found = SPICEFALSE
+    # at least one row of at least one byte, so the pointer handed to CSPICE is
+    # always valid; gcpool_c signals SPICE(BADARRAYSIZE) for a room below 1 and
+    # SPICE(STRINGTOOSHORT) for a lenout below 2 without writing to cvals
+    cdef Py_ssize_t rows = max(c_room, 1)
+    cdef Py_ssize_t width = max(c_lenout, 1)
+    # zero-filled, so every row is a terminated string
+    cdef np.ndarray[np.uint8_t, ndim=2, mode='c'] p_cvals = np.zeros((rows, width), dtype=np.uint8, order='C')
+    cdef np.uint8_t[:, ::1] c_cvals = p_cvals
+    gcpool_c(
+        name,
+        c_start,
+        c_room,
+        c_lenout,
+        &c_n,
+        <void *> &c_cvals[0, 0],
+        &c_found
+    )
+    check_for_spice_error()
+    # return only the c_n rows CSPICE wrote
+    py_cvals = _c_string_rows_to_unicode(p_cvals[:c_n])
+    return py_cvals, PyBool_FromLong(c_found)
+
+
+@cyice_found_exception_thrower
+def gdpool(
+    const char* name,
+    int start,
+    int room
+    ) -> tuple[Double_N, bool] | Double_N:
+    """
+    Return the d.p. value of a kernel variable from the kernel pool.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/gdpool_c.html
+
+    :param name: Name of the variable whose value is to be returned.
+    :param start: Which component to start retrieving for name.
+    :param room: The largest number of values to return.
+    :return:
+            Values associated with name,
+            Found flag (possibly)
+    """
+    cdef SpiceInt c_start = start
+    cdef SpiceInt c_room = room
+    cdef SpiceInt c_n = 0
+    cdef SpiceBoolean c_found = SPICEFALSE
+    # at least one element, so the pointer handed to CSPICE is always valid;
+    # gdpool_c signals SPICE(BADARRAYSIZE) itself for a room below 1
+    cdef np.ndarray[np.double_t, ndim=1, mode='c'] p_values = np.empty(max(c_room, 1), dtype=np.double, order='C')
+    cdef np.double_t[::1] c_values = p_values
+    gdpool_c(
+        name,
+        c_start,
+        c_room,
+        &c_n,
+        &c_values[0],
+        &c_found
+    )
+    check_for_spice_error()
+    return p_values[:c_n], PyBool_FromLong(c_found)
+
+
 @boundscheck(False)
 cpdef np.ndarray[np.double_t, ndim=1, mode='c'] georec_s(
     double lon,
@@ -2364,8 +3470,8 @@ cpdef tuple[float, np.ndarray] getelm_s(
     cdef double c_epoch = 0.0
     cdef np.ndarray[np.double_t, ndim=1, mode='c'] p_elems = np.empty(10, dtype=np.double, order='C')
     cdef np.double_t[::1] c_elems = p_elems
-    # ge the char memory view
-    cdef const char[:,::1] c_lines = make_char_array(lines, TLELEN)
+    # get the char memory view, validated to hold exactly one pair of lines
+    cdef const char[:,::1] c_lines = make_tle_array(lines)
     cdef const char* c_lines_ptr = &c_lines[0,0]
     # now call getelm
     getelm_c(
@@ -2395,7 +3501,7 @@ def getelm_v(
     https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/getelm_c.html
 
     :param frstyr: Year of earliest representable two-line elements.
-    :param lines: A array of pairs of "lines" containing two-line elements, shape is (2*n_pairs,70).
+    :param lines: An array of pairs of "lines" containing two-line elements, shape is (n_pairs, 2).
     :return:
             The epoch of the elements in seconds past J2000,
             The elements converted to SPICE units (see naif docs for units).
@@ -2403,6 +3509,7 @@ def getelm_v(
     # allocate outputs
     cdef const SpiceInt[::1] c_frstyr = np.asarray(frstyr).astype(np.int32, order='C', casting='same_kind', copy=False)
     cdef Py_ssize_t i, n = c_frstyr.shape[0]
+    _check_same_len(n, lines.shape[0], "frstyr", "lines")
     cdef np.ndarray[np.double_t, ndim=1, mode='c'] p_epochs = np.empty(n, dtype=np.double, order='C')
     cdef np.double_t[::1] c_epochs = p_epochs
     cdef np.ndarray[np.double_t, ndim=2, mode='c'] p_elems = np.empty((n,10), dtype=np.double, order='C')
@@ -2412,7 +3519,7 @@ def getelm_v(
     cdef char* c_lines_ptr 
     # now call getelm in loop
     for i in range(n):
-        c_lines = make_char_array(lines[i], TLELEN)
+        c_lines = make_tle_array(lines[i])
         c_lines_ptr = &c_lines[0, 0]
         getelm_c(
             c_frstyr[i],
@@ -2438,7 +3545,8 @@ def getelm(
     https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/getelm_c.html
 
     :param frstyr: Year of earliest representable two-line elements.
-    :param lines: A array of pairs of "lines" containing two-line elements, shape is (2*n_pairs,70).
+    :param lines: A pair of "lines" (shape (2,)) when frstyr is a scalar,
+                  or an array of pairs of "lines" (shape (n_pairs, 2)) when frstyr is an array.
     :return:
             The epoch of the elements in seconds past J2000,
             The elements converted to SPICE units (see naif docs for units).
@@ -2447,6 +3555,127 @@ def getelm(
         return getelm_s(frstyr, lines)
     else:
         return getelm_v(frstyr, lines)
+
+
+def getfov(
+    int instid,
+    int room,
+    int shapelen = _default_len_out,
+    int framelen = _default_len_out
+    ) -> tuple[str, str, Vector, int, Vector_N]:
+    """
+    This routine returns the field-of-view (FOV) parameters for a
+    specified instrument.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/getfov_c.html
+
+    :param instid: NAIF ID of an instrument.
+    :param room: Maximum number of vectors that can be returned.
+    :param shapelen: Space available in the string shape.
+    :param framelen: Space available in the string frame.
+    :return:
+            Instrument FOV shape,
+            Name of the frame in which FOV vectors are defined,
+            Boresight vector,
+            Number of boundary vectors returned,
+            FOV boundary vectors.
+    """
+    cdef SpiceInt c_instid = instid
+    cdef SpiceInt c_room = room
+    cdef SpiceInt c_shapelen = shapelen
+    cdef SpiceInt c_framelen = framelen
+    cdef SpiceInt c_n = 0
+    # outputs hold at least one element (and the strings at least one byte),
+    # so every pointer handed to CSPICE is valid; getfov_c signals
+    # SPICE(STRINGTOOSHORT) for a length below 2 without writing, and
+    # SPICE(BOUNDARYTOOBIG) before writing more than room vectors
+    cdef unsigned char[::1] p_shape = np.zeros(max(c_shapelen, 1), dtype=np.uint8)
+    cdef unsigned char[::1] p_frame = np.zeros(max(c_framelen, 1), dtype=np.uint8)
+    cdef char* c_shape = <char*> &p_shape[0]
+    cdef char* c_frame = <char*> &p_frame[0]
+    cdef np.ndarray[np.double_t, ndim=1, mode='c'] p_bsight = np.empty(3, dtype=np.double, order='C')
+    cdef np.double_t[::1] c_bsight = p_bsight
+    cdef np.ndarray[np.double_t, ndim=2, mode='c'] p_bounds = np.empty((max(c_room, 1), 3), dtype=np.double, order='C')
+    cdef np.double_t[:, ::1] c_bounds = p_bounds
+    getfov_c(
+        c_instid,
+        c_room,
+        c_shapelen,
+        c_framelen,
+        c_shape,
+        c_frame,
+        &c_bsight[0],
+        &c_n,
+        <SpiceDouble (*)[3]> &c_bounds[0, 0]
+    )
+    check_for_spice_error()
+    return (
+        PyUnicode_DecodeUTF8(c_shape, strlen(c_shape), "replace"),
+        PyUnicode_DecodeUTF8(c_frame, strlen(c_frame), "replace"),
+        p_bsight,
+        c_n,
+        p_bounds[:c_n],
+    )
+
+
+def getfvn(
+    const char* inst,
+    int room,
+    int shapelen = _default_len_out,
+    int framelen = _default_len_out
+    ) -> tuple[str, str, Vector, int, Vector_N]:
+    """
+    Return the field-of-view (FOV) parameters for a specified
+    instrument. The instrument is specified by name.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/getfvn_c.html
+
+    :param inst: Name of an instrument.
+    :param room: Maximum number of vectors that can be returned.
+    :param shapelen: Space available in the string shape.
+    :param framelen: Space available in the string frame.
+    :return:
+            Instrument FOV shape,
+            Name of the frame in which FOV vectors are defined,
+            Boresight vector,
+            Number of boundary vectors returned,
+            FOV boundary vectors.
+    """
+    cdef SpiceInt c_room = room
+    cdef SpiceInt c_shapelen = shapelen
+    cdef SpiceInt c_framelen = framelen
+    cdef SpiceInt c_n = 0
+    # outputs hold at least one element (and the strings at least one byte),
+    # so every pointer handed to CSPICE is valid; getfvn_c signals
+    # SPICE(STRINGTOOSHORT) for a length below 2 without writing, and
+    # SPICE(BOUNDARYTOOBIG) before writing more than room vectors
+    cdef unsigned char[::1] p_shape = np.zeros(max(c_shapelen, 1), dtype=np.uint8)
+    cdef unsigned char[::1] p_frame = np.zeros(max(c_framelen, 1), dtype=np.uint8)
+    cdef char* c_shape = <char*> &p_shape[0]
+    cdef char* c_frame = <char*> &p_frame[0]
+    cdef np.ndarray[np.double_t, ndim=1, mode='c'] p_bsight = np.empty(3, dtype=np.double, order='C')
+    cdef np.double_t[::1] c_bsight = p_bsight
+    cdef np.ndarray[np.double_t, ndim=2, mode='c'] p_bounds = np.empty((max(c_room, 1), 3), dtype=np.double, order='C')
+    cdef np.double_t[:, ::1] c_bounds = p_bounds
+    getfvn_c(
+        inst,
+        c_room,
+        c_shapelen,
+        c_framelen,
+        c_shape,
+        c_frame,
+        &c_bsight[0],
+        &c_n,
+        <SpiceDouble (*)[3]> &c_bounds[0, 0]
+    )
+    check_for_spice_error()
+    return (
+        PyUnicode_DecodeUTF8(c_shape, strlen(c_shape), "replace"),
+        PyUnicode_DecodeUTF8(c_frame, strlen(c_frame), "replace"),
+        p_bsight,
+        c_n,
+        p_bounds[:c_n],
+    )
 
 
 cpdef str getmsg(
@@ -2467,9 +3696,13 @@ cpdef str getmsg(
     cdef Py_ssize_t length = _default_len_out
     cdef const char* c_option = option
     cdef int c_lenout = lenout
-    if c_lenout <= 0:
-        raise ValueError("lenout must be positive")
-    cdef char* c_msgstr = <char*> malloc((lenout) * sizeof(char))
+    # getmsg_c needs room for one character plus the null terminator; with less
+    # (or an empty option) it returns without writing to msg at all
+    if c_lenout < 2:
+        raise ValueError("lenout must be at least 2")
+    # zero-filled so the buffer is always null-terminated, even when getmsg_c
+    # leaves msg unwritten (e.g. an invalid or empty option)
+    cdef char* c_msgstr = <char*> calloc(lenout, sizeof(char))
     if c_msgstr == NULL:
         raise MemoryError("Unable to allocate memory for traceback string in getmsg.")
     try:
@@ -2483,6 +3716,712 @@ cpdef str getmsg(
         return p_msgstr
     finally:
         free(c_msgstr)
+
+
+def gfdist(
+    const char* target,
+    const char* abcorr,
+    const char* obsrvr,
+    const char* relate,
+    double refval,
+    double adjust,
+    double step,
+    int nintvls,
+    cnfine: stypes.SpiceCell,
+    result: stypes.SpiceCell | None = None
+    ) -> stypes.SpiceCell:
+    """
+    Return the time window over which a specified constraint on
+    observer-target distance is met.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/gfdist_c.html
+
+    :param target: Name of the target body.
+    :param abcorr: Aberration correction flag.
+    :param obsrvr: Name of the observing body.
+    :param relate: Relational operator.
+    :param refval: Reference value in km.
+    :param adjust: Adjustment value for absolute extrema searches in km.
+    :param step: Step size used for locating extrema and roots in TDB seconds.
+    :param nintvls: Workspace window interval count.
+    :param cnfine: SPICE window to which the search is confined.
+    :param result: Window of the times found; a new double cell of 2000
+        elements if not given, else emptied and refilled.
+    :return: Window of the times found.
+    """
+    if result is None:
+        result = stypes.SPICEDOUBLE_CELL(2000)
+    cdef SpiceCell* c_cnfine = <SpiceCell*> _struct_ptr(cnfine, stypes.SpiceCell)
+    cdef SpiceCell* c_result = <SpiceCell*> _struct_ptr(result, stypes.SpiceCell)
+    cdef SpiceInt c_nintvls = nintvls
+    with nogil:
+        gfdist_c(
+            target,
+            abcorr,
+            obsrvr,
+            relate,
+            refval,
+            adjust,
+            step,
+            c_nintvls,
+            c_cnfine,
+            c_result
+        )
+    check_for_spice_error()
+    return result
+
+
+@boundscheck(False)
+@wraparound(False)
+def gfilum(
+    const char* method,
+    const char* angtyp,
+    const char* target,
+    const char* illumn,
+    const char* fixref,
+    const char* abcorr,
+    const char* obsrvr,
+    spoint: Vector,
+    const char* relate,
+    double refval,
+    double adjust,
+    double step,
+    int nintvls,
+    cnfine: stypes.SpiceCell,
+    result: stypes.SpiceCell | None = None
+    ) -> stypes.SpiceCell:
+    """
+    Return the time window over which a specified constraint on
+    the observed phase, solar incidence, or emission angle at
+    a specifed target body surface point is met.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/gfilum_c.html
+
+    :param method: Shape model used to represent the surface of the target body.
+    :param angtyp: The type of illumination angle for which a search is to be performed.
+    :param target: Name of a target body.
+    :param illumn: Name of the illumination source.
+    :param fixref: Name of the body-fixed, body-centered reference frame associated with the target body.
+    :param abcorr: The aberration corrections to be applied.
+    :param obsrvr: Name of an observing body.
+    :param spoint: Body-fixed coordinates of a target surface point.
+    :param relate: Relational operator used to define a constraint on a specified illumination angle.
+    :param refval: Reference value used with 'relate' to define an equality or inequality to be satisfied by the specified illumination angle.
+    :param adjust: Parameter used to modify searches for absolute extrema.
+    :param step: Step size to be used in the search.
+    :param nintvls: Number of intervals that can be accommodated by each of the dynamically allocated workspace windows used internally by this routine.
+    :param cnfine: SPICE window to which the search is confined.
+    :param result: Window of the times found; a new double cell of 2000
+        elements if not given, else emptied and refilled.
+    :return: Window of the times found.
+    """
+    if result is None:
+        result = stypes.SPICEDOUBLE_CELL(2000)
+    cdef SpiceCell* c_cnfine = <SpiceCell*> _struct_ptr(cnfine, stypes.SpiceCell)
+    cdef SpiceCell* c_result = <SpiceCell*> _struct_ptr(result, stypes.SpiceCell)
+    cdef const np.double_t[::1] c_spoint = _as_double_array(spoint, 1)
+    _check_dim(c_spoint.shape[0], 3, "spoint")
+    cdef SpiceInt c_nintvls = nintvls
+    with nogil:
+        gfilum_c(
+            method,
+            angtyp,
+            target,
+            illumn,
+            fixref,
+            abcorr,
+            obsrvr,
+            &c_spoint[0],
+            relate,
+            refval,
+            adjust,
+            step,
+            c_nintvls,
+            c_cnfine,
+            c_result
+        )
+    check_for_spice_error()
+    return result
+
+
+def gfoclt(
+    const char* occtyp,
+    const char* front,
+    const char* fshape,
+    const char* fframe,
+    const char* back,
+    const char* bshape,
+    const char* bframe,
+    const char* abcorr,
+    const char* obsrvr,
+    double step,
+    cnfine: stypes.SpiceCell,
+    result: stypes.SpiceCell | None = None
+    ) -> stypes.SpiceCell:
+    """
+    Determine time intervals when an observer sees one target
+    occulted by, or in transit across, another.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/gfoclt_c.html
+
+    :param occtyp: Type of occultation.
+    :param front: Name of body occulting the other.
+    :param fshape: Type of shape model used for front body.
+    :param fframe: Body-fixed, body-centered frame for front body.
+    :param back: Name of body occulted by the other.
+    :param bshape: Type of shape model used for back body.
+    :param bframe: Body-fixed, body-centered frame for back body.
+    :param abcorr: Aberration correction flag.
+    :param obsrvr: Name of the observing body.
+    :param step: Step size in seconds for finding occultation events.
+    :param cnfine: SPICE window to which the search is confined.
+    :param result: Window of the times found; a new double cell of 2000
+        elements if not given, else emptied and refilled.
+    :return: Window of the times found.
+    """
+    if result is None:
+        result = stypes.SPICEDOUBLE_CELL(2000)
+    cdef SpiceCell* c_cnfine = <SpiceCell*> _struct_ptr(cnfine, stypes.SpiceCell)
+    cdef SpiceCell* c_result = <SpiceCell*> _struct_ptr(result, stypes.SpiceCell)
+    with nogil:
+        gfoclt_c(
+            occtyp,
+            front,
+            fshape,
+            fframe,
+            back,
+            bshape,
+            bframe,
+            abcorr,
+            obsrvr,
+            step,
+            c_cnfine,
+            c_result
+        )
+    check_for_spice_error()
+    return result
+
+
+def gfpa(
+    const char* target,
+    const char* illmin,
+    const char* abcorr,
+    const char* obsrvr,
+    const char* relate,
+    double refval,
+    double adjust,
+    double step,
+    int nintvls,
+    cnfine: stypes.SpiceCell,
+    result: stypes.SpiceCell | None = None
+    ) -> stypes.SpiceCell:
+    """
+    Determine time intervals for which a specified constraint
+    on the phase angle between an illumination source, a target,
+    and observer body centers is met.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/gfpa_c.html
+
+    :param target: Name of the target body.
+    :param illmin: Name of the illuminating body.
+    :param abcorr: Aberration correction flag.
+    :param obsrvr: Name of the observing body.
+    :param relate: Relational operator.
+    :param refval: Reference value.
+    :param adjust: Adjustment value for absolute extrema searches.
+    :param step: Step size used for locating extrema and roots.
+    :param nintvls: Workspace window interval count.
+    :param cnfine: SPICE window to which the search is confined.
+    :param result: Window of the times found; a new double cell of 2000
+        elements if not given, else emptied and refilled.
+    :return: Window of the times found.
+    """
+    if result is None:
+        result = stypes.SPICEDOUBLE_CELL(2000)
+    cdef SpiceCell* c_cnfine = <SpiceCell*> _struct_ptr(cnfine, stypes.SpiceCell)
+    cdef SpiceCell* c_result = <SpiceCell*> _struct_ptr(result, stypes.SpiceCell)
+    cdef SpiceInt c_nintvls = nintvls
+    with nogil:
+        gfpa_c(
+            target,
+            illmin,
+            abcorr,
+            obsrvr,
+            relate,
+            refval,
+            adjust,
+            step,
+            c_nintvls,
+            c_cnfine,
+            c_result
+        )
+    check_for_spice_error()
+    return result
+
+
+def gfposc(
+    const char* target,
+    const char* inframe,
+    const char* abcorr,
+    const char* obsrvr,
+    const char* crdsys,
+    const char* coord,
+    const char* relate,
+    double refval,
+    double adjust,
+    double step,
+    int nintvls,
+    cnfine: stypes.SpiceCell,
+    result: stypes.SpiceCell | None = None
+    ) -> stypes.SpiceCell:
+    """
+    Determine time intervals for which a coordinate of an
+    observer-target position vector satisfies a numerical constraint.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/gfposc_c.html
+
+    :param target: Name of the target body.
+    :param inframe: Name of the reference frame for coordinate calculations.
+    :param abcorr: Aberration correction flag.
+    :param obsrvr: Name of the observing body.
+    :param crdsys: Name of the coordinate system containing COORD
+    :param coord: Name of the coordinate of interest
+    :param relate: Relational operator.
+    :param refval: Reference value.
+    :param adjust: Adjustment value for absolute extrema searches.
+    :param step: Step size used for locating extrema and roots.
+    :param nintvls: Workspace window interval count.
+    :param cnfine: SPICE window to which the search is confined.
+    :param result: Window of the times found; a new double cell of 2000
+        elements if not given, else emptied and refilled.
+    :return: Window of the times found.
+    """
+    if result is None:
+        result = stypes.SPICEDOUBLE_CELL(2000)
+    cdef SpiceCell* c_cnfine = <SpiceCell*> _struct_ptr(cnfine, stypes.SpiceCell)
+    cdef SpiceCell* c_result = <SpiceCell*> _struct_ptr(result, stypes.SpiceCell)
+    cdef SpiceInt c_nintvls = nintvls
+    with nogil:
+        gfposc_c(
+            target,
+            inframe,
+            abcorr,
+            obsrvr,
+            crdsys,
+            coord,
+            relate,
+            refval,
+            adjust,
+            step,
+            c_nintvls,
+            c_cnfine,
+            c_result
+        )
+    check_for_spice_error()
+    return result
+
+
+@boundscheck(False)
+@wraparound(False)
+def gfrfov(
+    const char* inst,
+    raydir: Vector,
+    const char* rframe,
+    const char* abcorr,
+    const char* obsrvr,
+    double step,
+    cnfine: stypes.SpiceCell,
+    result: stypes.SpiceCell | None = None
+    ) -> stypes.SpiceCell:
+    """
+    Determine time intervals when a specified ray intersects the
+    space bounded by the field-of-view (FOV) of a specified
+    instrument.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/gfrfov_c.html
+
+    :param inst: Name of the instrument.
+    :param raydir: Ray's direction vector.
+    :param rframe: Reference frame of ray's direction vector.
+    :param abcorr: Aberration correction flag.
+    :param obsrvr: Name of the observing body.
+    :param step: Step size in seconds for finding FOV events.
+    :param cnfine: SPICE window to which the search is confined.
+    :param result: Window of the times found; a new double cell of 2000
+        elements if not given, else emptied and refilled.
+    :return: Window of the times found.
+    """
+    if result is None:
+        result = stypes.SPICEDOUBLE_CELL(2000)
+    cdef SpiceCell* c_cnfine = <SpiceCell*> _struct_ptr(cnfine, stypes.SpiceCell)
+    cdef SpiceCell* c_result = <SpiceCell*> _struct_ptr(result, stypes.SpiceCell)
+    cdef const np.double_t[::1] c_raydir = _as_double_array(raydir, 1)
+    _check_dim(c_raydir.shape[0], 3, "raydir")
+    with nogil:
+        gfrfov_c(
+            inst,
+            &c_raydir[0],
+            rframe,
+            abcorr,
+            obsrvr,
+            step,
+            c_cnfine,
+            c_result
+        )
+    check_for_spice_error()
+    return result
+
+
+def gfrr(
+    const char* target,
+    const char* abcorr,
+    const char* obsrvr,
+    const char* relate,
+    double refval,
+    double adjust,
+    double step,
+    int nintvls,
+    cnfine: stypes.SpiceCell,
+    result: stypes.SpiceCell | None = None
+    ) -> stypes.SpiceCell:
+    """
+    Determine time intervals for which a specified constraint
+    on the observer-target range rate is met.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/gfrr_c.html
+
+    :param target: Name of the target body.
+    :param abcorr: Aberration correction flag.
+    :param obsrvr: Name of the observing body.
+    :param relate: Relational operator.
+    :param refval: Reference value.
+    :param adjust: Adjustment value for absolute extrema searches.
+    :param step: Step size used for locating extrema and roots.
+    :param nintvls: Workspace window interval count.
+    :param cnfine: SPICE window to which the search is confined.
+    :param result: Window of the times found; a new double cell of 2000
+        elements if not given, else emptied and refilled.
+    :return: Window of the times found.
+    """
+    if result is None:
+        result = stypes.SPICEDOUBLE_CELL(2000)
+    cdef SpiceCell* c_cnfine = <SpiceCell*> _struct_ptr(cnfine, stypes.SpiceCell)
+    cdef SpiceCell* c_result = <SpiceCell*> _struct_ptr(result, stypes.SpiceCell)
+    cdef SpiceInt c_nintvls = nintvls
+    with nogil:
+        gfrr_c(
+            target,
+            abcorr,
+            obsrvr,
+            relate,
+            refval,
+            adjust,
+            step,
+            c_nintvls,
+            c_cnfine,
+            c_result
+        )
+    check_for_spice_error()
+    return result
+
+
+def gfsep(
+    const char* targ1,
+    const char* shape1,
+    const char* inframe1,
+    const char* targ2,
+    const char* shape2,
+    const char* inframe2,
+    const char* abcorr,
+    const char* obsrvr,
+    const char* relate,
+    double refval,
+    double adjust,
+    double step,
+    int nintvls,
+    cnfine: stypes.SpiceCell,
+    result: stypes.SpiceCell | None = None
+    ) -> stypes.SpiceCell:
+    """
+    Determine time intervals when the angular separation between
+    the position vectors of two target bodies relative to an observer
+    satisfies a numerical relationship.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/gfsep_c.html
+
+    :param targ1: Name of first body.
+    :param shape1: Name of shape model describing the first body.
+    :param inframe1: The body-fixed reference frame of the first body.
+    :param targ2: Name of second body.
+    :param shape2: Name of the shape model describing the second body.
+    :param inframe2: The body-fixed reference frame of the second body
+    :param abcorr: Aberration correction flag
+    :param obsrvr: Name of the observing body.
+    :param relate: Relational operator.
+    :param refval: Reference value in radians.
+    :param adjust: Absolute extremum adjustment value in radians.
+    :param step: Step size in seconds for finding angular separation events, in TDB seconds.
+    :param nintvls: Workspace window interval count.
+    :param cnfine: SPICE window to which the search is confined.
+    :param result: Window of the times found; a new double cell of 2000
+        elements if not given, else emptied and refilled.
+    :return: Window of the times found.
+    """
+    if result is None:
+        result = stypes.SPICEDOUBLE_CELL(2000)
+    cdef SpiceCell* c_cnfine = <SpiceCell*> _struct_ptr(cnfine, stypes.SpiceCell)
+    cdef SpiceCell* c_result = <SpiceCell*> _struct_ptr(result, stypes.SpiceCell)
+    cdef SpiceInt c_nintvls = nintvls
+    with nogil:
+        gfsep_c(
+            targ1,
+            shape1,
+            inframe1,
+            targ2,
+            shape2,
+            inframe2,
+            abcorr,
+            obsrvr,
+            relate,
+            refval,
+            adjust,
+            step,
+            c_nintvls,
+            c_cnfine,
+            c_result
+        )
+    check_for_spice_error()
+    return result
+
+
+@boundscheck(False)
+@wraparound(False)
+def gfsntc(
+    const char* target,
+    const char* fixref,
+    const char* method,
+    const char* abcorr,
+    const char* obsrvr,
+    const char* dref,
+    dvec: Vector,
+    const char* crdsys,
+    const char* coord,
+    const char* relate,
+    double refval,
+    double adjust,
+    double step,
+    int nintvls,
+    cnfine: stypes.SpiceCell,
+    result: stypes.SpiceCell | None = None
+    ) -> stypes.SpiceCell:
+    """
+    Determine time intervals for which a coordinate of an
+    surface intercept position vector satisfies a numerical constraint.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/gfsntc_c.html
+
+    :param target: Name of the target body.
+    :param fixref: Body fixed frame associated with the target.
+    :param method: Name of method type for surface intercept calculation.
+    :param abcorr: Aberration correction flag
+    :param obsrvr: Name of the observing body.
+    :param dref: Reference frame of direction vector of dvec.
+    :param dvec: Pointing direction vector from the observer.
+    :param crdsys: Name of the coordinate system containing COORD.
+    :param coord: Name of the coordinate of interest
+    :param relate: Relational operator.
+    :param refval: Reference value.
+    :param adjust: Absolute extremum adjustment value.
+    :param step: Step size in seconds for finding angular separation events.
+    :param nintvls: Workspace window interval count.
+    :param cnfine: SPICE window to which the search is confined.
+    :param result: Window of the times found; a new double cell of 2000
+        elements if not given, else emptied and refilled.
+    :return: Window of the times found.
+    """
+    if result is None:
+        result = stypes.SPICEDOUBLE_CELL(2000)
+    cdef SpiceCell* c_cnfine = <SpiceCell*> _struct_ptr(cnfine, stypes.SpiceCell)
+    cdef SpiceCell* c_result = <SpiceCell*> _struct_ptr(result, stypes.SpiceCell)
+    cdef const np.double_t[::1] c_dvec = _as_double_array(dvec, 1)
+    _check_dim(c_dvec.shape[0], 3, "dvec")
+    cdef SpiceInt c_nintvls = nintvls
+    with nogil:
+        gfsntc_c(
+            target,
+            fixref,
+            method,
+            abcorr,
+            obsrvr,
+            dref,
+            &c_dvec[0],
+            crdsys,
+            coord,
+            relate,
+            refval,
+            adjust,
+            step,
+            c_nintvls,
+            c_cnfine,
+            c_result
+        )
+    check_for_spice_error()
+    return result
+
+
+def gfsubc(
+    const char* target,
+    const char* fixref,
+    const char* method,
+    const char* abcorr,
+    const char* obsrvr,
+    const char* crdsys,
+    const char* coord,
+    const char* relate,
+    double refval,
+    double adjust,
+    double step,
+    int nintvls,
+    cnfine: stypes.SpiceCell,
+    result: stypes.SpiceCell | None = None
+    ) -> stypes.SpiceCell:
+    """
+    Determine time intervals for which a coordinate of an
+    subpoint position vector satisfies a numerical constraint.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/gfsubc_c.html
+
+    :param target: Name of the target body.
+    :param fixref: Body fixed frame associated with the target.
+    :param method: Name of method type for subpoint calculation.
+    :param abcorr: Aberration correction flag
+    :param obsrvr: Name of the observing body.
+    :param crdsys: Name of the coordinate system containing COORD.
+    :param coord: Name of the coordinate of interest
+    :param relate: Relational operator.
+    :param refval: Reference value.
+    :param adjust: Adjustment value for absolute extrema searches.
+    :param step: Step size used for locating extrema and roots.
+    :param nintvls: Workspace window interval count.
+    :param cnfine: SPICE window to which the search is confined.
+    :param result: Window of the times found; a new double cell of 2000
+        elements if not given, else emptied and refilled.
+    :return: Window of the times found.
+    """
+    if result is None:
+        result = stypes.SPICEDOUBLE_CELL(2000)
+    cdef SpiceCell* c_cnfine = <SpiceCell*> _struct_ptr(cnfine, stypes.SpiceCell)
+    cdef SpiceCell* c_result = <SpiceCell*> _struct_ptr(result, stypes.SpiceCell)
+    cdef SpiceInt c_nintvls = nintvls
+    with nogil:
+        gfsubc_c(
+            target,
+            fixref,
+            method,
+            abcorr,
+            obsrvr,
+            crdsys,
+            coord,
+            relate,
+            refval,
+            adjust,
+            step,
+            c_nintvls,
+            c_cnfine,
+            c_result
+        )
+    check_for_spice_error()
+    return result
+
+
+def gftfov(
+    const char* inst,
+    const char* target,
+    const char* tshape,
+    const char* tframe,
+    const char* abcorr,
+    const char* obsrvr,
+    double step,
+    cnfine: stypes.SpiceCell,
+    result: stypes.SpiceCell | None = None
+    ) -> stypes.SpiceCell:
+    """
+    Determine time intervals when a specified ephemeris object
+    intersects the space bounded by the field-of-view (FOV) of a
+    specified instrument.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/gftfov_c.html
+
+    :param inst: Name of the instrument.
+    :param target: Name of the target body.
+    :param tshape: Type of shape model used for target body.
+    :param tframe: Body-fixed, body-centered frame for target body.
+    :param abcorr: Aberration correction flag.
+    :param obsrvr: Name of the observing body.
+    :param step: Step size in seconds for finding FOV events.
+    :param cnfine: SPICE window to which the search is confined.
+    :param result: Window of the times found; a new double cell of 20000
+        elements if not given, else emptied and refilled.
+    :return: Window of the times found.
+    """
+    if result is None:
+        result = stypes.SPICEDOUBLE_CELL(20000)
+    cdef SpiceCell* c_cnfine = <SpiceCell*> _struct_ptr(cnfine, stypes.SpiceCell)
+    cdef SpiceCell* c_result = <SpiceCell*> _struct_ptr(result, stypes.SpiceCell)
+    with nogil:
+        gftfov_c(
+            inst,
+            target,
+            tshape,
+            tframe,
+            abcorr,
+            obsrvr,
+            step,
+            c_cnfine,
+            c_result
+        )
+    check_for_spice_error()
+    return result
+
+
+
+@cyice_found_exception_thrower
+def gipool(
+    const char* name,
+    int start,
+    int room
+    ) -> tuple[Int_N, bool] | Int_N:
+    """
+    Return the integer value of a kernel variable from the kernel pool.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/gipool_c.html
+
+    :param name: Name of the variable whose value is to be returned.
+    :param start: Which component to start retrieving for name.
+    :param room: The largest number of values to return.
+    :return:
+            Values associated with name,
+            Found flag (possibly)
+    """
+    cdef SpiceInt c_start = start
+    cdef SpiceInt c_room = room
+    cdef SpiceInt c_n = 0
+    cdef SpiceBoolean c_found = SPICEFALSE
+    # at least one element, so the pointer handed to CSPICE is always valid;
+    # gipool_c signals SPICE(BADARRAYSIZE) itself for a room below 1
+    cdef np.ndarray[np.int32_t, ndim=1, mode='c'] p_ivals = np.empty(max(c_room, 1), dtype=np.int32, order='C')
+    cdef SpiceInt[::1] c_ivals = p_ivals
+    gipool_c(
+        name,
+        c_start,
+        c_room,
+        &c_n,
+        &c_ivals[0],
+        &c_found
+    )
+    check_for_spice_error()
+    return p_ivals[:c_n], PyBool_FromLong(c_found)
+
 
 # H
 
@@ -3424,6 +5363,55 @@ def latsph(
 
 @boundscheck(False)
 @wraparound(False)
+def latsrf(
+    const char* method,
+    const char* target,
+    double et,
+    const char* fixref,
+    lonlat: Double_N_2
+    ) -> Vector_N:
+    """
+    Map array of planetocentric longitude/latitude coordinate pairs
+    to surface points on a specified target body.
+
+    The surface of the target body may be represented by a triaxial
+    ellipsoid or by topographic data provided by DSK files.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/latsrf_c.html
+
+    :param method: Computation method.
+    :param target: Name of target body.
+    :param et: Epoch in TDB seconds past J2000 TDB.
+    :param fixref: Body-fixed, body-centered target body frame.
+    :param lonlat: Array of longitude/latitude coordinate pairs.
+    :return: Array of surface points.
+    """
+    cdef np.ndarray p_lonlat = _as_double_array(lonlat, 2)
+    _check_dim(p_lonlat.shape[1], 2, "lonlat")
+    cdef Py_ssize_t n = p_lonlat.shape[0]
+    cdef SpiceInt c_npts = n
+    # may be empty (no points), which a memoryview cannot take an element
+    # address of
+    cdef const void* c_lonlat = np.PyArray_DATA(p_lonlat)
+    # at least one row, so the pointer is valid when there are no points
+    cdef np.ndarray[np.double_t, ndim=2, mode='c'] p_srfpts = np.empty((max(n, 1), 3), dtype=np.double, order='C')
+    cdef np.double_t[:, ::1] c_srfpts = p_srfpts
+    with nogil:
+        latsrf_c(
+            method,
+            target,
+            et,
+            fixref,
+            c_npts,
+            c_lonlat,
+            <SpiceDouble (*)[3]> &c_srfpts[0, 0]
+        )
+    check_for_spice_error()
+    return p_srfpts[:n]
+
+
+@boundscheck(False)
+@wraparound(False)
 cpdef tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray] limbpt_s(
     const char * method,
     const char * target,
@@ -4081,6 +6069,57 @@ cpdef np.ndarray[np.double_t, ndim=2, mode='c'] pgrrec_v(
     return p_rec
 
 
+def pckcov(
+    const char* pck,
+    int idcode,
+    cover: stypes.SpiceCell | None = None
+    ) -> stypes.SpiceCell:
+    """
+    Find the coverage window for a specified reference frame in a
+    specified binary PCK file.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/pckcov_c.html
+
+    :param pck: Name of PCK file.
+    :param idcode: Class ID code of PCK reference frame.
+    :param cover: Window giving coverage for idcode; a new double cell of
+        2000 elements if not given, else unioned with the new coverage.
+    :return: coverage window for idcode
+    """
+    if cover is None:
+        cover = stypes.SPICEDOUBLE_CELL(2000)
+    cdef SpiceCell* c_cover = <SpiceCell*> _struct_ptr(cover, stypes.SpiceCell)
+    cdef SpiceInt c_idcode = idcode
+    with nogil:
+        pckcov_c(pck, c_idcode, c_cover)
+    check_for_spice_error()
+    return cover
+
+
+def pckfrm(
+    const char* pck,
+    ids: stypes.SpiceCell | None = None
+    ) -> stypes.SpiceCell:
+    """
+    Find the set of reference frame class ID codes of all frames
+    in a specified binary PCK file.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/pckfrm_c.html
+
+    :param pck: Name of PCK file.
+    :param ids: Set of frame class ID codes of frames in the file; a new int
+        cell of 1000 elements if not given, else the codes are added to it.
+    :return: Set of frame class ID codes of frames in the file.
+    """
+    if ids is None:
+        ids = stypes.SPICEINT_CELL(1000)
+    cdef SpiceCell* c_ids = <SpiceCell*> _struct_ptr(ids, stypes.SpiceCell)
+    with nogil:
+        pckfrm_c(pck, c_ids)
+    check_for_spice_error()
+    return ids
+
+
 def pgrrec(
     body: str | np.str_,
     lon: float | double[::1],
@@ -4290,15 +6329,13 @@ def pxform_v(
     # initialize output
     cdef np.ndarray[np.double_t, ndim=3, mode="c"] p_xrot = np.empty((n, 3, 3), dtype=np.double, order='C')
     cdef np.double_t[:, :, ::1] c_xrot = p_xrot
-    # pointer to element
-    cdef SpiceDouble* base = &c_xrot[0, 0, 0]
     with nogil:
         for i in range(n):
             pxform_c(
                 c_fromstr,
                 c_tostr,
                 c_ets[i],
-                <SpiceDouble (*)[3]> (base + i*9)
+                <SpiceDouble (*)[3]> &c_xrot[i, 0, 0]
             )
     check_for_spice_error()
     return p_xrot
@@ -4326,6 +6363,109 @@ def pxform(
     else:
         return pxform_v(fromstr, tostr, et)
 
+
+@boundscheck(False)
+@wraparound(False)
+def pxfrm2_s(
+    const char* frame_from,
+    const char* frame_to,
+    double etfrom,
+    double etto
+    ) -> Matrix_3:
+    """
+    Scalar version of :py:meth:`~spiceypy.cyice.cyice.pxfrm2`
+
+    Return the 3x3 matrix that transforms position vectors from one
+    specified frame at a specified epoch to another specified
+    frame at another specified epoch.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/pxfrm2_c.html
+
+    :param frame_from: Name of the frame to transform from.
+    :param frame_to: Name of the frame to transform to.
+    :param etfrom: Evaluation time of frame_from.
+    :param etto: Evaluation time of frame_to.
+    :return: A position transformation matrix from frame_from to frame_to
+    """
+    cdef np.ndarray[np.double_t, ndim=2, mode="c"] p_rotate = np.empty((3, 3), dtype=np.double, order='C')
+    cdef np.double_t[:, ::1] c_rotate = p_rotate
+    pxfrm2_c(
+        frame_from,
+        frame_to,
+        etfrom,
+        etto,
+        <SpiceDouble (*)[3]> &c_rotate[0, 0]
+    )
+    check_for_spice_error()
+    return p_rotate
+
+
+@boundscheck(False)
+@wraparound(False)
+def pxfrm2_v(
+    const char* frame_from,
+    const char* frame_to,
+    etfroms: Double_N,
+    ettos: Double_N
+    ) -> Matrix_N_3:
+    """
+    Vectorized version of :py:meth:`~spiceypy.cyice.cyice.pxfrm2`
+
+    Return the 3x3 matrices that transform position vectors from one
+    specified frame at specified epochs to another specified
+    frame at other specified epochs.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/pxfrm2_c.html
+
+    :param frame_from: Name of the frame to transform from.
+    :param frame_to: Name of the frame to transform to.
+    :param etfroms: Evaluation times of frame_from.
+    :param ettos: Evaluation times of frame_to.
+    :return: Position transformation matrices from frame_from to frame_to
+    """
+    cdef const np.double_t[::1] c_etfroms = _as_double_array(etfroms, 1)
+    cdef const np.double_t[::1] c_ettos = _as_double_array(ettos, 1)
+    cdef Py_ssize_t i, n = c_etfroms.shape[0]
+    _check_same_len(n, c_ettos.shape[0], "etfroms", "ettos")
+    cdef np.ndarray[np.double_t, ndim=3, mode="c"] p_rotate = np.empty((n, 3, 3), dtype=np.double, order='C')
+    cdef np.double_t[:, :, ::1] c_rotate = p_rotate
+    with nogil:
+        for i in range(n):
+            pxfrm2_c(
+                frame_from,
+                frame_to,
+                c_etfroms[i],
+                c_ettos[i],
+                <SpiceDouble (*)[3]> &c_rotate[i, 0, 0]
+            )
+    check_for_spice_error()
+    return p_rotate
+
+
+def pxfrm2(
+    frame_from: str | np.str_,
+    frame_to: str | np.str_,
+    etfrom: float | float[::1],
+    etto: float | float[::1]
+    ) -> Matrix_3 | Matrix_N_3:
+    """
+    Return the 3x3 matrix that transforms position vectors from one
+    specified frame at a specified epoch to another specified
+    frame at another specified epoch.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/pxfrm2_c.html
+
+    :param frame_from: Name of the frame to transform from.
+    :param frame_to: Name of the frame to transform to.
+    :param etfrom: Evaluation time(s) of frame_from.
+    :param etto: Evaluation time(s) of frame_to.
+    :return: A position transformation matrix from frame_from to frame_to
+    """
+    if is_scalar(etfrom):
+        return pxfrm2_s(frame_from, frame_to, etfrom, etto)
+    else:
+        return pxfrm2_v(frame_from, frame_to, etfrom, etto)
+
 # Q
 
 
@@ -4342,9 +6482,12 @@ cpdef str qcktrc(
     """
     cdef int c_tracelen = tracelen
     cdef Py_ssize_t length = _default_len_out
-    if c_tracelen <= 0:
-        raise ValueError("tracelen must be positive")
-    cdef char* c_tracestr = <char*> malloc((tracelen) * sizeof(char))
+    # qcktrc_c needs room for one character plus the null terminator; with less
+    # it returns without writing to trace at all
+    if c_tracelen < 2:
+        raise ValueError("tracelen must be at least 2")
+    # zero-filled so the buffer is always null-terminated
+    cdef char* c_tracestr = <char*> calloc(tracelen, sizeof(char))
     if c_tracestr == NULL:
         raise MemoryError("Unable to allocate memory for traceback string in qcktrc.")
     try:
@@ -5224,23 +7367,19 @@ def scdecd_v(
     cdef const np.double_t[::1] c_sclkdps = _as_double_array(sclkdps, 1)
     cdef Py_ssize_t i, n = c_sclkdps.shape[0]
     # initialize output arrays
-    p_np_s_dtype = np.dtype(('S', _default_len_out))
-    p_np_u_dtype = np.dtype(('U', _default_len_out))
     cdef np.ndarray[np.uint8_t, ndim=2, mode='c'] p_sclkchs = np.zeros((n, _default_len_out), dtype=np.uint8, order='C')
     cdef np.uint8_t[:, ::1] c_sclkchs = p_sclkchs
-    cdef char* base = <char*> &c_sclkchs[0, 0]
     with nogil:
         for i in range(n):
             scdecd_c(
                 c_sc,
                 c_sclkdps[i],
                 _default_len_out,
-                base + i*_default_len_out
+                <char*> &c_sclkchs[i, 0]
             )
     check_for_spice_error()
     # return values
-    py_sclkchs = p_sclkchs.view(p_np_s_dtype).reshape(n)
-    py_sclkchs = np.char.rstrip(py_sclkchs).astype(p_np_u_dtype)
+    py_sclkchs = _c_string_rows_to_unicode(p_sclkchs)
     return py_sclkchs
 
 
@@ -5315,17 +7454,15 @@ def scencd_v(
     cdef Py_ssize_t i, n = sclkchs.shape[0]
     cdef np.ndarray[np.double_t, ndim=1, mode='c'] p_sclkdps = np.empty(n, dtype=np.double, order='C')
     cdef np.double_t[::1] c_sclkdps = p_sclkdps
-    cdef const char* c_sclkchs_ptr
-    # TODO possibly this is faster than calling encode via numpy, but it calls a lot of python methods, so see if there is room to improve this
-    cdef bytes encoded
-    for i in range(n):
-        encoded = sclkchs[i].encode('ascii')
-        c_sclkchs_ptr = encoded
-        scencd_c(
-            c_sc,
-            c_sclkchs_ptr,
-            &c_sclkdps[i]
-        )
+    # one null-terminated row per string, owned by the buffer
+    cdef const unsigned char[:, ::1] c_rows = _c_string_rows(sclkchs)
+    with nogil:
+        for i in range(n):
+            scencd_c(
+                c_sc,
+                <const char*> &c_rows[i, 0],
+                &c_sclkdps[i]
+            )
     check_for_spice_error()
     return p_sclkdps
 
@@ -5495,23 +7632,19 @@ def sce2s_v(
     cdef const np.double_t[::1] c_ets = _as_double_array(ets, 1)
     cdef Py_ssize_t i, n = c_ets.shape[0]
     # initialize output arrays
-    p_np_s_dtype = np.dtype(('S', _default_len_out))
-    p_np_u_dtype = np.dtype(('U', _default_len_out))
     cdef np.ndarray[np.uint8_t, ndim=2, mode='c'] p_sclkchs = np.zeros((n, _default_len_out), dtype=np.uint8, order='C')
     cdef np.uint8_t[:, ::1] c_sclkchs = p_sclkchs
-    cdef char* base = <char*> &c_sclkchs[0, 0]
     with nogil:
         for i in range(n):
             sce2s_c(
                 c_sc,
                 c_ets[i],
                 _default_len_out,
-                base + i*_default_len_out
+                <char*> &c_sclkchs[i, 0]
             )
     check_for_spice_error()
     # return values
-    py_sclkchs = p_sclkchs.view(p_np_s_dtype).reshape(n)
-    py_sclkchs = np.char.rstrip(py_sclkchs).astype(p_np_u_dtype)
+    py_sclkchs = _c_string_rows_to_unicode(p_sclkchs)
     return py_sclkchs
 
 
@@ -5584,17 +7717,15 @@ def scs2e_v(
     cdef Py_ssize_t i, n = sclkchs.shape[0]
     cdef np.ndarray[np.double_t, ndim=1, mode='c'] p_ets = np.empty(n, dtype=np.double, order='C')
     cdef np.double_t[::1] c_ets = p_ets
-    cdef const char* c_sclkchs
-    # coerce unicode to a byte-string array
-    if sclkchs.dtype.kind == 'U':
-        sclkchs = np.char.encode(sclkchs, 'ascii')
-    for i in range(n):
-        c_sclkchs = sclkchs[i]
-        scs2e_c(
-            c_sc,
-            c_sclkchs,
-            &c_ets[i]
-        )
+    # one null-terminated row per string, owned by the buffer
+    cdef const unsigned char[:, ::1] c_rows = _c_string_rows(sclkchs)
+    with nogil:
+        for i in range(n):
+            scs2e_c(
+                c_sc,
+                <const char*> &c_rows[i, 0],
+                &c_ets[i]
+            )
     check_for_spice_error()
     return p_ets
 
@@ -6142,6 +8273,33 @@ def spkapo(
         return spkapo_s(targ, et, ref, sobs, abcorr)
     else:
         return spkapo_v(targ, et, ref, sobs, abcorr)
+
+
+def spkcov(
+    const char* spk,
+    int idcode,
+    cover: stypes.SpiceCell | None = None
+    ) -> stypes.SpiceCell:
+    """
+    Find the coverage window for a specified ephemeris object in a
+    specified SPK file.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/spkcov_c.html
+
+    :param spk: Name of SPK file.
+    :param idcode: ID code of ephemeris object.
+    :param cover: Window giving coverage for idcode; a new double cell of
+        2000 elements if not given, else unioned with the new coverage.
+    :return: coverage window for idcode
+    """
+    if cover is None:
+        cover = stypes.SPICEDOUBLE_CELL(2000)
+    cdef SpiceCell* c_cover = <SpiceCell*> _struct_ptr(cover, stypes.SpiceCell)
+    cdef SpiceInt c_idcode = idcode
+    with nogil:
+        spkcov_c(spk, c_idcode, c_cover)
+    check_for_spice_error()
+    return cover
 
 
 @boundscheck(False)
@@ -7520,6 +9678,29 @@ def spkgps(
         return spkgps_v(targ, et, ref, obs)
 
 
+def spkobj(
+    const char* spk,
+    out_cell: stypes.SpiceCell | None = None
+    ) -> stypes.SpiceCell:
+    """
+    Find the set of ID codes of all objects in a specified SPK file.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/spkobj_c.html
+
+    :param spk: Name of SPK file.
+    :param out_cell: Set of ID codes of objects in the file; a new int cell
+        of 1000 elements if not given, else the codes are added to it.
+    :return: Set of ID codes of objects in the file.
+    """
+    if out_cell is None:
+        out_cell = stypes.SPICEINT_CELL(1000)
+    cdef SpiceCell* c_ids = <SpiceCell*> _struct_ptr(out_cell, stypes.SpiceCell)
+    with nogil:
+        spkobj_c(spk, c_ids)
+    check_for_spice_error()
+    return out_cell
+
+
 @boundscheck(False)
 @wraparound(False)
 def spkpos_s(
@@ -7943,16 +10124,14 @@ def str2et_v(
     # initialize output
     cdef np.ndarray[np.double_t, ndim=1, mode='c'] p_ets = np.empty(n, dtype=np.double, order='C')
     cdef np.double_t[::1] c_ets = p_ets
-    cdef const char* c_time
-    # coerce unicode to a byte-string array
-    if times.dtype.kind == 'U':
-        times = np.char.encode(times, 'ascii')
-    for i in range(n):
-        c_time = times[i]
-        str2et_c(
-            c_time,
-            &c_ets[i]
-        )
+    # one null-terminated row per string, owned by the buffer
+    cdef const unsigned char[:, ::1] c_rows = _c_string_rows(times)
+    with nogil:
+        for i in range(n):
+            str2et_c(
+                <const char*> &c_rows[i, 0],
+                &c_ets[i]
+            )
     check_for_spice_error()
 
     return p_ets
@@ -8261,6 +10440,197 @@ def srfrec(
         return srfrec_s(body, longitude, latitude)
     else:
         return srfrec_v(body, longitude, latitude)
+
+
+@cyice_found_exception_thrower
+def srfc2s(
+    int code,
+    int bodyid,
+    int srflen = _default_len_out
+    ) -> tuple[str, bool] | str:
+    """
+    Translate a surface ID code, together with a body ID code, to the
+    corresponding surface name. If no such name exists, return a
+    string representation of the surface ID code.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/srfc2s_c.html
+
+    :param code: Integer surface ID code to translate to a string.
+    :param bodyid: ID code of body associated with surface.
+    :param srflen: Available space in output string.
+    :return: String corresponding to surface ID code, Found flag (possibly).
+    """
+    cdef SpiceInt c_code = code
+    cdef SpiceInt c_bodyid = bodyid
+    cdef SpiceInt c_srflen = srflen
+    cdef SpiceBoolean c_isname = SPICEFALSE
+    # zero-filled and at least one byte, so the buffer is a valid, terminated
+    # string even when srfc2s_c signals SPICE(STRINGTOOSHORT) for a srflen
+    # below 2 and leaves it unwritten
+    cdef char* c_srfstr = <char*> calloc(max(c_srflen, 1), sizeof(char))
+    if c_srfstr == NULL:
+        raise MemoryError("Unable to allocate memory for surface name string in srfc2s.")
+    try:
+        srfc2s_c(
+            c_code,
+            c_bodyid,
+            c_srflen,
+            c_srfstr,
+            &c_isname
+        )
+        check_for_spice_error()
+        p_srfstr = PyUnicode_DecodeUTF8(c_srfstr, strlen(c_srfstr), "replace")
+        return p_srfstr, PyBool_FromLong(c_isname)
+    finally:
+        free(c_srfstr)
+
+
+@cyice_found_exception_thrower
+def srfcss(
+    int code,
+    const char* bodstr,
+    int srflen = _default_len_out
+    ) -> tuple[str, bool] | str:
+    """
+    Translate a surface ID code, together with a body string, to the
+    corresponding surface name. If no such surface name exists,
+    return a string representation of the surface ID code.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/srfcss_c.html
+
+    :param code: Integer surface ID code to translate to a string.
+    :param bodstr: Name or ID of body associated with surface.
+    :param srflen: Available space in output string.
+    :return: String corresponding to surface ID code, Found flag (possibly).
+    """
+    cdef SpiceInt c_code = code
+    cdef SpiceInt c_srflen = srflen
+    cdef SpiceBoolean c_isname = SPICEFALSE
+    # zero-filled and at least one byte, so the buffer is a valid, terminated
+    # string even when srfcss_c signals SPICE(STRINGTOOSHORT) for a srflen
+    # below 2 and leaves it unwritten
+    cdef char* c_srfstr = <char*> calloc(max(c_srflen, 1), sizeof(char))
+    if c_srfstr == NULL:
+        raise MemoryError("Unable to allocate memory for surface name string in srfcss.")
+    try:
+        srfcss_c(
+            c_code,
+            bodstr,
+            c_srflen,
+            c_srfstr,
+            &c_isname
+        )
+        check_for_spice_error()
+        p_srfstr = PyUnicode_DecodeUTF8(c_srfstr, strlen(c_srfstr), "replace")
+        return p_srfstr, PyBool_FromLong(c_isname)
+    finally:
+        free(c_srfstr)
+
+
+@boundscheck(False)
+@wraparound(False)
+def srfnrm(
+    const char* method,
+    const char* target,
+    double et,
+    const char* fixref,
+    srfpts: Vector_N
+    ) -> Vector_N:
+    """
+    Map array of surface points on a specified target body to
+    the corresponding unit length outward surface normal vectors.
+
+    The surface of the target body may be represented by a triaxial
+    ellipsoid or by topographic data provided by DSK files.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/srfnrm_c.html
+
+    :param method: Computation method.
+    :param target: Name of target body.
+    :param et: Epoch in TDB seconds past J2000 TDB.
+    :param fixref: Body-fixed, body-centered target body frame.
+    :param srfpts: Array of surface points.
+    :return: Array of outward, unit length normal vectors.
+    """
+    cdef np.ndarray p_srfpts = _as_double_array(srfpts, 2)
+    _check_dim(p_srfpts.shape[1], 3, "srfpts")
+    cdef Py_ssize_t n = p_srfpts.shape[0]
+    cdef SpiceInt c_npts = n
+    # may be empty (no points), which a memoryview cannot take an element
+    # address of
+    cdef const void* c_srfpts = np.PyArray_DATA(p_srfpts)
+    # at least one row, so the pointer is valid when there are no points
+    cdef np.ndarray[np.double_t, ndim=2, mode='c'] p_normls = np.empty((max(n, 1), 3), dtype=np.double, order='C')
+    cdef np.double_t[:, ::1] c_normls = p_normls
+    with nogil:
+        srfnrm_c(
+            method,
+            target,
+            et,
+            fixref,
+            c_npts,
+            c_srfpts,
+            <SpiceDouble (*)[3]> &c_normls[0, 0]
+        )
+    check_for_spice_error()
+    return p_normls[:n]
+
+
+@cyice_found_exception_thrower
+def srfs2c(
+    const char* srfstr,
+    const char* bodstr
+    ) -> tuple[int, bool] | int:
+    """
+    Translate a surface string, together with a body string, to the
+    corresponding surface ID code. The input strings may contain
+    names or integer ID codes.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/srfs2c_c.html
+
+    :param srfstr: Surface name or ID string.
+    :param bodstr: Body name or ID string.
+    :return: Integer surface ID code, Found flag (possibly).
+    """
+    cdef SpiceInt c_code = 0
+    cdef SpiceBoolean c_found = SPICEFALSE
+    srfs2c_c(
+        srfstr,
+        bodstr,
+        &c_code,
+        &c_found
+    )
+    check_for_spice_error()
+    return c_code, PyBool_FromLong(c_found)
+
+
+@cyice_found_exception_thrower
+def srfscc(
+    const char* srfstr,
+    int bodyid
+    ) -> tuple[int, bool] | int:
+    """
+    Translate a surface string, together with a body ID code, to the
+    corresponding surface ID code. The input surface string may
+    contain a name or an integer ID code.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/srfscc_c.html
+
+    :param srfstr: Surface name or ID string.
+    :param bodyid: Body ID code.
+    :return: Integer surface ID code, Found flag (possibly).
+    """
+    cdef SpiceInt c_bodyid = bodyid
+    cdef SpiceInt c_code = 0
+    cdef SpiceBoolean c_found = SPICEFALSE
+    srfscc_c(
+        srfstr,
+        c_bodyid,
+        &c_code,
+        &c_found
+    )
+    check_for_spice_error()
+    return c_code, PyBool_FromLong(c_found)
 
 
 @boundscheck(False)
@@ -8650,15 +11020,13 @@ def sxform_v(
     # initialize output
     cdef np.ndarray[np.double_t, ndim=3, mode="c"] p_xform = np.empty((n, 6, 6), dtype=np.double, order='C')
     cdef np.double_t[:, :, ::1] c_xform = p_xform
-    # pointer to element
-    cdef SpiceDouble* base = &c_xform[0, 0, 0]
     with nogil:
         for i in range(n):
             sxform_c(
                 c_instring,
                 c_tostring,
                 c_ets[i],
-                <SpiceDouble (*)[6]> (base + i*36)
+                <SpiceDouble (*)[6]> &c_xform[i, 0, 0]
             )
     check_for_spice_error()
     return p_xform
@@ -9227,23 +11595,19 @@ def timout_v(
     cdef Py_ssize_t i, n = c_ets.shape[0]
     cdef const char* c_pictur = pictur
     # initialize output arrays
-    p_np_s_dtype = np.dtype(('S', TIMELEN))
-    p_np_u_dtype = np.dtype(('U', TIMELEN))
     cdef np.ndarray[np.uint8_t, ndim=2, mode='c'] p_outputs = np.zeros((n, TIMELEN), dtype=np.uint8, order='C')
     cdef np.uint8_t[:, ::1] c_outputs = p_outputs
-    cdef char* base = <char*> &c_outputs[0, 0]
     with nogil:
         for i in range(n):
             timout_c(
                 c_ets[i],
                 c_pictur,
                 TIMELEN,
-                base + i*TIMELEN
+                <char*> &c_outputs[i, 0]
             )
     check_for_spice_error()
     # return values
-    py_outputs = p_outputs.view(p_np_s_dtype).reshape(n)
-    py_outputs = np.char.rstrip(py_outputs).astype(p_np_u_dtype)
+    py_outputs = _c_string_rows_to_unicode(p_outputs)
     return py_outputs
 
 
@@ -9598,16 +11962,14 @@ def utc2et_v(
     # initialize output
     cdef np.ndarray[np.double_t, ndim=1, mode='c'] p_ets = np.empty(n, dtype=np.double, order='C')
     cdef np.double_t[::1] c_ets = p_ets
-    cdef const char* c_utcstr
-    # coerce unicode to a byte-string array
-    if utcstr.dtype.kind == 'U':
-        utcstr = np.char.encode(utcstr, 'ascii')
-    for i in range(n):
-        c_utcstr = utcstr[i]
-        utc2et_c(
-            c_utcstr,
-            &c_ets[i]
-        )
+    # one null-terminated row per string, owned by the buffer
+    cdef const unsigned char[:, ::1] c_rows = _c_string_rows(utcstr)
+    with nogil:
+        for i in range(n):
+            utc2et_c(
+                <const char*> &c_rows[i, 0],
+                &c_ets[i]
+            )
     check_for_spice_error()
     return p_ets
 

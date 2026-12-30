@@ -20,6 +20,7 @@ import jax
 from jax import sharding
 from jax.experimental.pallas import tpu as pltpu
 import jax.numpy as jnp
+from tokamax._src.ops.experimental.routing_moe.collective import plan as collective_plan
 from tokamax._src.ops.experimental.routing_moe.combine import plan as combine_plan
 from tokamax._src.ops.experimental.routing_moe.common import extended_tpu_info
 from tokamax._src.ops.experimental.routing_moe.common import out_format as out_format_lib
@@ -30,7 +31,9 @@ from tokamax._src.ops.experimental.routing_moe.layer import spec as moe_spec_lib
 from tokamax._src.ops.experimental.routing_moe.pack import plan as pack_plan
 
 _DEFAULT_SUBCHANNEL = tensor_spec.SubchannelQuantSpec(
-    block_size=512, is_replicated_scale=False
+    block_size=512,
+    is_replicated_scale=False,
+    scale_dtype=jnp.dtype(jnp.float32),
 )
 
 
@@ -68,6 +71,7 @@ def _make_spec(
           dtype=jnp.dtype(w1_dtype),
           quant=w1_quant,
           has_bias=False,
+          has_global_scale=False,
           fused_gate_up=True,
       ),
       w2=tensor_spec.WeightSpec(
@@ -77,6 +81,7 @@ def _make_spec(
           dtype=jnp.dtype(w2_dtype),
           quant=w2_quant,
           has_bias=False,
+          has_global_scale=False,
           fused_gate_up=False,
       ),
       activation="silu",
@@ -175,14 +180,22 @@ class MoEPlanTest(parameterized.TestCase):
   @parameterized.named_parameters(
       dict(
           testcase_name="tpu_8i_boundary_tokens",
-          local_num_tokens=256,
+          local_num_tokens=128,
+          expected_fp8=True,
+      ),
+      dict(
+          testcase_name="large_ep_low_local_tokens",
+          local_num_tokens=32,
+          num_gather_shards=32,
           expected_fp8=True,
       ),
       dict(
           testcase_name="tpu_7x_subchannel_w",
           chip=pltpu.ChipVersion.TPU_7X,
           w1_quant=tensor_spec.SubchannelQuantSpec(
-              block_size=512, is_replicated_scale=False
+              block_size=512,
+              is_replicated_scale=False,
+              scale_dtype=jnp.dtype(jnp.float32),
           ),
           expected_fp8=True,
       ),
@@ -208,14 +221,14 @@ class MoEPlanTest(parameterized.TestCase):
       ),
       dict(
           testcase_name="custom_min_tokens_enables_fp8",
-          local_num_tokens=128,
-          quant_gather_min_local_tokens=128,
+          local_num_tokens=64,
+          quant_gather_min_global_tokens=512,
           expected_fp8=True,
       ),
       dict(
           testcase_name="custom_min_tokens_disables_fp8",
           local_num_tokens=512,
-          quant_gather_min_local_tokens=1024,
+          quant_gather_min_global_tokens=8192,
           expected_fp8=False,
       ),
       dict(
@@ -235,7 +248,7 @@ class MoEPlanTest(parameterized.TestCase):
       ),
       dict(
           testcase_name="below_token_threshold",
-          local_num_tokens=255,
+          local_num_tokens=127,
           expected_fp8=False,
       ),
       dict(
@@ -245,6 +258,7 @@ class MoEPlanTest(parameterized.TestCase):
       ),
       dict(
           testcase_name="single_gather_shard",
+          local_num_tokens=1024,
           num_gather_shards=1,
           expected_fp8=False,
       ),
@@ -256,7 +270,9 @@ class MoEPlanTest(parameterized.TestCase):
       ),
       dict(
           testcase_name="mxfp8_block_scaled_weights",
-          w1_quant=tensor_spec.BlockScaledQuantSpec(scale_rows=32),
+          w1_quant=tensor_spec.BlockScaledQuantSpec(
+              scale_rows=32, decontiguize=False
+          ),
           expected_fp8=False,
       ),
       dict(
@@ -267,14 +283,18 @@ class MoEPlanTest(parameterized.TestCase):
       dict(
           testcase_name="small_weight_quant_block",
           w1_quant=tensor_spec.SubchannelQuantSpec(
-              block_size=64, is_replicated_scale=False
+              block_size=64,
+              is_replicated_scale=False,
+              scale_dtype=jnp.dtype(jnp.float32),
           ),
           expected_fp8=False,
       ),
       dict(
           testcase_name="small_weight_quant_block_fp8_override",
           w1_quant=tensor_spec.SubchannelQuantSpec(
-              block_size=64, is_replicated_scale=False
+              block_size=64,
+              is_replicated_scale=False,
+              scale_dtype=jnp.dtype(jnp.float32),
           ),
           matmul_dtype=jnp.float8_e4m3fn,
           expected_fp8=True,
@@ -283,7 +303,9 @@ class MoEPlanTest(parameterized.TestCase):
           testcase_name="unaligned_hidden_size",
           hidden_size=768,
           w1_quant=tensor_spec.SubchannelQuantSpec(
-              block_size=256, is_replicated_scale=False
+              block_size=256,
+              is_replicated_scale=False,
+              scale_dtype=jnp.dtype(jnp.float32),
           ),
           expected_fp8=False,
       ),
@@ -291,7 +313,9 @@ class MoEPlanTest(parameterized.TestCase):
           testcase_name="non_dividing_weight_quant_block",
           hidden_size=3072,
           w1_quant=tensor_spec.SubchannelQuantSpec(
-              block_size=384, is_replicated_scale=False
+              block_size=384,
+              is_replicated_scale=False,
+              scale_dtype=jnp.dtype(jnp.float32),
           ),
           expected_fp8=False,
       ),
@@ -299,7 +323,9 @@ class MoEPlanTest(parameterized.TestCase):
           testcase_name="per_channel_non_dividing_weight_block",
           hidden_size=3072,
           w1_quant=tensor_spec.SubchannelQuantSpec(
-              block_size=3072, is_replicated_scale=False
+              block_size=3072,
+              is_replicated_scale=False,
+              scale_dtype=jnp.dtype(jnp.float32),
           ),
           expected_fp8=True,
       ),
@@ -351,7 +377,7 @@ class MoEPlanTest(parameterized.TestCase):
       x_quant_block_size: int | None = None,
       chip: pltpu.ChipVersion | None = pltpu.ChipVersion.TPU_8I,
       gather_format: out_format_lib.ActivationFormat | None = None,
-      quant_gather_min_local_tokens: int | None = None,
+      quant_gather_min_global_tokens: int | None = None,
       expected_fp8: bool,
       expected_dtype: jax.typing.DTypeLike | None = None,
   ):
@@ -364,7 +390,7 @@ class MoEPlanTest(parameterized.TestCase):
       )
     if (
         gather_format is None
-        and quant_gather_min_local_tokens is None
+        and quant_gather_min_global_tokens is None
         and user_gmm_plan is None
     ):
       plan = None
@@ -372,7 +398,7 @@ class MoEPlanTest(parameterized.TestCase):
       plan = moe_plan.RoutingMoEPlan(
           gather_format=gather_format,
           gmm_plan=user_gmm_plan,
-          quant_gather_min_local_tokens=quant_gather_min_local_tokens,
+          quant_gather_min_global_tokens=quant_gather_min_global_tokens,
       )
     spec = _make_spec(
         x_dtype=x_dtype,
@@ -396,11 +422,11 @@ class MoEPlanTest(parameterized.TestCase):
       )
     self.assertEqual(resolved.gather_format, expected)
 
-  def test_invalid_quant_gather_min_local_tokens_raises(self):
+  def test_invalid_quant_gather_min_global_tokens_raises(self):
     with self.assertRaisesRegex(
-        ValueError, "quant_gather_min_local_tokens must be non-negative"
+        ValueError, "quant_gather_min_global_tokens must be non-negative"
     ):
-      moe_plan.RoutingMoEPlan(quant_gather_min_local_tokens=-1)
+      moe_plan.RoutingMoEPlan(quant_gather_min_global_tokens=-1)
 
   @parameterized.named_parameters(
       dict(
@@ -415,7 +441,9 @@ class MoEPlanTest(parameterized.TestCase):
       ),
       dict(
           testcase_name="mxfp8_block_scaled",
-          w2_quant=tensor_spec.BlockScaledQuantSpec(scale_rows=32),
+          w2_quant=tensor_spec.BlockScaledQuantSpec(
+              scale_rows=32, decontiguize=False
+          ),
           expected=_FP8_SCATTER,
       ),
       dict(
@@ -563,6 +591,16 @@ class MoEPlanTest(parameterized.TestCase):
     self.assertIs(resolved.gmm_plan, user_gmm_plan)
     self.assertIs(resolved.pack_plan, user_pack_plan)
     self.assertIs(resolved.combine_plan, user_combine_plan)
+
+  def test_phased_collective_plan_raises(self):
+    spec = _make_spec(x_dtype=jnp.bfloat16)
+    plan = moe_plan.RoutingMoEPlan(
+        collective_plan=collective_plan.InputCollectivePlan(
+            mode=collective_plan.InputCollectiveMode.ALL2ALL, num_phases=2
+        )
+    )
+    with self.assertRaisesRegex(NotImplementedError, "Phased input collective"):
+      moe_plan.ResolvedMoEPlan.create(plan, spec=spec)
 
 
 if __name__ == "__main__":

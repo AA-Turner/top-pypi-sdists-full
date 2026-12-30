@@ -1,9 +1,9 @@
 Metadata-Version: 2.4
 Name: pyexcel-io
-Version: 0.6.12
+Version: 0.6.13
 Summary: A python library to read and write structured data in csv, zipped csvformat and to/from databases
 Home-page: https://github.com/pyexcel/pyexcel-io
-Download-URL: https://github.com/pyexcel/pyexcel-io/archive/0.6.12.tar.gz
+Download-URL: https://github.com/pyexcel/pyexcel-io/archive/0.6.13.tar.gz
 Author: C.W.
 Author-email: info@pyexcel.org
 License: New BSD
@@ -282,7 +282,7 @@ New BSD License
 
 
 
-19 contributors
+23 contributors
 ================================================================================
 
 In alphabetical order:
@@ -293,10 +293,13 @@ In alphabetical order:
 * `Jialin <https://github.com/labudoge>`_
 * `John Vandenberg <https://github.com/jayvdb>`_
 * `Kaushik <https://github.com/cosmoh8sgrass>`_
+* `lastpage-krabbypatty <https://github.com/shijinkun>`_
 * `leofratu <https://github.com/leofratu>`_
+* `menttii <https://github.com/menttii>`_
 * `Mrunmayee Daware <https://github.com/Mrun25>`_
 * `Nash Aschenbath <https://github.com/Aschenbath>`_
 * `Orxan Mammadov <https://github.com/orxanmammadov>`_
+* `Quantai <https://github.com/quantai1314>`_
 * `ShaheedHaque <https://github.com/ShaheedHaque>`_
 * `SleepyBeethoven <https://github.com/SleepyBeethoven>`_
 * `Stephen J. Fuhry <https://github.com/fuhrysteve>`_
@@ -304,11 +307,27 @@ In alphabetical order:
 * `Thomas-designer33 <https://github.com/Thomas-designer33>`_
 * `Vincent Raspal <https://github.com/vinraspa>`_
 * `Víctor Antonio Hernández Monroy <https://github.com/antherkiv>`_
+* `Yang <https://github.com/wycoding>`_
 * `yipingzhang169-sudo <https://github.com/yipingzhang169-sudo>`_
 * `Yoshihito Shinnaka <https://github.com/lkjsxc>`_
 
 Change log
 ================================================================================
+
+0.6.13 - 29.12.2026
+--------------------------------------------------------------------------------
+
+**fixed**
+
+#. Skip the UTF-8 byte order mark when reading CSV, TSV and CSVZ content as
+   UTF-8.
+#. Read quoted sheet separators in CSV and TSV streams using the selected
+   dialect.
+
+**updated**
+
+#. Decode binary CSV and TSV streams before splitting them into sheets.
+#. Read CR-delimited CSVZ and TSVZ records without changing quoted line breaks.
 
 0.6.12 - 28.12.2026
 --------------------------------------------------------------------------------

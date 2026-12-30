@@ -423,6 +423,11 @@ class OpenShellStub(object):
                 request_serializer=openshell__pb2.PeerNotifyConfigUpdateRequest.SerializeToString,
                 response_deserializer=openshell__pb2.PeerNotifyConfigUpdateResponse.FromString,
                 _registered_method=True)
+        self.PeerForwardSandboxRecord = channel.unary_unary(
+                '/openshell.v1.OpenShell/PeerForwardSandboxRecord',
+                request_serializer=openshell__pb2.PeerForwardSandboxRecordRequest.SerializeToString,
+                response_deserializer=openshell__pb2.PeerForwardSandboxRecordResponse.FromString,
+                _registered_method=True)
         self.WatchSandbox = channel.unary_stream(
                 '/openshell.v1.OpenShell/WatchSandbox',
                 request_serializer=openshell__pb2.WatchSandboxRequest.SerializeToString,
@@ -1030,7 +1035,9 @@ class OpenShellServicer(object):
         raise NotImplementedError('Method not implemented!')
 
     def PushSandboxLogs(self, request_iterator, context):
-        """Push sandbox supervisor logs to the server (client-streaming).
+        """Deprecated compatibility ingestion for supervisors that do not own log history.
+        Removal is scheduled for OpenShell 0.2.0; see issue #6503.
+        Upgrade gateways before supervisors; new supervisors do not use this RPC.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -1117,6 +1124,14 @@ class OpenShellServicer(object):
     def PeerNotifyConfigUpdate(self, request, context):
         """Best-effort notification to the replica that owns a supervisor session.
         The receiver rebuilds snapshots from authoritative state.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def PeerForwardSandboxRecord(self, request, context):
+        """Internal best-effort forwarding to the gateway owning a supervisor session.
+        Success means queued on its control stream, not supervisor receipt or storage.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -1659,6 +1674,11 @@ def add_OpenShellServicer_to_server(servicer, server):
                     servicer.PeerNotifyConfigUpdate,
                     request_deserializer=openshell__pb2.PeerNotifyConfigUpdateRequest.FromString,
                     response_serializer=openshell__pb2.PeerNotifyConfigUpdateResponse.SerializeToString,
+            ),
+            'PeerForwardSandboxRecord': grpc.unary_unary_rpc_method_handler(
+                    servicer.PeerForwardSandboxRecord,
+                    request_deserializer=openshell__pb2.PeerForwardSandboxRecordRequest.FromString,
+                    response_serializer=openshell__pb2.PeerForwardSandboxRecordResponse.SerializeToString,
             ),
             'WatchSandbox': grpc.unary_stream_rpc_method_handler(
                     servicer.WatchSandbox,
@@ -3816,6 +3836,33 @@ class OpenShell(object):
             '/openshell.v1.OpenShell/PeerNotifyConfigUpdate',
             openshell__pb2.PeerNotifyConfigUpdateRequest.SerializeToString,
             openshell__pb2.PeerNotifyConfigUpdateResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def PeerForwardSandboxRecord(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/openshell.v1.OpenShell/PeerForwardSandboxRecord',
+            openshell__pb2.PeerForwardSandboxRecordRequest.SerializeToString,
+            openshell__pb2.PeerForwardSandboxRecordResponse.FromString,
             options,
             channel_credentials,
             insecure,

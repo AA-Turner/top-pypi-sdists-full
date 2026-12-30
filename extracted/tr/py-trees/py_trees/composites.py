@@ -210,9 +210,9 @@ class Composite(behaviour.Behaviour, abc.ABC):
         """
         if not isinstance(child, behaviour.Behaviour):
             raise TypeError(f"children must be behaviours, but you passed in {type(child)}")
-        self.children.append(child)
         if child.parent is not None:
             raise RuntimeError(f"behaviour '{child.name}' already has parent '{child.parent.name}'")
+        self.children.append(child)
         child.parent = self
         return child.id
 
@@ -402,8 +402,7 @@ class Selector(Composite):
             return
 
         # starting point
-        if self.memory:
-            assert self.current_child is not None  # should never be true, help mypy out
+        if self.memory and self.current_child is not None:
             index = self.children.index(self.current_child)
             # clear out preceding status' - not actually necessary but helps
             # visualise the case of memory vs no memory

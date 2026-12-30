@@ -98,27 +98,30 @@ def load_compact_to_large(
   chunks = []
   for c in range(num_chunks):
     packed = words[c::stride]
-    if packing > 1:
-      unpacked_list = []
-      for p in range(packing):
-        shift = p * (itemsize * 8)
-        unpacked_shifted = jnp.bitwise_right_shift(packed, shift)
-        # .astype groups "packing" number of elements from second last dim,
-        # extracts rightmost "itemsize" bits per 32-bits, and compacts them into
-        # the same 32-bits. Because we have already performed right shift, and
-        # stride load, it is guaranteed that rightmost "itemsize" bits all came
-        # from the same row.
-        unpacked_list.append(unpacked_shifted.astype(uint_dtype))
-      packed = jnp.concat(unpacked_list, axis=-1)
-    chunks.append(pltpu.bitcast(packed, dtype))
+    unpacked_list = []
+    for p in range(packing):
+      shift = p * (itemsize * 8)
+      unpacked_shifted = jnp.bitwise_right_shift(packed, shift)
+      # .astype groups "packing" number of elements from second last dim,
+      # extracts rightmost "itemsize" bits per 32-bits, and compacts them into
+      # the same 32-bits. Because we have already performed right shift, and
+      # stride load, it is guaranteed that rightmost "itemsize" bits all came
+      # from the same row.
+      unpacked_list.append(unpacked_shifted.astype(uint_dtype))
+    unpacked = jnp.concat(unpacked_list, axis=-1)
+    chunks.append(pltpu.bitcast(unpacked, dtype))
   return jnp.concat(chunks, axis=-1)[:, :real_cols]
 
 
 def store_large_to_compact(vmem: hijax.TransformedRef, vreg: jax.Array) -> None:
   """Strided store a large layout VREG into compact layout VMEM."""
   dtype = vmem.dtype
-  # TODO: Support use case where VREG is in different bitwidth.
-  assert vmem.dtype == vreg.dtype
+  is_f32_to_bf16 = vreg.dtype == jnp.float32 and dtype == jnp.bfloat16
+  if vreg.dtype != dtype and not is_f32_to_bf16:
+    raise NotImplementedError(
+        "store_large_to_compact only supports matching dtypes or"
+        f" float32 -> bfloat16. Got {vreg.dtype} -> {dtype}."
+    )
   itemsize = dtype.itemsize
   uint_dtype = get_uint_dtype(itemsize)
   stride, packing, lanes = map(int, vmem.shape[1:])
@@ -127,10 +130,14 @@ def store_large_to_compact(vmem: hijax.TransformedRef, vreg: jax.Array) -> None:
   vreg = jnp.pad(vreg, ((0, 0), (0, pad_cols)))
   words = vmem.bitcast(jnp.uint32).reshape(-1, lanes)
 
-  chunks = jnp.split(vreg, blocks, axis=-1)
-  for i in range(blocks):
-    packed_u32 = pltpu.bitcast(chunks[i], jnp.uint32)
-    if packing > 1:
+  for i, chunk in enumerate(jnp.split(vreg, blocks, axis=-1)):
+    if is_f32_to_bf16:
+      # Pack directly from f32 to avoid an astype + shift + repack round-trip.
+      words[i::stride] = pltpu.pack_elementwise(
+          jnp.split(chunk, packing, axis=-1), packed_dtype=dtype
+      )
+    elif packing > 1:
+      packed_u32 = pltpu.bitcast(chunk, jnp.uint32)
       for p in range(packing):
         shift = p * (itemsize * 8)
         shifted_u32 = jnp.bitwise_right_shift(packed_u32, shift)
@@ -138,11 +145,9 @@ def store_large_to_compact(vmem: hijax.TransformedRef, vreg: jax.Array) -> None:
             jnp.split(shifted_u32, packing, axis=-1),
             packed_dtype=uint_dtype,
         )
-        words[i + p * stride :: stride * packing] = pltpu.bitcast(
-            repacked, jnp.uint32
-        )
+        words[i + p * stride :: stride * packing] = repacked
     else:
-      words[i::stride] = packed_u32
+      words[i::stride] = pltpu.bitcast(chunk, jnp.uint32)
 
 
 def large_interleave_lane(
@@ -230,8 +235,7 @@ def split_along_lane(
     vreg: Lane-packed array of shape `[rows, num_chunks * lanesize]`.
     num_split: Number of elements to extract from `vreg`.
     is_replicated: Whether `vreg`'s single scale is already replicated across
-      all lanes in its first chunk, skipping cross-lane reduction when
-      `broadcast_size >= lanesize`.
+      all lanes in its first chunk, avoiding cross-lane reduction.
     broadcast_size: Target width along axis 1 for each split output.
     lanesize: Hardware lane width.
 
@@ -243,25 +247,11 @@ def split_along_lane(
   assert 0 < num_split <= cols
   assert broadcast_size >= 1
 
-  if is_replicated and broadcast_size >= lanesize:
+  if is_replicated:
     assert num_split == 1
     chunk = vreg[:, :lanesize]
     num_chunks = (broadcast_size + lanesize - 1) // lanesize
     return [jnp.concatenate([chunk] * num_chunks, axis=1)[:, :broadcast_size]]
 
-  uint_dtype = get_uint_dtype(vreg.dtype.itemsize)
-  lane_iota = jax.lax.broadcasted_iota(uint_dtype, (rows, lanesize), 1)
-  zero = jnp.zeros((), dtype=vreg.dtype)
-  chunks = jnp.split(vreg, cols // lanesize, axis=-1)
-  splits = [
-      jnp.sum(
-          jnp.where(lane_iota == (b % lanesize), chunks[b // lanesize], zero),
-          axis=1,
-          keepdims=True,
-      )
-      for b in range(num_split)
-  ]
-  if broadcast_size == 1:
-    return splits
+  splits = jnp.split(vreg, cols, axis=1)[:num_split]
   return [jnp.broadcast_to(s, (rows, broadcast_size)) for s in splits]
-

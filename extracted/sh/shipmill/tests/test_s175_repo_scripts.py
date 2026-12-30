@@ -1,4 +1,4 @@
-"""Spec 175, slice 2: `script specs`, `script decisions`, `script test-proof`, `script failed-tests` and
+"""Spec 175, slice 2: the `spec` commands, `adr`, `script test-proof`, `script failed-tests` and
 `script suite-lock` run from commands/, and what else reads a spec or the log calls v2's modules"""
 
 import json
@@ -10,7 +10,7 @@ from pathlib import Path, PurePosixPath
 
 import pytest
 
-from shipmill import commands, script_commands
+from shipmill import commands
 from shipmill.commands import script_failed__tests as failed_tests
 from shipmill.commands import script_suite__lock as suite_lock_command
 from shipmill.commands import state_watch
@@ -20,7 +20,7 @@ from shipmill.host import suite_lock
 from shipmill.host.spec_tree import SpecTree
 from shipmill.views import script_failed__tests as failed_tests_view
 
-from .repo_scripts import script
+from .repo_scripts import cli
 from .test_specs import DECISIONS, commit, git, on_main, repo, spec
 from .test_specs_contradictions import SPEC, code_repo
 
@@ -46,14 +46,13 @@ def run_script(name: str, *args: str, cwd: Path = ROOT) -> subprocess.CompletedP
 
 
 @pytest.mark.parametrize("name", MOVED)
-def test_s175_4_s175_6_each_script_is_the_guard_and_the_command_and_no_old_module_is_left(name: str) -> None:
+def test_s175_4_s175_6_each_script_is_the_guard_and_the_command(name: str) -> None:
     # proves: S-175-4, S-175-6
     text = (SKILLS / MOVED[name]).read_text(encoding="utf-8")
-    assert text.endswith(f'_shipmill_guard.command(globals(), ("script", "{name}"))\n')
-    assert not (ROOT / "src/shipmill/scripts" / Path(MOVED[name]).name).exists()
-    assert name not in script_commands.COMMANDS[script_commands.SCRIPT]
+    group = {"specs": ("spec",), "decisions": ("adr",)}.get(name, ("script", name))  # #3825, #3826
+    assert text.endswith(f"_shipmill_guard.command(globals(), {group})\n".replace("'", '"'))
     words = {"specs": ["check"], "decisions": ["check"]}.get(name, [])
-    assert commands.find(["script", name, *words]) is not None
+    assert commands.find([*group, *words]) is not None
 
 
 def test_s175_4_specs_and_decisions_exit_by_their_answer_as_a_program(tmp_path: Path) -> None:
@@ -74,7 +73,7 @@ def test_s175_4_specs_and_decisions_exit_by_their_answer_as_a_program(tmp_path: 
 def test_s175_4_spec_open_reads_the_checks_in_this_process(tmp_path: Path) -> None:
     root = repo(tmp_path, **{"001-dry-run.md": spec("001", decisions="- D-9: None")})
     said = SpecTree(root).problems()
-    assert said is not None and said + "\n" == script(root, "specs", "check").stdout
+    assert said is not None and said + "\n" == cli(root, "spec", "check").stdout
     assert "names D-9" in said
     (root / "docs/specs/001-dry-run.md").write_text(spec("001"))
     assert SpecTree(root).problems() is None
@@ -112,9 +111,34 @@ def test_s175_4_state_watch_reads_the_specs_of_the_default_branch(tmp_path: Path
 def test_s175_5_decisions_check_fails_on_a_conflict_marker(tmp_path: Path, marker: str) -> None:
     root = repo(tmp_path)  # 2916
     (root / "docs/decisions.md").write_text(DECISIONS.replace("\n## D-2", f"\n{marker}\n\n## D-2"))
-    done = script(root, "decisions", "check")
+    done = cli(root, "adr", "check")
     assert done.returncode == 1
     assert f"a git conflict marker, {marker[:7]}" in done.stdout
+
+
+CONFLICTED = "<<<<<<< HEAD\nOne line.\n=======\nAnother line.\n>>>>>>> main\n"
+
+
+@pytest.mark.parametrize("fence", ["", "```\n"], ids=["in the text", "in a code block"])
+def test_3794_specs_check_fails_on_a_conflict_marker_with_its_file_and_line(tmp_path: Path, fence: str) -> None:
+    """In a code block too: git leaves a conflict there as anywhere"""
+    text = spec("001", behaviour=f"{fence}{CONFLICTED}{fence}", issues="")
+    root = repo(tmp_path, **{"001-dry-run.md": text})
+    done = cli(root, "spec", "check")
+    assert done.returncode == 1
+    lines = text.splitlines()
+    for marker in ("<<<<<<< HEAD", "=======", ">>>>>>> main"):
+        at = lines.index(marker) + 1
+        assert f"docs/specs/001-dry-run.md:{at}: a git conflict marker, {marker[:7]}; settle" in done.stdout
+
+
+def test_3794_an_indented_conflict_marker_is_an_example_and_passes(tmp_path: Path) -> None:
+    shown = "".join(f"  {line}\n" for line in CONFLICTED.splitlines())
+    text = spec("001", behaviour=f"```\n{shown}```\nA `=======` in a line, and one longer:\n\n==========\n", issues="")
+    root = repo(tmp_path, **{"001-dry-run.md": text})
+    assert "conflict marker" not in cli(root, "spec", "check").stdout
+    (root / "docs/decisions.md").write_text(DECISIONS.replace("\n## D-2", f"\n{shown}\n## D-2"), encoding="utf-8")
+    assert "conflict marker" not in cli(root, "adr", "check").stdout
 
 
 def test_s175_5_decisions_find_reads_a_path_in_backticks(tmp_path: Path) -> None:
@@ -126,21 +150,21 @@ def test_s175_5_decisions_find_reads_a_path_in_backticks(tmp_path: Path) -> None
     )
     (root / "docs/decisions.md").write_text(log)
     for path in ("src/a.py", "src/b/x.py", "src/c/y.py"):
-        assert script(root, "decisions", "find", path).stdout.startswith("D-2: New"), path
-    assert script(root, "decisions", "find", "src/d.py").returncode == 1
+        assert cli(root, "adr", "find", path).stdout.startswith("D-2: New"), path
+    assert cli(root, "adr", "find", "src/d.py").returncode == 1
     entry = decision_log.parse(log)[0][1]
     assert entry.applies() == ["src/a.py", "src/b/*", "src/c/", "the CLI"]
 
 
 def test_s175_5_decisions_find_with_no_log_exits_0(tmp_path: Path) -> None:
-    done = script(tmp_path, "decisions", "find", "src/a.py")  # 3231
+    done = cli(tmp_path, "adr", "find", "src/a.py")  # 3231
     assert (done.returncode, done.stdout.startswith("none: no DECISIONS.md or docs/decisions.md")) == (0, True)
-    assert script(tmp_path, "decisions", "find", "--file", "gone.md", "src/a.py").returncode == 2
+    assert cli(tmp_path, "adr", "find", "--file", "gone.md", "src/a.py").returncode == 2
 
 
 def found(root: Path, behaviour: str) -> list[str]:
     (root / SPEC).write_text(spec("001", behaviour=behaviour))
-    done = script(root, "specs", "contradictions", "--base", "main", SPEC)
+    done = cli(root, "spec", "contradictions", "--base", "main", SPEC)
     assert done.returncode in (0, 1), done.stderr
     return [] if done.returncode == 0 else done.stdout.splitlines()
 
@@ -155,22 +179,19 @@ def test_s175_5_a_file_the_command_keeps_on_its_host_is_no_missing_path(tmp_path
 
 def test_s175_5_a_skill_scripts_flags_and_commands_are_its_modules(tmp_path: Path) -> None:
     root = code_repo(tmp_path)  # 2905
-    for folder in ("skills/a/scripts", "src/shipmill/scripts", "src/shipmill/commands"):
+    for folder in ("skills/a/scripts", "src/shipmill/commands"):
         (root / folder).mkdir(parents=True)
     commit(
         root,
         {
-            "skills/a/scripts/old.py": '_shipmill_guard.shim(globals(), "shipmill.scripts.old")\n',
             "skills/a/scripts/new.py": '_shipmill_guard.command(globals(), ("script", "new"))\n',
-            "src/shipmill/scripts/old.py": 'p.add_argument("--wet")\n',
             "src/shipmill/commands/__init__.py": "",
             "src/shipmill/commands/script_new_dry__run.py": 'p.add_argument("--fast")\n',
         },
     )
-    assert found(root, "Runs `old.py --wet` and `new.py dry-run --fast`.") == []
-    lines = found(root, "Runs `old.py --dry` and `new.py wet-run --slow`.")
+    assert found(root, "Runs `new.py dry-run --fast`.") == []
+    lines = found(root, "Runs `new.py wet-run --slow`.")
     assert [" ".join(line.split(": ")[1:3]) for line in lines] == [
-        "missing flag --dry",
         "missing command new.py wet-run",
         "missing flag --slow",
     ]
@@ -186,7 +207,7 @@ def test_s175_5_a_word_quoted_elsewhere_is_no_command(tmp_path: Path) -> None:
 
 def test_s175_5_split_holds_a_spec_against_the_same_findings(tmp_path: Path) -> None:
     root = on_main(repo(tmp_path, **{"001-dry-run.md": spec("001", behaviour="Reads `src/gone.py`.", issues="")}))
-    assert "missing path: src/gone.py" in script(root, "specs", "split", "1").stdout
+    assert "missing path: src/gone.py" in cli(root, "spec", "split", "1").stdout
     path = PurePosixPath(SPEC)
     with pytest.raises(ShipmillError):
         SpecTree(root).contradictions("no-such-branch", path)

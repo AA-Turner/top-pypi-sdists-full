@@ -47,6 +47,7 @@ class DropCause(StrEnum):
     OUT_OF_SPACE = "out_of_space"
     STATE_DIR_UNWRITABLE = "state_dir_unwritable"
     UNINSTALLED = "uninstalled"
+    READ_ONLY_SEAT = "read_only_seat"
     OTHER = "other"
 
 
@@ -88,6 +89,7 @@ DROP_WORDS = {
     DropCause.OUT_OF_SPACE: "the disk was full",
     DropCause.STATE_DIR_UNWRITABLE: "Probe's local folder could not be written",
     DropCause.UNINSTALLED: "Probe was uninstalled while the run was writing",
+    DropCause.READ_ONLY_SEAT: "your seat on the team is read-only",
     DropCause.OTHER: "the local queue raised an unexpected error",
 }
 
@@ -99,6 +101,7 @@ DROP_NEXT_STEPS = {
     DropCause.OUT_OF_SPACE: "free disk space next to the outbox",
     DropCause.STATE_DIR_UNWRITABLE: "make the outbox folder writable, or point Probe at one that is (PROBE_OUTBOX_DIR)",
     DropCause.UNINSTALLED: "",
+    DropCause.READ_ONLY_SEAT: "ask an owner of the team to change your seat",
     DropCause.OTHER: "see `probe outbox status`, and tell Probe if it keeps happening",
 }
 
@@ -133,6 +136,9 @@ def get_drop_words(dropped_by_cause: dict[str, int]) -> str | None:
     return "; ".join(words) or None
 
 
+#: What a write refused for a read-only seat says, and how its drop is told apart (`get_drop_cause`).
+READ_ONLY_SEAT_TEXT = "nothing is recorded"
+
 _OUT_OF_SPACE = {code for code in (errno.ENOSPC, getattr(errno, "EDQUOT", None)) if code is not None}
 _UNWRITABLE = {errno.EACCES, errno.EROFS, errno.EPERM}
 
@@ -150,6 +156,8 @@ def get_drop_cause(error: BaseException) -> DropCause:
         return DropCause.OUT_OF_SPACE
     if code == errno.ENOENT and "uninstalled" in str(error):  # `append._refuse_after_removal`
         return DropCause.UNINSTALLED
+    if code == errno.EPERM and READ_ONLY_SEAT_TEXT in str(error):  # `Delivery.refuse_read_only_seat`
+        return DropCause.READ_ONLY_SEAT
     if code in _UNWRITABLE:
         return DropCause.STATE_DIR_UNWRITABLE
     return DropCause.OTHER

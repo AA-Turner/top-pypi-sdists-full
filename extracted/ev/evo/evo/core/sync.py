@@ -19,14 +19,23 @@ You should have received a copy of the GNU General Public License
 along with evo.  If not, see <http://www.gnu.org/licenses/>.
 """
 
+from __future__ import annotations
+
 import copy
 import logging
+from typing import TYPE_CHECKING
 
 import numpy as np
 
 from evo import EvoException
 from evo.core.sync_method import SyncMethod
-from evo.core.trajectory import PoseTrajectory3D
+
+if TYPE_CHECKING:
+    from evo.core.trajectory import PoseTrajectory3D
+    from evo.type_aliases import TimestampArray
+
+    MatchingIndices = tuple[list[int], list[int]]
+    TrajectoryPair = tuple[PoseTrajectory3D, PoseTrajectory3D]
 
 logger = logging.getLogger(__name__)
 
@@ -35,13 +44,9 @@ class SyncException(EvoException):
     pass
 
 
-MatchingIndices = tuple[list[int], list[int]]
-TrajectoryPair = tuple[PoseTrajectory3D, PoseTrajectory3D]
-
-
 def matching_time_indices(
-    stamps_1: np.ndarray,
-    stamps_2: np.ndarray,
+    stamps_1: TimestampArray,
+    stamps_2: TimestampArray,
     max_diff: float = 0.01,
     offset_2: float = 0.0,
 ) -> MatchingIndices:
@@ -56,8 +61,8 @@ def matching_time_indices(
     """
     matching_indices_1 = []
     matching_indices_2 = []
-    stamps_2 = copy.deepcopy(stamps_2)
-    stamps_2 += offset_2
+    # Out-of-place addition preserves inputs and promotes integer timestamps.
+    stamps_2 = stamps_2 + offset_2
     # Fall back to linear search if timestamps are not monotonically increasing.
     time_diffs = np.diff(stamps_2)
     if not np.all(time_diffs >= 0):

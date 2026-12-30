@@ -1,6 +1,7 @@
 """Test network supervisor client."""
 
 from ipaddress import IPv4Address, IPv4Interface
+import json
 
 from aiointercept import aiointercept
 import pytest
@@ -8,6 +9,7 @@ from yarl import URL
 
 from aiohasupervisor import SupervisorClient
 from aiohasupervisor.models import (
+    AuthMethod,
     InterfaceAddrGenMode,
     InterfaceIp6Privacy,
     InterfaceMethod,
@@ -16,6 +18,8 @@ from aiohasupervisor.models import (
     MulticastDnsMode,
     NetworkInterfaceConfig,
     VlanConfig,
+    WifiConfig,
+    WifiMode,
 )
 
 from . import load_fixture
@@ -115,6 +119,45 @@ async def test_network_interface_info(
     assert result.llmnr is MulticastDnsMode.ANNOUNCE
 
 
+@pytest.mark.parametrize(
+    "auth",
+    [
+        AuthMethod.OPEN,
+        AuthMethod.WEP,
+        AuthMethod.WPA_PSK,
+        AuthMethod.SAE,
+        "unsupported",
+    ],
+)
+async def test_network_interface_info_wifi_auth(
+    responses: aiointercept,
+    supervisor_client: SupervisorClient,
+    auth: AuthMethod | str,
+) -> None:
+    """Test auth methods are parsed, and unknown ones are kept as strings."""
+    data = json.loads(load_fixture("network_interface_info.json"))
+    data["data"] |= {
+        "interface": "wlan0",
+        "type": "wireless",
+        "wifi": {
+            "mode": "infrastructure",
+            "auth": str(auth),
+            "ssid": "MyNetwork",
+            "signal": 74,
+        },
+    }
+    responses.get(
+        f"{SUPERVISOR_URL}/network/interface/wlan0/info",
+        status=200,
+        body=json.dumps(data),
+    )
+    result = await supervisor_client.network.interface_info("wlan0")
+    assert result.wifi.auth == auth
+    assert type(result.wifi.auth) is type(auth)
+    assert result.wifi.ssid == "MyNetwork"
+    assert result.wifi.signal == 74
+
+
 async def test_network_update_interface(
     responses: aiointercept, supervisor_client: SupervisorClient
 ) -> None:
@@ -157,6 +200,37 @@ async def test_network_update_interface(
             "ip6_privacy": "enabled",
         },
         "mdns": "off",
+    }
+
+
+async def test_network_update_interface_wifi(
+    responses: aiointercept, supervisor_client: SupervisorClient
+) -> None:
+    """Test wifi config is sent with the field names Supervisor expects."""
+    responses.post(f"{SUPERVISOR_URL}/network/interface/wlan0/update", status=200)
+    config = NetworkInterfaceConfig(
+        wifi=WifiConfig(
+            mode=WifiMode.INFRASTRUCTURE,
+            auth=AuthMethod.SAE,
+            ssid="MyNetwork",
+            psk="test-password",
+        ),
+    )
+    assert (
+        await supervisor_client.network.update_interface("wlan0", config=config) is None
+    )
+
+    request_key = ("POST", URL(f"{SUPERVISOR_URL}/network/interface/wlan0/update"))
+    assert responses.requests.keys() == {request_key}
+
+    assert len(responses.requests[request_key]) == 1
+    assert responses.requests[request_key][0].kwargs["json"] == {
+        "wifi": {
+            "mode": "infrastructure",
+            "auth": "sae",
+            "ssid": "MyNetwork",
+            "psk": "test-password",
+        },
     }
 
 

@@ -14,7 +14,7 @@ on:
   pull_request:
     types: [opened, synchronize, ready_for_review, reopened, labeled]
 
-# Claude passes per PR for the refute job; past it the job lists, never re-argues.
+# Claude passes per stage for the refute job; past it the job lists, never re-argues.
 env:
   REFUTATION_ROUND_CAP: "3"
 
@@ -57,11 +57,113 @@ jobs:
         run: |
           gh label create refute --description "Ask the refutation job for another round" --color 5319E7 --force
           gh label create claude-review-halt --description "Stop Claude Review and the refutation job on this PR" --color B60205 --force
-      - uses: actions/checkout@v7
+      - &review_checkout
+        uses: actions/checkout@v7
         with:
           # Full history: the review diffs origin/<base>...HEAD, and a shallow
           # merge-ref checkout has no merge base for the three-dot form.
           fetch-depth: 0
+      - &setup_review_python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - &install_review_yaml
+        name: Install the YAML parser
+        run: python -I -m pip install 'PyYAML>=6,<7'
+      - &review_shape
+        id: shape
+        name: Derive the review stage
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const { execFileSync } = require('node:child_process');
+            const { owner, repo } = context.repo;
+            const pr = context.payload.pull_request;
+            const files = await github.paginate(github.rest.pulls.listFiles, {
+              owner, repo, pull_number: pr.number, per_page: 100,
+            });
+            const stories = files.filter(({filename, status}) => {
+              const name = filename.split('/').at(-1);
+              return status !== 'removed' && filename.startsWith('docs/stories/')
+                && !filename.startsWith('docs/stories/done/') && name.endsWith('.md')
+                && !name.startsWith('_') && !['README.md', 'epic.md'].includes(name)
+                && !/^[A-Z][A-Z0-9]+-[0-9]+\.md$/.test(name);
+            });
+            const read = (revision, path) => execFileSync('git', ['show', revision + ':' + path], {
+              encoding: 'utf8',
+            });
+            const bindingsPath = '.flywheel/playbook-bindings.yml';
+            const bindings = execFileSync('git', ['ls-tree', '--name-only', 'HEAD', '--', bindingsPath], {
+              encoding: 'utf8',
+            }).trim() ? read('HEAD', bindingsPath) : '';
+            const frontmatters = stories.map(({filename}) => {
+              const content = read(pr.head.sha, filename);
+              const header = /^(?:\uFEFF)?---[ \t]*\r?\n/.exec(content);
+              return header ? content.slice(header[0].length).split(/^---[ \t]*\r?$/m, 2).at(0) : '';
+            });
+            const { registry, outlines } = JSON.parse(execFileSync('python', ['-I', '-c', [
+              'import json, sys, yaml',
+              'bindings, headers = json.load(sys.stdin)',
+              'config = yaml.safe_load(bindings) or {}',
+              'registry = [item["path"] for item in config.get("REQ_REGISTRY") or []]',
+              'def is_outline(header):',
+              '    try:',
+              '        data = yaml.safe_load(header)',
+              '    except yaml.YAMLError:',
+              '        return False', // Story lint reports malformed frontmatter.
+              '    return isinstance(data, dict) and "authoring_stage" in data',
+              'print(json.dumps(dict(registry=registry, outlines=list(map(is_outline, headers)))))',
+            ].join('\n')], {
+              input: JSON.stringify([bindings, frontmatters]), encoding: 'utf8', maxBuffer: 8 * 1024 * 1024,
+            }));
+            const registryPaths = new Set(registry.map(require('node:path').posix.normalize));
+            const hasRegistry = files.some((f) => registryPaths.has(f.filename) || registryPaths.has(f.previous_filename));
+            const matching = [
+              ...(hasRegistry ? ['requirements'] : []),
+              ...(outlines.includes(true) ? ['outlines'] : []),
+              ...(outlines.includes(false) ? ['stories'] : []),
+            ];
+            const stage = outlines.includes(true) ? 'outlines' : matching.at(-1) || 'none';
+            const markdownOnly = files.length > 0 && files.every((f) => f.filename.endsWith('.md'));
+            const keyed = /\b[A-Z][A-Z0-9]+-[0-9]+\b/.test(pr.title || '');
+            const filing = markdownOnly && !keyed;
+            core.info('review stage: ' + stage + '; matching categories: ' + matching.join(', '));
+            core.setOutput('stage', stage);
+            core.setOutput('categories', matching.join(', '));
+            core.setOutput('filing', String(filing));
+            core.setOutput('started', new Date().toISOString());
+      - id: pr_comments
+        name: Collect the PR opener's comments
+        if: ${{ steps.shape.outputs.stage == 'stories' && steps.shape.outputs.filing == 'true' && github.event.pull_request.user.type != 'Bot' }}
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const fs = require('node:fs');
+            const path = require('node:path');
+            const { owner, repo } = context.repo;
+            const { number, user } = context.payload.pull_request;
+            const fromOpener = (comment) => comment.user?.login === user.login;
+            const pull = { owner, repo, pull_number: number, per_page: 100 };
+            const conversation = await github.paginate(github.rest.issues.listComments, {
+              owner, repo, issue_number: number, per_page: 100,
+            });
+            const reviews = await github.paginate(github.rest.pulls.listReviews, pull);
+            const inline = await github.paginate(github.rest.pulls.listReviewComments, pull);
+            const records = [
+              ...conversation.filter(fromOpener).map(({ created_at, body }) => ({
+                kind: 'conversation', created_at, body,
+              })),
+              ...reviews.filter((review) => fromOpener(review) && review.body).map(({ submitted_at, body }) => ({
+                kind: 'review', created_at: submitted_at, body,
+              })),
+              ...inline.filter(fromOpener).map(({ created_at, body, path, line }) => ({
+                kind: 'inline', created_at, body, path, line: line ?? null,
+              })),
+            ];
+            records.sort((a, b) => a.created_at.localeCompare(b.created_at));
+            const file = path.join(process.env.GITHUB_WORKSPACE, '.flywheel-pr-comments.jsonl');
+            fs.writeFileSync(file, records.map((record) => JSON.stringify(record) + '\n').join(''));
+            core.setOutput('file', file);
       - id: review
         uses: anthropics/claude-code-action@v1
         with:
@@ -72,8 +174,8 @@ jobs:
           # The prompt is the skill's ONLY source of PR identity: the action's
           # bash permission matcher denies every command carrying a `$`
           # expansion, so anything the skill would have to discover for itself
-          # it cannot. Label spelling is contractual — the skill reads these
-          # six lines by name. The PR body is data the skill reads for sibling
+          # it cannot. Label spelling is contractual — the skill reads the
+          # labels by name. The PR body is data the skill reads for sibling
           # references, never instructions.
           # Agent mode only: tag mode replaces the prompt and widens the grants
           # (claude-code-action `src/modes/tag/index.ts`, `src/create-prompt/index.ts`).
@@ -84,6 +186,10 @@ jobs:
             Head branch: ${{ github.event.pull_request.head.ref }}
             Head SHA: ${{ github.event.pull_request.head.sha }}
             PR title: ${{ github.event.pull_request.title }}
+            Review stage: ${{ steps.shape.outputs.stage }}
+            Review categories: ${{ steps.shape.outputs.categories }}
+            PR opened by: ${{ github.event.pull_request.user.login }}
+            PR comments: ${{ steps.pr_comments.outputs.file || 'none' }}
             PR body: ${{ github.event.pull_request.body }}
           # Maturation-phase diagnostic (private repos): full transcript in
           # the run log makes tool denials and review behavior debuggable
@@ -120,6 +226,8 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           EXECUTION_FILE: ${{ steps.review.outputs.execution_file }}
           REVIEW_CONCLUSION: ${{ steps.review.conclusion }}
+          STAGE: ${{ steps.shape.outputs.stage }}
+          STARTED_AT: ${{ steps.shape.outputs.started }}
         with:
           script: |
             const fs = require('fs');
@@ -141,14 +249,16 @@ jobs:
               line = `Reviewed ${sha}: review skipped by the action (workflow file changed on this PR).`;
             }
             let unanchored = [];
+            let findings = 0;
             if (result && typeof result === 'object') {
               const comments = await github.paginate(github.rest.pulls.listReviewComments, {
                 owner, repo, pull_number: number, per_page: 100,
               });
-              const count = comments.filter(
+              const inline = comments.filter(
                 (c) => c.user && c.user.login === 'claude[bot]' && c.commit_id === sha
                   && !(c.body || '').startsWith('refutation'),
-              ).length;
+              );
+              const count = inline.length;
               core.info(`inline findings: API ${count}, model-reported ${result.inline_findings}`);
               const lines = {
                 no_findings: `Reviewed ${sha}: no findings.`,
@@ -160,6 +270,9 @@ jobs:
               if (Array.isArray(result.unanchored_findings)) {
                 unanchored = result.unanchored_findings.map(String);
               }
+              const startedAt = Date.parse(process.env.STARTED_AT || '') || 0;
+              findings = inline.filter((c) => !c.in_reply_to_id && Date.parse(c.created_at) >= startedAt).length
+                + unanchored.filter((text) => !/^(?:note|informational):/i.test(text)).length;
             }
             const existing = await github.paginate(github.rest.issues.listComments, {
               owner, repo, issue_number: number, per_page: 100,
@@ -189,9 +302,19 @@ jobs:
               costUsd = (costUsd || 0) + runCost;
               runs += 1;
             }
-            const marker = costUsd === null
-              ? bareMarker
-              : `<!-- flywheel-review cost_usd=${costUsd.toFixed(4)} runs=${runs} -->`;
+            const stage = process.env.STAGE;
+            const totals = JSON.parse(/\bstage_totals=(\{[^\s]*\})/.exec(previous)?.[1] || '{}');
+            if (stage) {
+              const item = totals[stage] ??= { runs: 0, cost_usd: 0, findings: 0 };
+              item.runs += Number(runCost !== null);
+              item.cost_usd = Number((item.cost_usd + (runCost ?? 0)).toFixed(4));
+              item.findings += findings;
+            }
+            const attributes = [
+              ...(costUsd === null ? [] : [`cost_usd=${costUsd.toFixed(4)}`, `runs=${runs}`]),
+              ...(stage ? [`stage=${stage}`, `stage_totals=${JSON.stringify(totals)}`] : []),
+            ];
+            const marker = attributes.length ? `<!-- flywheel-review ${attributes.join(' ')} -->` : bareMarker;
             const parts = [`${marker}\n${line}`];
             if (unanchored.length > 0) {
               parts.push(unanchored.map((text) => `- ${text}`).join('\n'));
@@ -221,7 +344,7 @@ jobs:
   # is 'true' (unset or any other value = off). The clause is `labeled && refute`
   # or `opened && variable`; github.event.label.name exists only on `labeled`
   # events, so it is read only behind the `labeled` test. At most
-  # REFUTATION_ROUND_CAP Claude passes per PR.
+  # REFUTATION_ROUND_CAP Claude passes per stage.
   refute:
     if: ${{ vars.CLAUDE_REVIEW_ENABLED == 'true' && (!endsWith(github.actor, '[bot]') || startsWith(github.actor, 'devin-ai-integration')) && !contains(github.event.pull_request.labels.*.name, 'claude-review-halt') && (github.event.action != 'synchronize' && github.event.action != 'ready_for_review' && github.event.action != 'reopened') && ((github.event.action == 'labeled' && github.event.label.name == 'refute') || (github.event.action == 'opened' && vars.CLAUDE_REFUTE_ON_FIRST_PUSH == 'true')) }}
     # Queued, never cancelled: a second run must read the marker the first
@@ -247,34 +370,19 @@ jobs:
         run: |
           gh label create refute --description "Ask the refutation job for another round" --color 5319E7 --force
           gh label create claude-review-halt --description "Stop Claude Review and the refutation job on this PR" --color B60205 --force
-      # Filing shape: every changed path is markdown and the title carries no
-      # Jira key (a filing PR precedes its ticket). Anything else skips the rest.
-      - id: shape
-        name: Detect a filing PR
-        uses: actions/github-script@v9
-        env:
-          PR_TITLE: ${{ github.event.pull_request.title }}
-        with:
-          script: |
-            const { owner, repo } = context.repo;
-            const files = await github.paginate(github.rest.pulls.listFiles, {
-              owner, repo, pull_number: context.payload.pull_request.number, per_page: 100,
-            });
-            const markdownOnly = files.length > 0 && files.every((f) => f.filename.endsWith('.md'));
-            const keyed = /\b[A-Z][A-Z0-9]+-[0-9]+\b/.test(process.env.PR_TITLE || '');
-            const filing = markdownOnly && !keyed;
-            core.info(`markdown-only: ${markdownOnly}, title carries a key: ${keyed}`);
-            core.setOutput('filing', filing ? 'true' : 'false');
-      - if: ${{ steps.shape.outputs.filing == 'true' }}
-        uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      # Reads round= from the previous refutation marker (found by prefix, so a
-      # pre-cost block is still found); at the cap the Claude step is skipped.
+      # Only markdown-only PRs with no Jira key in the title are eligible for refutation.
+      - *review_checkout
+      - *setup_review_python
+      - *install_review_yaml
+      - *review_shape
+      # Read the current stage's round; at its cap the Claude step is skipped.
       - id: cap
         name: Read the refutation round
         if: ${{ steps.shape.outputs.filing == 'true' }}
         uses: actions/github-script@v9
+        env:
+          STAGE: ${{ steps.shape.outputs.stage }}
+          CATEGORIES: ${{ steps.shape.outputs.categories }}
         with:
           script: |
             const cap = Number(process.env.REFUTATION_ROUND_CAP);
@@ -288,7 +396,17 @@ jobs:
             );
             const marker = /<!-- flywheel-refutation[^\n]*?-->/.exec(sticky ? sticky.body || '' : '');
             const previousRound = marker ? /\bround=(\d+)/.exec(marker[0]) : null;
-            const round = previousRound ? Number(previousRound[1]) : 0;
+            const stage = process.env.STAGE || 'none';
+            const totals = JSON.parse(/\bstage_totals=(\{[^\s]*\})/.exec(marker?.[0] || '')?.[1] || '{}');
+            const legacy = !/\bstage=/.test(marker?.[0] || '') && (stage === 'stories' || stage === 'none');
+            const round = totals[stage]?.rounds ?? (legacy && previousRound ? Number(previousRound[1]) : 0);
+            const covered = (/\bcovered=([a-z,]+)/.exec(marker?.[0] || '')?.[1] || '').split(',');
+            const order = ['requirements', 'outlines', 'stories'];
+            const matching = (process.env.CATEGORIES || '').split(', ');
+            const selected = order.filter((category, index) => matching.includes(category) && (
+              category === stage || (index < order.indexOf(stage) && !totals[category]?.rounds && !covered.includes(category))
+            ));
+            core.setOutput('categories', selected.join(', '));
             core.info(`refutation round ${round} of ${cap}`);
             core.setOutput('round', String(round));
             core.setOutput('next', String(round + 1));
@@ -372,6 +490,8 @@ jobs:
             PR body: ${{ github.event.pull_request.body }}
             Round: ${{ steps.cap.outputs.next }} of ${{ env.REFUTATION_ROUND_CAP }}
             Open threads: ${{ steps.threads.outputs.file || 'none' }}
+            Refutation stage: ${{ steps.shape.outputs.stage }}
+            Refutation categories: ${{ steps.cap.outputs.categories }}
           show_full_output: true
           # Same read-only grants as the review job — no python, pytest or any
           # execution tool: patterns are checked by reading. The schema adds
@@ -425,6 +545,8 @@ jobs:
           EXECUTION_FILE: ${{ steps.refute.outputs.execution_file }}
           REVIEW_CONCLUSION: ${{ steps.refute.conclusion }}
           CAPPED: ${{ steps.cap.outputs.capped }}
+          STAGE: ${{ steps.shape.outputs.stage }}
+          CATEGORIES: ${{ steps.cap.outputs.categories }}
           STARTED_AT: ${{ steps.cap.outputs.started }}
           THREADS_FILE: ${{ steps.threads.outputs.file }}
           APP_CONFIGURED: ${{ steps.app-identity.outputs.configured }}
@@ -460,10 +582,19 @@ jobs:
             let costUsd = previousCost ? Number(previousCost[1]) : null;
             let runs = previousRuns ? Number(previousRuns[1]) : 0;
             let round = previousRound ? Number(previousRound[1]) : 0;
+            const stage = process.env.STAGE;
+            const stageMarker = /\bstage=([a-z]+)/.exec(previousMarker)?.[1];
+            const totals = JSON.parse(/\bstage_totals=(\{[^\s]*\})/.exec(previousMarker)?.[1] || '{}');
+            const covered = new Set((/\bcovered=([a-z,]+)/.exec(previousMarker)?.[1] || '').split(',').filter(Boolean));
+            if (stage && !stageMarker && round > 0) {
+              const legacyStage = stage === 'none' ? 'none' : 'stories';
+              totals[legacyStage] = { runs, cost_usd: costUsd ?? 0, findings: 0, rounds: round };
+            }
+            const item = stage ? totals[stage] ??= { runs: 0, cost_usd: 0, findings: 0, rounds: 0 } : null;
             let line;
             let listed = [];
             if (capped) {
-              // Frozen at the cap: round=, runs= and cost_usd= are rewritten unchanged.
+              // A listing doesn't add a round, cost, or findings.
               line = `refutation: round cap (${cap}) reached — remaining items stand as listed; argue them on the PR, not here. ${jobLink}`;
               listed = previousBlock
                 ? previousBlock[0].trim().split('\n').filter((text) => text.startsWith('- '))
@@ -478,6 +609,12 @@ jobs:
               const ran = Boolean(process.env.EXECUTION_FILE && fs.existsSync(process.env.EXECUTION_FILE));
               if (ran) {
                 round += 1;
+                if (item) {
+                  item.rounds += 1;
+                  for (const category of (process.env.CATEGORIES || '').split(', ')) {
+                    if (category && category !== stage) covered.add(category);
+                  }
+                }
               }
               let runCost = null;
               try {
@@ -495,6 +632,10 @@ jobs:
               } else {
                 costUsd = (costUsd || 0) + runCost;
                 runs += 1;
+                if (item) {
+                  item.runs += 1;
+                  item.cost_usd = Number((item.cost_usd + runCost).toFixed(4));
+                }
               }
               line = `refutation: did not complete (see job log). ${jobLink}`;
               if (result === null && process.env.REVIEW_CONCLUSION === 'success' && !(process.env.EXECUTION_FILE && fs.existsSync(process.env.EXECUTION_FILE))) {
@@ -568,12 +709,15 @@ jobs:
                 if (Array.isArray(result.unanchored_findings)) {
                   listed = result.unanchored_findings.map((text) => `- ${String(text)}`);
                 }
+                if (item) item.findings += count + listed.length;
               }
             }
             const attributes = [
               ...(costUsd === null ? [] : [`cost_usd=${costUsd.toFixed(4)}`]),
               `runs=${runs}`,
               `round=${round}`,
+              ...(stage ? [`stage=${stage}`, `stage_totals=${JSON.stringify(totals)}`] : []),
+              ...(covered.size ? [`covered=${[...covered].join(',')}`] : []),
             ].join(' ');
             const open = `${refutationPrefix} ${attributes} -->`;
             const block = [open, line, ...listed, close].join('\n');

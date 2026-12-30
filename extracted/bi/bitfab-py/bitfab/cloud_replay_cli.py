@@ -10,11 +10,11 @@ from pathlib import Path
 
 from bitfab import cloud_execute
 
-HINT = "Add --cloud to run the same replay on GitHub Actions; bitfab-run-scenarios --cloud --help explains it."
+HINT = "Add --cloud to run the same scenarios on GitHub Actions; bitfab-run-scenarios --cloud --help explains it."
 
 HELPER = Path(__file__).with_name("cloudReplay.mjs")
 
-NO_NODE = "Cloud replay needs Node.js 18+ on PATH as node"
+NO_NODE = "Running scenarios on GitHub Actions needs Node.js 18+ on PATH as node"
 
 
 def is_cloud_command(argv: Sequence[str]) -> bool:

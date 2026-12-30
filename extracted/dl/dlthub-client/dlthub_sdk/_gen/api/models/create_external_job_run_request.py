@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+# Python internals
 import datetime
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, TypeVar, cast
+from typing import TYPE_CHECKING, Any, Self, TypeVar, cast
 from uuid import UUID
 
-from attrs import define as _attrs_define
-from attrs import field as _attrs_field
+# Other libraries
+from attrs import define as _attrs_define, field as _attrs_field
 
 from ..types import UNSET, Unset
 
@@ -26,26 +27,33 @@ class CreateExternalJobRunRequest:
         external_id (str): The run's id on the external runner, unique per workspace. A start repeated with it answers
             the run it created.
         job_ref (str): The ref of the externally controlled job the run belongs to.
-        started_at (datetime.datetime): When the external runner started the run.
-        trigger (str): What fired the run.
+        trigger (str): What fired the run: the job's own `schedule:`, `every:` or `once:` trigger for a tick of its
+            schedule, `job.success:<job_ref>` or `job.fail:<job_ref>` for a follow-up, `manual:<job_ref>` for a manual run.
         external_details (ExternalRunDetails | None | Unset): What the external runner reports about the run, shown and
             never billed; at most 16 KB. `logs_url` and `job_run_url` are shown as links and must be https.
-        previous_job_run_id (None | Unset | UUID): For a follow-up, the id of the upstream run it follows; lineage only.
+        previous_job_run_id (None | Unset | UUID): The id of the upstream run this run follows. With a `schedule:`,
+            `every:` or `once:` trigger it marks a freshness wake-up, which is declined while the job's last completed run
+            covers its period.
         refresh (bool | Unset): The requested refresh. Default: False.
         runner_bootstrap_version (int | None | Unset): The newest bootstrap version the runner in the image reads
             (`dlt_runtime.external.runner_bootstrap_version()`); kept in the run's `external_details`, and a runner too old
             for dltHub is refused with `runner_too_old`.
+        scheduled_at (datetime.datetime | None | Unset): For a tick of the job's schedule, the time it was planned for;
+            now when missing or in the future. The shown next run of an `every:` job is counted from it, that of a
+            `schedule:` job always from now; the run's interval never uses it. Ignored when `trigger` is not a tick.
+        started_at (datetime.datetime | None | Unset): Deprecated and ignored: the end report says when the run started.
     """
 
     dlt_version: str
     external_id: str
     job_ref: str
-    started_at: datetime.datetime
     trigger: str
     external_details: ExternalRunDetails | None | Unset = UNSET
     previous_job_run_id: None | Unset | UUID = UNSET
     refresh: bool | Unset = False
     runner_bootstrap_version: int | None | Unset = UNSET
+    scheduled_at: datetime.datetime | None | Unset = UNSET
+    started_at: datetime.datetime | None | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -56,8 +64,6 @@ class CreateExternalJobRunRequest:
         external_id = self.external_id
 
         job_ref = self.job_ref
-
-        started_at = self.started_at.isoformat()
 
         trigger = self.trigger
 
@@ -85,6 +91,22 @@ class CreateExternalJobRunRequest:
         else:
             runner_bootstrap_version = self.runner_bootstrap_version
 
+        scheduled_at: None | str | Unset
+        if isinstance(self.scheduled_at, Unset):
+            scheduled_at = UNSET
+        elif isinstance(self.scheduled_at, datetime.datetime):
+            scheduled_at = self.scheduled_at.isoformat()
+        else:
+            scheduled_at = self.scheduled_at
+
+        started_at: None | str | Unset
+        if isinstance(self.started_at, Unset):
+            started_at = UNSET
+        elif isinstance(self.started_at, datetime.datetime):
+            started_at = self.started_at.isoformat()
+        else:
+            started_at = self.started_at
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -92,7 +114,6 @@ class CreateExternalJobRunRequest:
                 "dlt_version": dlt_version,
                 "external_id": external_id,
                 "job_ref": job_ref,
-                "started_at": started_at,
                 "trigger": trigger,
             }
         )
@@ -104,11 +125,15 @@ class CreateExternalJobRunRequest:
             field_dict["refresh"] = refresh
         if runner_bootstrap_version is not UNSET:
             field_dict["runner_bootstrap_version"] = runner_bootstrap_version
+        if scheduled_at is not UNSET:
+            field_dict["scheduled_at"] = scheduled_at
+        if started_at is not UNSET:
+            field_dict["started_at"] = started_at
 
         return field_dict
 
     @classmethod
-    def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+    def from_dict(cls, src_dict: Mapping[str, Any]) -> Self:
         from ..models.external_run_details import ExternalRunDetails  # noqa: PLC0415
 
         d = dict(src_dict)
@@ -117,8 +142,6 @@ class CreateExternalJobRunRequest:
         external_id = d.pop("external_id")
 
         job_ref = d.pop("job_ref")
-
-        started_at = datetime.datetime.fromisoformat(d.pop("started_at"))
 
         trigger = d.pop("trigger")
 
@@ -171,16 +194,51 @@ class CreateExternalJobRunRequest:
             d.pop("runner_bootstrap_version", UNSET)
         )
 
+        def _parse_scheduled_at(data: object) -> datetime.datetime | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                scheduled_at_type_0 = datetime.datetime.fromisoformat(data)
+
+                return scheduled_at_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(datetime.datetime | None | Unset, data)
+
+        scheduled_at = _parse_scheduled_at(d.pop("scheduled_at", UNSET))
+
+        def _parse_started_at(data: object) -> datetime.datetime | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                started_at_type_0 = datetime.datetime.fromisoformat(data)
+
+                return started_at_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(datetime.datetime | None | Unset, data)
+
+        started_at = _parse_started_at(d.pop("started_at", UNSET))
+
         create_external_job_run_request = cls(
             dlt_version=dlt_version,
             external_id=external_id,
             job_ref=job_ref,
-            started_at=started_at,
             trigger=trigger,
             external_details=external_details,
             previous_job_run_id=previous_job_run_id,
             refresh=refresh,
             runner_bootstrap_version=runner_bootstrap_version,
+            scheduled_at=scheduled_at,
+            started_at=started_at,
         )
 
         create_external_job_run_request.additional_properties = d

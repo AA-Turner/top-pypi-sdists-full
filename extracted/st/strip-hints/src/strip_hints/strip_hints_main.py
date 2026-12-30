@@ -91,8 +91,10 @@ remaining, non-logical linebreaks.
    line that starts with a `NAME` token, followed immediately by a colon (i.e., a
    simple annotated variable).  Process these lines using the same
    method as was used for individual function parameters.  If it is only a type
-   definition (without an assignment) then turn it into a comment by changing the
-   first character to pound sign.  Disallow `NL` tokens in whited-out code.
+   definition (without an assignment) then turn it into a comment by adding a
+   pound sign to each of its physical lines, with a `pass` before the first one.
+   If there is more code on the line, after a semicolon, then white it out instead.
+   Disallow `NL` tokens in whited-out code.
    If an annotated assignment then comments in the typedef are also whited out
    to avoid the syntax errors they cause.
 
@@ -103,6 +105,7 @@ with a name, e.g., not ones like `(x) : int`.
 
 from __future__ import print_function, division, absolute_import
 import sys
+import itertools
 import tokenize
 import ast
 import keyword
@@ -164,7 +167,8 @@ class HintStripper(object):
         """Check that a `TokenList` instance to be whited-out does not include a
         newline (since the newlines would no longer be nested).  This routine
         also moves the colon if `rpar_and_colon` is passed the corresponding token
-        # list (except if the `--no-colon-move` option is selected)."""
+        # list (except if the `--no-colon-move` option is selected).  Returns true
+        if the colon was moved."""
         # Note this check is used
         #    1) when the `--no-equal-move` option is selected
         #       to check annotated assignments
@@ -184,7 +188,7 @@ class HintStripper(object):
 
         if self.strip_nl:
             if not any(t.type_name == "COMMENT" for t in token_list):
-                return # NL tokens will be set to empty strings, OK with no comments.
+                return False # NL tokens will be set to empty strings, OK with no comments.
 
         moved_colon = False
         for t in token_list:
@@ -200,10 +204,41 @@ class HintStripper(object):
                     raise StripHintsException("Line break occurred inside a whited-out,"
                        " unnested part of type hint.\nThe error occurred on line {0}"
                        " of the file {1}:\n{2}".format(t.start[0], t.filename, t.line))
+        return moved_colon
 
-    def process_single_parameter(self, parameter, nesting_level, annassign=False):
+    def comment_out_statement(self, statement):
+        """Turn a statement into a `pass` followed by a comment.  Every physical line
+        gets its own pound sign, since a comment ends at the end of its line even if
+        there is a backslash."""
+        # Comments on the lines above the statement are in the token list; skip them.
+        tokens = itertools.dropwhile(lambda t: t.type in ignored_types_set, statement)
+        previous = next(tokens)
+        previous.string = "pass #" + previous.string # Keeps the block from being empty.
+        for t in tokens:
+            # Line breaks are in `NL` tokens and inside multi-line strings.
+            t.string = t.string.replace("\n", "\n#")
+            # Backslash line continuations are not in any token.
+            next_row = previous.end[0] + (previous.type == tokenize.NL)
+            if t.start[0] > next_row and t.type != tokenize.COMMENT:
+                t.string = "#" + t.string
+                t.comment_out_continuations = True
+            previous = t
+
+    def blank_out_statement(self, statement):
+        """Turn a statement into a `pass` followed by whitespace, for when there is
+        code after it on the same line that a comment would also comment out."""
+        # Comments on the lines above the statement are in the token list; skip them.
+        tokens = itertools.dropwhile(lambda t: t.type in ignored_types_set, statement)
+        next(tokens).string = "pass"
+        for t in tokens:
+            t.to_whitespace(empty=self.to_empty, strip_comments=True, continue_lines=True)
+
+    def process_single_parameter(self, parameter, nesting_level, annassign=False,
+                                 before_semicolon=False, before_code=False):
         """Process a single parameter in a function definition.  Setting `annassign`
-        makes slight changes to instead handle annotated assignments."""
+        makes slight changes to instead handle annotated assignments.  For those,
+        `before_semicolon` is whether a semicolon follows and `before_code` is whether
+        there is also code after the semicolon."""
 
         #
         # First do exactly one split on the first colon or equal sign.
@@ -237,21 +272,10 @@ class HintStripper(object):
                                           max_split=1, sep_on_left=False)
         if len(split_on_equal) == 1: # Got a type def, no assignment or default value.
             if annassign: # Make into a comment (if not a fun parameter).
-                skip_set = ignored_types_set.copy()
-                skip_set.remove(tokenize.NL)
-                annassign_token_list = list(parameter.iter_with_skips(skip_types=skip_set))
-
-                first_non_nl_token = False
-                string_added_to_first = "pass " # Add a pass to first so Protocol classes work.
-                for t in annassign_token_list: # Make each line start with '#' char.
-                    if t.type == tokenize.NL:
-                        if not first_non_nl_token:
-                            continue # Preceding comments are in token list; don't double the '#'.
-                        t.string = f"\n{string_added_to_first}#" # add pass to make the indentation valid
-                    if not first_non_nl_token:
-                        t.string = f"{string_added_to_first}#" + t.string # was t.string[1:]
-                        first_non_nl_token = True
-                    string_added_to_first = ""
+                if before_code:
+                    self.blank_out_statement(parameter)
+                else:
+                    self.comment_out_statement(parameter)
                 return
 
         #
@@ -274,12 +298,13 @@ class HintStripper(object):
             if annassign and not self.no_equal_move:
                 strip_nl = True # Use strip_nl to move annassign's `= ...` part (if needed).
                 strip_comments = True # Comments can cause syntax errors with strip_nl.
-            t.to_whitespace(empty=self.to_empty,
-                            strip_nl=strip_nl, strip_comments=strip_comments)
+            t.to_whitespace(empty=self.to_empty, strip_nl=strip_nl,
+                            strip_comments=strip_comments, continue_lines=annassign)
 
         # Replace any stripped newlines so line numbers match after the change.
         if annassign and not self.no_equal_move and has_assignment:
-            split_on_equal[1][-1].string += "\n" * nl_count
+            line_break = "\\\n" if before_semicolon else "\n"
+            split_on_equal[1][-1].string += line_break * nl_count
 
     def process_parameters(self, parameters, nesting_level):
         """Process the parameters to a function."""
@@ -303,23 +328,38 @@ class HintStripper(object):
                                               nesting_level=nesting_level)
                 prev_comma_plus_one = count + 1
 
-    def process_return_part(self, return_part, rpar_token):
+    def process_return_part(self, return_part, rpar_token, nesting_level):
         """Process the return part of the function definition (which may just be a
-        colon if no `->` is used."""
+        colon if no `->` is used.  The `nesting_level` is that of the definition."""
         colon_token = None
         if not return_part:
             return # Error condition, but ignore.
-        for i in reversed(range(len(return_part))):
-            if return_part[i].is_op(":"):
-                colon_token = return_part[i]
-                break
+        # Find the first colon that is not nested and not part of a lambda.  A function
+        # body on the same line can have more colons after it.
+        open_lambdas = 0
+        for i, t in enumerate(return_part):
+            if t.nesting_level != nesting_level:
+                continue
+            if t.type == tokenize.NAME and t.string == "lambda":
+                open_lambdas += 1
+            elif t.is_op(":"):
+                if not open_lambdas:
+                    colon_token = t
+                    break
+                open_lambdas -= 1
         if colon_token is None:
             raise StripHintsException("Error: colon_token not set in process_return_part.")
         return_type_spec = return_part[:i]
-        self.check_whited_out_line_breaks(return_type_spec,
-                                     rpar_and_colon=(rpar_token, colon_token))
+        # Moving the colon would put a function body on the same line on its own line,
+        # maybe without enough indentation, so use line continuations for those.
+        moved_colon = False
+        if self.no_colon_move or not significant_tokens(return_part[i+1:]):
+            moved_colon = self.check_whited_out_line_breaks(return_type_spec,
+                                         rpar_and_colon=(rpar_token, colon_token))
         for t in return_type_spec:
-            t.to_whitespace(empty=self.to_empty, strip_nl=self.strip_nl)
+            t.to_whitespace(empty=self.to_empty, strip_nl=self.strip_nl,
+                            strip_comments=not moved_colon,
+                            continue_lines=not moved_colon)
 
     def process_funcdef_without_suite(self, funcdef_logical_line):
         """Process the top line of a `funcdef` function definition."""
@@ -334,16 +374,19 @@ class HintStripper(object):
         rpar = splits[-1]
         assert rpar.string == ")"
         self.process_parameters(split_on_parens[1], nesting_level) # The parameters.
-        self.process_return_part(split_on_parens[2], rpar_token=rpar) # The return part.
+        self.process_return_part(split_on_parens[2], rpar_token=rpar,
+                                 nesting_level=nesting_level-1) # The return part.
 
-    def process_annassign(self, annotated_logical_line):
+    def process_annassign(self, annotated_logical_line, before_semicolon=False,
+                          before_code=False):
         """Process an annotated assignment or a simple type declaration not in a
         function definition."""
         if DEBUG: print("Processing typedef or ann assignment:", annotated_logical_line)
         nesting_level = annotated_logical_line[0].nesting_level
         # Almost the same code works as for single parameters in function definitions.
         self.process_single_parameter(annotated_logical_line, nesting_level,
-                                      annassign=True)
+                                      annassign=True, before_semicolon=before_semicolon,
+                                      before_code=before_code)
 
     def strip_type_hints_from_file(self, filename):
         """Strip the type hints from a file named `filename`."""
@@ -377,7 +420,7 @@ class HintStripper(object):
         kept_body_depths = [] # Indent depths of the bodies of matched classes.
 
         HINT_STRIPPING = True
-        for t_list in logical_lines:
+        for line_index, t_list in enumerate(logical_lines):
             # Track the indent depth to find the bodies of classes whose annotations
             # are kept.
             if t_list[0].type == tokenize.INDENT:
@@ -457,7 +500,14 @@ class HintStripper(object):
                 # If we are at a colon but we are not at the end then process
                 # as annotated assignment (end check is redundant but doesn't hurt).
                 if non_ignored_toks[i].is_op(":") and i != len(non_ignored_toks) - 1:
-                    self.process_annassign(t_list)
+                    # A `NEWLINE` or semicolon always follows, then maybe more code.
+                    following = logical_lines[line_index+1:line_index+3]
+                    before_semicolon = following[0][0].is_op(";")
+                    before_code = before_semicolon and (
+                                   bool(significant_tokens(following[1]))
+                                   # The semicolon itself is on a continuation line.
+                                   or following[0][0].start[0] > t_list[-1].end[0])
+                    self.process_annassign(t_list, before_semicolon, before_code)
                 break
 
         # Get the result and return it.

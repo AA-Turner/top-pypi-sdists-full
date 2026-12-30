@@ -52,14 +52,17 @@ function tempPathFor(filePath) {
   return path.join(dir, `.${base}.${process.pid}.tmp`);
 }
 
-function getScreenshotViewport() {
+function getScreenshotViewport(current) {
   const resolutionSource = Object.prototype.hasOwnProperty.call(
     process.env,
     "SCREENSHOT_RESOLUTION"
   )
     ? process.env.SCREENSHOT_RESOLUTION
     : hookConfig.SCREENSHOT_RESOLUTION;
-  const match = String(resolutionSource ?? "1440,2000").match(
+  // A second default resolution can silently change responsive layouts
+  // after navigation. Only an explicit screenshot size requests a resize.
+  if (!resolutionSource) return { ...current, deviceScaleFactor: 0 };
+  const match = String(resolutionSource).match(
     /^\s*(\d+)\s*,\s*(\d+)\s*$/
   );
   if (!match) {
@@ -71,13 +74,14 @@ function getScreenshotViewport() {
   if (width <= 0 || height <= 0) {
     throw new Error(`Invalid SCREENSHOT_RESOLUTION=${resolutionSource}`);
   }
-  return { width, height, deviceScaleFactor: 1 };
+  // CDP's zero preserves the browser's launch scale. Switching to 1x here
+  // resizes cross-site frames for the capture and again on disconnect.
+  return { width, height, deviceScaleFactor: 0 };
 }
 
-async function waitForTextInPageFrames(page, expectedText, frameUrlPart, timeoutMs) {
+async function waitForTextInPageFrames(page, expectedText, frameUrlPart, deadline) {
   if (!expectedText) return;
 
-  const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     for (const frame of page.frames()) {
       if (frameUrlPart && !frame.url().includes(frameUrlPart)) continue;
@@ -91,7 +95,7 @@ async function waitForTextInPageFrames(page, expectedText, frameUrlPart, timeout
         // Frames may navigate or detach while an async replay viewer starts.
       }
     }
-    await new Promise((resolve) => setTimeout(resolve, 250));
+    await new Promise((resolve) => setTimeout(resolve, Math.min(250, deadline - Date.now())));
   }
 
   throw new Error(`Screenshot wait text not found before timeout: ${expectedText}`);
@@ -116,9 +120,12 @@ const OUTPUT_FILE = "screenshot.png";
 const METADATA_FILE = "screenshot.json";
 const CHROME_SESSION_DIR = "../chrome";
 
-async function capturePages(page, viewport, maxPages, timeoutMs) {
-  const deadline = Date.now() + timeoutMs;
-  const remaining = () => Math.max(1, deadline - Date.now());
+async function capturePages(page, viewport, maxPages, deadline) {
+  const remaining = () => {
+    const ms = deadline - Date.now();
+    if (ms <= 0) throw new Error("Screenshot capture timed out");
+    return ms;
+  };
   const pending = new Set();
   const parts = [];
   const measure = () => page.evaluate(() => ({
@@ -219,7 +226,9 @@ async function takeScreenshot(url) {
   if (!Number.isFinite(timeoutSeconds) || timeoutSeconds <= 0) {
     throw new Error(`Invalid SCREENSHOT_TIMEOUT=${timeoutSource}`);
   }
-  const timeoutMs = timeoutSeconds * 1000;
+  // Startup, navigation, waiting for text and every strip share the hook budget.
+  const timeoutMs = Math.max(0, timeoutSeconds * 1000 - performance.now());
+  const deadline = Date.now() + timeoutMs;
 
   const { browser, page } = await connectToPage({
     // Rendering and image readiness use the DOM. The recorder already
@@ -227,18 +236,19 @@ async function takeScreenshot(url) {
     networkEnabled: false,
     chromeSessionDir: CHROME_SESSION_DIR,
     timeoutMs,
-    // Charge startup against the deadline before attaching to the loaded page.
     waitForNavigationComplete: true,
-    pageLoadTimeoutMs: Math.max(0, timeoutMs - performance.now()),
   });
-  console.log("Screenshot capture started");
+  console.error("Screenshot capture started");
   const captureStartedAt = Date.now();
 
   let captureSession;
   let captureError;
   try {
-    const captureTimeoutMs = Math.max(timeoutMs, 10000);
-    const viewport = getScreenshotViewport();
+    const current = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+    const viewport = getScreenshotViewport(current);
+    // The capturing CDP session must know the tab's dimensions even when
+    // another session already set them. Otherwise headed Chrome captures
+    // the outer window's layout and a clip just crops its right edge.
     console.error(`[screenshot] setting viewport (${Date.now() - captureStartedAt}ms)`);
     await page.setViewport(viewport);
     // Keep image decoding active even while another snapshot selects its tab.
@@ -261,10 +271,10 @@ async function takeScreenshot(url) {
       page,
       String(waitForText || ""),
       String(waitForFrameUrl || ""),
-      captureTimeoutMs
+      deadline
     );
     await captureSession.send("Emulation.setScrollbarsHidden", { hidden: true });
-    const dimensions = await capturePages(page, viewport, maxPages, captureTimeoutMs);
+    const dimensions = await capturePages(page, viewport, maxPages, deadline);
     const navigationPath = path.resolve(CHROME_SESSION_DIR, "navigation.json");
     const navigation = fs.existsSync(navigationPath)
       ? JSON.parse(fs.readFileSync(navigationPath, "utf8"))

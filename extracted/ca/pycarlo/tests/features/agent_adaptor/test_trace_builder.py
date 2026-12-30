@@ -102,9 +102,103 @@ class TraceShapeTests(TestCase):
             with self.assertRaises(TraceOutputError):
                 TraceBuilder(bad, conversation_id=CONVERSATION_ID, source_agent_id="a")
 
-    def test_conversation_id_must_be_scoped(self) -> None:
-        with self.assertRaises(TraceOutputError):
-            builder(conversation_id="conv-1")
+
+class ConversationIdTests(TestCase):
+    def _conversation_ids(self, b: TraceBuilder) -> List[Any]:
+        b.root(sid("root"), start=BASE, end=BASE + SECOND)
+        b.step(sid("step"), "step", start=BASE, end=BASE + SECOND)
+        return [attrs(span).get("gen_ai.conversation.id") for span in b.build().spans]
+
+    def test_none_leaves_the_key_off_every_span(self) -> None:
+        self.assertEqual(self._conversation_ids(builder(conversation_id=None)), [None, None])
+
+    def test_conversation_id_has_no_default(self) -> None:
+        with self.assertRaises(TypeError):
+            TraceBuilder(TRACE_ID, source_agent_id="agent-1")  # type: ignore[call-arg]
+
+    def test_the_source_id_is_written_as_given(self) -> None:
+        for source_id in ["4688880221627858", "copilot_studio:env-1:conv-1", " 12 "]:
+            b = builder(conversation_id=source_id)
+            self.assertEqual(self._conversation_ids(b), [source_id] * 2)
+
+    def test_conversation_id_must_be_non_blank_utf8(self) -> None:
+        for bad in ["", " ", "\t\n", "a\ud800", 7]:
+            with self.assertRaises(TraceOutputError, msg=repr(bad)):
+                builder(conversation_id=bad)
+
+    def test_conversation_id_is_not_a_pass_through_key(self) -> None:
+        with self.assertRaisesRegex(TraceOutputError, "set by the helpers"):
+            builder(conversation_id=None).root(
+                sid("root"),
+                start=BASE,
+                end=BASE,
+                attributes={"gen_ai.conversation.id": "4688880221627858"},
+            )
+
+
+class TurnTextTests(TestCase):
+    def test_written_on_the_root_only(self) -> None:
+        b = builder()
+        b.root(
+            sid("root"),
+            start=BASE,
+            end=BASE + SECOND,
+            user_input="Revenue last week?",
+            reply="Revenue was $1.2M.",
+        )
+        b.step(sid("step"), "step", start=BASE, end=BASE + SECOND)
+        root, step = b.build().spans
+        self.assertEqual(attrs(root)["montecarlo.turn.user_input"], "Revenue last week?")
+        self.assertEqual(attrs(root)["montecarlo.turn.reply"], "Revenue was $1.2M.")
+        self.assertNotIn("montecarlo.turn.reply", attrs(step))
+        self.assertNotIn("montecarlo.turn.user_input", attrs(step))
+
+    def test_one_side_without_the_other(self) -> None:
+        b = builder()
+        b.root(sid("root"), start=BASE, end=BASE, user_input="Revenue last week?")
+        values = attrs(b.build().spans[0])
+        self.assertEqual(values["montecarlo.turn.user_input"], "Revenue last week?")
+        self.assertNotIn("montecarlo.turn.reply", values)
+
+        b = builder()
+        b.root(sid("root"), start=BASE, end=BASE, reply="Revenue was $1.2M.")
+        values = attrs(b.build().spans[0])
+        self.assertEqual(values["montecarlo.turn.reply"], "Revenue was $1.2M.")
+        self.assertNotIn("montecarlo.turn.user_input", values)
+
+    def test_surrounding_whitespace_is_kept(self) -> None:
+        b = builder()
+        b.root(sid("root"), start=BASE, end=BASE, user_input=" Revenue?", reply="$1.2M.\n")
+        values = attrs(b.build().spans[0])
+        self.assertEqual(values["montecarlo.turn.user_input"], " Revenue?")
+        self.assertEqual(values["montecarlo.turn.reply"], "$1.2M.\n")
+
+    def test_empty_or_missing_is_left_out(self) -> None:
+        b = builder()
+        b.root(sid("root"), start=BASE, end=BASE, user_input="", reply=None)
+        values = attrs(b.build().spans[0])
+        self.assertNotIn("montecarlo.turn.user_input", values)
+        self.assertNotIn("montecarlo.turn.reply", values)
+
+    def test_whitespace_only_text_is_written_as_given(self) -> None:
+        b = builder()
+        b.root(sid("root"), start=BASE, end=BASE, user_input=" ", reply="\n")
+        values = attrs(b.build().spans[0])
+        self.assertEqual(values["montecarlo.turn.user_input"], " ")
+        self.assertEqual(values["montecarlo.turn.reply"], "\n")
+
+    def test_bad_values_are_rejected(self) -> None:
+        for kwargs in [{"reply": 1}, {"user_input": ["x"]}, {"reply": "a\ud800"}]:
+            with self.assertRaises(TraceOutputError):
+                builder().root(sid("root"), start=BASE, end=BASE, **kwargs)
+
+    def test_keys_are_helper_owned(self) -> None:
+        for key, error in [
+            ("montecarlo.turn.reply", "set by the helpers"),
+            ("montecarlo.turn.user_input", "set by the helpers"),
+        ]:
+            with self.assertRaisesRegex(TraceOutputError, error, msg=key):
+                builder().root(sid("root"), start=BASE, end=BASE, attributes={key: "x"})
 
 
 class TimestampTests(TestCase):
@@ -662,11 +756,11 @@ class ReadPathRuleTests(TestCase):
                 )
 
     def test_namespaces_ao_reads_are_rejected(self) -> None:
-        # Every key here built in an earlier version and changed what AO shows.
+        # Each key is in a namespace AO's readers interpret.
         keys = [
             "session.id",
             "montecarlo.association_properties.thread_id",
-            "montecarlo.turn.user_input",
+            "montecarlo.turn.reply_source",
             "montecarlo.task",
             "snow.ai.observability.agent.thread_id",
             "snow.ai.observability.agent.planning.model",

@@ -19,30 +19,37 @@ You should have received a copy of the GNU General Public License
 along with evo.  If not, see <http://www.gnu.org/licenses/>.
 """
 
+from __future__ import annotations
+
 import abc
 import itertools
 import logging
 import math
-import sys
-import typing
 from enum import Enum, unique
+from typing import TYPE_CHECKING
 
 import numpy as np
 
 from evo import EvoException
-from evo.core import filters, trajectory
-from evo.core.result import Result
+from evo.core import filters
 from evo.core import lie_algebra as lie
-from evo.core.units import Unit, ANGLE_UNITS, LENGTH_UNITS, METER_SCALE_FACTORS
+from evo.core.result import Result
+from evo.core.units import ANGLE_UNITS, LENGTH_UNITS, METER_SCALE_FACTORS, Unit
 
-if sys.version_info[0] >= 3 and sys.version_info[1] >= 4:
-    ABC = abc.ABC
-else:
-    ABC = abc.ABCMeta("ABC", (), {})
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from evo.core import trajectory
+    from evo.type_aliases import (
+        SE3,
+        FloatArray1D,
+        FloatScalar,
+        Vector3Array,
+    )
+
+    PathPair = tuple[trajectory.PosePath3D, trajectory.PosePath3D]
 
 logger = logging.getLogger(__name__)
-
-PathPair = tuple[trajectory.PosePath3D, trajectory.PosePath3D]
 
 
 class MetricsException(EvoException):
@@ -71,7 +78,7 @@ class PoseRelation(Enum):
     point_distance_error_ratio = "point distance error ratio"
 
 
-class Metric(ABC):
+class Metric(abc.ABC):
     @abc.abstractmethod
     def process_data(self, data):
         return
@@ -96,7 +103,7 @@ class PE(Metric):
 
     def __init__(self):
         self.unit: Unit = Unit.none
-        self.error: np.ndarray = np.array([])
+        self.error: FloatArray1D = np.array([])
 
     def __str__(self) -> str:
         return "PE metric base class"
@@ -140,7 +147,7 @@ class PE(Metric):
             )
         self.unit = new_unit
 
-    def get_statistic(self, statistics_type: StatisticsType) -> float:
+    def get_statistic(self, statistics_type: StatisticsType) -> FloatScalar:
         if statistics_type == StatisticsType.rmse:
             squared_errors = np.power(self.error, 2)
             return math.sqrt(np.mean(squared_errors))
@@ -160,9 +167,9 @@ class PE(Metric):
         else:
             raise MetricsException("unsupported statistics_type")
 
-    def get_all_statistics(self) -> dict[str, float]:
+    def get_all_statistics(self) -> dict[str, FloatScalar]:
         """
-        :return: a dictionary {StatisticsType.value : float}
+        :return: a dictionary {StatisticsType.value: Python or NumPy float}
         """
         statistics = {}
         for s in StatisticsType:
@@ -229,7 +236,7 @@ class RPE(PE):
         self.pose_relation = pose_relation
         self.all_pairs = all_pairs
         self.pairs_from_reference = pairs_from_reference
-        self.E: list[np.ndarray] = []
+        self.E: list[SE3] = []
         self.error = np.array([])
         self.delta_ids: list[int] = []
         if pose_relation in (
@@ -260,11 +267,11 @@ class RPE(PE):
 
     @staticmethod
     def rpe_base(
-        Q_i: np.ndarray,
-        Q_i_delta: np.ndarray,
-        P_i: np.ndarray,
-        P_i_delta: np.ndarray,
-    ) -> np.ndarray:
+        Q_i: SE3,
+        Q_i_delta: SE3,
+        P_i: SE3,
+        P_i_delta: SE3,
+    ) -> SE3:
         """
         Computes the relative SE(3) error pose for a single pose pair
         following the notation of the TUM RGB-D paper.
@@ -416,7 +423,7 @@ class APE(PE):
         self, pose_relation: PoseRelation = PoseRelation.translation_part
     ):
         self.pose_relation = pose_relation
-        self.E: list[np.ndarray] = []
+        self.E: Vector3Array | list[SE3] = []
         self.error = np.array([])
         if pose_relation in (
             PoseRelation.translation_part,
@@ -440,7 +447,7 @@ class APE(PE):
         return title
 
     @staticmethod
-    def ape_base(x_t: np.ndarray, x_t_star: np.ndarray) -> np.ndarray:
+    def ape_base(x_t: SE3, x_t_star: SE3) -> SE3:
         """
         Computes the absolute error pose for a single SE(3) pose pair
         following the notation of the Kümmerle paper.
@@ -478,7 +485,7 @@ class APE(PE):
             self.E = [
                 self.ape_base(x_t, x_t_star)
                 for x_t, x_t_star in zip(
-                    traj_est.poses_se3, traj_ref.poses_se3
+                    traj_est.poses_se3, traj_ref.poses_se3, strict=True
                 )
             ]
         logger.debug(f"Compared {len(self.E)} absolute pose pairs.")
@@ -516,7 +523,7 @@ class APE(PE):
 
 
 def id_pairs_from_delta(
-    poses: typing.Sequence[np.ndarray],
+    poses: Sequence[SE3],
     delta: float,
     delta_unit: Unit,
     rel_tol: float = 0.1,

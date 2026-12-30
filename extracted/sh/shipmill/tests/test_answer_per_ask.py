@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 
 from shipmill.domain.gate.patch import pin_pair
-from shipmill.host.child import SCRIPT, child
+from shipmill.host.child import child
 from shipmill.host.same_change import pins_moved
 from shipmill.ops.gate_answer import NO_HEAD
 
@@ -365,7 +365,7 @@ CRITERION = "- S-054-1: a digest is posted with each release\n"
 
 
 def same_approval(work: Path, answered: str, head: str) -> subprocess.CompletedProcess[str]:
-    cmd = [*child(SCRIPT, "specs"), "same-approval", "--base", "origin/main", SPEC, answered, head]
+    cmd = [*child("spec", "same-approval"), "--base", "origin/main", SPEC, answered, head]
     return subprocess.run(cmd, capture_output=True, text=True, cwd=work)
 
 
@@ -385,6 +385,7 @@ def renumbered(tmp_path: Path, mains: str, ours: str, later: str) -> tuple[Path,
     return work, answered, head
 
 
+# proves: S-177-20
 def test_s122_11_a_criterion_the_base_forced_to_the_next_id_reads_as_format(tmp_path: Path) -> None:
     """#2113: S-091-13 was taken on main, and the pull request's criterion became S-091-14"""
     work, answered, head = renumbered(

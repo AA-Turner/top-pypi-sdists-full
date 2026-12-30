@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 from uuid import UUID
 
 from attrs import define as _attrs_define
@@ -10,6 +10,10 @@ from attrs import field as _attrs_field
 from ..models.site_maker_disposition import SiteMakerDisposition
 from ..models.site_maker_occupancy import SiteMakerOccupancy
 from ..types import UNSET, Unset
+
+if TYPE_CHECKING:
+    from ..models.site_maker_sentence_type_0 import SiteMakerSentenceType0
+
 
 T = TypeVar("T", bound="SiteMakerTarget")
 
@@ -31,6 +35,9 @@ class SiteMakerTarget:
         deploy_target (str | Unset):
         refusal (str | Unset): Empty when `publishable`. Otherwise the provider's own reason, so a customer on a resold
             package is told why rather than handed a generic failure.
+        sentence (None | SiteMakerSentenceType0 | Unset): The catalogue form of the English sentence beside it: a
+            `refusal.*` `key` plus its `params`, so a screen can write it in the reader's language. Null when there is no
+            sentence or the platform did not write it; show the text as given then.
         known_files (int | Unset): How many source files we can see. `0` for `empty` and for `unknown` alike, which is
             why a client must read `occupancy` and never this number.
     """
@@ -45,10 +52,13 @@ class SiteMakerTarget:
     product_line: str | Unset = UNSET
     deploy_target: str | Unset = UNSET
     refusal: str | Unset = UNSET
+    sentence: None | SiteMakerSentenceType0 | Unset = UNSET
     known_files: int | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.site_maker_sentence_type_0 import SiteMakerSentenceType0  # noqa: PLC0415
+
         site_id = str(self.site_id)
 
         hostname = self.hostname
@@ -72,6 +82,14 @@ class SiteMakerTarget:
 
         refusal = self.refusal
 
+        sentence: dict[str, Any] | None | Unset
+        if isinstance(self.sentence, Unset):
+            sentence = UNSET
+        elif isinstance(self.sentence, SiteMakerSentenceType0):
+            sentence = self.sentence.to_dict()
+        else:
+            sentence = self.sentence
+
         known_files = self.known_files
 
         field_dict: dict[str, Any] = {}
@@ -93,6 +111,8 @@ class SiteMakerTarget:
             field_dict["deploy_target"] = deploy_target
         if refusal is not UNSET:
             field_dict["refusal"] = refusal
+        if sentence is not UNSET:
+            field_dict["sentence"] = sentence
         if known_files is not UNSET:
             field_dict["known_files"] = known_files
 
@@ -100,6 +120,8 @@ class SiteMakerTarget:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.site_maker_sentence_type_0 import SiteMakerSentenceType0  # noqa: PLC0415
+
         d = dict(src_dict)
         site_id = UUID(d.pop("site_id"))
 
@@ -126,6 +148,23 @@ class SiteMakerTarget:
 
         refusal = d.pop("refusal", UNSET)
 
+        def _parse_sentence(data: object) -> None | SiteMakerSentenceType0 | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                componentsschemas_site_maker_sentence_type_0 = SiteMakerSentenceType0.from_dict(data)
+
+                return componentsschemas_site_maker_sentence_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | SiteMakerSentenceType0 | Unset, data)
+
+        sentence = _parse_sentence(d.pop("sentence", UNSET))
+
         known_files = d.pop("known_files", UNSET)
 
         site_maker_target = cls(
@@ -139,6 +178,7 @@ class SiteMakerTarget:
             product_line=product_line,
             deploy_target=deploy_target,
             refusal=refusal,
+            sentence=sentence,
             known_files=known_files,
         )
 

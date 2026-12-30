@@ -16,6 +16,7 @@ from ..settings import settings as config_module
 from ...foundation.safe_warn import safe_warn as _diagnostics
 
 from .. import errors
+from ..settings.ca_bundle import get_named_ca_env
 from ..settings.settings import Settings, resolve
 from ..session_marker import SIGN_IN_HINT
 from ..delivery.outbox.drain.credentials import (
@@ -76,6 +77,7 @@ class CoreMixin:
             ingest_token=ingest_token,
             hmac_secret=hmac_secret,
         )
+        self._has_other_key = bool(service_token or ingest_token)
         # Plan 2.7: an ambient credential (env or stored login, as `probe.init()` builds) is
         # re-read when the API refuses it; one passed in code never is (`refresh_credentials`).
         self._ambient_credentials = (
@@ -189,6 +191,7 @@ class CoreMixin:
         #: A run-token write outside a run handle holds an uploader slot (plan O, D19b); the journal's ops carry it.
         self._uploader_slots = ClientSlots(self)
         self.journal.uploader_slot = self._uploader_slots.stamp_op
+        self.journal.refuse_new_op = self._delivery_pipeline.refuse_read_only_seat
         self.transport.write_watch = self._uploader_slots.note_sent_path
         # After the queue is settled (#2041): the notices' baseline reads the queue this client writes to.
         self._init_delivery_notices()
@@ -226,7 +229,7 @@ class CoreMixin:
                     (config_module.BASE_URL_ENV, self.settings.base_url),
                 )
                 if value
-            }
+            } | get_named_ca_env(self.settings.base_url)
         self._exporter = None
         self._exporter_lock = threading.RLock()
         # A worker fork suits default-transport clients only, but a FORCED kick (deferred finish, F3) works from sync ones too.
@@ -313,6 +316,13 @@ class CoreMixin:
         except Exception:  # noqa: BLE001 -- a hold left in place is the old behaviour
             pass
         self._kick_waiting_queues(async_writes=async_writes, auto_drain=auto_drain)
+
+    @property
+    def _seat_key(self) -> str:
+        """The login a read-only seat's mark may hold back (`settings/read_only_seat`); "" for a client that sends a
+        team's or a job's own key instead."""
+        is_other = self._has_other_key or self.settings.should_use_service_token
+        return "" if is_other else self.settings.token or ""
 
     def _resolve_async_writes(self, async_writes, *, transport):
         """Pick sync or async writes: the argument, then PROBE_ASYNC, then async, degraded where nothing

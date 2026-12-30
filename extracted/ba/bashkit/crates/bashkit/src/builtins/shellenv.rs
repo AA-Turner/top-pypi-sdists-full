@@ -7,6 +7,7 @@
 //! ulimit values are fixed sandbox defaults that never expose host limits
 //! (TM-INF-008). Real resource caps are `ExecutionLimits`. See L-ENV-001.
 
+use crate::shared_sort::SharedSort as _;
 use async_trait::async_trait;
 
 use super::{Builtin, Context};
@@ -16,8 +17,8 @@ use crate::interpreter::ExecResult;
 const UMASK_VAR: &str = "_UMASK";
 const DEFAULT_UMASK: u32 = 0o022;
 
-fn current_umask(ctx: &Context<'_>) -> u32 {
-    ctx.variables
+pub(super) fn current_umask(variables: &std::collections::HashMap<String, String>) -> u32 {
+    variables
         .get(UMASK_VAR)
         .and_then(|v| u32::from_str_radix(v, 8).ok())
         .unwrap_or(DEFAULT_UMASK)
@@ -105,7 +106,7 @@ impl Builtin for Umask {
                 _ => {}
             }
         }
-        let mask = current_umask(&ctx);
+        let mask = current_umask(ctx.variables);
         let Some(v) = value else {
             let shown = if symbolic {
                 symbolic_umask(mask)
@@ -412,7 +413,7 @@ impl Builtin for Enable {
         if let Some(host) = shell.host_builtins {
             names.extend(host.names());
         }
-        names.sort();
+        names.shared_sort();
         names.dedup();
         let mut operands = Vec::new();
         for arg in ctx.args {

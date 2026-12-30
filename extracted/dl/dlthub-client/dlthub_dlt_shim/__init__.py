@@ -18,7 +18,8 @@ cost:
 
 # Python internals
 import importlib.util
-from typing import TYPE_CHECKING, Any, Dict, List, Mapping, Optional, Tuple, cast
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Any, cast
 
 # Other libraries
 from dlt.common.configuration import plugins
@@ -49,14 +50,14 @@ if HAS_ENVIRONMENTS:
     # Other libraries
     from dlt._workspace.typing import TEnvironmentDefinition
 else:
-    TEnvironmentDefinition = Dict[str, Any]
+    TEnvironmentDefinition = dict[str, Any]
 
 if TYPE_CHECKING and HAS_ENVIRONMENTS:
     # Other libraries
     from dlt._workspace.cli.dlthub.typing import TProfileOptions
 else:
     # a plain dict: the declaration of a command, which dlt before 1.33 ignores
-    TProfileOptions = Dict[str, Any]
+    TProfileOptions = dict[str, Any]
 
 
 def _get_connection_runtime(ctx: Any) -> Any:
@@ -78,7 +79,7 @@ def _get_connection_runtime(ctx: Any) -> Any:
     return ctx.runtime_config
 
 
-def get_remote_workspace_id(ctx: Optional[Any] = None) -> Optional[str]:
+def get_remote_workspace_id(ctx: Any | None = None) -> str | None:
     """Return the remote workspace ID of the active profile, or of the profile of `ctx`.
 
     dlt reads it from the connection of the environment of that profile, else of the
@@ -89,7 +90,7 @@ def get_remote_workspace_id(ctx: Optional[Any] = None) -> Optional[str]:
     return getattr(runtime, "workspace_id", None)
 
 
-def get_remote_organization_id(ctx: Optional[Any] = None) -> Optional[str]:
+def get_remote_organization_id(ctx: Any | None = None) -> str | None:
     """Return the ID of the connected organization.
 
     The connection of the environment of the active profile, or of the profile of
@@ -100,7 +101,7 @@ def get_remote_organization_id(ctx: Optional[Any] = None) -> Optional[str]:
     return getattr(runtime, "organization_id", None)
 
 
-def get_current_environment() -> Optional[TEnvironmentDefinition]:
+def get_current_environment() -> TEnvironmentDefinition | None:
     """Return the environment of the active profile, else the default environment.
 
     The result is `None` on dlt before 1.33.
@@ -113,9 +114,7 @@ def get_current_environment() -> Optional[TEnvironmentDefinition]:
     return None
 
 
-def get_other_environment_workspaces() -> Dict[
-    str, Tuple[Optional[str], Optional[str]]
-]:
+def get_other_environment_workspaces() -> dict[str, tuple[str | None, str | None]]:
     """Return the remote workspace of every declared environment except the current one.
 
     Each value is `(workspace_id, name)`. `workspace_id` is `None` when the local
@@ -133,7 +132,7 @@ def get_other_environment_workspaces() -> Dict[
         return {}
     current = ctx.environment or ctx.default_environment
     own_id = get_remote_workspace_id(ctx)
-    workspaces: Dict[str, Tuple[Optional[str], Optional[str]]] = {}
+    workspaces: dict[str, tuple[str | None, str | None]] = {}
     for environment in ctx.environment_definitions:
         if environment == current:
             continue
@@ -147,7 +146,7 @@ def get_other_environment_workspaces() -> Dict[
     return workspaces
 
 
-def get_profiles_for_env(environment: TEnvironmentDefinition) -> List[str]:
+def get_profiles_for_env(environment: TEnvironmentDefinition) -> list[str]:
     """Return the profiles of `environment`, its default write profile first.
 
     The result is empty on dlt before 1.33.
@@ -164,7 +163,7 @@ def get_profiles_for_env(environment: TEnvironmentDefinition) -> List[str]:
 
 def get_environment_profiles(
     environment: TEnvironmentDefinition,
-) -> List[Tuple[str, str]]:
+) -> list[tuple[str, str]]:
     """Return the profiles of `environment` with their data access.
 
     The default write profile comes first. The result is empty on dlt before 1.33.
@@ -180,7 +179,7 @@ def get_environment_profiles(
     return []
 
 
-def get_profile_environment(profile: str) -> Optional[str]:
+def get_profile_environment(profile: str) -> str | None:
     """Return the environment that declares `profile`.
 
     The result is `None` for a local or undeclared profile, outside a workspace, and on
@@ -198,7 +197,7 @@ def get_profile_environment(profile: str) -> Optional[str]:
     return definition.get("env") if definition else None
 
 
-def get_data_access_level(access: Optional[Mapping[str, Any]]) -> str:
+def get_data_access_level(access: Mapping[str, Any] | None) -> str:
     """Return the data access that `access` declares: `write`, `read` or `none`."""
     if HAS_ENVIRONMENTS:
         # Other libraries

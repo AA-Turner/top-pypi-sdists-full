@@ -27,6 +27,7 @@ except ModuleNotFoundError:
 
 from ... import backend, gates
 from ...compiler import simple_compiler
+from ...compiler.simple_compiler import _check_noiseless
 
 Gate = gates.Gate
 
@@ -61,6 +62,7 @@ def apply_zne(
     :return: Mitigated average value by ZNE.
     :rtype: float
     """
+    _check_noiseless(circuit)
     if scale_noise is None:
         scale_noise = fold_gates_at_random
 
@@ -97,6 +99,7 @@ def prune_ddcircuit(c: Any, qlist: List[int]) -> Any:
     :return: new circuit
     :rtype: Any
     """
+    _check_noiseless(c)
     kept = []
     for d in c.to_qir(enable_instruction=True):
         if d.get("instruction", False):
@@ -137,6 +140,7 @@ def add_dd(c: Any, rule: Callable[[int], Any]) -> Any:
     :return: new circuit
     :rtype: Any
     """
+    _check_noiseless(c)
     nqubit = c.circuit_param["nqubits"]
     input_circuit = c.to_qiskit()
     circuit_dd = dd_option.insert_ddd_sequences(input_circuit, rule=rule)
@@ -309,6 +313,7 @@ def rc_circuit(c: Any, rng: Optional[np.random.Generator] = None) -> Any:
     :type rng: Optional[np.random.Generator], optional
     :return: Randomized circuit.
     """
+    _check_noiseless(c)
     cnew = type(c)(**c.circuit_param)
     for d in c.to_qir(enable_instruction=True):
         if d.get("instruction", False):

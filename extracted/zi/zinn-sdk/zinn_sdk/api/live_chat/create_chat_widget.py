@@ -75,6 +75,8 @@ def sync_detailed(
 
      Requires `livechat.manage`. The new widget is created **switched off**: a chat window that starts
     talking to a customer's visitors before they have asked for one is a consent problem, not a feature.
+    For a site we host, leave `allowed_origins` out: the web address of the site is filled in. For any
+    other site send it here; a chat with no address cannot be switched on.
 
     Args:
         body (ChatWidgetCreate):
@@ -107,6 +109,8 @@ def sync(
 
      Requires `livechat.manage`. The new widget is created **switched off**: a chat window that starts
     talking to a customer's visitors before they have asked for one is a consent problem, not a feature.
+    For a site we host, leave `allowed_origins` out: the web address of the site is filled in. For any
+    other site send it here; a chat with no address cannot be switched on.
 
     Args:
         body (ChatWidgetCreate):
@@ -134,6 +138,8 @@ async def asyncio_detailed(
 
      Requires `livechat.manage`. The new widget is created **switched off**: a chat window that starts
     talking to a customer's visitors before they have asked for one is a consent problem, not a feature.
+    For a site we host, leave `allowed_origins` out: the web address of the site is filled in. For any
+    other site send it here; a chat with no address cannot be switched on.
 
     Args:
         body (ChatWidgetCreate):
@@ -164,6 +170,8 @@ async def asyncio(
 
      Requires `livechat.manage`. The new widget is created **switched off**: a chat window that starts
     talking to a customer's visitors before they have asked for one is a consent problem, not a feature.
+    For a site we host, leave `allowed_origins` out: the web address of the site is filled in. For any
+    other site send it here; a chat with no address cannot be switched on.
 
     Args:
         body (ChatWidgetCreate):

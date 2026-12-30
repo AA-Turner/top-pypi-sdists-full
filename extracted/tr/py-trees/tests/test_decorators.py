@@ -124,6 +124,36 @@ def test_repeat_interrupting_failure() -> None:
     assert child.status == py_trees.common.Status.FAILURE
 
 
+def test_repeat_invalid_child() -> None:
+    console.banner("Repeat - Invalid Child")
+    child = py_trees.behaviours.StatusQueue(
+        name="S-I",
+        queue=[
+            py_trees.common.Status.SUCCESS,
+            py_trees.common.Status.INVALID,
+        ],
+        eventually=None,
+    )
+    decorator = py_trees.decorators.Repeat(name="Repeat", num_success=2, child=child)
+    decorator.tick_once()
+    print("\n--------- Tick 1 ---------\n")
+    print("decorator.status == py_trees.common.Status.RUNNING")
+    assert decorator.status == py_trees.common.Status.RUNNING
+    print("decorator.success == 1")
+    assert decorator.success == 1
+    print("child.status == py_trees.common.Status.SUCCESS")
+    assert child.status == py_trees.common.Status.SUCCESS
+
+    decorator.tick_once()
+    print("\n--------- Tick 2 ---------\n")
+    print("decorator.status == py_trees.common.Status.INVALID")
+    assert decorator.status == py_trees.common.Status.INVALID
+    print("decorator.success == 1")
+    assert decorator.success == 1
+    print("child.status == py_trees.common.Status.INVALID")
+    assert child.status == py_trees.common.Status.INVALID
+
+
 def test_retry_until_success() -> None:
     console.banner("Retry - Until Success")
     child = py_trees.behaviours.StatusQueue(
@@ -202,6 +232,54 @@ def test_retry_eventual_failure() -> None:
     assert decorator.failures == 2
     print("child.status == py_trees.common.Status.FAILURE")
     assert child.status == py_trees.common.Status.FAILURE
+
+
+def test_retry_invalid_child() -> None:
+    console.banner("Retry - Invalid Child")
+    child = py_trees.behaviours.StatusQueue(
+        name="F-I",
+        queue=[
+            py_trees.common.Status.FAILURE,
+            py_trees.common.Status.INVALID,
+        ],
+        eventually=None,
+    )
+    decorator = py_trees.decorators.Retry(name="Retry", num_failures=3, child=child)
+    decorator.tick_once()
+    print("\n--------- Tick 1 ---------\n")
+    print("decorator.status == py_trees.common.Status.RUNNING")
+    assert decorator.status == py_trees.common.Status.RUNNING
+    print("decorator.failures == 1")
+    assert decorator.failures == 1
+    print("child.status == py_trees.common.Status.FAILURE")
+    assert child.status == py_trees.common.Status.FAILURE
+
+    decorator.tick_once()
+    print("\n--------- Tick 2 ---------\n")
+    print("decorator.status == py_trees.common.Status.INVALID")
+    assert decorator.status == py_trees.common.Status.INVALID
+    print("decorator.failures == 1")
+    assert decorator.failures == 1
+    print("child.status == py_trees.common.Status.INVALID")
+    assert child.status == py_trees.common.Status.INVALID
+
+
+def test_retry_immediately_invalid_child() -> None:
+    console.banner("Retry - Immediately Invalid Child")
+    child = py_trees.behaviours.StatusQueue(
+        name="I",
+        queue=[py_trees.common.Status.INVALID],
+        eventually=None,
+    )
+    decorator = py_trees.decorators.Retry(name="Retry", num_failures=2, child=child)
+    decorator.tick_once()
+    print("\n--------- Tick 1 ---------\n")
+    print("decorator.status == py_trees.common.Status.INVALID")
+    assert decorator.status == py_trees.common.Status.INVALID
+    print("decorator.failures == 0")
+    assert decorator.failures == 0
+    print("child.status == py_trees.common.Status.INVALID")
+    assert child.status == py_trees.common.Status.INVALID
 
 
 def test_failure_is_success_tree() -> None:
@@ -666,6 +744,40 @@ def test_for_each_fixed(iterable: typing.Iterable[int]) -> None:
     assert blackboard.element == 3
 
 
+def test_for_each_none_item() -> None:
+    console.banner("ForEach - None is an item, not the end of the iterable")
+    child = py_trees.behaviours.StatusQueue(
+        name="S",
+        queue=[
+            py_trees.common.Status.SUCCESS,
+        ],
+        eventually=None,
+    )
+    blackboard = py_trees.blackboard.Client()
+    blackboard.register_key(key="element", access=py_trees.common.Access.READ)
+    blackboard.register_key(key="iterable", access=py_trees.common.Access.WRITE)
+    blackboard.iterable = [1, None, 3]
+    decorator = py_trees.decorators.ForEach(name="ForEach", child=child, source_key="iterable", target_key="element")
+
+    decorator.tick_once()  # complete first element; load second
+    print("\n--------- Tick 1 ---------\n")
+    print("decorator.status == py_trees.common.Status.RUNNING")
+    assert decorator.status == py_trees.common.Status.RUNNING
+    assert blackboard.element is None
+
+    decorator.tick_once()  # complete second element; load third
+    print("\n--------- Tick 2 ---------\n")
+    print("decorator.status == py_trees.common.Status.RUNNING")
+    assert decorator.status == py_trees.common.Status.RUNNING
+    assert blackboard.element == 3
+
+    decorator.tick_once()  # complete third element
+    print("\n--------- Tick 3 ---------\n")
+    print("decorator.status == py_trees.common.Status.SUCCESS")
+    assert decorator.status == py_trees.common.Status.SUCCESS
+    assert blackboard.element == 3
+
+
 def test_for_each_append() -> None:
     console.banner("ForEach - 3 + 2 elements")
     child = py_trees.behaviours.StatusQueue(
@@ -740,3 +852,54 @@ def test_for_each_delete() -> None:
     assert decorator.status == py_trees.common.Status.SUCCESS
     print("child.status == py_trees.common.Status.SUCCESS")
     assert child.status == py_trees.common.Status.SUCCESS
+
+
+def test_count_only_interrupts_while_running() -> None:
+    console.banner("Count Interrupts")
+    success = py_trees.decorators.Count(name="Success", child=py_trees.behaviours.Success(name="S"))
+    running = py_trees.decorators.Count(name="Running", child=py_trees.behaviours.Running(name="R"))
+    root = py_trees.composites.Sequence(name="Sequence", memory=True, children=[success, running])
+
+    root.tick_once()
+    root.stop(py_trees.common.Status.INVALID)
+    root.tick_once()
+    root.stop(py_trees.common.Status.INVALID)
+
+    assert success.interrupt_count == 0
+    assert running.interrupt_count == 2
+
+
+@pytest.mark.parametrize("iterable", [[], (), iter([]), None])
+def test_for_each_empty(iterable: typing.Iterable[int] | None) -> None:
+    console.banner("ForEach - no elements")
+    child = py_trees.decorators.Count(name="Count", child=py_trees.behaviours.Success(name="S"))
+    blackboard = py_trees.blackboard.Client()
+    blackboard.register_key(key="iterable", access=py_trees.common.Access.WRITE)
+    blackboard.iterable = iterable
+    decorator = py_trees.decorators.ForEach(name="ForEach", child=child, source_key="iterable", target_key="element")
+
+    decorator.tick_once()
+    print("decorator.status == py_trees.common.Status.SUCCESS")
+    assert decorator.status == py_trees.common.Status.SUCCESS
+    print("child.status == py_trees.common.Status.INVALID (never ticked)")
+    assert child.status == py_trees.common.Status.INVALID
+    assert child.total_tick_count == 0  # type: ignore[unreachable]
+
+
+def test_for_each_refilled() -> None:
+    console.banner("ForEach - 0 elements, then 2")
+    child = py_trees.behaviours.Success(name="S")
+    blackboard = py_trees.blackboard.Client()
+    blackboard.register_key(key="element", access=py_trees.common.Access.READ)
+    blackboard.register_key(key="iterable", access=py_trees.common.Access.WRITE)
+    blackboard.iterable = []
+    decorator = py_trees.decorators.ForEach(name="ForEach", child=child, source_key="iterable", target_key="element")
+    decorator.tick_once()
+    assert decorator.status == py_trees.common.Status.SUCCESS
+
+    blackboard.iterable = [1, 2]
+    decorator.tick_once()
+    assert decorator.status == py_trees.common.Status.RUNNING
+    assert blackboard.element == 2  # type: ignore[unreachable]
+    decorator.tick_once()
+    assert decorator.status == py_trees.common.Status.SUCCESS

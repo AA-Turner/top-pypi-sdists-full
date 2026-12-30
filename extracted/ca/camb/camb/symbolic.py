@@ -16,6 +16,7 @@ A Lewis July 2017
 
 import ctypes
 import os
+from functools import lru_cache
 from typing import Any
 
 import sympy
@@ -45,7 +46,12 @@ rho_nu = Function(
 rho_de = Function("rho_de", description="dark energy density", camb_var="grhov_t", camb_sub="grhov_t/kappa/a**2")(t)
 
 p_b = Function("p_b", description="baryon pressure", camb_sub="0")(t)
-p_nu = Function("p_nu", description="massive neutrino pressure")(t)
+p_nu = Function(
+    "p_nu",
+    description="massive neutrino pressure",
+    camb_var=("gpres", "grhog_t", "grhor_t", "grhov_t", "w_lam"),
+    camb_sub="(gpres - (grhog_t + grhor_t)/3 - w_lam*grhov_t)/kappa/a**2",
+)(t)
 w_de = Function("w_de", camb_var="w_lam", description="fluid dark energy equation of state")(t)
 p_g = rho_g / 3
 p_r = rho_r / 3
@@ -319,7 +325,7 @@ Delta_g = LinearPerturbation(
     "Delta_g",
     species="g",
     camb_var="clxg",
-    description="fractional CDM density perturbation",
+    description="fractional photon density perturbation",
     frame_dependence=4 * H * delta_frame / k,
 )
 Delta_de = LinearPerturbation(
@@ -345,7 +351,7 @@ csqhat_de = LinearPerturbation(
 # Anisotropic stress
 pi_g = LinearPerturbation("pi_g", species="g", camb_var="pig", description="photon anisotropic stress")
 pi_r = LinearPerturbation("pi_r", species="r", camb_var="pir", description="massless neutrino anisotropic stress")
-pi_nu = LinearPerturbation("pi_nu", species="r", camb_var="pinu", description="massive neutrino anisotropic stress")
+pi_nu = LinearPerturbation("pi_nu", species="nu", camb_var="pinu", description="massive neutrino anisotropic stress")
 
 E_2 = LinearPerturbation("E_2", species="E", description="E polarization quadrupole")
 E_3 = LinearPerturbation("E_3", species="E", description="E polarization octopole")
@@ -671,6 +677,7 @@ hierarchies = get_hierarchies()
 scalar_E_source = visibility * 15 * polter / 8 / (f_K(tau0 - t) * k) ** 2
 
 
+@lru_cache
 def get_scalar_temperature_sources(checks=False):
     """
     Derives terms in line of sight source, after integration by parts so that only integrated against
@@ -794,6 +801,20 @@ def camb_fortran(expr, name="camb_function", frame="CDM", expand=False):
         (diff(p_b, t), 0),
     ]
 
+    # Piecewise conditions that only depend on time are very slow to simplify, so use dummies for them
+    # (not if there are any other symbols, e.g. K and K_fac, which need substituting below)
+    conditions = {}
+    if isinstance(expr, sympy.Basic):
+        for piecewise in expr.atoms(sympy.Piecewise):
+            for _, condition in piecewise.args:
+                if (
+                    isinstance(condition, Relational)
+                    and condition.atoms(Function) <= {a}
+                    and condition.free_symbols <= {t}
+                ):
+                    conditions.setdefault(condition, sympy.Dummy(f"condition{len(conditions)}"))
+        expr = expr.subs(conditions)
+
     if frame != "CDM":
         expr = make_frame_invariant(expr, frame)
 
@@ -826,7 +847,7 @@ def camb_fortran(expr, name="camb_function", frame="CDM", expand=False):
                 camb_var_subs.append((var, camb_sub))
 
     camb_subs = camb_var_subs + [(p_b, 0), (E_2, E[2]), (E_3, E[3]), (J_3, octg), (K_fac, Kf[1])]
-    res = res.subs(camb_subs).simplify()
+    res = res.subs(camb_subs).simplify().subs({dummy: condition for condition, dummy in conditions.items()})
     no_arg_funcs = [f for f in res.atoms(Function) if f.args[0] == t and f is not f_K]
     res = res.subs(zip(no_arg_funcs, [Symbol(str(x.func)) for x in no_arg_funcs]))
     res = res.subs(t, tau)
@@ -876,8 +897,10 @@ def get_default_compiler():
         _default_flags = "-shared -fPIC -O1 -fmax-errors=4"
     else:
         import platform
+        import shutil
 
-        _default_compiler = "ifort"
+        # (ifort and ifx are compatible, and not distinguished by loaded_compiler)
+        _default_compiler = "ifort" if shutil.which("ifort") else "ifx"
         if platform.system() == "Darwin":
             _default_flags = "-dynamiclib -O1 -W0 -WB"
         else:
@@ -909,7 +932,7 @@ def compile_source_function_code(code_body, file_path="", compiler=None, fflags=
     global _source_file_count, _first_compile
 
     template = """
-    REAL*8 function source_func(sources, tau, a, adotoa, grho, gpres,w_lam, cs2_lam,  &
+    subroutine source_func(sources, tau, a, adotoa, grho, gpres,w_lam, cs2_lam,  &
         grhob_t,grhor_t,grhoc_t,grhog_t,grhov_t,grhonu_t, &
         k,etak, etakdot, phi, phidot, sigma, sigmadot, &
         dgrho, clxg,clxb,clxc,clxr,clxnu, clxde, delta_p_b, &
@@ -932,7 +955,7 @@ def compile_source_function_code(code_body, file_path="", compiler=None, fflags=
     real*8, external :: f_K
 
     %s
-    end function
+    end subroutine
     """
 
     import subprocess

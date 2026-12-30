@@ -19,11 +19,6 @@ from unicodedata import category as unicode_category
 from urllib.parse import quote
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
-from fastapi.exceptions import RequestValidationError
-from fastapi.params import Body
-from fastapi.responses import JSONResponse, Response
-from fastapi.utils import create_model_field
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -35,7 +30,18 @@ from pydantic import (
     field_validator,
     model_validator,
 )
-from sse_starlette.event import ServerSentEvent
+
+from cayu.server._extra import reraise_missing_server_extra
+
+try:
+    from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
+    from fastapi.exceptions import RequestValidationError
+    from fastapi.params import Body
+    from fastapi.responses import JSONResponse, Response
+    from fastapi.utils import create_model_field
+    from sse_starlette.event import ServerSentEvent
+except ModuleNotFoundError as exc:
+    reraise_missing_server_extra(exc)
 
 from cayu.session_metadata import MAX_SESSION_TITLE_LENGTH, validate_title
 
@@ -105,6 +111,7 @@ from cayu.budgets.usage_costs import build_usage_cost_report
 from cayu.configuration import DEFAULT_MAX_STEPS, MAX_STEPS
 from cayu.context.structured_output import StructuredOutputSpec
 from cayu.context.thinking import ThinkingConfig
+from cayu.deadlines import ExecutionDeadlineExceeded
 from cayu.evals.corpus import pricing_profile_identity
 from cayu.evals.execution import evaluation_target_identity
 from cayu.evals.memory_reporting import (
@@ -123,6 +130,7 @@ from cayu.execution_profiles import (
     ExecutionProfileAdoptionIntent,
 )
 from cayu.knowledge.activation_contracts import KnowledgeActivationConflict, KnowledgeReviewApproval
+from cayu.knowledge.evidence_confidence import lowered_from
 from cayu.knowledge.records import (
     MAX_KNOWLEDGE_ACTIVATION_IDENTITY_BYTES,
     KnowledgeChunk,
@@ -143,6 +151,7 @@ from cayu.runtime._event_projection import (
     public_event_sequence,
 )
 from cayu.runtime._model_stage_inspection import ActiveModelStageInspection, inspect_model_stage
+from cayu.runtime._session_drives import drive_session, observe_drive_cancellation
 from cayu.runtime._usage_accounting import UsageAccountingSnapshot
 from cayu.runtime.human_attention import (
     AttentionKind,
@@ -179,6 +188,7 @@ from cayu.server._browser_client import (
     BROWSER_CLIENT_TYPES,
     browser_client_url,
 )
+from cayu.server._budget_routes import register_budget_routes
 from cayu.server._capabilities import inspect_control_plane_capabilities
 from cayu.server._captured_evaluation_routes import (
     register_captured_evaluation_launch_routes,
@@ -205,9 +215,12 @@ from cayu.server._http_json import (
     _PREPARSED_PRIVATE_JSON_SCOPE_KEY,
     _parse_json_without_duplicate_keys,
     _PreparsedPrivateJsonBody,
+    _private_no_store_error_response,
+    _private_no_store_validation_error_response,
 )
 from cayu.server._inbox_access import InboxAccessGate
 from cayu.server._inbox_cursor import InboxCursorSeal, share_inbox_cursor_seal
+from cayu.server._inbox_merges import listed_total
 from cayu.server._inbox_reliance import conflict_detail, with_approver_access
 from cayu.server._inbox_routes import register_inbox_routes
 from cayu.server._judge_calibration_routes import register_judge_calibration_routes
@@ -261,6 +274,7 @@ from cayu.server._suite_launch_routes import register_suite_launch_routes
 from cayu.server._task_catalog_routes import register_task_catalog_routes
 from cayu.server._task_controls_routes import register_task_controls_routes
 from cayu.server._task_failure_scrub_routes import register_task_failure_scrub_routes
+from cayu.server._task_group_routes import register_task_group_routes
 from cayu.server._task_index import (
     parse_task_value_filters,
     read_task_index,
@@ -268,8 +282,11 @@ from cayu.server._task_index import (
 )
 from cayu.server._task_latest_routes import register_task_latest_route
 from cayu.server._task_series_routes import register_task_series_routes
+from cayu.server._task_waits import with_waits_for
 from cayu.server._transcript_parts import (
     MIN_PART_BYTES,
+    TRANSCRIPT_DESCRIPTION,
+    add_outcomes,
     register_transcript_message,
     truncate_message_parts,
 )
@@ -392,6 +409,7 @@ from cayu.server.sse import (
     session_follow_end_message,
     sse_message_data_bytes,
 )
+from cayu.sessions._call_inspection import redact_inspection_value
 from cayu.sessions._execution_profile_checkpoint import (
     SessionExecutionProfiles,
     session_execution_profiles,
@@ -495,7 +513,7 @@ from cayu.sessions.trace import SessionTraceReader
 from cayu.sessions.transcript_queries import TranscriptQuery
 from cayu.sessions.usage import UsageRollupQuery
 from cayu.storage._knowledge_rejection import KnowledgeReviewRejection
-from cayu.storage.knowledge_review import KnowledgeReviewWorkflow
+from cayu.storage.knowledge_review import KnowledgeCorrectionKept, KnowledgeReviewWorkflow
 from cayu.tasks.creation import TaskCreate, task_create_with_runtime_invocation
 from cayu.tasks.queries import TaskOrder, TaskQuery
 from cayu.tasks.records import (
@@ -534,32 +552,6 @@ from cayu.tools.rounds import ToolRoundRecoveryRequest
 from cayu.vaults.redaction import REDACTED_SECRET
 
 logger = logging.getLogger(__name__)
-
-
-def _private_no_store_error_response(status_code: int, detail: str) -> JSONResponse:
-    return JSONResponse(
-        status_code=status_code,
-        content={"detail": detail},
-        headers={"Cache-Control": "private, no-store"},
-    )
-
-
-def _private_no_store_validation_error_response(detail: str) -> JSONResponse:
-    """Return a bounded validation envelope without reflecting rejected input."""
-
-    return JSONResponse(
-        status_code=422,
-        content={
-            "detail": [
-                {
-                    "type": "value_error",
-                    "loc": ["body"],
-                    "msg": detail,
-                }
-            ]
-        },
-        headers={"Cache-Control": "private, no-store"},
-    )
 
 
 class _BoundedPrivateJsonBodyRoute(_ControlPlaneRoute):
@@ -1854,6 +1846,7 @@ def _start_detached_event_stream_response(
                     # resume through wrapper yield boundaries first. Cancellation is
                     # then delivered at the runtime's next real await (factory,
                     # binding, provider stream, or interruption status check).
+                    observe_drive_cancellation()
                     if current_task.cancelling():
                         current_task.uncancel()
 
@@ -1954,7 +1947,7 @@ def _start_detached_event_stream_response(
     from cayu.sessions.execution import execution_owner_kind
 
     with execution_owner_kind("server_stream"):
-        pump_task = asyncio.create_task(pump())
+        pump_task = drive_session(cayu_app, pump())
     _detached_event_pumps.add(pump_task)
     pump_task.add_done_callback(_detached_event_pumps.discard)
 
@@ -2690,9 +2683,8 @@ def _request_interruption_actor(
 def _serialize_event_record(cayu_app: Any, record: EventRecord) -> dict[str, Any]:
     public_record = cayu_app._project_persisted_event_record_for_exposure(record)
     event = public_record.event
-    # The event-domain projector is authoritative. A second generic redaction
-    # pass would corrupt validated controls and sequence aliases under short
-    # secret collisions.
+    # Keep projected controls and aliases intact. Only mask credential shapes
+    # in the payload here, since short registered secrets can overlap controls.
     return copy_json_value(
         {
             "sequence": public_record.sequence,
@@ -2704,7 +2696,7 @@ def _serialize_event_record(cayu_app: Any, record: EventRecord) -> dict[str, Any
             "environment_name": event.environment_name,
             "workflow_name": event.workflow_name,
             "tool_name": event.tool_name,
-            "payload": event.payload,
+            "payload": redact_inspection_value(event.payload),
             "timestamp": event.timestamp.isoformat(),
         },
         "event",
@@ -2734,6 +2726,8 @@ def _serialize_pending_action(
         # into a value their schema refuses. Labels and tool names stay redacted.
         payload["approval_context"]["tool_effect"] = action.approval_context.tool_effect
         payload["approval_context"]["policy"] = action.approval_context.policy
+    if action.decision is not None:
+        payload["decision"]["decision"] = action.decision.decision.value  # Closed too.
     if action.delegated_action is not None:
         # This is navigation to the child-owned action, not a copied resolution
         # authority. Use the same session alias as the child inspection routes;
@@ -3955,14 +3949,12 @@ def _serialize_message_part(cayu_app: Any, part: Any) -> dict[str, Any]:
     payload = _inspect_message_part(part)
     if part.type == "peer_content":
         return payload
-    return _redact_control_plane_values(
+    projected = _redact_control_plane_values(
         cayu_app,
         payload,
         "transcript_message.part",
-        # These values belong to validated file-attachment protocol structure,
-        # not caller data. Preserve them so redaction cannot turn a valid
-        # attachment into an uninterpretable shape when a short secret happens
-        # to overlap "image", "document", or a supported MIME type.
+        # Preserve validated attachment kinds and MIME types even when they
+        # overlap a short registered secret.
         preserve_string_fields={"content_type", "kind", "type"},
         untrusted_container_fields={
             "arguments",
@@ -3974,6 +3966,7 @@ def _serialize_message_part(cayu_app: Any, part: Any) -> dict[str, Any]:
             "output",
         },
     )
+    return redact_inspection_value(projected)
 
 
 def _serialize_transcript_message(
@@ -3988,10 +3981,7 @@ def _serialize_transcript_message(
         "interaction_id": (
             None
             if interaction_id is None
-            else cayu_app.project_interaction_id_for_exposure(
-                interaction_id,
-                session_id=session_id,
-            )
+            else cayu_app.project_interaction_id_for_exposure(interaction_id, session_id=session_id)
         ),
         "role": str(message.role),
         "content": [_serialize_message_part(cayu_app, part) for part in message.content],
@@ -4196,6 +4186,7 @@ def _serialize_knowledge_entry_base(entry: KnowledgeEntry) -> dict[str, Any]:
         "importance": entry.importance,
         "importance_source": entry.importance_source,
         "confidence": entry.confidence,
+        "confidence_asked_for": lowered_from(entry),
     }
 
 
@@ -4910,9 +4901,11 @@ def create_router(
         protected=protected,
         optional_auth_context=optional_auth_context,
     )
+    register_task_group_routes(bounded_control_plane_router, cayu_app=cayu_app, protected=protected)
     register_task_series_routes(
         bounded_control_plane_router, cayu_app=cayu_app, protected=protected
     )
+    register_budget_routes(bounded_control_plane_router, cayu_app, protected, optional_auth_context)
 
     async def _require_settle_access(
         auth_context: AuthContext | None,
@@ -5827,6 +5820,7 @@ def create_router(
         marker_record: EventRecord | None,
         include_event: Callable[[Event], bool] | None = None,
         end_on_terminal: bool = False,
+        inspect_payload: bool = False,
     ) -> AsyncIterator[dict[str, str]]:
         """Replay durable events after a boundary and follow until terminal.
 
@@ -5865,9 +5859,12 @@ def create_router(
                 message: dict[str, str] | None = None
                 if include_event is None or include_event(record.event):
                     try:
-                        message = event_to_sse_message(
-                            cayu_app._project_persisted_event_record_for_exposure(record).event
-                        )
+                        event = cayu_app._project_persisted_event_record_for_exposure(record).event
+                        if inspect_payload:
+                            event = event.model_copy(
+                                update={"payload": redact_inspection_value(event.payload)}
+                            )
+                        message = event_to_sse_message(event)
                     except SseEventFrameTooLargeError as exc:
                         yield _stream_error_sse_message(
                             cayu_app,
@@ -8931,6 +8928,7 @@ def create_router(
         store=session_store,
         resolve_session=_resolve_public_session_id,
         serialize_message=partial(_serialize_transcript_message, cayu_app),
+        app=cayu_app,
     )
     register_session_events(
         router,
@@ -9081,6 +9079,7 @@ def create_router(
                 marker_record=marker_record,
                 include_event=include_event,
                 end_on_terminal=True,
+                inspect_payload=True,
             ),
             send_timeout=SSE_SEND_TIMEOUT_SECONDS,
             heartbeat_s=session_follow_heartbeat_s,
@@ -9091,6 +9090,7 @@ def create_router(
         "/sessions/{session_id}/transcript",
         response_model=SessionTranscriptResponse,
         dependencies=protected,
+        description=TRANSCRIPT_DESCRIPTION,
     )
     async def get_session_transcript(
         session_id: NonBlankString,
@@ -9147,6 +9147,7 @@ def create_router(
             )
             for record in transcript_page.records
         ]
+        await add_outcomes(session_store, session_id, transcript_page, messages, cayu_app)
         if max_part_bytes is not None:
             messages = [truncate_message_parts(item, max_part_bytes) for item in messages]
         return {
@@ -9243,17 +9244,19 @@ def create_router(
         "/sessions/{session_id}/rollover",
         response_model=SessionRollover,
         dependencies=protected,
-        summary="Continue a completed long-lived session in a fresh successor",
+        summary="Continue a long-lived session that has ended in a fresh successor",
     )
     async def roll_over_session(session_id: NonBlankString, body: RollOverSessionBody):
-        """Start a successor of a completed session from its context summary, as
+        """Start a successor of an ended session from its context summary, as
         ``CayuApp.roll_over_session`` does: a fork that starts from the session's
         compaction summary and the messages after it, or from the ``seed`` the caller
         wrote instead, linked to the source. Sending it again from the same source
         position returns the same successor; another seed or other metadata under the
-        same ``successor_session_id`` is refused with 409. So is a session that isn't
-        completed, waits on anything, or has neither a summary nor a seed, and a
-        successor that can't fit its first request.
+        same ``successor_session_id`` is refused with 409. So is a session that still
+        runs, waits on anything, didn't complete and has something open, was followed by
+        another attempt, or has neither a summary nor a seed, and a successor that can't
+        fit its first request. ``unknown_tool_calls`` names the calls a closed session left
+        without a known outcome.
         """
 
         try:
@@ -9271,7 +9274,7 @@ def create_router(
                 seed=body.seed,
                 metadata=body.metadata,
             )
-        except (KeyError, RuntimeError, ValueError) as exc:
+        except (KeyError, RuntimeError, ValueError, ExecutionDeadlineExceeded) as exc:
             detail = exc.args[0] if isinstance(exc, KeyError) and exc.args else str(exc)
             raise HTTPException(status_code=409, detail=cayu_app.redact_json(str(detail))) from exc
 
@@ -9588,7 +9591,7 @@ def create_router(
         task = await store.load_task(task_id)
         if task is None:
             raise HTTPException(status_code=404, detail=f"Task not found: {task_id}")
-        return _serialize_task_detail(cayu_app, task)
+        return await with_waits_for(cayu_app, store, task, _serialize_task_detail(cayu_app, task))
 
     async def _apply_task_action(action, task_id: str):
         try:
@@ -9733,8 +9736,9 @@ def create_router(
             reason = recorded if type(recorded) is str else None
         elif isinstance(result, KnowledgeReviewRejection):
             reason = result.decision.reason
-        else:  # a KnowledgeCorrectionKept: the revision it became
-            reason, kept_correction = result.reason, entry_id
+        else:  # a kept merge, or a KnowledgeCorrectionKept: the revision it became
+            reason = result.reason
+            kept_correction = entry_id if isinstance(result, KnowledgeCorrectionKept) else None
         return {
             **_serialize_reviewed_knowledge_entry(result.entry),
             "reason": cayu_app.redact_json(reason),
@@ -9807,9 +9811,11 @@ def create_router(
             after = encode_knowledge_list_cursor(result.entries[-1].entry)
             if after == position:
                 raise HTTPException(status_code=409, detail="Knowledge listing could not advance.")
+        shown = await inbox_gate.reviewable(
+            auth_context, workflow, [item.entry for item in result.entries]
+        )
         page = await pending_rows(
-            result.entries,
-            admit=lambda entry: inbox_gate.permits(auth_context, inbox_gate.knowledge_scope(entry)),
+            [item for item in result.entries if item.entry.id in shown],
             serialize=_serialize_knowledge_list_item,
             redact=cayu_app.redact_json,
             max_bytes=result.max_bytes,
@@ -9831,7 +9837,15 @@ def create_router(
             "max_bytes": result.max_bytes,
             # The store's count would include proposals the inbox access rule hides.
             "total_entries_known": (
-                len(entries) if inbox_gate.applies(auth_context) else result.total_entries_known
+                len(entries)
+                if inbox_gate.applies(auth_context)
+                else await listed_total(
+                    workflow,
+                    result.total_entries_known,
+                    filters,
+                    cursor=position,
+                    listed=len(entries),
+                )
             ),
         }
 
@@ -9863,6 +9877,7 @@ def create_router(
                 reviewer_identity=reviewer_identity,
                 reviewer_version=KNOWLEDGE_REVIEWER_VERSION,
                 annotations=reviewer_annotations,
+                expected_revision=None if body is None else body.expected_revision,
             ),
             entry_id,
             auth_context,
@@ -9898,6 +9913,7 @@ def create_router(
                 reviewer_identity=reviewer_identity,
                 reason=cayu_app.redact_json(reason),
                 annotations=reviewer_annotations,
+                expected_revision=None if body is None else body.expected_revision,
             )
 
         return await _apply_knowledge_review_action(drop, entry_id, auth_context)

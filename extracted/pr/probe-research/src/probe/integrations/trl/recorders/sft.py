@@ -82,7 +82,7 @@ class SftRecorder(Recorder):
                 "response": self.tracker.decode_text(response),
                 "split": "eval" if is_eval else "sft",
                 "scheduled_step": step if is_eval else step + 1,
-                "prompt_tokens": first,
+                "prompt_tokens": len(real) - len(response),
                 "response_tokens": len(response),
                 "host": self.tracker.host,
             }

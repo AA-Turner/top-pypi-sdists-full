@@ -102,6 +102,7 @@ from sarj_python_lint.rules.no_mocked_pydantic_value_object import NoMockedPydan
 from sarj_python_lint.rules.no_mutable_shared_cache_value import NoMutableSharedCacheValue
 from sarj_python_lint.rules.no_mutating_container_transform import NoMutatingContainerTransform
 from sarj_python_lint.rules.no_naive_cursor_datetime import NoNaiveCursorDatetime
+from sarj_python_lint.rules.no_nearly_copied_model import NoNearlyCopiedModel
 from sarj_python_lint.rules.no_nested_pydantic_field_validator import NoNestedPydanticFieldValidator
 from sarj_python_lint.rules.no_nominal_wrap_of_raw_field import NoNominalWrapOfRawField
 from sarj_python_lint.rules.no_nullable_dependency_fallback import NoNullableDependencyFallback
@@ -316,7 +317,14 @@ from sarj_python_lint.rules.no_call_time_credential_check import NoCallTimeCrede
 from sarj_python_lint.rules.no_check_then_subscript import NoCheckThenSubscript
 from sarj_python_lint.rules.no_collaborator_factory_parameter import NoCollaboratorFactoryParameter
 from sarj_python_lint.rules.no_conflicting_pydantic_alias_validation import NoConflictingPydanticAliasValidation
+from sarj_python_lint.rules.no_constant_route_dependency import NoConstantRouteDependency
 from sarj_python_lint.rules.no_contradictory_type_guard import NoContradictoryTypeGuard
+from sarj_python_lint.rules.no_copied_column_list import NoCopiedColumnList
+from sarj_python_lint.rules.no_copied_guarded_try import NoCopiedGuardedTry
+from sarj_python_lint.rules.no_copied_route_guard import NoCopiedRouteGuard
+from sarj_python_lint.rules.no_copied_row_handling import NoCopiedRowHandling
+from sarj_python_lint.rules.no_copied_time_condition import NoCopiedTimeCondition
+from sarj_python_lint.rules.no_copied_validator import NoCopiedValidator
 from sarj_python_lint.rules.no_create_verb_in_post_path import NoCreateVerbInPostPath
 from sarj_python_lint.rules.no_custom_control_flow_exception import NoCustomControlFlowException
 from sarj_python_lint.rules.no_default_only_field import NoDefaultOnlyField
@@ -372,6 +380,7 @@ from sarj_python_lint.rules.no_nonempty_only_assertion import NoNonemptyOnlyAsse
 from sarj_python_lint.rules.no_nonlocal_statement import NoNonlocalStatement
 from sarj_python_lint.rules.no_nullable_collaborator import NoNullableCollaborator
 from sarj_python_lint.rules.no_nullable_tenant_scope import NoNullableTenantScope
+from sarj_python_lint.rules.no_numbered_row_columns import NoNumberedRowColumns
 from sarj_python_lint.rules.no_optional_nominal_rewrap import NoOptionalNominalRewrap
 from sarj_python_lint.rules.no_optional_status_enum_field import NoOptionalStatusEnumField
 from sarj_python_lint.rules.no_partial_type_is import NoPartialTypeIs
@@ -407,6 +416,7 @@ from sarj_python_lint.rules.no_unguarded_split_index import NoUnguardedSplitInde
 from sarj_python_lint.rules.no_unimplemented_test_double import NoUnimplementedTestDouble
 from sarj_python_lint.rules.no_unknown_pydantic_validator_field import NoUnknownPydanticValidatorField
 from sarj_python_lint.rules.no_unobserved_task_exception import NoUnobservedTaskException
+from sarj_python_lint.rules.no_unread_constructor_dependency import NoUnreadConstructorDependency
 from sarj_python_lint.rules.no_unscoped_async_client_factory import NoUnscopedAsyncClientFactory
 from sarj_python_lint.rules.no_validation_error_text_in_log import NoValidationErrorTextInLog
 from sarj_python_lint.rules.no_value_error_forwarder import NoValueErrorForwarder
@@ -430,6 +440,8 @@ from sarj_python_lint.rules.prefer_direct_iteration import PreferDirectIteration
 from sarj_python_lint.rules.prefer_discriminated_model_union import PreferDiscriminatedModelUnion
 from sarj_python_lint.rules.prefer_email_field_type import PreferEmailFieldType
 from sarj_python_lint.rules.prefer_exception_propagation import PreferExceptionPropagation
+from sarj_python_lint.rules.prefer_existing_factory import PreferExistingFactory
+from sarj_python_lint.rules.prefer_existing_router import PreferExistingRouter
 from sarj_python_lint.rules.prefer_explicit_class_contract import PreferExplicitClassContract
 from sarj_python_lint.rules.prefer_explicit_state_union import PreferExplicitStateUnion
 from sarj_python_lint.rules.prefer_explicit_value_model_construction import PreferExplicitValueModelConstruction
@@ -502,6 +514,18 @@ from sarj_python_lint.rules.validator_returns_witness import ValidatorReturnsWit
 
 _AUTHORING_REGISTRY: Mapping[str, type[Rule]] = MappingProxyType(
     {
+        NoConstantRouteDependency.id: NoConstantRouteDependency,
+        NoCopiedGuardedTry.id: NoCopiedGuardedTry,
+        NoUnreadConstructorDependency.id: NoUnreadConstructorDependency,
+        NoCopiedRowHandling.id: NoCopiedRowHandling,
+        NoCopiedValidator.id: NoCopiedValidator,
+        NoNearlyCopiedModel.id: NoNearlyCopiedModel,
+        NoCopiedRouteGuard.id: NoCopiedRouteGuard,
+        PreferExistingRouter.id: PreferExistingRouter,
+        NoNumberedRowColumns.id: NoNumberedRowColumns,
+        PreferExistingFactory.id: PreferExistingFactory,
+        NoCopiedColumnList.id: NoCopiedColumnList,
+        NoCopiedTimeCondition.id: NoCopiedTimeCondition,
         NoRaiseInResultFunction.id: NoRaiseInResultFunction,
         NoEmptyUpdateModel.id: NoEmptyUpdateModel,
         PreferCallbackProtocol.id: PreferCallbackProtocol,

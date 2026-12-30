@@ -34,9 +34,11 @@ __all__ = (
     "AttributeDataTypeType",
     "AuthFactorTypeType",
     "AuthFlowTypeType",
+    "CIMDCacheActionTypeType",
     "ChallengeNameType",
     "ChallengeNameTypeType",
     "ChallengeResponseType",
+    "ClientTypeTypeType",
     "CognitoIdentityProviderServiceName",
     "ColorSchemeModeTypeType",
     "CompromisedCredentialsEventActionTypeType",
@@ -58,8 +60,11 @@ __all__ = (
     "FeedbackValueTypeType",
     "IdentityProviderTypeTypeType",
     "InboundFederationLambdaVersionTypeType",
+    "IssuedTokenTypeIdentifierTypeType",
     "IssuerTypeType",
     "LimitClassType",
+    "ListCIMDPoliciesPaginatorName",
+    "ListClientMetadataURLsPaginatorName",
     "ListGroupsPaginatorName",
     "ListIdentityProvidersPaginatorName",
     "ListResourceServersPaginatorName",
@@ -70,6 +75,7 @@ __all__ = (
     "LogLevelType",
     "MessageActionTypeType",
     "OAuthFlowTypeType",
+    "OAuthTokenTypeTypeType",
     "PaginatorName",
     "PasswordHashingAlgorithmTypeType",
     "PreTokenGenerationLambdaVersionTypeType",
@@ -78,19 +84,25 @@ __all__ = (
     "RegionName",
     "ReplicaRoleTypeType",
     "ReplicaStatusTypeType",
+    "ResourceServerManagedByTypeType",
     "ResourceServiceName",
+    "RestoreStatusTypeType",
+    "RevokeAssociatedSessionsTypeType",
     "RiskDecisionTypeType",
     "RiskLevelTypeType",
     "SecurityPolicyTypeType",
     "ServiceName",
+    "SessionTypeTypeType",
     "StatusTypeType",
     "TermsEnforcementTypeType",
     "TermsSourceTypeType",
     "TimeUnitsTypeType",
+    "TokenTypeIdentifierTypeType",
     "UpdateReplicaStatusTypeType",
     "UserImportJobStatusTypeType",
     "UserPoolMfaTypeType",
     "UserPoolTierTypeType",
+    "UserSessionTrackingTypeType",
     "UserStatusTypeType",
     "UserVerificationTypeType",
     "UsernameAttributeTypeType",
@@ -138,6 +150,7 @@ AuthFlowTypeType = Literal[
     "USER_PASSWORD_AUTH",
     "USER_SRP_AUTH",
 ]
+CIMDCacheActionTypeType = Literal["INVALIDATE", "REFRESH"]
 ChallengeNameType = Literal["Mfa", "Password"]
 ChallengeNameTypeType = Literal[
     "ADMIN_NO_SRP_AUTH",
@@ -158,6 +171,7 @@ ChallengeNameTypeType = Literal[
     "WEB_AUTHN",
 ]
 ChallengeResponseType = Literal["Failure", "Success"]
+ClientTypeTypeType = Literal["DCR", "REGULAR"]
 ColorSchemeModeTypeType = Literal["DARK", "DYNAMIC", "LIGHT"]
 CompromisedCredentialsEventActionTypeType = Literal["BLOCK", "NO_ACTION"]
 CustomEmailSenderLambdaVersionTypeType = Literal["V1_0"]
@@ -178,6 +192,8 @@ ExplicitAuthFlowsTypeType = Literal[
     "ALLOW_ADMIN_USER_PASSWORD_AUTH",
     "ALLOW_CUSTOM_AUTH",
     "ALLOW_REFRESH_TOKEN_AUTH",
+    "ALLOW_TOKEN_EXCHANGE_DELEGATION",
+    "ALLOW_TOKEN_EXCHANGE_IMPERSONATION",
     "ALLOW_USER_AUTH",
     "ALLOW_USER_PASSWORD_AUTH",
     "ALLOW_USER_SRP_AUTH",
@@ -190,8 +206,11 @@ IdentityProviderTypeTypeType = Literal[
     "Facebook", "Google", "LoginWithAmazon", "OIDC", "SAML", "SignInWithApple"
 ]
 InboundFederationLambdaVersionTypeType = Literal["V1_0"]
+IssuedTokenTypeIdentifierTypeType = Literal["ACCESS_TOKEN", "ID_TOKEN"]
 IssuerTypeType = Literal["ORIGINAL", "UPDATED"]
 LimitClassType = Literal["API_CATEGORY"]
+ListCIMDPoliciesPaginatorName = Literal["list_cimd_policies"]
+ListClientMetadataURLsPaginatorName = Literal["list_client_metadata_urls"]
 ListGroupsPaginatorName = Literal["list_groups"]
 ListIdentityProvidersPaginatorName = Literal["list_identity_providers"]
 ListResourceServersPaginatorName = Literal["list_resource_servers"]
@@ -202,25 +221,42 @@ ListUsersPaginatorName = Literal["list_users"]
 LogLevelType = Literal["ERROR", "INFO"]
 MessageActionTypeType = Literal["RESEND", "SUPPRESS"]
 OAuthFlowTypeType = Literal["client_credentials", "code", "implicit"]
+OAuthTokenTypeTypeType = Literal["Bearer", "N_A"]
 PasswordHashingAlgorithmTypeType = Literal["ARGON2ID", "BCRYPT", "PBKDF2_SHA256", "SCRYPT"]
 PreTokenGenerationLambdaVersionTypeType = Literal["V1_0", "V2_0", "V3_0"]
 PreventUserExistenceErrorTypesType = Literal["ENABLED", "LEGACY"]
 RecoveryOptionNameTypeType = Literal["admin_only", "verified_email", "verified_phone_number"]
 ReplicaRoleTypeType = Literal["PRIMARY", "SECONDARY"]
 ReplicaStatusTypeType = Literal["ACTIVE", "CREATING", "DELETING", "INACTIVE"]
+ResourceServerManagedByTypeType = Literal["COGNITO"]
+RestoreStatusTypeType = Literal[
+    "AWS_ABORTED",
+    "PREVIEW_CANCELLED",
+    "PREVIEW_EXPIRED",
+    "PREVIEW_GENERATED",
+    "PREVIEW_GENERATING",
+    "PREVIEW_GENERATION_FAILED",
+    "RESTORE_COMPLETED",
+    "RESTORING",
+    "TEMPORARY_INTERNAL_ERROR_SEE_SUPPORT_CASE",
+]
+RevokeAssociatedSessionsTypeType = Literal["LINKED", "NONE"]
 RiskDecisionTypeType = Literal["AccountTakeover", "Block", "NoRisk"]
 RiskLevelTypeType = Literal["High", "Low", "Medium"]
 SecurityPolicyTypeType = Literal["TLS_V1", "TLS_V1_2_2021", "TLS_V1_3_2025"]
+SessionTypeTypeType = Literal["SSO", "TOKEN"]
 StatusTypeType = Literal["Disabled", "Enabled"]
 TermsEnforcementTypeType = Literal["NONE"]
 TermsSourceTypeType = Literal["LINK"]
 TimeUnitsTypeType = Literal["days", "hours", "minutes", "seconds"]
+TokenTypeIdentifierTypeType = Literal["ACCESS_TOKEN", "ID_TOKEN", "SAML2"]
 UpdateReplicaStatusTypeType = Literal["ACTIVE", "INACTIVE"]
 UserImportJobStatusTypeType = Literal[
     "Created", "Expired", "Failed", "InProgress", "Pending", "Stopped", "Stopping", "Succeeded"
 ]
 UserPoolMfaTypeType = Literal["OFF", "ON", "OPTIONAL"]
 UserPoolTierTypeType = Literal["ESSENTIALS", "LITE", "PLUS"]
+UserSessionTrackingTypeType = Literal["DISABLED", "ENABLED"]
 UserStatusTypeType = Literal[
     "ARCHIVED",
     "COMPROMISED",
@@ -240,22 +276,28 @@ WebAuthnFactorConfigurationTypeType = Literal[
 ]
 CognitoIdentityProviderServiceName = Literal["cognito-idp"]
 ServiceName = Literal[
+    "abuse-signal",
     "accessanalyzer",
     "account",
     "account-access",
+    "account-access-runtime",
     "acm",
     "acm-pca",
+    "agent-discovery",
     "agent-registry",
     "agent-registry-control",
     "aiops",
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
+    "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -265,18 +307,21 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
     "arc-region-switch",
     "arc-zonal-shift",
     "artifact",
+    "assurance",
     "athena",
     "auditmanager",
     "autoscaling",
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -309,6 +354,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -347,9 +393,14 @@ ServiceName = Literal[
     "connectcases",
     "connecthealth",
     "connectparticipant",
+    "connectscheduling",
+    "context",
+    "continuum",
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -387,6 +438,7 @@ ServiceName = Literal[
     "elasticache",
     "elasticbeanstalk",
     "elb",
+    "elb-proxy",
     "elbv2",
     "elementalinference",
     "emr",
@@ -530,17 +582,21 @@ ServiceName = Literal[
     "odb",
     "omics",
     "opensearch",
+    "opensearchmemory",
     "opensearchserverless",
     "organizations",
     "osis",
     "outposts",
     "partnercentral-account",
+    "partnercentral-analytics",
     "partnercentral-benefits",
     "partnercentral-channel",
+    "partnercentral-marketing",
     "partnercentral-revenue-measurement",
     "partnercentral-selling",
     "payment-cryptography",
     "payment-cryptography-data",
+    "payments",
     "pca-connector-ad",
     "pca-connector-scep",
     "pcs",
@@ -596,7 +652,9 @@ ServiceName = Literal[
     "sagemaker-a2i-runtime",
     "sagemaker-edge",
     "sagemaker-featurestore-runtime",
+    "sagemaker-gateway-runtime",
     "sagemaker-geospatial",
+    "sagemaker-inference-router-runtime",
     "sagemaker-metrics",
     "sagemaker-runtime",
     "sagemakerjobruntime",
@@ -636,6 +694,7 @@ ServiceName = Literal[
     "sso",
     "sso-admin",
     "sso-oidc",
+    "startups",
     "stepfunctions",
     "storagegateway",
     "sts",
@@ -680,6 +739,8 @@ ResourceServiceName = Literal[
 PaginatorName = Literal[
     "admin_list_groups_for_user",
     "admin_list_user_auth_events",
+    "list_cimd_policies",
+    "list_client_metadata_urls",
     "list_groups",
     "list_identity_providers",
     "list_resource_servers",

@@ -417,7 +417,9 @@ def build_worker_env(run: Any, environ: Mapping[str, str], *, worker_token_env: 
         env["PROBE_RUN_EPOCH"] = str(epoch)
     base_url = getattr(getattr(client, "settings", None), "base_url", None)
     if base_url:
-        env["PROBE_BASE_URL"] = str(base_url)
+        from probe.sdk.settings.ca_bundle import get_job_ca_env
+
+        env.update({"PROBE_BASE_URL": str(base_url), **get_job_ca_env(str(base_url))})
     token = environ.get(worker_token_env) or _get_run_scoped_token(environ)
     if not token and str(run_id).startswith(LOCAL_RUN_PREFIX):
         from probe.sdk.delivery.offline import start_token_publish

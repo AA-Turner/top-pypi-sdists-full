@@ -405,7 +405,7 @@ class DjangoConfig(BaseModel):
 
     cache_sessions: Optional[CacheConfig] = Field(
         default=None,
-        description="Sessions cache backend",
+        description="Cache that sessions are read from; they stay in the database too. None = the database alone",
     )
 
     cache_dir: Optional[str] = Field(
@@ -559,6 +559,14 @@ class DjangoConfig(BaseModel):
     admin_timezone: Optional[str] = Field(
         default=None,
         description="Admin timezone (e.g., 'Asia/Seoul'). None = auto-detect",
+    )
+
+    save_user_timezone: bool = Field(
+        default=True,
+        description=(
+            "Save the browser's time zone (X-Timezone) to the account when it changes. False: it holds for the request only, "
+            "for a process whose database role may not write accounts"
+        ),
     )
 
     # ╔══════════════════════════════════════════════════════════════════════════╗
@@ -787,7 +795,7 @@ class DjangoConfig(BaseModel):
     def validate_project_name(cls, v: str) -> str:
         """Validate and normalise the project name.
 
-        A display name, not an identifier: a domain (``gptkino.com``) or ``Acme, Inc.``
+        A display name, not an identifier: a domain (``example.com``) or ``Acme, Inc.``
         is fine. Identifier use goes through ``project_slug()``, never the raw name.
         """
         return normalize_display_name(v)
@@ -1150,7 +1158,7 @@ class DjangoConfig(BaseModel):
 
     @property
     def project_slug(self) -> str:
-        """``project_name`` as an identifier: ``gptkino.com`` → ``gptkino_com``."""
+        """``project_name`` as an identifier: ``example.com`` → ``example_com``."""
         return slugify_name(self.project_name)
 
     @property

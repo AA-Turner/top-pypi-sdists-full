@@ -23,7 +23,7 @@ with no Runtimes URL, does nothing here.
   Operator's opening wants (`opening_of`): ``session_uid``, ``agent_uid``,
   ``runs {kind: agent, agentspecUid, deploymentUid, agentSpecId, harness}``,
   ``placement {engine: datalayer, runtimeUid}``, ``opened_by``, ``purpose``,
-  ``title``. One that came through the deployment says ``opened_by:
+  ``name``. One that came through the deployment says ``opened_by:
   principal:<uid>`` or ``host:<the person's uid>`` and ``owner:
   {principalUid}`` (the principal it runs as); the Operator, which verifies
   the proof, names the deployment's owner as the session's. Awaited before the session's
@@ -32,10 +32,10 @@ with no Runtimes URL, does nothing here.
   of the session.
 - **Forked** (`fork_opening`, `post_opening`): a fork is a session like any
   other, opened with its source's agent, runs, place and opener under its
-  own uid and title, awaited before it is answered: the Operator lists it,
+  own uid and name, awaited before it is answered: the Operator lists it,
   renames and ends it, and keeps its conversation as it keeps the others'.
 - **Paused, resumed, renamed** (`report`, `report_with`): ``PATCH
-  …/sessions/{session_uid}`` with ``{state: paused | open}`` or ``{title}``,
+  …/sessions/{session_uid}`` with ``{state: paused | open}`` or ``{name}``,
   fire-and-forget as the session events are.
 - **Ended** (`end_on_platform`): ``PATCH …/sessions/{session_uid}
   {state: ended, why}``, awaited: the Operator exports the conversation from
@@ -101,6 +101,10 @@ _REPORTING: Set["asyncio.Task[Any]"] = set()
 
 class PlatformUnreachable(RuntimeError):
     """Runtimes did not answer, said in a sentence."""
+
+
+class PlatformRefused(RuntimeError):
+    """The Operator refused a session this runtime holds, said in a sentence."""
 
 
 def use_platform_transport(transport: Optional[Any]) -> None:
@@ -200,7 +204,7 @@ def credentials_of_session(live: Any, bearer: str) -> Dict[str, str]:
 def opening_of(live: Any) -> Dict[str, Any]:
     """What the Operator's opening takes (`agent_sessions.spec_of`), of a
     session this runtime holds: its uids, what it runs, where it runs, who
-    opened it, its purpose and its title.
+    opened it, its purpose and its name.
     """
     instance: Mapping[str, Any] = getattr(live, "instance", None) or {}
     runs: Dict[str, Any] = {"kind": "agent", "agentSpecId": str(live.agent_spec or "")}
@@ -236,13 +240,13 @@ def opening_of(live: Any) -> Dict[str, Any]:
         if not principal and kind == "principal":
             principal = getattr(live.opened_by, "uid", "") or ""
         body["owner"] = {"principalUid": principal}
-    if live.title:
-        body["title"] = live.title
+    if live.name:
+        body["name"] = live.name
     return body
 
 
 def opening_of_kept(
-    agent_uid: str, session_uid: str, details: Mapping[str, Any], title: str = ""
+    agent_uid: str, session_uid: str, details: Mapping[str, Any], name: str = ""
 ) -> Dict[str, Any]:
     """What the Operator's opening takes, of a session this runtime keeps
     in its store and does not hold (a fork of one, say): read from the
@@ -273,19 +277,19 @@ def opening_of_kept(
     }
     if through:
         body["owner"] = {"principalUid": uid if kind == "principal" else ""}
-    if title:
-        body["title"] = title
+    if name:
+        body["name"] = name
     return body
 
 
 def fork_opening(source: Mapping[str, Any], forked: Any) -> Dict[str, Any]:
     """The opening of a fork, from its source's (`opening_of`, `opening_of_kept`):
-    the same agent, runs, place and opener, under the fork's uid and title.
+    the same agent, runs, place and opener, under the fork's uid and name.
     """
     body = {**dict(source), "session_uid": forked.session_uid}
-    body.pop("title", None)
-    if forked.title:
-        body["title"] = forked.title
+    body.pop("name", None)
+    if forked.name:
+        body["name"] = forked.name
     return body
 
 
@@ -348,7 +352,7 @@ async def send_report(
     session_uid: str, credentials: Mapping[str, str], **changes: Any
 ) -> bool:
     """Report a change of a session to the Operator, now: ``PATCH
-    …/sessions/{session_uid}`` with the changes (``state``, ``why``, ``title``,
+    …/sessions/{session_uid}`` with the changes (``state``, ``why``, ``name``,
     ``active``…), with what the call goes with (`credentials_of`). Whether it
     was taken; a failure is one warning.
     """
@@ -378,6 +382,77 @@ async def send_report(
         )
         return False
     return True
+
+
+async def resumed_on_platform(live: Any, bearer: str) -> None:
+    """
+    Tell the Operator a session held again from this runtime's store is open.
+
+    One awaited ``PATCH …/sessions/{session_uid} {state: open}``. When the
+    Operator has no session of that uid (404: one imported onto this runtime
+    and never opened there), it is opened there, once, with the name it keeps
+    (``POST …/sessions``, `opening_of`): the next resume finds it. Nothing is
+    sent when the session is nobody's account's on the platform.
+
+    Parameters
+    ----------
+    live : LiveSession
+        The session, held again and not yet resumed.
+    bearer : str
+        The token of the person who resumes it.
+
+    Raises
+    ------
+    PlatformRefused
+        When the Operator could not be told: it did not answer, it refused
+        the resume, or it has no such session and does not take its opening.
+        Resumed here all the same, the session might be listed by nobody,
+        and no later resume would open it there: the session stays paused
+        in the store, and the next resume asks again.
+    """
+    import httpx
+
+    headers = credentials_of_session(live, bearer)
+    if not headers:
+        return
+    try:
+        async with httpx.AsyncClient(
+            timeout=REPORT_TIMEOUT_SECONDS, transport=_TRANSPORT
+        ) as client:
+            answered = await client.patch(
+                f"{runtimes_url()}{SESSIONS_PATH}/{live.uid}",
+                json={"state": "open"},
+                headers=dict(headers),
+            )
+    except Exception as error:  # noqa: BLE001 - whatever kept Runtimes from answering
+        logger.warning(
+            "Session %s: the platform was not told it resumed: %s", live.uid, error
+        )
+        raise PlatformRefused(
+            f"Session {live.address} is kept on this runtime and Datalayer could not "
+            f"be told it resumed ({type(error).__name__}): it was not resumed, since "
+            "nobody might list it. Try again."
+        ) from None
+    if answered.status_code == 404:
+        if not await post_opening(live.address, opening_of(live), headers):
+            raise PlatformRefused(
+                f"Session {live.address} is kept on this runtime and unknown to "
+                "Datalayer, which did not take its opening: it was not resumed, "
+                "since nobody would list it. Try again."
+            )
+        return
+    if answered.status_code >= 300:
+        logger.warning(
+            "Session %s: the platform refused its resume (%s): %s",
+            live.uid,
+            answered.status_code,
+            answered.text[:200],
+        )
+        raise PlatformRefused(
+            f"Session {live.address} is kept on this runtime and Datalayer did not "
+            f"take its resume ({answered.status_code}): it was not resumed, since "
+            "nobody might list it. Try again."
+        )
 
 
 def report(live: Any, bearer: str, **changes: Any) -> None:
@@ -460,6 +535,7 @@ __all__ = [
     "END_TIMEOUT_SECONDS",
     "OPEN_TIMEOUT_SECONDS",
     "PERSON",
+    "PlatformRefused",
     "THROUGH_THE_DEPLOYMENT",
     "REPORT_TIMEOUT_SECONDS",
     "RUNTIMES_URL_VARIABLE",
@@ -478,6 +554,7 @@ __all__ = [
     "post_opening",
     "report",
     "report_with",
+    "resumed_on_platform",
     "runtime_uid",
     "runtimes_url",
     "send_report",

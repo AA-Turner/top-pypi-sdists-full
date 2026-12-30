@@ -5,12 +5,13 @@ sharing `attempt_key` inside it; branch = `segment`."""
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Annotated, Any
 from uuid import UUID
 
 from pydantic import BaseModel, Field, SerializerFunctionWrapHandler, model_serializer
 
 from ....compat import StrEnum
+from ...field_facts import FieldFacts, Unit, ValueType
 from ..evidence import CompactEvidence, EvidenceNode, GradeStatus, SampleEvidence
 from ..outcome import SampleOutcome, TolerantSplit
 from ..provenance import Scorer
@@ -130,35 +131,36 @@ class EpisodeTaskCoverage(BaseModel):
 
 # BaseModel named too: the naming guard reads a wire class only by a base it can see.
 class EpisodeLabels(MatchedWords, BaseModel):
-    """What every row of one episode shares (`matched_words`: its task name's, on a search)."""
+    """What every row of one episode shares (`matched_words`: its task name's, on a search). A share link shows the
+    fields that say so, each row keyed by its sample (`shared_episodes.py`)."""
 
-    episode_key: str
+    episode_key: Annotated[str, FieldFacts("Episode", ValueType.LINK, is_public=True)]
     #: The Episode # column: its place in the step by creation order, from 1.
-    number: int
-    step: int | None = None
-    task_id: UUID
-    task_key: str
-    task_name: str | None = None
+    number: Annotated[int, FieldFacts("Number in the step", ValueType.NUMBER, is_public=True)]
+    step: Annotated[int | None, FieldFacts("Step", ValueType.NUMBER, unit=Unit.STEP, is_public=True)] = None
+    task_id: Annotated[UUID, FieldFacts("Task", ValueType.LINK, is_public=True)]
+    task_key: Annotated[str, FieldFacts("Task name in the trainer", ValueType.TEXT, is_public=True)]
+    task_name: Annotated[str | None, FieldFacts("Task name", ValueType.NAME, is_public=True)] = None
     #: The Part column.
-    split: TolerantSplit
-    environment_name: str | None = None
-    environment_version: str | None = None
-    group_key: str | None = None
+    split: Annotated[TolerantSplit, FieldFacts("Used for", ValueType.CHOICE, is_public=True)]
+    environment_name: Annotated[str | None, FieldFacts("Environment", ValueType.NAME)] = None
+    environment_version: Annotated[str | None, FieldFacts("Environment version", ValueType.TEXT)] = None
+    group_key: Annotated[str | None, FieldFacts("Group name in the trainer", ValueType.TEXT)] = None
     #: The Try column, `try_number / try_count`: its place in its group by creation order over the group's size.
     #: None for an episode with no group (every eval).
-    try_number: int | None = None
-    try_count: int | None = None
+    try_number: Annotated[int | None, FieldFacts("Try", ValueType.NUMBER, is_public=True)] = None
+    try_count: Annotated[int | None, FieldFacts("Tries", ValueType.COUNT, is_public=True)] = None
     #: A branch of the row's writing when its step holds two (a resumed run writes a step again): pass it as
     #: `epoch_of` to open this row's episode. Omitted with one writing, so such a row reads as before.
-    epoch_of: UUID | None = None
+    epoch_of: Annotated[UUID | None, FieldFacts("Sample of its attempt", ValueType.LINK)] = None
     #: The row's writing is not its step's newest (a resumed run wrote the step again): its "Before resume" mark.
     #: Omitted when false.
-    is_before_resume: bool = False
+    is_before_resume: Annotated[bool, FieldFacts("Before a resume", ValueType.YES_NO)] = False
     #: The trainer's 0-based pass over its data the episode's task was drawn in (its rollouts' earliest). Omitted when
     #: none was sent.
-    data_epoch: int | None = None
+    data_epoch: Annotated[int | None, FieldFacts("Pass over the data", ValueType.NUMBER, is_public=True)] = None
     #: The dataset its task was drawn from; omitted when none was sent.
-    dataset_name: str | None = None
+    dataset_name: Annotated[str | None, FieldFacts("Dataset", ValueType.NAME, is_public=True)] = None
 
     @model_serializer(mode="wrap")
     def _omit_no_words(self, handler: SerializerFunctionWrapHandler):
@@ -184,50 +186,50 @@ class EpisodeLabels(MatchedWords, BaseModel):
 class EpisodeRow(EpisodeLabels):
     """One row of the Episodes tab: the drawn columns, then the Display popover's extras."""
 
-    rollouts: int
-    grade_status: GradeStatus = GradeStatus.UNKNOWN
+    rollouts: Annotated[int, FieldFacts("Rollouts", ValueType.COUNT, is_public=True)]
+    grade_status: Annotated[GradeStatus, FieldFacts("Grading", ValueType.STATUS, is_public=True)] = GradeStatus.UNKNOWN
     #: The explicit grader verdict when every included sample agrees. Mixed or absent evidence has no verdict.
-    grade_passed: bool | None = None
-    recorded_reward: EpisodeReward | None = None
-    state: EpisodeState
-    status: EpisodeStatus
+    grade_passed: Annotated[bool | None, FieldFacts("Passed its check", ValueType.YES_NO, is_public=True)] = None
+    recorded_reward: Annotated[EpisodeReward | None, FieldFacts("Reward of every rollout", ValueType.NUMBER, is_public=True)] = None
+    state: Annotated[EpisodeState, FieldFacts("State", ValueType.STATUS, is_public=True)]
+    status: Annotated[EpisodeStatus, FieldFacts("Status", ValueType.STATUS, is_public=True)]
     #: The exact reason behind the state (an error reason, finish reason, drop or live phase).
-    reason: str | None = None
+    reason: Annotated[str | None, FieldFacts("Stopped because", ValueType.TEXT)] = None
     #: Why it broke, in words: its earliest broken rollout's; omitted when it passed or nothing broke.
-    failure: EpisodeFailure | None = None
-    reward: EpisodeReward
-    created_at: datetime | None = None
+    failure: Annotated[EpisodeFailure | None, FieldFacts("Failed because", ValueType.BLOCK, is_public=True)] = None
+    reward: Annotated[EpisodeReward, FieldFacts("Reward", ValueType.NUMBER, is_public=True)]
+    created_at: Annotated[datetime | None, FieldFacts("Created", ValueType.TIME, is_public=True)] = None
     #: The producer's own time of its newest rollout (`Sample.timestamp`); omitted when none was sent.
-    timestamp: datetime | None = None
-    duration_s: float | None = None
-    tokens: int | None = None
-    turns: int | None = None
-    branches: int = 1
+    timestamp: Annotated[datetime | None, FieldFacts("Time at the trainer", ValueType.TIME, is_public=True)] = None
+    duration_s: Annotated[float | None, FieldFacts("Duration", ValueType.NUMBER, unit=Unit.SECOND, is_public=True)] = None
+    tokens: Annotated[int | None, FieldFacts("Tokens", ValueType.NUMBER, unit=Unit.TOKEN, is_public=True)] = None
+    turns: Annotated[int | None, FieldFacts("Turns", ValueType.COUNT, is_public=True)] = None
+    branches: Annotated[int, FieldFacts("Branches", ValueType.COUNT, is_public=True)] = 1
 
 
 class RolloutRow(EpisodeLabels):
     """One rollout, for the `recent_rollouts` grouping (newest first, not piled into episodes)."""
 
-    attempt_key: str
-    grade_status: GradeStatus = GradeStatus.UNKNOWN
+    attempt_key: Annotated[str, FieldFacts("Rollout", ValueType.LINK, is_public=True)]
+    grade_status: Annotated[GradeStatus, FieldFacts("Grading", ValueType.STATUS, is_public=True)] = GradeStatus.UNKNOWN
     #: The explicit grader verdict when every included sample agrees. Mixed or absent evidence has no verdict.
-    grade_passed: bool | None = None
+    grade_passed: Annotated[bool | None, FieldFacts("Passed its check", ValueType.YES_NO, is_public=True)] = None
     #: '' or None reads "Agent".
-    agent: str | None = None
-    is_trained: bool | None = None
-    state: EpisodeState
-    status: EpisodeStatus
-    reason: str | None = None
+    agent: Annotated[str | None, FieldFacts("Agent", ValueType.NAME)] = None
+    is_trained: Annotated[bool | None, FieldFacts("Trained", ValueType.YES_NO)] = None
+    state: Annotated[EpisodeState, FieldFacts("State", ValueType.STATUS, is_public=True)]
+    status: Annotated[EpisodeStatus, FieldFacts("Status", ValueType.STATUS, is_public=True)]
+    reason: Annotated[str | None, FieldFacts("Stopped because", ValueType.TEXT)] = None
     #: Why it broke, in words; omitted when it passed or nothing broke.
-    failure: EpisodeFailure | None = None
-    reward: float | None = None
-    created_at: datetime | None = None
+    failure: Annotated[EpisodeFailure | None, FieldFacts("Failed because", ValueType.BLOCK, is_public=True)] = None
+    reward: Annotated[float | None, FieldFacts("Reward", ValueType.NUMBER, is_public=True)] = None
+    created_at: Annotated[datetime | None, FieldFacts("Created", ValueType.TIME, is_public=True)] = None
     #: The producer's own time for it (`Sample.timestamp`); omitted when none was sent.
-    timestamp: datetime | None = None
-    duration_s: float | None = None
-    tokens: int | None = None
-    turns: int | None = None
-    branches: int = 1
+    timestamp: Annotated[datetime | None, FieldFacts("Time at the trainer", ValueType.TIME, is_public=True)] = None
+    duration_s: Annotated[float | None, FieldFacts("Duration", ValueType.NUMBER, unit=Unit.SECOND, is_public=True)] = None
+    tokens: Annotated[int | None, FieldFacts("Tokens", ValueType.NUMBER, unit=Unit.TOKEN, is_public=True)] = None
+    turns: Annotated[int | None, FieldFacts("Turns", ValueType.COUNT, is_public=True)] = None
+    branches: Annotated[int, FieldFacts("Branches", ValueType.COUNT, is_public=True)] = 1
 
 
 class EpisodeGroup(BaseModel):

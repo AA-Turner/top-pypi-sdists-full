@@ -600,9 +600,9 @@ class TPLinkMRClientBase(AbstractRouter):
 
         Only meaningful on the DSL capable models in this family (the VR series
         and TD-W variants). Cellular-only and Ethernet-WAN models return an
-        empty DSLStatus. Inherited by EX / VR1200v via the same base class; the
-        EX JSON transport path is covered by the slot flatten below but has not
-        been verified on DSL-capable EX hardware.
+        empty DSLStatus. TplinkVR1200vRouter keeps this reader. Other EX clients
+        override get_dsl_status() to read DEV2_DSL_LINE / DEV2_DSL_CHANNEL and
+        fall back here only when that DEV2 line read has no usable record.
 
         WAN_DSL_INTF_CFG must be read as a list: these devices expose one entry
         per WAN interface slot (DSL, Ethernet, USB) and only the DSL one carries
@@ -983,14 +983,13 @@ class TPLinkMRClientBase(AbstractRouter):
         Return value:
             return code (int)
         """
-        result = search(r'\$\.ret=(.*);', response_text)
+        result = search(r'\$\.ret=(-?\d+);', response_text)
         if result is None:
             # some firmwares (e.g. Archer MR600 v5 fw 1.7.0) answer with JSON instead,
             # either plain ('{"ret":0}', the JSON RSA key) or embedded in an act
             # response ('[cgi]0\n{"ret":0}[error]0\n' for /cgi/logout)
-            result = search(r'"ret"\s*:\s*"?(\d+)"?', response_text)
+            result = search(r'"ret"\s*:\s*"?(-?\d+)"?', response_text)
         assert result is not None
-        assert result.group(1).isnumeric()
 
         return int(result.group(1))
 
@@ -1080,6 +1079,9 @@ class TPLinkMRClient(TPLinkMRClientBase):
 
         if ret_code == self.HTTP_RET_OK:
             self._token = None
+        elif ret_code < 0:
+            # Callers rely on an exception to learn that the session is still open.
+            raise ClientException(self.ROUTER_NAME + ' - Logout failed. Error code: {}'.format(ret_code))
 
     def send_sms(self, phone_number: str, message: str) -> None:
         if '\r' in phone_number or '\n' in phone_number:

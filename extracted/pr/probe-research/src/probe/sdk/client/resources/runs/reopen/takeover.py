@@ -95,6 +95,9 @@ def describe_ending(status: object, ended_at: object) -> str:
 
 #: The server's 409 code for a token-alone reopen of a run that already ran (D15, `app/runs/lifecycle/writers/attempts.py`).
 _TOKEN_LEFT_OVER = "TOKEN_LEFT_OVER"
+#: The server reopens a `failed` run only for a restart of the job that failed (`only_if_same_job`), and its 409 code.
+_SAME_JOB_FEATURE = "run_reopen_same_job"
+_NOT_SAME_JOB = "NOT_SAME_JOB"
 #: Ends the chosen-ending and past-window refusals of an ended run, whose job carries PROBE_RUN_ID: a Kubernetes
 #: job re-submitted for a new run often keeps the old Secret (D11). The token-alone refusal has no run id: not there.
 _STALE_SECRET_HINT = (
@@ -110,6 +113,9 @@ class AttachRefusal(str, Enum):  # not StrEnum: Python 3.10
     CHOSEN = "chosen"
     #: An ending nobody chose, but longer ago than the window attach adopts (`_older_than_reopen_window`).
     PAST_WINDOW = "past_window"
+    #: A `failed` exit within 24 h: taken back only when the server proves this job is that one started again
+    #: (`only_if_same_job`). A launch by hand (`probe exec RUN`) never is.
+    ASK_SERVER = "ask_server"
 
 
 def _get_refusal_code(exc: errors.RosError) -> str | None:
@@ -215,6 +221,7 @@ class TakeoverMixin:
         writer: dict | None = None,
         wait: bool = False,
         is_token_alone: bool = False,
+        should_check_same_job: bool = False,
         resolve_rewind: Callable[[], int] | None = None,
         should_continue_after_last: bool = False,
     ) -> dict:
@@ -254,6 +261,11 @@ class TakeoverMixin:
         The server then refuses (409 ``TOKEN_LEFT_OVER``) a run an attempt already ran in; an older server ignores
         it.
 
+        ``should_check_same_job``: a `failed` run reopens only when its own job ended it and ``writer`` is that job
+        started again, else 409 ``NOT_SAME_JOB``. Beside it ``expected_write_epoch`` guards the attempt number only, so
+        it may go with a completed run. An older server ignores it and reopens any, so check
+        ``supports_feature("run_reopen_same_job")`` first.
+
         ``should_continue_after_last`` (D51): continue a completed run after its last step of any kind, nothing hidden
         (409 while its data is still arriving). An older server drops the field and refuses a completed run, so
         check ``supports_feature("run_reopen_continue_after_last")`` first. Not with ``wait``, ``keep_epoch`` or a
@@ -275,6 +287,12 @@ class TakeoverMixin:
                 raise errors.ValidationError(
                     "reopen_run(wait=True) is a relaunch that names its run: drop is_token_alone, or attach with "
                     "attach_run(reopen_if_dead=True, is_token_alone=True)"
+                )
+            if should_check_same_job:
+                # The same: `reopen_if_dead` asks it, and waiting would send a reopen without it.
+                raise errors.ValidationError(
+                    "reopen_run(wait=True) reopens a failed run whoever asks: drop should_check_same_job, or attach "
+                    "with attach_run(reopen_if_dead=True)"
                 )
             return self._wait_then_reopen(
                 run_id,
@@ -309,6 +327,8 @@ class TakeoverMixin:
                     body["launcher"] = bool(launcher)
             if is_token_alone:
                 body["token_alone"] = True
+            if should_check_same_job:
+                body["only_if_same_job"] = True
             if writer is not None:
                 # 2.8: the reopening process's lease, written in the reopen's
                 # transaction under the receipt's epoch (ignored on a run that
@@ -338,10 +358,12 @@ class TakeoverMixin:
                 'the server, or relaunch with on_conflict="supersede"'
             ) from exc
 
-    def _reopen_for_attach(self, data: dict, *, session_id: str | None, is_token_alone: bool = False) -> dict:
+    def _reopen_for_attach(
+        self, data: dict, *, session_id: str | None, is_token_alone: bool = False, writer: dict | None = None
+    ) -> dict:
         """Make `data` a row this process can actually write to, or raise.
 
-        Four cases, and the distinctions are the whole point:
+        The cases, and the distinctions are the whole point:
 
         * already 'running' -- nothing to do. This is also the MULTI-RANK case:
           eight DDP workers read the same PROBE_RUN_ID, the first reopens, and
@@ -360,12 +382,19 @@ class TakeoverMixin:
           (T20), a guess; this attach proves otherwise (a launcher whose child
           attaches late, a slow first attach). The server reopens only that case
           and refuses any other completed run, and this raises as below.
-        * any other 'failed' / 'canceled' / anything past the window -- raise,
+        * any other 'failed' within 24 h -- ask the server, which reopens it only when the job itself ended it
+          and this process is that job started again (its container, pod, Kubernetes Job or Slurm job). An older
+          server is not asked: raise.
+        * 'canceled' / an older 'failed' / anything past the window -- raise,
           naming the run and when it ended. Somebody chose that ending. The
           window is 7 days for a run that never recorded, else 24h
           (`_get_reopen_window_seconds`, C4).
         * reopen refused because a concurrent attach won -- re-read and accept
-          the live row, same reasoning as the first case.
+          the live row, same reasoning as the first case. One that won and already
+          ended again is refused: this job never opens a third attempt.
+
+        What the dead attempt left queued here is sent, and stored, before the reopen (`_drain_then_reopen`).
+        ``writer``: this process's lease, sent with the reopen.
 
         ``is_token_alone`` (D15): the job has a per-run token and no PROBE_RUN_ID from its launcher. It never
         reopens an ended run whose dead attempt ran (`_did_an_attempt_run`): a retry carries the id (`probe exec
@@ -379,19 +408,27 @@ class TakeoverMixin:
         from .....run.resume.commands import get_fresh_token_command, get_hint_ref
 
         continue_command = get_fresh_token_command(get_hint_ref(data.get("slug"), run_id))
-        chosen = errors.ConflictError(
-            f"run {data.get('slug') or run_id} is {status!r} and will not be "
-            f"reopened by attach (ended {data.get('ended_at')!r}). Something "
-            "chose that ending. If PROBE_RUN_ID is left over from an earlier "
-            "job, clear it; to deliberately continue this run, "
-            f"`{continue_command}` "
-            "reopens it and prints the job's PROBE_RUN_ID and PROBE_RUN_EPOCH "
-            f"(`--checkpoint latest` restarts it from a checkpoint). {_STALE_SECRET_HINT}"
-        )
+
+        def build_chosen(row: dict) -> errors.ConflictError:
+            return errors.ConflictError(
+                f"run {data.get('slug') or run_id} is {row.get('status')!r} and will not be "
+                f"reopened by attach (ended {row.get('ended_at')!r}). Something "
+                "chose that ending. If PROBE_RUN_ID is left over from an earlier "
+                "job, clear it; to deliberately continue this run, "
+                f"`{continue_command}` "
+                "reopens it and prints the job's PROBE_RUN_ID and PROBE_RUN_EPOCH "
+                f"(`--checkpoint latest` restarts it from a checkpoint). {_STALE_SECRET_HINT}"
+            )
+
         is_queue_guess = status == "completed" and not data.get("attached_at")
         refusal = self._get_attach_refusal(data)
-        if refusal == AttachRefusal.CHOSEN:
-            raise chosen
+        # An unanswered ask raises as itself (Probe is away), never as a refusal. A queue's guess asks too: only then
+        # does the server take its attempt number.
+        should_check_same_job = (
+            (refusal == AttachRefusal.ASK_SERVER or is_queue_guess) and self.supports_feature(_SAME_JOB_FEATURE)
+        )
+        if refusal == AttachRefusal.CHOSEN or (refusal == AttachRefusal.ASK_SERVER and not should_check_same_job):
+            raise build_chosen(data)
         ended_at = data.get("ended_at")
         if refusal == AttachRefusal.PAST_WINDOW:
             raise errors.ConflictError(
@@ -414,7 +451,9 @@ class TakeoverMixin:
                 fresh = self.get_run(run_id)
                 if fresh.get("status") in self._UNSTARTED_ON_ATTACH:
                     raise
-                return self._reopen_for_attach(fresh, session_id=session_id, is_token_alone=is_token_alone)
+                return self._reopen_for_attach(
+                    fresh, session_id=session_id, is_token_alone=is_token_alone, writer=writer
+                )
             return self.get_run(run_id)
         ending = describe_ending(status, ended_at)
         left_over = errors.ConflictError(
@@ -425,28 +464,54 @@ class TakeoverMixin:
         if is_token_alone and self._did_an_attempt_run(data):
             raise left_over
         try:
-            receipt = self.reopen_run(
-                run_id, session_id=session_id or str(uuid.uuid4()), is_token_alone=is_token_alone
+            receipt = self._drain_then_reopen(
+                data,
+                session_id or str(uuid.uuid4()),
+                rewind_to_step=None,
+                is_takeover=False,
+                should_heartbeat=None,
+                is_launcher=False,
+                writer=writer,
+                # An older server refuses this precondition on any completed run, the queue's guess included.
+                expected_write_epoch=(
+                    None if is_queue_guess and not should_check_same_job else data.get("write_epoch")
+                ),
+                join=JoinRequest(is_token_alone=is_token_alone, should_check_same_job=should_check_same_job),
             )
         except errors.ConflictError as exc:
             if _get_refusal_code(exc) == _TOKEN_LEFT_OVER:
                 # The server saw what this row does not show: the run's own process held a lease (`probe.init()`
                 # opened it and died before its first metric), so an attempt ran (D15).
                 raise left_over from None
+            if _get_refusal_code(exc) == _NOT_SAME_JOB:
+                # Before the re-read: a run live by now is its real retry's, which this job must not write into.
+                raise errors.ConflictError(
+                    f"run {data.get('slug') or run_id} {ending} and was not reopened: {exc.detail.get('message')} "
+                    f"To deliberately continue this run, `{continue_command}` reopens it and prints what the job "
+                    f"needs. {_STALE_SECRET_HINT}",
+                    detail=exc.detail,
+                ) from None
             # Lost the race to a sibling rank. Whatever it did, the row is live
             # now -- re-read and use it rather than dying on a door someone else
             # already opened.
             fresh = self.get_run(run_id)
             if fresh.get("status") in self._LIVE_RUN_STATUSES:
                 return fresh
-            if is_queue_guess:
-                # The server says somebody chose this completion (a launcher's run, an older server).
-                raise chosen from None
+            if fresh.get("status") == "completed":
+                # Its queued close was just delivered, or the server says somebody chose this completion (a
+                # launcher's run, an older server).
+                raise build_chosen(fresh) from None
+            if fresh.get("write_epoch") != data.get("write_epoch"):
+                raise errors.ConflictError(
+                    f"run {data.get('slug') or run_id} was reopened by another process of this job while this one "
+                    f"waited, and that attempt {describe_ending(fresh.get('status'), fresh.get('ended_at'))}: it is "
+                    f"not reopened again. To deliberately continue this run, `{continue_command}`"
+                ) from None
             raise
         except errors.NotFoundError:
             if is_queue_guess:
                 # A server older than /reopen: the same refusal attach always gave a completed run.
-                raise chosen from None
+                raise build_chosen(data) from None
             raise
         row = {**(receipt.get("run") or receipt), "_reopened_from": ending}  # attach_run pops it: not a row field
         if receipt.get("write_epoch") is not None:
@@ -466,6 +531,10 @@ class TakeoverMixin:
         if status in cls._LIVE_RUN_STATUSES:
             return None
         is_queue_guess = status == "completed" and not data.get("attached_at")
+        if status == "failed" and not cls._ended_by_preemption(data):
+            seconds = _get_seconds_since(data.get("ended_at"))
+            is_recent = seconds is None or seconds <= cls._REOPEN_MAX_AGE_SECONDS
+            return AttachRefusal.ASK_SERVER if is_recent else AttachRefusal.CHOSEN
         if status not in cls._REOPENABLE_ON_ATTACH and not cls._ended_by_preemption(data) and not is_queue_guess:
             return AttachRefusal.CHOSEN
         ended_at = data.get("ended_at")
@@ -545,4 +614,5 @@ class TakeoverMixin:
         if getattr(self.transport, "surface", None) == Surface.SDK.value:
             agent_session.mark_run_process()
 from probe.sdk.client.resources.runs.reopen.conflict import _repin_bracket_lease, _build_writer_registration  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.client.resources.runs.reopen.reopen import JoinRequest  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.client.resources.runs.reopen.status_holds import _TAKEOVER_BUDGET_SLACK_SECONDS  # noqa: E402 -- pieces need each other; the front door loads this one first

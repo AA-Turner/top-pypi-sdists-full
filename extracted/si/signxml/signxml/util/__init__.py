@@ -1,15 +1,11 @@
 """
 SignXML utility functions
-
-bytes_to_long, long_to_bytes copied from https://github.com/dlitz/pycrypto/blob/master/lib/Crypto/Util/number.py
 """
 
 from __future__ import annotations
 
 import math
 import re
-import struct
-import textwrap
 from base64 import b64decode, b64encode
 from dataclasses import dataclass, field
 from typing import Any
@@ -103,16 +99,7 @@ def bytes_to_long(s):
     if isinstance(s, int):
         # On Python 2, indexing into a bytearray returns a byte string; on Python 3, an int.
         return s
-    acc = 0
-    unpack = struct.unpack
-    length = len(s)
-    if length % 4:
-        extra = 4 - length % 4
-        s = b"\000" * extra + s
-        length = length + extra
-    for i in range(0, length, 4):
-        acc = (acc << 32) + unpack(b">I", s[i : i + 4])[0]
-    return acc
+    return int.from_bytes(s, "big")
 
 
 def long_to_bytes(n, blocksize=0):
@@ -123,26 +110,12 @@ def long_to_bytes(n, blocksize=0):
     byte string with binary zeros so that the length is a multiple of
     blocksize.
     """
-    # after much testing, this algorithm was deemed to be the fastest
-    s = b""
-    pack = struct.pack
-    while n > 0:
-        s = pack(b">I", n & 0xFFFFFFFF) + s
-        n = n >> 32
-    # strip off leading zeros
-    for i in range(len(s)):
-        if s[i] != b"\000"[0]:
-            break
-    else:
-        # only happens when n == 0
-        s = b"\000"
-        i = 0
-    s = s[i:]
-    # add back some pad bytes.  this could be done more efficiently w.r.t. the
-    # de-padding being done above, but sigh...
-    if blocksize > 0 and len(s) % blocksize:
-        s = (blocksize - len(s) % blocksize) * b"\000" + s
-    return s
+    if n <= 0:
+        return bytes(max(1, blocksize))
+    length = bits_to_bytes_unit(n.bit_length())
+    if blocksize > 0:
+        length += -length % blocksize
+    return n.to_bytes(length, "big")
 
 
 def bits_to_bytes_unit(num_of_bits):
@@ -170,8 +143,9 @@ def add_pem_header(bare_base64_cert):
     bare_base64_cert = ensure_str(bare_base64_cert)
     if bare_base64_cert.startswith(PEM_HEADER):
         return bare_base64_cert.encode()
-    cert_with_header = PEM_HEADER + "\n" + textwrap.fill(bare_base64_cert, 64) + "\n" + PEM_FOOTER
-    return cert_with_header.encode()
+    body = bare_base64_cert.translate(str.maketrans("", "", " \t\r\n"))
+    wrapped = "\n".join(body[i : i + 64] for i in range(0, len(body), 64))
+    return f"{PEM_HEADER}\n{wrapped}\n{PEM_FOOTER}".encode()
 
 
 def iterate_pem(certs):

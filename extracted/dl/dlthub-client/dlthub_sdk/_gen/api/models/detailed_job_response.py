@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+# Python internals
 import datetime
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, TypeVar, cast
+from typing import TYPE_CHECKING, Any, Self, TypeVar, cast
 from uuid import UUID
 
-from attrs import define as _attrs_define
-from attrs import field as _attrs_field
+# Other libraries
+from attrs import define as _attrs_define, field as _attrs_field
 
 from ..models.job_type import JobType
 from ..types import UNSET, Unset
@@ -348,15 +349,11 @@ class DetailedJobResponse:
         return field_dict
 
     @classmethod
-    def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.downstream_job_run_response import (
-            DownstreamJobRunResponse,  # noqa: PLC0415
-        )
+    def from_dict(cls, src_dict: Mapping[str, Any]) -> Self:
+        from ..models.downstream_job_run_response import DownstreamJobRunResponse  # noqa: PLC0415
         from ..models.job_run_response import JobRunResponse  # noqa: PLC0415
         from ..models.job_version_response import JobVersionResponse  # noqa: PLC0415
-        from ..models.recent_job_run_response import (
-            RecentJobRunResponse,  # noqa: PLC0415
-        )
+        from ..models.recent_job_run_response import RecentJobRunResponse  # noqa: PLC0415
         from ..models.retry_policy_response import RetryPolicyResponse  # noqa: PLC0415
         from ..models.t_job_definition import TJobDefinition  # noqa: PLC0415
 

@@ -27,7 +27,7 @@ mod archive;
 pub(crate) mod arg_parser;
 mod assert;
 mod atomic_write;
-mod awk;
+pub(crate) mod awk;
 mod base64;
 mod basenc;
 mod bc;
@@ -35,6 +35,7 @@ mod byte_text;
 mod caller;
 mod cat;
 mod checksum;
+mod chmod;
 mod clap_cache;
 mod clap_env;
 mod clear;
@@ -63,7 +64,7 @@ mod fc;
 #[cfg(all(feature = "fetchkit", not(target_family = "wasm")))]
 mod fetchkit;
 mod fileops;
-mod find;
+pub(crate) mod find;
 mod flow;
 mod fmt;
 mod fold;
@@ -76,6 +77,7 @@ mod help;
 mod hextools;
 mod http;
 mod iconv;
+mod input_pieces;
 mod inspect;
 mod install;
 mod introspect;
@@ -120,6 +122,7 @@ mod sleep;
 mod sortuniq;
 mod source;
 mod split;
+mod streamed_files;
 mod strings;
 pub(crate) mod sysextra;
 mod system;
@@ -132,6 +135,7 @@ mod trap;
 mod tree;
 mod truncate;
 mod tsort;
+pub(crate) mod usage;
 mod vars;
 mod verify;
 #[cfg(any(feature = "python", feature = "typescript"))]
@@ -148,7 +152,7 @@ mod zip_cmd;
 
 mod helpers;
 pub(crate) use crate::execution_capability::ExecutionExtensions;
-pub(crate) use helpers::{BuiltinHelper, invalid_option};
+pub(crate) use helpers::{BuiltinHelper, invalid_option, invalid_option_text};
 
 pub(crate) mod limits;
 pub(crate) use limits::MAX_FORMAT_WIDTH;
@@ -177,12 +181,14 @@ pub use alias::{Alias, Unalias};
 pub use archive::{Bunzip2, Bzcat, Bzip2, Gunzip, Gzip, Tar};
 pub use assert::Assert;
 pub use awk::Awk;
+pub(crate) use awk::reads_stdin as awk_reads_stdin;
 pub use base64::Base64;
 pub use basenc::{Base32, Basenc};
 pub use bc::Bc;
 pub use caller::Caller;
 pub use cat::Cat;
 pub use checksum::{B2sum, Cksum, Md5sum, Sha1sum, Sha224sum, Sha256sum, Sha384sum, Sha512sum};
+pub use chmod::Chmod;
 pub use clear::Clear;
 pub use cmp::Cmp;
 pub use column::Column;
@@ -193,6 +199,7 @@ pub use curl::{Curl, Wget};
 pub use cuttr::{Cut, Tr};
 pub use date::Date;
 pub use dd::Dd;
+pub(crate) use dd::{StdinBytes, follows_stdin as dd_follows_stdin, stdin_bytes as dd_stdin_bytes};
 pub use diff::Diff;
 pub use dirstack::{Dirs, Popd, Pushd};
 pub use disk::{Df, Du};
@@ -207,7 +214,7 @@ pub use factor::Factor;
 pub use fc::Fc;
 #[cfg(all(feature = "fetchkit", not(target_family = "wasm")))]
 pub use fetchkit::Fetchkit;
-pub use fileops::{Chmod, Chown, Cp, Ln, Mkdir, Mktemp, Mv, Rm, Touch};
+pub use fileops::{Chown, Cp, Ln, Mkdir, Mktemp, Mv, Rm, Touch};
 pub use find::Find;
 pub use flow::{Break, Colon, Continue, Exit, False, Return, True};
 pub use fmt::Fmt;
@@ -229,6 +236,8 @@ pub use join::Join;
 pub use jq::Jq;
 #[cfg(feature = "jq")]
 pub(crate) use jq::JqFilterCache;
+#[cfg(feature = "jq")]
+pub(crate) use jq::reads_stdin as jq_reads_stdin;
 pub use json::Json;
 pub use log::Log;
 pub use ls::{Ls, Rmdir};
@@ -236,6 +245,7 @@ pub(crate) use ls::{fnmatch, glob_match};
 pub use make::Make;
 pub use man::Man;
 pub use mapfile::Mapfile;
+pub(crate) use mapfile::record_count as mapfile_record_count;
 #[cfg(all(feature = "markkit", not(target_family = "wasm")))]
 pub use markkit::Markkit;
 pub use mkfifo::Mkfifo;
@@ -245,21 +255,29 @@ pub use numfmt::Numfmt;
 pub use parallel::Parallel;
 pub use paste::Paste;
 pub use patch::Patch;
+pub(crate) use patch::reads_stdin as patch_reads_stdin;
 pub use path::{Basename, Dirname, Readlink, Realpath};
+pub(crate) use pipeline::xargs_reads_stdin;
 pub use pipeline::{Tee, Watch, Xargs};
 pub use pr::Pr;
 pub use printf::Printf;
 pub use random::{Openssl, Uuidgen};
 pub use read::Read;
-pub(crate) use read::consumed_len as read_consumed_len;
+pub(crate) use read::{RecordScan, RecordSpec, consumed_len as read_consumed_len, record_spec};
 pub use retry::Retry;
 pub use rg::Rg;
+pub(crate) use rg::reads_stdin as rg_reads_stdin;
 pub use sed::Sed;
+pub(crate) use sed::is_unbuffered as sed_is_unbuffered;
 pub use semver::Semver;
 pub use seq::Seq;
 pub use shellenv::{Enable, Locale, Ulimit, Umask};
 pub use shuf::Shuf;
+#[cfg(feature = "sqlite")]
+pub(crate) use sqlite::reads_stdin as sqlite_reads_stdin;
 pub use tsort::Tsort;
+#[cfg(feature = "jq")]
+pub(crate) use yq::reads_stdin as yq_reads_stdin;
 
 pub use coreutils_extra::{Chgrp, GrepAlias, Link, Shasum, Sum};
 pub use jobctl::{Bg, Disown, Fg, Jobs, Kill, Pgrep, Ps};
@@ -339,6 +357,9 @@ use std::sync::Arc;
 use crate::error::Result;
 use crate::fs::FileSystem;
 use crate::interpreter::ExecResult;
+pub(crate) use crate::interpreter::pipe::ReadSize;
+#[cfg(any(feature = "cpython", feature = "git", feature = "sqlite"))]
+use crate::time_compat::SandboxClock;
 
 // Keep diagnostic-only failures off the success-path stack: ExecResult carries
 // complete shell output and control state, not just an error message.
@@ -466,13 +487,13 @@ impl OperandErrors {
         if self.exit_code == 0 && self.warned {
             self.exit_code = 2;
         }
-        if self.exit_code != 0 {
+        if !self.stderr.is_empty() {
             let mut stderr = crate::StreamData::from(self.stderr);
             stderr.append(&result.stderr);
             result.stderr = stderr;
-            if result.exit_code == 0 {
-                result.exit_code = self.exit_code;
-            }
+        }
+        if result.exit_code == 0 {
+            result.exit_code = self.exit_code;
         }
         result
     }
@@ -622,7 +643,7 @@ impl BuiltinRegistry {
 
     /// Register a builtin with intentionally unscoped host-facility access.
     ///
-    /// This is for trusted host integrations whose retained VFS handle is
+    /// This is for trusted host integrations whose retained VFS and HTTP handles are
     /// deliberately session-scoped. Prefer [`insert`](Self::insert), whose
     /// handles are revoked at the end of every execution.
     pub fn insert_trusted(&self, name: impl Into<String>, builtin: Arc<dyn Builtin>) {
@@ -733,23 +754,20 @@ pub trait CommandResolver: Send + Sync {
 #[derive(Debug, Clone)]
 pub(crate) struct ExecutionDeadline {
     #[allow(dead_code)]
-    started_at: crate::time_compat::Instant,
+    run_time: crate::time_compat::RunTime,
     timeout: std::time::Duration,
 }
 
 impl ExecutionDeadline {
     /// Create a deadline anchored at the start of `Bash::exec*`.
-    pub(crate) fn new(timeout: std::time::Duration) -> Self {
-        Self {
-            started_at: crate::time_compat::Instant::now(),
-            timeout,
-        }
+    pub(crate) fn new(run_time: crate::time_compat::RunTime, timeout: std::time::Duration) -> Self {
+        Self { run_time, timeout }
     }
 
     /// Remaining budget; never returns zero so downstream VM timers stay active.
     #[allow(dead_code)]
     pub(crate) fn remaining(&self) -> std::time::Duration {
-        let remaining = self.timeout.saturating_sub(self.started_at.elapsed());
+        let remaining = self.timeout.saturating_sub(self.run_time.elapsed());
         if remaining.is_zero() {
             std::time::Duration::from_millis(1)
         } else {
@@ -761,7 +779,7 @@ impl ExecutionDeadline {
     /// loops the async timeout cannot preempt poll this to abort.
     #[allow(dead_code)]
     pub(crate) fn is_expired(&self) -> bool {
-        self.started_at.elapsed() >= self.timeout
+        self.run_time.elapsed() >= self.timeout
     }
 }
 
@@ -941,7 +959,9 @@ pub(crate) fn path_candidate(dir: &str, name: &str) -> String {
 /// One step requested by a [`PlanDriver`].
 pub enum PlanStep {
     /// Run `command` (in `cwd` when set, restoring the shell cwd afterwards)
-    /// and pass its result to the next [`PlanDriver::next`] call.
+    /// and pass its result to the next [`PlanDriver::next`] call. Its output
+    /// goes to the caller as it runs and may be missing from that result; a
+    /// driver that reads the output uses [`PlanStep::Capture`].
     Run {
         /// The command to execute.
         command: SubCommand,
@@ -978,6 +998,108 @@ pub enum PlanStep {
 pub trait PlanDriver: Send {
     /// Advance the plan with the previous command's result.
     async fn next(&mut self, last: Option<ExecResult>) -> Result<PlanStep>;
+
+    /// A command to start beside the plan, asked for after a
+    /// [`PlanStep::Emit`]. Only for drivers bashkit ships.
+    #[doc(hidden)]
+    fn take_spawn(&mut self) -> Option<Arc<PipedCommand>> {
+        None
+    }
+}
+
+/// A shell command that runs beside a [`PlanDriver`] and is connected to it by
+/// pipes: `print | "cmd"`, `"cmd" | getline` and, next to those, `system()`
+/// in awk.
+///
+/// Decision: its output comes back to the driver, which passes it on in order
+/// with its own. Writing it to the shell's stdout from here would put it
+/// before earlier output of the driver that the caller collects.
+#[doc(hidden)]
+pub struct PipedCommand {
+    pub(crate) command: String,
+    pub(crate) role: PipedRole,
+    /// `None`: it reads the shell's stdin.
+    pub(crate) input: Option<Arc<crate::interpreter::pipe::Pipe>>,
+    pub(crate) output: Arc<crate::interpreter::pipe::Pipe>,
+    pub(crate) errors: Arc<crate::interpreter::pipe::Pipe>,
+    /// Its output ends up on a terminal.
+    pub(crate) terminal: bool,
+    state: std::sync::Mutex<PipedState>,
+}
+
+/// What a [`PipedCommand`] is to its driver.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PipedRole {
+    /// `print | "cmd"`: the driver writes its input.
+    Fed,
+    /// `"cmd" | getline`: the driver reads its output.
+    Read,
+    /// `system("cmd")`: the driver only waits for it.
+    Awaited,
+}
+
+#[derive(Default)]
+struct PipedState {
+    refused: bool,
+    ended: Option<Result<i32>>,
+    waker: Option<std::task::Waker>,
+}
+
+impl PipedCommand {
+    pub(crate) fn new(command: String, role: PipedRole, terminal: bool) -> Arc<Self> {
+        use crate::interpreter::pipe::Pipe;
+        Arc::new(Self {
+            command,
+            role,
+            input: (role == PipedRole::Fed).then(Pipe::new),
+            output: Pipe::new(),
+            errors: Pipe::new(),
+            terminal,
+            state: Default::default(),
+        })
+    }
+
+    fn state(&self) -> std::sync::MutexGuard<'_, PipedState> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The shell cannot run it beside the driver.
+    pub(crate) fn refuse(&self) {
+        self.state().refused = true;
+    }
+
+    pub(crate) fn is_refused(&self) -> bool {
+        self.state().refused
+    }
+
+    /// It ended, or took all its input and asks for more.
+    pub(crate) fn is_idle(&self) -> bool {
+        self.state().ended.is_some() || self.input.as_ref().is_none_or(|i| i.is_settled())
+    }
+
+    /// The first result stands.
+    pub(crate) fn end(&self, result: Result<i32>) {
+        let mut state = self.state();
+        state.ended.get_or_insert(result);
+        if let Some(waker) = state.waker.take() {
+            waker.wake();
+        }
+    }
+
+    /// Its exit status, once it ended. Gives it once.
+    pub(crate) fn poll_ended(
+        &self,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Result<i32>> {
+        let mut state = self.state();
+        match state.ended.take() {
+            Some(result) => std::task::Poll::Ready(result),
+            None => {
+                state.waker = Some(cx.waker().clone());
+                std::task::Poll::Pending
+            }
+        }
+    }
 }
 
 impl std::fmt::Debug for dyn PlanDriver {
@@ -1143,7 +1265,8 @@ pub struct Context<'a> {
 
     /// HTTP client for network operations (curl, wget).
     ///
-    /// Only available when the `network` feature is enabled and
+    /// For scoped builtins, retained handles expire when the execution ends.
+    /// Only available when the `http_client` feature is enabled and
     /// a [`NetworkAllowlist`](crate::NetworkAllowlist) is configured via
     /// [`BashBuilder::network`](crate::BashBuilder::network).
     #[cfg(feature = "http_client")]
@@ -1189,25 +1312,24 @@ pub(crate) struct StdinStream {
 impl StdinStream {
     /// Next chunk of input; empty at end of input.
     pub(crate) async fn read(&self) -> Result<Vec<u8>> {
-        let bytes = self.budget.run(self.pipe.read_some()).await?;
+        self.read_sized(ReadSize::Any).await
+    }
+
+    async fn read_sized(&self, size: ReadSize) -> Result<Vec<u8>> {
+        let bytes = self.budget.run(self.pipe.read_chunk(size)).await?;
+        if self.pipe.is_file() {
+            // Counted as it was read from the file.
+            return match self.pipe.take_error().filter(|_| bytes.is_empty()) {
+                Some(e) => Err(e),
+                None => Ok(bytes),
+            };
+        }
         // THREAT[TM-DOS-096]: streaming consumers share the same input ledger
         // as buffered utilities and public CommandInput readers.
         self.budget.consume_input(bytes.len())?;
         self.budget
             .consume_work(1 + bytes.len().div_ceil(1024) as u64)?;
         Ok(bytes)
-    }
-
-    /// Everything left, for filters that need their whole input.
-    pub(crate) async fn read_to_end(&self) -> Result<crate::limits::BudgetedBytes> {
-        let mut bytes = crate::limits::BudgetedBytes::new(Some(&self.budget))?;
-        loop {
-            let chunk = self.read().await?;
-            if chunk.is_empty() {
-                return Ok(bytes);
-            }
-            bytes.try_extend_from_slice(&chunk)?;
-        }
     }
 }
 
@@ -1224,6 +1346,25 @@ impl std::ops::Deref for CollectedInput {
     }
 }
 
+/// The input of a command that has it to itself. Whatever is in here when the
+/// command ends stays for the next reader.
+#[derive(Clone)]
+pub(crate) struct OwnedStdin(std::sync::Arc<std::sync::Mutex<Option<crate::StreamData>>>);
+
+impl OwnedStdin {
+    pub(crate) fn new(input: crate::StreamData) -> Self {
+        Self(std::sync::Arc::new(std::sync::Mutex::new(Some(input))))
+    }
+
+    pub(crate) fn take(&self) -> Option<crate::StreamData> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).take()
+    }
+
+    fn put(&self, rest: crate::StreamData) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(rest);
+    }
+}
+
 /// Bytes a streaming filter handles per step (one pipe's capacity).
 pub(crate) const STREAM_CHUNK_BYTES: usize = 4 * 1024;
 
@@ -1236,10 +1377,17 @@ pub(crate) const STREAM_CHUNK_BYTES: usize = 4 * 1024;
 pub(crate) struct InputChunks<'c> {
     buf: crate::limits::BudgetedBytes,
     pos: usize,
+    /// How much from `pos` on has been searched without finding an end.
+    searched: usize,
     buffered: Option<std::borrow::Cow<'c, [u8]>>,
     buffered_pos: usize,
+    owned: input_pieces::InputPieces,
     budget: Option<crate::ExecutionBudget>,
     input: Option<StdinStream>,
+    /// Read in place of `input`.
+    file: Option<crate::fs::FileParts>,
+    /// How far each read of `input` goes.
+    read_size: ReadSize,
     eof: bool,
 }
 
@@ -1250,20 +1398,78 @@ impl<'c> InputChunks<'c> {
         Ok(Self {
             buf: crate::limits::BudgetedBytes::new(budget.as_ref())?,
             pos: 0,
+            searched: 0,
             buffered: ctx.stdin.map(|s| std::borrow::Cow::Borrowed(s.as_bytes())),
             buffered_pos: 0,
+            owned: ctx.take_owned_stdin().unwrap_or_default().into(),
             budget,
             input: ctx.stdin_stream(),
+            file: None,
+            read_size: ReadSize::Any,
             eof: false,
+        })
+    }
+
+    /// [`Self::stdin`] for a plan driver, which outlives the context.
+    pub(crate) fn owned_stdin(ctx: &Context<'_>) -> Result<InputChunks<'static>> {
+        let input = InputChunks::stdin(ctx)?;
+        Ok(InputChunks {
+            buf: input.buf,
+            pos: input.pos,
+            searched: input.searched,
+            buffered: input
+                .buffered
+                .map(|b| std::borrow::Cow::Owned(b.into_owned())),
+            buffered_pos: input.buffered_pos,
+            owned: input.owned,
+            budget: input.budget,
+            input: input.input,
+            file: input.file,
+            read_size: input.read_size,
+            eof: input.eof,
         })
     }
 
     /// Input that is already all in memory (a file's contents).
     pub(crate) fn bytes(ctx: &Context<'c>, bytes: Vec<u8>) -> Result<Self> {
-        let mut input = Self::stdin(ctx)?;
-        input.buffered = Some(std::borrow::Cow::Owned(bytes));
-        input.input = None;
-        Ok(input)
+        let budget = ctx.shell.as_ref().map(|s| s.execution_budget.clone());
+        Ok(Self {
+            buf: crate::limits::BudgetedBytes::new(budget.as_ref())?,
+            pos: 0,
+            searched: 0,
+            buffered: Some(std::borrow::Cow::Owned(bytes)),
+            buffered_pos: 0,
+            owned: Default::default(),
+            budget,
+            input: None,
+            file: None,
+            read_size: ReadSize::Any,
+            eof: false,
+        })
+    }
+
+    /// A large file, of which `start` has been read already.
+    pub(crate) fn file(
+        ctx: &Context<'c>,
+        start: Vec<u8>,
+        file: crate::fs::FileParts,
+    ) -> Result<Self> {
+        Ok(Self {
+            file: Some(file),
+            ..Self::bytes(ctx, start)?
+        })
+    }
+
+    /// For a tool that leaves the rest of a pipe to the next reader
+    /// (`sed -u`, `head -c N`), where others lose what they read ahead.
+    pub(crate) fn with_read_size(mut self, size: ReadSize) -> Self {
+        self.read_size = size;
+        self
+    }
+
+    /// Whether more input may come later, from a streaming stdin pipe.
+    pub(crate) fn is_live(&self) -> bool {
+        self.input.is_some()
     }
 
     /// Next piece, or `None` at end of input. `cut(data)` returns how many
@@ -1277,15 +1483,28 @@ impl<'c> InputChunks<'c> {
             let window = rest.len().min(STREAM_CHUNK_BYTES);
             let mut n = cut(&rest[..window]);
             if n == 0 && rest.len() > window {
-                n = cut(rest);
+                // Only what is new: searching a long record from its start for
+                // every chunk takes the square of its length. A character may
+                // have begun before that.
+                let from = self.searched.saturating_sub(3);
+                n = cut(&rest[from..]);
+                if n > 0 {
+                    n += from;
+                }
             }
             if n == 0 && self.eof {
                 n = rest.len();
             }
+            self.searched = if n == 0 { rest.len() } else { 0 };
             if n > 0 {
                 // THREAT[TM-DOS-103]: include long records and their returned
                 // copies in live storage; a bounded pipe alone is insufficient.
                 let mut piece = crate::limits::BudgetedBytes::new(self.budget.as_ref())?;
+                if n > STREAM_CHUNK_BYTES && n == self.buf.len() {
+                    // One long record: moved, so that it is held once.
+                    std::mem::swap(&mut piece, &mut self.buf);
+                    return Ok(Some(piece));
+                }
                 piece.try_extend_from_slice(&rest[..n])?;
                 self.pos += n;
                 return Ok(Some(piece));
@@ -1307,10 +1526,18 @@ impl<'c> InputChunks<'c> {
                 }
                 continue;
             }
-            let more = match &self.input {
-                Some(input) => input.read().await?,
-                None => Vec::new(),
+            if let Some(piece) = self.owned.next() {
+                self.buf.try_extend_from_slice(&piece)?;
+                continue;
+            }
+            let more = match (&self.input, &mut self.file) {
+                (Some(input), _) => input.read_sized(self.read_size).await?,
+                (None, Some(file)) => file.read(crate::fs::PART_BYTES).await?,
+                (None, None) => Vec::new(),
             };
+            if let ReadSize::UpTo(most) = &mut self.read_size {
+                *most -= more.len();
+            }
             if more.is_empty() {
                 self.eof = true;
             } else {
@@ -1318,6 +1545,63 @@ impl<'c> InputChunks<'c> {
             }
         }
     }
+}
+
+/// Run a filter over a live stdin: `step` gets the input in pieces that end
+/// where `cut` says, appends what it prints, and returns false when it needs
+/// no more. Each piece's output goes to stdout as the tool's buffering has
+/// it. Returns output that is still to be printed, or `None` when nobody
+/// reads it any more (the command ends with [`broken_pipe`]).
+pub(crate) async fn filter_live(
+    ctx: &Context<'_>,
+    cut: impl Fn(&[u8]) -> usize,
+    step: impl FnMut(&[u8], &mut Vec<u8>) -> bool,
+) -> Result<Option<Vec<u8>>> {
+    filter_live_input(ctx, InputChunks::stdin(ctx)?, cut, step).await
+}
+
+/// [`filter_live`] over a stdin that the caller set up.
+pub(crate) async fn filter_live_input(
+    ctx: &Context<'_>,
+    mut input: InputChunks<'_>,
+    cut: impl Fn(&[u8]) -> usize,
+    mut step: impl FnMut(&[u8], &mut Vec<u8>) -> bool,
+) -> Result<Option<Vec<u8>>> {
+    let out = ctx.stdout_stream();
+    let mut output = Vec::new();
+    while let Some(piece) = input.next(&cut).await? {
+        let more = step(&piece, &mut output);
+        if let Some(out) = &out
+            && !output.is_empty()
+        {
+            if !out.write(&output).await? {
+                return Ok(None);
+            }
+            output.clear();
+        }
+        if !more {
+            break;
+        }
+    }
+    Ok(Some(output))
+}
+
+/// Print what a filter with a live stdin has in `output`, if stdout can take
+/// it now. False once nobody reads.
+pub(crate) async fn print_live(out: &Option<StdoutStream>, output: &mut Vec<u8>) -> Result<bool> {
+    if let Some(out) = out
+        && !output.is_empty()
+    {
+        let printed = out.write(output).await?;
+        output.clear();
+        return Ok(printed);
+    }
+    Ok(true)
+}
+
+/// Status of a filter whose reader is gone (SIGPIPE).
+pub(crate) fn broken_pipe() -> ExecResult {
+    ExecResult::with_code(String::new(), 141)
 }
 
 /// [`InputChunks`] cut after the last `term`-terminated record.
@@ -1328,19 +1612,148 @@ pub(crate) fn cut_records(term: u8) -> impl Fn(&[u8]) -> usize {
 /// [`InputChunks`] cut at the last complete UTF-8 character; invalid bytes
 /// are passed through so the filter can treat them as bytes.
 pub(crate) fn cut_utf8(data: &[u8]) -> usize {
-    match std::str::from_utf8(data) {
-        Err(e) if e.error_len().is_none() => e.valid_up_to(),
-        _ => data.len(),
+    // Only the last character can be incomplete. Looking for it from the end
+    // finds it behind invalid bytes too.
+    (data.len().saturating_sub(3)..data.len())
+        .find(|&start| {
+            std::str::from_utf8(&data[start..])
+                .is_err_and(|e| e.valid_up_to() == 0 && e.error_len().is_none())
+        })
+        .unwrap_or(data.len())
+}
+
+/// When a tool's stdout passes on what was printed, as C's stdio does it:
+/// at once, per line on a terminal, and in blocks to a pipe or a file.
+///
+/// Decision: `producer | sed s/a/b/ | reader` holds its lines back exactly as
+/// GNU sed does. A script that needs each line at once says so the usual way
+/// (`sed -u`, `grep --line-buffered`, `jq --unbuffered`, `fflush()`, `stdbuf`),
+/// and then also works outside Bashkit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Buffering {
+    Unbuffered,
+    Line,
+    Block(usize),
+}
+
+impl Buffering {
+    /// What glibc uses for pipes and files.
+    pub(crate) const PIPE: Self = Self::Block(4096);
+
+    /// The mode of a tool that uses stdio. `stdbuf` hands its `-o` option
+    /// down as `_STDBUF_O`: `L`, `0` or a number of bytes.
+    pub(crate) fn of_stdout(stdbuf: Option<&str>, terminal: bool) -> Self {
+        match stdbuf {
+            Some("L") => return Self::Line,
+            Some("0") => return Self::Unbuffered,
+            Some(size) => {
+                if let Ok(size @ 1..) = size.parse() {
+                    return Self::Block(size);
+                }
+            }
+            None => {}
+        }
+        if terminal { Self::Line } else { Self::PIPE }
+    }
+
+    /// How much of `held` goes out now. `held` starts where the last flush
+    /// ended.
+    pub(crate) fn ready(self, held: &[u8]) -> usize {
+        match self {
+            Self::Unbuffered => held.len(),
+            // A line longer than the buffer does not wait for its end.
+            Self::Line => match held.iter().rposition(|&b| b == b'\n') {
+                Some(end) => end + 1,
+                None if held.len() >= 4096 => held.len(),
+                None => 0,
+            },
+            Self::Block(size) => held.len() - held.len() % size,
+        }
     }
 }
 
-/// Stdout pipe of a streaming pipeline stage, see [`Context::stdout_stream`].
-pub(crate) struct StdoutStream(crate::command::CommandOutput);
+/// Stdout of a tool that prints as it goes, see [`Context::stdout_stream`].
+/// Clones share what is held back. A tool that is killed loses that, as a
+/// process loses its stdio buffer.
+#[derive(Clone)]
+pub(crate) struct StdoutStream {
+    output: crate::command::CommandOutput,
+    held: Arc<std::sync::Mutex<crate::limits::BudgetedBytes>>,
+    buffering: Buffering,
+}
 
 impl StdoutStream {
-    /// Wait for room in the pipe, then write. False once nobody reads.
+    pub(crate) fn new(output: crate::command::CommandOutput, buffering: Buffering) -> Result<Self> {
+        let held = crate::limits::BudgetedBytes::new(Some(output.budget()))?;
+        Ok(Self {
+            output,
+            held: Arc::new(std::sync::Mutex::new(held)),
+            buffering,
+        })
+    }
+
+    /// The tool was told to print at once (`sed -u`).
+    pub(crate) fn unbuffered(mut self, when: bool) -> Self {
+        if when {
+            self.buffering = Buffering::Unbuffered;
+        }
+        self
+    }
+
+    /// The tool gathers its output to blocks of `size` itself (`dd obs=`).
+    pub(crate) fn in_blocks(mut self, size: usize) -> Self {
+        self.buffering = Buffering::Block(size);
+        self
+    }
+
+    /// Print `data`: what is due goes out, waiting for room in the pipe.
+    /// False once nobody reads.
     pub(crate) async fn write(&self, data: &[u8]) -> Result<bool> {
-        match self.0.write_all(data).await {
+        // In parts, so that a long record is not held a second time.
+        let mut data = data;
+        while !data.is_empty() {
+            let (due, part) = {
+                let mut held = self.held.lock().unwrap_or_else(|e| e.into_inner());
+                let room = STREAM_CHUNK_BYTES - held.len() % STREAM_CHUNK_BYTES;
+                let (part, later) = data.split_at(room.min(data.len()));
+                data = later;
+                if held.is_empty() {
+                    let (ready, rest) = part.split_at(self.buffering.ready(part));
+                    held.try_extend_from_slice(rest)?;
+                    (Vec::new(), ready)
+                } else {
+                    held.try_extend_from_slice(part)?;
+                    let ready = self.buffering.ready(&held);
+                    let due = held[..ready].to_vec();
+                    let rest = held.len() - ready;
+                    held.copy_within(ready.., 0);
+                    held.truncate(rest);
+                    (due, &[][..])
+                }
+            };
+            if !self.send(&due).await? || !self.send(part).await? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Pass on everything printed so far. False once nobody reads.
+    pub(crate) async fn flush(&self) -> Result<bool> {
+        let due = {
+            let mut held = self.held.lock().unwrap_or_else(|e| e.into_inner());
+            let due = held.to_vec();
+            held.truncate(0);
+            due
+        };
+        self.send(&due).await
+    }
+
+    async fn send(&self, data: &[u8]) -> Result<bool> {
+        if data.is_empty() {
+            return Ok(true);
+        }
+        match self.output.write_all(data).await {
             Ok(()) => Ok(true),
             Err(crate::Error::Io(error)) if error.kind() == std::io::ErrorKind::BrokenPipe => {
                 Ok(false)
@@ -1351,6 +1764,17 @@ impl StdoutStream {
 }
 
 impl<'a> Context<'a> {
+    /// The clock that the script sees. THREAT[TM-INF-018]: a builtin that shows,
+    /// stores or compares a wall-clock time takes it from here, never from the
+    /// host. The real clock when the builtin runs outside a shell.
+    #[cfg(any(feature = "cpython", feature = "git", feature = "sqlite"))]
+    pub(crate) fn clock(&self) -> SandboxClock {
+        self.shell
+            .as_ref()
+            .map(|shell| shell.clock.clone())
+            .unwrap_or_default()
+    }
+
     /// Analyze a script against the live shell this builtin runs in.
     ///
     /// Same report as [`Bash::analyze`](crate::Bash::analyze), from inside
@@ -1419,15 +1843,18 @@ impl<'a> Context<'a> {
         shell
             .execution_budget
             .consume_work(1 + u64::try_from(script.len() / 1024).unwrap_or(u64::MAX))?;
-        let mut analysis = crate::analysis::analyze_with_limits(
+        // `set -x` in the running script makes a computed write reach `PS4`.
+        let tracing = self.variables.get("SHOPT_x").is_some_and(|v| v == "1");
+        let (mut analysis, functions) = crate::analysis::analyze_in_shell(
             script,
             limits.max_ast_depth,
             limits.max_parser_operations,
+            tracing,
         )?;
         // THREAT[TM-ESC-032]: same hidden-code check as `Bash::analyze`.
         if shell
             .session_code(self.variables, self.env)
-            .hides_code(&analysis.command_names(), &analysis.functions)
+            .hides_code(&analysis, &functions)
         {
             analysis.has_interpreter_reentry = true;
         }
@@ -1449,6 +1876,20 @@ impl<'a> Context<'a> {
         self.execution_extension::<crate::limits::ExecutionLimits>()
             .and_then(|limits| limits.try_with(Clone::clone).ok())
             .unwrap_or_default()
+    }
+
+    /// Most bytes a builtin may render into one buffer that is not itself
+    /// charged to the live-memory budget.
+    ///
+    /// Decision (#3229): not `max_stdout_bytes`. That bounds what the script's
+    /// caller captures, and a builtin cannot tell whether its output goes
+    /// there or into a file or pipe, where a cut would lose data. The
+    /// interpreter cuts captured output itself and says so.
+    pub(crate) fn render_limit(&self) -> usize {
+        let limits = self.execution_limits();
+        usize::try_from(limits.max_live_intermediate_bytes / 4)
+            .unwrap_or(usize::MAX)
+            .max(limits.max_stdout_bytes)
     }
 
     /// Aggregate budget shared by this request's commands and runtimes.
@@ -1530,7 +1971,22 @@ impl<'a> Context<'a> {
         self.shell
             .as_ref()
             .and_then(|shell| shell.stdout_stream.clone())
-            .map(StdoutStream)
+    }
+
+    /// Stderr of a builtin that has a [`Self::stdout_stream`], for text that
+    /// belongs between the lines it writes (`tee /dev/stderr`). Diagnostics
+    /// go to `ExecResult::stderr`, which gets the shell's prefix.
+    pub(crate) fn stderr_stream(&self) -> Option<StdoutStream> {
+        self.shell
+            .as_ref()
+            .and_then(|shell| shell.stderr_stream.clone())
+    }
+
+    /// How a builtin that runs a plan passes on what it prints itself.
+    pub(crate) fn stdout_buffering(&self) -> Buffering {
+        self.shell
+            .as_ref()
+            .map_or(Buffering::PIPE, |shell| shell.stdout_buffering)
     }
 
     /// Streaming stdin when this builtin is a filter stage of a concurrent
@@ -1545,9 +2001,49 @@ impl<'a> Context<'a> {
         })
     }
 
+    fn take_owned_stdin(&self) -> Option<crate::StreamData> {
+        self.shell.as_ref()?.stdin_owned.as_ref()?.take()
+    }
+
+    /// Stdin as a value of its own, with its live-bytes lease, for a filter
+    /// that frees it as it reads (`input_pieces`). The shell hands it over to
+    /// the commands in `Interpreter::takes_stdin`, for which `stdin` is then
+    /// empty. A second call finds nothing.
+    pub(crate) fn take_stdin(&self) -> Option<crate::StreamData> {
+        self.take_owned_stdin().or_else(|| self.stdin.cloned())
+    }
+
+    /// Leave the part of stdin that the command did not read.
+    pub(crate) fn return_stdin(&self, rest: crate::StreamData) {
+        if let Some(slot) = self.shell.as_ref().and_then(|s| s.stdin_owned.as_ref()) {
+            slot.put(rest);
+        }
+    }
+
+    /// Open the file `path` to read it in parts. `None`: read it whole, which
+    /// also reports what is wrong with it.
+    pub(crate) async fn open_parts(&self, path: &Path) -> Result<Option<crate::fs::FileParts>> {
+        let budget = self.shell.as_ref().map(|s| s.execution_budget);
+        crate::fs::FileParts::open(&*self.fs, path, budget).await
+    }
+
     /// All of stdin, including what is still in a streaming stdin pipe, for
     /// a filter stage that needs its whole input before it can write.
     pub(crate) async fn stdin_to_end(&self) -> Result<CollectedInput> {
+        if let Some(data) = self.take_owned_stdin() {
+            // It holds its own lease.
+            return Ok(CollectedInput {
+                data,
+                _storage: [None, None],
+            });
+        }
+        if self.stdin_stream().is_none() {
+            // Shared, not copied: the shell keeps it admitted meanwhile.
+            return Ok(CollectedInput {
+                data: self.stdin.cloned().unwrap_or_default(),
+                _storage: [None, None],
+            });
+        }
         let budget = self.shell.as_ref().map(|s| s.execution_budget.clone());
         let mut all = crate::limits::BudgetedBytes::new(budget.as_ref())?;
         if let Some(stdin) = self.stdin {
@@ -2070,7 +2566,8 @@ pub(crate) fn coreutils_usage_error(name: &str, error: clap::Error, status: i32)
         ErrorKind::UnknownArgument => match context(ContextKind::InvalidArg) {
             Some(arg) if arg.starts_with("--") => format!("unrecognized option '{arg}'"),
             Some(arg) if arg.starts_with('-') && arg.len() > 1 => {
-                format!("invalid option -- '{}'", &arg[1..2])
+                let option: String = arg.chars().skip(1).take(1).collect();
+                format!("invalid option -- '{option}'")
             }
             Some(arg) => format!("extra operand '{arg}'"),
             None => "invalid option".to_string(),
@@ -2163,6 +2660,35 @@ mod tests {
             None,
         );
         assert!(matches!(ctx.analyze("ls"), Err(crate::Error::Execution(_))));
+    }
+
+    #[tokio::test]
+    async fn a_long_record_is_searched_once() {
+        let args = Vec::new();
+        let env = HashMap::new();
+        let mut variables = HashMap::new();
+        let mut cwd = PathBuf::from("/");
+        let ctx = Context::new_for_test(
+            &args,
+            &env,
+            &mut variables,
+            &mut cwd,
+            Arc::new(InMemoryFs::new()),
+            None,
+        );
+        let data = [vec![b'a'; 1 << 20], b"\nshort\n".to_vec()].concat();
+        let searched = std::cell::Cell::new(0);
+        let cut = |data: &[u8]| {
+            searched.set(searched.get() + data.len());
+            cut_records(b'\n')(data)
+        };
+        let mut input = InputChunks::bytes(&ctx, data.clone()).unwrap();
+        let mut read = Vec::new();
+        while let Some(piece) = input.next(&cut).await.unwrap() {
+            read.extend_from_slice(&piece);
+        }
+        assert_eq!(read, data);
+        assert!(searched.get() < 3 * data.len(), "{}", searched.get());
     }
 
     struct PanicWhileCreatingFuture {
@@ -2549,6 +3075,83 @@ mod tests {
              — the codegen harvests these into `<UTIL>_ENV_DEFAULTS` instead — \
              or remove the call by hand.\n\n{}",
             violations.join("\n")
+        );
+    }
+
+    /// A ported parser accepts every uutils option, so an option that the
+    /// builtin never looks at would be ignored without a word: `od -S`
+    /// dumped octal and `readlink -v` said nothing. Each option must be read,
+    /// or refused, by name in the builtin's source, or be listed here with
+    /// the reason why ignoring it is right.
+    #[test]
+    fn every_ported_option_is_read_or_refused() {
+        const IGNORED: &[(&str, &str, &str)] = &[
+            ("cat", "ignored-u", "GNU ignores -u too"),
+            (
+                "readlink",
+                "silent",
+                "errors are silent unless -v, which it overrides",
+            ),
+            ("od", "help", "clap prints the help itself"),
+            ("realpath", "logical", "both walks agree, L-FS-001"),
+            ("realpath", "physical", "both walks agree, L-FS-001"),
+        ];
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/builtins");
+        let commands: &[(&str, clap::Command, &str)] = &[
+            ("cat", generated::cat_args::cat_command(), "cat.rs"),
+            (
+                "mktemp",
+                generated::mktemp_args::mktemp_command(),
+                "fileops.rs",
+            ),
+            ("od", generated::od_args::od_command(), "hextools.rs"),
+            (
+                "readlink",
+                generated::readlink_args::readlink_command(),
+                "path.rs",
+            ),
+            (
+                "realpath",
+                generated::realpath_args::realpath_command(),
+                "path.rs",
+            ),
+            ("shuf", generated::shuf_args::shuf_command(), "shuf.rs"),
+            ("stat", generated::stat_args::stat_command(), "inspect.rs"),
+            ("tac", generated::tac_args::tac_command(), "textrev.rs"),
+            ("tee", generated::tee_args::tee_command(), "pipeline.rs"),
+            (
+                "truncate",
+                generated::truncate_args::truncate_command(),
+                "truncate.rs",
+            ),
+        ];
+        // `ls` refuses every id outside `LS_SUPPORTED_IDS` at run time.
+        let ports = std::fs::read_dir(src.join("generated"))
+            .expect("read generated dir")
+            .filter(|e| {
+                let name = e.as_ref().unwrap().file_name();
+                name.to_string_lossy().ends_with("_args.rs")
+            })
+            .count();
+        assert_eq!(ports, commands.len() + 1, "add the new port to this test");
+
+        let mut silent = Vec::new();
+        for (name, command, file) in commands {
+            let text = std::fs::read_to_string(src.join(file)).expect("read builtin source");
+            let text = text.split("#[cfg(test)]\nmod tests").next().unwrap_or("");
+            for arg in command.get_arguments() {
+                let id = arg.get_id().as_str();
+                let read = text.contains(&format!("\"{id}\""));
+                let excused = IGNORED.iter().any(|(n, i, _)| n == name && *i == id);
+                if read == excused {
+                    silent.push(format!("{name}: {id}"));
+                }
+            }
+        }
+        assert!(
+            silent.is_empty(),
+            "options parsed but never read (or excused although read): {}",
+            silent.join(", ")
         );
     }
 

@@ -93,6 +93,9 @@ LENSING_TOLERANCES = [(0, 9e-3), (5, 5e-3), (2500, 1e-2), (4000, 2e-2)]
 TENSOR_ONLY_RELATIVE_LMAX = 2000
 TENSOR_ONLY_ABSOLUTE_LMIN = 600
 TENSOR_ONLY_TAIL_RATIO_TOLERANCE = 1e-2
+# Interpolation in L is less accurate in the last sampled interval before max_l_tensor (steps are small below L=200)
+TENSOR_ONLY_BB_EDGE_WIDTH = 50
+TENSOR_ONLY_BB_EDGE_TOLERANCE = 5e-2
 MPK_TOLERANCE = 1e-3
 MPK_TOLERANCE_RANGES = [
     (None, 5e-3, 3e-3),
@@ -613,13 +616,13 @@ def run_params_case(
     cpu_start = time.process_time()
     wall_start = time.perf_counter()
     results = camb.get_results(params)
-    cpu_time = time.process_time() - cpu_start
-    wall_time = time.perf_counter() - wall_start
-
     derived = results.get_derived_params() if params.WantDerivedParameters else {}
     lensed_cls = get_lensed_cls(results, lmax)
     lens_potential_cls = get_lens_potential_cls(results, lmax)
+    # non-linear corrections to the matter power are only calculated here
     matter_power = get_matter_power(results, mpk_kmin, mpk_npoints, requested_kmax=requested_matter_kmax)
+    cpu_time = time.process_time() - cpu_start
+    wall_time = time.perf_counter() - wall_start
 
     return RunOutput(
         label=label,
@@ -674,7 +677,8 @@ def run_timing_key(run: RunOutput) -> tuple[float, float]:
 
 def get_lensed_cls(results, lmax: int | None) -> np.ndarray | None:
     params = results.Params
-    if not (params.WantCls and params.Want_CMB):
+    # (total Cls do not include vector modes)
+    if not (params.WantCls and params.Want_CMB and (params.WantScalars or params.WantTensors)):
         return None
     if bool(params.WantTensors) and not bool(params.WantScalars):
         tensor_lmax = int(params.max_l_tensor)
@@ -687,11 +691,10 @@ def get_lensed_cls(results, lmax: int | None) -> np.ndarray | None:
 
 def get_lens_potential_cls(results, lmax: int | None) -> np.ndarray | None:
     params = results.Params
-    if not (params.WantCls and params.Want_CMB_lensing):
+    if not (params.WantCls and params.WantScalars and params.DoLensing and params.Want_CMB_lensing):
         return None
-    if bool(params.DoLensing):
-        requested_lmax = max(0, int(params.max_l) - int(params.lens_output_margin))
-        lmax = requested_lmax if lmax is None else min(lmax, requested_lmax)
+    requested_lmax = max(0, int(params.max_l) - int(params.lens_output_margin))
+    lmax = requested_lmax if lmax is None else min(lmax, requested_lmax)
     return results.get_lens_potential_cls(lmax)
 
 
@@ -830,7 +833,7 @@ def compare_cls(standard: RunOutput, reference: RunOutput) -> list[StatRow]:
     reference_cls = reference.lensed_cls[: lmax + 1]
     ell = np.arange(lmax + 1)
     if bool(standard.params.WantTensors) and not bool(standard.params.WantScalars):
-        return compare_tensor_only_cls(standard_cls, reference_cls, ell)
+        return compare_tensor_only_cls(standard_cls, reference_cls, ell, int(standard.params.max_l_tensor))
 
     rows = []
     tt_ee_tolerances = tt_ee_tolerance_ranges_for_cls(standard.params, lmax)
@@ -900,7 +903,9 @@ def use_low_lmax_lensed_edge_tolerance(params, lmax: int) -> bool:
     )
 
 
-def compare_tensor_only_cls(standard_cls: np.ndarray, reference_cls: np.ndarray, ell: np.ndarray) -> list[StatRow]:
+def compare_tensor_only_cls(
+    standard_cls: np.ndarray, reference_cls: np.ndarray, ell: np.ndarray, max_l_tensor: int
+) -> list[StatRow]:
     rows = []
     relative_lmax = min(int(ell[-1]), TENSOR_ONLY_RELATIVE_LMAX)
     low_mask = (ell >= 2) & (ell <= relative_lmax)
@@ -934,15 +939,12 @@ def compare_tensor_only_cls(standard_cls: np.ndarray, reference_cls: np.ndarray,
         ell,
         low_mask,
     )
-    rows.extend(
-        compare_l_ranges(
-            "BB",
-            bb_errors,
-            ell,
-            [RangeTolerance(0, relative_lmax + 1, 2e-2)],
-            min_ell=2,
-        )
-    )
+    edge_start = min(max(200, max_l_tensor - TENSOR_ONLY_BB_EDGE_WIDTH), relative_lmax) + 1
+    bb_ranges = [
+        RangeTolerance(0, edge_start, 2e-2),
+        RangeTolerance(edge_start, relative_lmax + 1, TENSOR_ONLY_BB_EDGE_TOLERANCE, "lmax edge"),
+    ]
+    rows.extend(compare_l_ranges("BB", bb_errors, ell, bb_ranges, min_ell=2))
 
     rows.extend(compare_tensor_only_tail(standard_cls, reference_cls, ell, relative_lmax))
     return rows
@@ -1182,12 +1184,18 @@ def compare_runs(
     derived_tolerance: float,
     mpk_tolerance: float | MatterPowerToleranceSpec,
 ) -> ComparisonResult:
-    return ComparisonResult(
+    params = standard.params
+    if params.WantCls and params.WantVectors and not (params.WantScalars or params.WantTensors):
+        raise ValueError("Vector mode spectra are not compared")
+    comparison = ComparisonResult(
         derived_rows=compare_derived(standard, reference, derived_tolerance),
         cl_rows=compare_cls(standard, reference),
         lensing_rows=compare_lensing(standard, reference),
         mpk_rows=compare_matter_power(standard, reference, mpk_tolerance),
     )
+    if not comparison_rows(comparison):
+        raise ValueError("No CMB, lensing or matter power spectra to compare (source windows are not compared)")
+    return comparison
 
 
 def compare_params_accuracy(
@@ -1680,7 +1688,7 @@ def raw_accuracy_settings(params) -> dict[str, float | bool]:
 
 def component_accuracy_settings(params) -> dict[str, float | bool]:
     settings = {"AccuracyBoost": 1.0}
-    for key in component_refinement_keys(params):
+    for key in ("lSampleBoost", "lAccuracyBoost", *component_refinement_keys(params)):
         settings[key] = float(getattr(params.Accuracy, key))
     settings["DoLateRadTruncation"] = bool(params.DoLateRadTruncation)
     return settings
@@ -1737,11 +1745,7 @@ def component_target_settings(
         )
         target[key] = next_meaningful_accuracy_value(key, float(raw_settings[key]), target_value)
     for key in ("lSampleBoost", "lAccuracyBoost"):
-        if key in raw_settings:
-            target[key] = max(
-                float(raw_settings[key]),
-                float(passing_settings.get(key, raw_settings[key])),
-            )
+        target[key] = max(float(raw_settings[key]), float(passing_settings.get(key, raw_settings[key])))
     return target
 
 

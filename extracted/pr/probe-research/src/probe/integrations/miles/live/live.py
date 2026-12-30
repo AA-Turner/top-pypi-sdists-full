@@ -27,6 +27,7 @@ from probe.integrations.miles.samples.mapping import (
     read_reward,
 )
 from probe.integrations.miles.samples.producers import PROCESS, ROLLOUT
+from probe.integrations.task_label import get_dataset_name
 
 from .engines import EngineAborter, RidStamp
 from .gpu import GpuTraces
@@ -218,6 +219,8 @@ class LiveRollouts:
                                                                   "group_index": rollout.group})}}  # fmt: skip
         if task.get("scenario"):
             fields["scenario"] = task["scenario"]
+        if dataset_name := get_dataset_name(getattr(sample, "metadata", None)):  # an eval set's name comes at its end
+            fields["dataset_name"] = dataset_name
         if rollout.retry_of:
             fields["retry_of"] = rollout.retry_of
         if rollout.router:

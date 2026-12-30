@@ -34,7 +34,7 @@ from numtag.tokenize import COMPOUND_MARK, SUFFIX_MARK, CompoundWord, Script, To
 
 _HERE = Path(__file__).parent
 
-FORMAT_VERSION = 63
+FORMAT_VERSION = 65
 # The verdicts of a context cue.
 CUE_VERDICTS = ("number", "word", "homograph")
 # A word in the text of a writer rule.
@@ -150,6 +150,12 @@ class Entry:
     numerator: str = ""
     # A denominator with one form for every numerator ("سوم" in "دو سوم").
     invariant: bool = False
+    # A part word that is also an ordinal form names parts only where the words end, and not after a count equal to it:
+    # uk "десять других" is 10/2, and "десять других місць" is ten other places.
+    ends_phrase: bool = False
+    # The last words of the counts that a part word agrees with. After any other count in words it names no part: be
+    # "дзве трэці" is 2/3, and "чатырнаццаць трэці" is 14 and the third. Empty: every count.
+    counted_by: frozenset[str] = frozenset()
     # The cardinal word that a denominator ends in when its last word takes
     # a suffix: eu "hamarren" is the cardinal "hamar" with -(r)en, so
     # "hogeita hamarren" is the denominator 30.
@@ -337,6 +343,8 @@ class Lexicon:
     whole_markers: frozenset[str] = _words("whole_marker", default=[])
     # "deux unités et quinze centièmes": a word that joins a whole number to a decimal fraction only.
     decimal_unit_words: frozenset[str] = _words("decimal_unit_word", _folded, default=[])
+    # uk "і" in "дві цілих і одна третя": a joiner between a decimal marker and a fraction, and nowhere else.
+    whole_part_joiners: frozenset[str] = _words("whole_part_joiner", default=[])
     # "unitate" in "hogeita lau unitate eta bost hamarren": a noun that ends the whole part before a fraction.
     whole_part_nouns: frozenset[str] = _words("whole_part_noun", default=[])
     minus_words: frozenset[str] = _words("minus")
@@ -789,6 +797,11 @@ class Lexicon:
         """Every word that may be part of a number."""
         return frozenset(self.readings) | self.joiners | {word for phrase in self.and_a_half for word in phrase} \
             | (self.decimal_markers if self.decimal_marker_glued else frozenset())
+
+    @cached_property
+    def longest_number_word(self) -> int:
+        """The letters of the longest number word."""
+        return max(map(len, self.number_words), default=1)
 
     @cached_property
     def digit_scale_pattern(self) -> re.Pattern | None:

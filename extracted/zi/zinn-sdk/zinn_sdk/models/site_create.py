@@ -38,6 +38,11 @@ class SiteCreate:
             must be a live site in the same organisation and must not itself be a subdomain site (one level deep). It is a
             full site and uses one site slot; its DNS goes into the parent's zone. A subdomain added UNDER a site instead is
             `POST /v1/sites/{site_id}/subdomains`. A refusal is `422` naming `parent_site_id` or `primary_domain`.
+        ai_build_id (None | Unset | UUID): A draft of the AI website builder to put online on this site as soon as the
+            site is ready. Nothing has to stay open for it. The draft must belong to the same organisation, `stack_type`
+            must be `static`, and the caller also needs `hosting.deploy.manage`. It only ever writes to an empty site. Read
+            how it is going in `auto_publish` of `GET /v1/ai/site-builds/{siteBuildId}/publications`. A refusal is `422`
+            naming `ai_build_id`, and no site is created.
         temporary_domain (bool | Unset): No domain yet: the platform gives the site a free address on its preview domain
             (`t-<12 hex>.zinnpreview.com`, HTTPS from the start) and returns it as `primary_domain`. The customer moves the
             site onto their own domain later with `POST /v1/sites/{site_id}/rename-domain` (the free address keeps
@@ -280,6 +285,7 @@ class SiteCreate:
     org_id: None | Unset | UUID = UNSET
     primary_domain: str | Unset = UNSET
     parent_site_id: None | Unset | UUID = UNSET
+    ai_build_id: None | Unset | UUID = UNSET
     temporary_domain: bool | Unset = UNSET
     name: str | Unset = UNSET
     source: SiteSource | Unset = UNSET
@@ -343,6 +349,14 @@ class SiteCreate:
             parent_site_id = str(self.parent_site_id)
         else:
             parent_site_id = self.parent_site_id
+
+        ai_build_id: None | str | Unset
+        if isinstance(self.ai_build_id, Unset):
+            ai_build_id = UNSET
+        elif isinstance(self.ai_build_id, UUID):
+            ai_build_id = str(self.ai_build_id)
+        else:
+            ai_build_id = self.ai_build_id
 
         temporary_domain = self.temporary_domain
 
@@ -495,6 +509,8 @@ class SiteCreate:
             field_dict["primary_domain"] = primary_domain
         if parent_site_id is not UNSET:
             field_dict["parent_site_id"] = parent_site_id
+        if ai_build_id is not UNSET:
+            field_dict["ai_build_id"] = ai_build_id
         if temporary_domain is not UNSET:
             field_dict["temporary_domain"] = temporary_domain
         if name is not UNSET:
@@ -618,6 +634,23 @@ class SiteCreate:
             return cast(None | Unset | UUID, data)
 
         parent_site_id = _parse_parent_site_id(d.pop("parent_site_id", UNSET))
+
+        def _parse_ai_build_id(data: object) -> None | Unset | UUID:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                ai_build_id_type_0 = UUID(data)
+
+                return ai_build_id_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | Unset | UUID, data)
+
+        ai_build_id = _parse_ai_build_id(d.pop("ai_build_id", UNSET))
 
         temporary_domain = d.pop("temporary_domain", UNSET)
 
@@ -844,6 +877,7 @@ class SiteCreate:
             org_id=org_id,
             primary_domain=primary_domain,
             parent_site_id=parent_site_id,
+            ai_build_id=ai_build_id,
             temporary_domain=temporary_domain,
             name=name,
             source=source,

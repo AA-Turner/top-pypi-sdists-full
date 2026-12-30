@@ -803,6 +803,14 @@ pub(super) fn with_note(description: &str, note: Option<&str>) -> String {
     }
 }
 
+pub(crate) fn print_str_list(label: &str, items: &[String]) {
+    if items.is_empty() {
+        println!("{label}:        (none)");
+    } else {
+        println!("{label}:        {}", items.join(", "));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -829,6 +837,8 @@ mod tests {
             config_saved: Vec::new(),
             engine_fallbacks,
             primary_agents: Default::default(),
+            links_added: Vec::new(),
+            links_found: false,
             user_level: false,
         }
     }

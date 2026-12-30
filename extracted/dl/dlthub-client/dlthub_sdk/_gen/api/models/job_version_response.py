@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+# Python internals
 import datetime
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, TypeVar, cast
+from typing import TYPE_CHECKING, Any, Self, TypeVar, cast
 from uuid import UUID
 
-from attrs import define as _attrs_define
-from attrs import field as _attrs_field
+# Other libraries
+from attrs import define as _attrs_define, field as _attrs_field
 
 from ..models.instance_size import InstanceSize
 from ..models.job_type import JobType
@@ -38,7 +39,7 @@ class JobVersionResponse:
         job_type (JobType | str): The type of the job: batch, interactive, or stream
         max_run_time_seconds (int): Maximum allowed run duration in seconds for this job version
         profile (str): The profile the job runs under
-        provider (RunProvider | str): Run provider for runs using this job version (e.g. 'tower', 'modal', 'local')
+        provider (RunProvider | str): Run provider for runs using this job version (e.g. 'modal', 'local')
         retry_policy (None | RetryPolicyResponse): The job's retry settings. `execute.retry` wins over `__retry*` tags.
             `null` when neither is set, or the one in force is malformed.
         updated_at (datetime.datetime): When it was last changed.
@@ -275,7 +276,7 @@ class JobVersionResponse:
         return field_dict
 
     @classmethod
-    def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+    def from_dict(cls, src_dict: Mapping[str, Any]) -> Self:
         from ..models.retry_policy_response import RetryPolicyResponse  # noqa: PLC0415
         from ..models.t_job_definition import TJobDefinition  # noqa: PLC0415
 

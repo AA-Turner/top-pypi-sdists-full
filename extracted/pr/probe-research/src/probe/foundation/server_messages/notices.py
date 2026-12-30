@@ -7,7 +7,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from .server_messages import ServerMessage, parse_server_message
+from .server_messages import DOCS_URL_PREFIX, ServerMessage, parse_server_message
 
 #: On an authenticated answer that has notices for this client: the 16-hex revision of their set.
 NOTICES_HEADER = "X-Probe-Notices"
@@ -34,20 +34,21 @@ def read_set_revision(headers: Mapping[str, str]) -> str | None:
     return value if isinstance(value, str) and _SET_REVISION.fullmatch(value) else None
 
 
-def parse_message_list(body: object) -> MessageList:
+def parse_message_list(body: object, docs_prefix: str = DOCS_URL_PREFIX) -> MessageList:
     """`ClientMessageList` JSON as read: items without an id or a sentence are left out."""
     fields = body if isinstance(body, dict) else {}
     revision = fields.get("set_revision")
     items = fields.get("messages") if isinstance(fields.get("messages"), list) else []
-    messages = tuple(message for message in map(parse_client_message, items) if message is not None)
+    parsed = (parse_client_message(item, docs_prefix) for item in items)
+    messages = tuple(message for message in parsed if message is not None)
     return MessageList(revision if isinstance(revision, str) and _SET_REVISION.fullmatch(revision) else None, messages)
 
 
-def parse_client_message(item: object) -> ServerMessage | None:
+def parse_client_message(item: object, docs_prefix: str = DOCS_URL_PREFIX) -> ServerMessage | None:
     """One wire `ClientMessage` (its sentence is `text`), read by the error parser's rules; None
     without a plain `message_id` or a sentence."""
     text = _CONTROL.sub("", item["text"]) if isinstance(item, dict) and isinstance(item.get("text"), str) else ""
     if not text.strip():
         return None
-    message = parse_server_message(None, {**item, "detail": text[:_MAX_TEXT]})
+    message = parse_server_message(None, {**item, "detail": text[:_MAX_TEXT]}, docs_prefix)
     return message if message.is_registered else None

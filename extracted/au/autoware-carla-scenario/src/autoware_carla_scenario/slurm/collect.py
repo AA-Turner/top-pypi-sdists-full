@@ -32,7 +32,10 @@ from .manifest import (
     BatchLayout,
     CaseOutcome,
     SubmissionRecord,
+    VERDICT_FAILED,
+    VERDICT_INVALID,
     no_job_note,
+    recorded_outcome,
     recorded_verdict,
     resubmit_target,
     sbatch_in_flight,
@@ -116,6 +119,9 @@ class RecordedResult(_Result):
 #: ``launcher=flyte`` batch's (docs/flyte.md).
 _SLURM_TOOL = "scenario-slurm"
 _FLYTE_TOOL = "scenario-flyte"
+#: What the hints name instead for a batch run here in several jobs
+#: (``launcher.jobs``), which no command runs part of again.
+_LOCAL_AGAIN = "the batch's own command line"
 
 
 def _last_submission_of(
@@ -584,13 +590,14 @@ def _no_verdict_message(layout: BatchLayout, case: int, again: str) -> str:
     )
 
 
-def _flyte_missing_message(layout: BatchLayout, case: int, again: str) -> str:
-    """The message of *case* of a ``launcher=flyte`` batch, which has no
-    outcome (docs/flyte.md): which task of which submission was to run it,
-    and what its status says.  Flyte, not SLURM, runs the tasks, so there is
-    no queue to ask: the batch is collected once the workflow's tasks ended,
-    and a case without an outcome is run again with ``scenario-flyte
-    resubmit``."""
+def _unqueued_missing_message(
+    layout: BatchLayout, case: int, again: str, where_ran: str
+) -> str:
+    """The message of *case* of a ``launcher=flyte`` batch, or of one run here
+    in several jobs (*where_ran* says which), which has no outcome: which task
+    of which submission was to run it, and what its status says.  SLURM does
+    not run the tasks, so there is no queue to ask: the batch is collected once
+    its tasks ended, and a case without an outcome is run again with *again*."""
     where = _last_submission_of(layout, case)
     if where is None:
         detail = "it was never submitted"
@@ -603,7 +610,7 @@ def _flyte_missing_message(layout: BatchLayout, case: int, again: str) -> str:
         if error is not None:
             detail += f": {error}"
     return (
-        f"No result: the case did not finish under Flyte ({detail}). "
+        f"No result: the case did not finish {where_ran} ({detail}). "
         f"Run it again with: {again}"
     )
 
@@ -611,7 +618,10 @@ def _flyte_missing_message(layout: BatchLayout, case: int, again: str) -> str:
 def unfinished_cases(layout: BatchLayout, *, failed: bool = False) -> list[int]:
     """The cases to run again: without an outcome, with one that holds no
     verdict, one that raised on every attempt (``ERROR``) or a stale one
-    (:func:`stale_reason`); with *failed*, also those that ran and failed."""
+    (:func:`stale_reason`); with *failed*, also those that ran and failed.
+    An invalid case (:func:`.manifest.recorded_outcome`) did not fail, so
+    *failed* leaves it out (#4446), as the sweeper never retries one
+    (#4223)."""
     manifest = layout.read_manifest()
     chosen: list[int] = []
     for case in manifest.cases():
@@ -621,11 +631,11 @@ def unfinished_cases(layout: BatchLayout, *, failed: bool = False) -> list[int]:
             chosen.append(index)
             continue
         outcome: CaseOutcome = record
-        verdict = recorded_verdict(outcome)
+        verdict = recorded_outcome(outcome)
         if (
             verdict is None
             or outcome.errored
-            or (failed and not verdict)
+            or (failed and verdict == VERDICT_FAILED)
             or stale_reason(layout, index, outcome) is not None
         ):
             chosen.append(index)
@@ -649,9 +659,13 @@ def collect(layout: BatchLayout, *, quiet_hint: bool = False) -> int:
     flyte = manifest.is_flyte()
     # The command that runs cases again, as every hint below names it.
     again = f"{_FLYTE_TOOL if flyte else _SLURM_TOOL} resubmit {target}"
+    # A batch run here in several jobs asks no queue either.
+    local = manifest.is_local()
+    if local:
+        again = _LOCAL_AGAIN
     # A job on another cluster refuses a plain resubmit (#3673).
     # Read once here, not for each case (#3673).
-    force = not flyte and has_other_cluster_job(layout)
+    force = not flyte and not local and has_other_cluster_job(layout)
     # ... and said in full once, in the hints.
     again_hint = again
     if force:
@@ -670,6 +684,8 @@ def collect(layout: BatchLayout, *, quiet_hint: bool = False) -> int:
     # The cases whose outcome an earlier submission recorded, which the last
     # one to give them did not reach (#2247): ERROR, as if missing.
     stale: list[int] = []
+    # The cases an invalid condition ended (#4446): neither passed nor failed.
+    invalid: list[int] = []
     # The cases whose Rerun recording the task failed to make (rerun.enabled).
     rerun_errors: dict[int, str] = {}
     for position, case in enumerate(manifest.cases()):
@@ -678,9 +694,12 @@ def collect(layout: BatchLayout, *, quiet_hint: bool = False) -> int:
         record = layout.read_result(index)
         if record is None:
             missing.append(position)
-            if flyte:
+            if flyte or local:
+                where = "under Flyte" if flyte else "here"
                 results.append(
-                    _error_result(_flyte_missing_message(layout, index, again))
+                    _error_result(
+                        _unqueued_missing_message(layout, index, again, where)
+                    )
                 )
                 continue
             message, kind, about = _missing_message(layout, index, target, force=force)
@@ -714,6 +733,8 @@ def collect(layout: BatchLayout, *, quiet_hint: bool = False) -> int:
         results.append(RecordedResult(result))
         if record.errored:
             errored.append(position)
+        elif recorded_outcome(record) == VERDICT_INVALID:
+            invalid.append(position)
     overrides: list[list[str]] | None = None
     if manifest.is_true("expand"):
         overrides = [case.case_overrides() for case in manifest.cases()]
@@ -752,21 +773,22 @@ def collect(layout: BatchLayout, *, quiet_hint: bool = False) -> int:
             + "\n"
             + (
                 f"Run them again with: {again}"
-                if flyte
+                if flyte or local
                 else _missing_hint(layout, target, advice, force=force)
             )
         )
+    collected: dict[str, Any] = {
+        "cases": len(labels),
+        "passed": sum(1 for r in results if r.passed),
+        "errored": [
+            labels[i] for i in sorted(set(errored) | set(unreadable) | set(stale))
+        ],
+        "missing": [labels[i] for i in missing],
+    }
+    if invalid:
+        # Only where a case was invalid, as the summary says so (#4446).
+        collected["invalid"] = len(invalid)
     # Written last: the summary and the hints are printed even when the batch
     # directory cannot be written (#1740).
-    write_json(
-        layout.root / "collected.json",
-        {
-            "cases": len(labels),
-            "passed": sum(1 for r in results if r.passed),
-            "errored": [
-                labels[i] for i in sorted(set(errored) | set(unreadable) | set(stale))
-            ],
-            "missing": [labels[i] for i in missing],
-        },
-    )
+    write_json(layout.root / "collected.json", collected)
     return 0 if all_passed else 1

@@ -3,20 +3,25 @@
 from __future__ import annotations
 
 import hmac
+import inspect
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
-from functools import lru_cache
+from functools import lru_cache, partial
 from hashlib import sha256
 from threading import Lock
 from typing import Any, Literal, cast
 from uuid import uuid4
 from weakref import ReferenceType, ref
 
-from cayu._request_refusals import never_starts
-from cayu._validation import canonical_durable_json_bytes, revalidate_model_input
+from cayu._request_refusals import missing_here, never_starts
+from cayu._validation import (
+    canonical_durable_json_bytes,
+    copy_durable_json_value,
+    revalidate_model_input,
+)
 from cayu.approvals.user_input import (
+    _user_input_lifecycle_authority_from_owned_checkpoint,
     pause_belongs_to_invocation,
-    user_input_lifecycle_authority_from_checkpoint,
 )
 from cayu.artifacts._store_identity import local_artifact_store_profile_identity
 from cayu.artifacts.local import LocalArtifactStore
@@ -36,6 +41,7 @@ from cayu.execution_profiles import (
     execution_profile_with_component,
     execution_profile_with_model_failover,
 )
+from cayu.providers.base import ModelProvider
 from cayu.providers.operations import ProviderOperationMode
 from cayu.providers.retry_policy import RetryPolicy
 from cayu.runtime import _runtime_records as runtime_records
@@ -62,7 +68,7 @@ from cayu.sessions._model_failover import (
     ModelTarget,
     copy_model_failover_policy,
 )
-from cayu.sessions.records import Session
+from cayu.sessions.records import PendingActionSession, Session
 from cayu.tools.discovery import (
     ToolDiscoveryProjectionKind,
     resolve_tool_discovery_projection,
@@ -497,6 +503,7 @@ def resolve_execution_profile_identity(
             ),
             model=model,
         ),
+        provider=None if registered_provider is None else registered_provider.provider,
         runtime_version=runtime_version,
         process_identity=process_identity,
         redactor=redactor,
@@ -783,6 +790,157 @@ def require_matching_recovery_failover_policy(
         )
 
 
+def candidate_execution_profile_for_session(
+    *,
+    session: Session | PendingActionSession,
+    expected_profile: ExecutionProfileIdentity,
+    registered_agent: runtime_records.RegisteredAgentState,
+    registered_provider: runtime_records.RegisteredProvider,
+    runtime_version: str | None,
+    redactor: SecretRedactor,
+    runtime_build_provenance: RuntimeBuildProvenance | None = None,
+    process_identity: str = "standalone-profile-builder",
+    registered_environment: runtime_records.RegisteredEnvironment | None = None,
+    runtime_hooks: tuple[runtime_records.RegisteredRuntimeHook, ...] = (),
+    loop_policies: tuple[Any, ...] = (),
+    loop_policy_identities: tuple[ExecutionProfileBehaviorIdentity | None, ...] = (),
+    invocation_loop_policies: tuple[Any, ...] | None = None,
+    invocation_loop_policy_identities: tuple[ExecutionProfileBehaviorIdentity | None, ...] = (),
+    invocation_loop_policy_instance_identities: tuple[str | None, ...] = (),
+    provider_options: Mapping[str, Any] | None = None,
+    provider_options_process_local: bool = False,
+    thinking: Mapping[str, Any] | None = None,
+    app_budget_limit_ids: tuple[str, ...] = (),
+    request_budget_limit_ids: tuple[str, ...] = (),
+    structured_output: Mapping[str, Any] | None = None,
+    finalization: Mapping[str, Any] | None = None,
+    invocation_semantics_available: bool = False,
+    tool_capability_ceiling: tuple[str, ...] | None = None,
+    resolve_provider: Callable[[str], runtime_records.RegisteredProvider] | None = None,
+    resolve_candidate_provider_options: Callable[
+        [runtime_records.RegisteredProvider, str], tuple[Mapping[str, Any] | None, bool]
+    ]
+    | None = None,
+    resolve_identity: Callable[..., ExecutionProfileIdentity] = resolve_execution_profile_identity,
+) -> tuple[ExecutionProfileIdentity, ModelFailoverProfileResolution | None]:
+    """Build the current in-memory candidate profile for a session's stored profile."""
+
+    def candidate_profile(
+        provider: runtime_records.RegisteredProvider,
+        model: str,
+        expected: ExecutionProfileIdentity,
+    ) -> ExecutionProfileIdentity:
+        options, options_process_local = (
+            (provider_options, provider_options_process_local)
+            if resolve_candidate_provider_options is None
+            else resolve_candidate_provider_options(provider, model)
+        )
+        candidate = resolve_identity(
+            registered_agent=registered_agent,
+            provider_name=provider.name,
+            model=model,
+            durable_system_prompt=None,
+            runtime_name="cayu",
+            runtime_version=runtime_version,
+            runtime_build_provenance=runtime_build_provenance,
+            redactor=redactor,
+            process_identity=process_identity,
+            registered_environment=registered_environment,
+            runtime_hooks=runtime_hooks,
+            loop_policies=loop_policies,
+            loop_policy_identities=loop_policy_identities,
+            invocation_loop_policies=(
+                () if invocation_loop_policies is None else invocation_loop_policies
+            ),
+            invocation_loop_policy_identities=invocation_loop_policy_identities,
+            invocation_loop_policy_instance_identities=(invocation_loop_policy_instance_identities),
+            registered_provider=provider,
+            provider_options=options,
+            provider_options_process_local=options_process_local,
+            thinking=thinking,
+            app_budget_limit_ids=app_budget_limit_ids,
+            request_budget_limit_ids=request_budget_limit_ids,
+            structured_output=structured_output,
+            # When only authenticating a stored invocation, its authoritative
+            # components replace these temporary construction inputs below.
+            finalization={} if finalization is None else finalization,
+            # A tool a later release dropped is profile drift, not a malformed
+            # ceiling: leaving it out yields a candidate that differs from the
+            # stored profile, so recovery refuses with a profile mismatch and a
+            # session stranded by it can still be closed.
+            tool_capability_ceiling=(
+                None
+                if tool_capability_ceiling is None
+                # In the current registration's order, so reordered tools read as a
+                # changed profile too.
+                else tuple(
+                    name for name in registered_agent.tools if name in tool_capability_ceiling
+                )
+            ),
+        )
+        # A simulating fork's tools have their effects taken away, as when it ran.
+        session_metadata = (
+            session.metadata if isinstance(session, Session) else session.profile_metadata
+        )
+        candidate = _execution_profile_with_simulated_tools(
+            candidate,
+            sorted(fork_simulated_tools(session_metadata)),
+            stand_ins=sorted(fork_stand_in_tools(session_metadata)),
+        )
+        if invocation_loop_policies is None and expected.schema_version >= 2:
+            candidate = execution_profile_with_component(
+                candidate,
+                expected.component(ExecutionProfileComponentClass.INVOCATION_POLICIES),
+            )
+        candidate = execution_profile_with_component(
+            candidate,
+            expected.component(ExecutionProfileComponentClass.DURABLE_SYSTEM_PROJECTION),
+        )
+        if expected.schema_version >= 4 and not invocation_semantics_available:
+            for component_class in (
+                ExecutionProfileComponentClass.PROVIDER_REQUEST_POLICY,
+                ExecutionProfileComponentClass.INVOCATION_BUDGET_POLICY,
+                ExecutionProfileComponentClass.STRUCTURED_OUTPUT,
+                ExecutionProfileComponentClass.FINALIZATION,
+            ):
+                candidate = execution_profile_with_component(
+                    candidate,
+                    expected.component(component_class),
+                )
+        return candidate
+
+    if expected_profile.model_failover is not None:
+        binding = expected_profile.model_failover
+        if resolve_provider is None or resolve_candidate_provider_options is None:
+            raise ValueError(
+                "Failover continuation requires every candidate configuration resolver."
+            )
+        expected_profiles = {
+            (target.provider_name, target.model): stored.as_profile()
+            for target, stored in zip(
+                binding.plan.candidates, binding.candidate_profiles, strict=True
+            )
+        }
+        model_failover = resolve_model_failover_execution_profile(
+            policy=ModelFailoverPolicy(
+                fallbacks=tuple(
+                    ModelTarget(provider_name=target.provider_name, model=target.model)
+                    for target in binding.plan.candidates[1:]
+                ),
+                max_total_attempts=binding.plan.max_total_attempts,
+            ),
+            primary=ModelTarget(provider_name=registered_provider.name, model=session.model),
+            registered_primary=registered_provider,
+            resolve_provider=resolve_provider,
+            resolve_candidate_profile=lambda provider, model: candidate_profile(
+                provider, model, expected_profiles[(provider.name, model)]
+            ),
+            redactor=redactor,
+        )
+        return model_failover.profile, model_failover
+    return candidate_profile(registered_provider, session.model, expected_profile), None
+
+
 def prepare_execution_profile_continuation(
     *,
     session: Session,
@@ -847,27 +1005,48 @@ def prepare_execution_profile_continuation(
             "Active invocation execution profile does not match the session run epoch: "
             f"snapshot={snapshot.run_epoch}, session={session.run_epoch}."
         )
-    pending_user_input, _resolution_intent = user_input_lifecycle_authority_from_checkpoint(
-        checkpoint,
-        redactor=redactor,
-        consume_on_rejection=True,
-        current_run_epoch=session.run_epoch,
-        runtime_session=session,
+    copied_checkpoint = (
+        None if checkpoint is None else copy_durable_json_value(checkpoint, "checkpoint")
     )
-    pending_profile_fingerprints = {
-        pending.execution_profile_fingerprint
-        for pending in (
-            pending_round_reader.pending_tool_round_from_checkpoint(
+    try:
+        pending_user_input, _resolution_intent = (
+            _user_input_lifecycle_authority_from_owned_checkpoint(
                 checkpoint,
+                copied_checkpoint,
+                redactor=redactor,
+                consume_on_rejection=True,
+                current_run_epoch=session.run_epoch,
+                runtime_session=session,
+            )
+        )
+        pending_round = (
+            None
+            if copied_checkpoint is None
+            else pending_round_reader._pending_tool_round_from_owned_checkpoint(
+                checkpoint,
+                copied_checkpoint,
                 redactor=redactor,
                 consume_on_rejection=True,
                 runtime_session=session,
-            ),
-            pending_approval_reader.pending_approval_from_checkpoint(
+            )
+        )
+        pending_approval = (
+            None
+            if copied_checkpoint is None
+            else pending_approval_reader._pending_approval_from_owned_checkpoint(
                 checkpoint,
+                copied_checkpoint,
                 redactor=redactor,
                 consume_on_rejection=True,
-            ),
+            )
+        )
+    finally:
+        copied_checkpoint = None
+    pending_profile_fingerprints = {
+        pending.execution_profile_fingerprint
+        for pending in (
+            pending_round,
+            pending_approval,
             # A question or wake keeps the profile it opened under when its
             # invocation adopts another; the approval and the round move with it.
             None
@@ -885,123 +1064,44 @@ def prepare_execution_profile_continuation(
             "Pending recovery state does not reference the active invocation execution profile."
         )
 
-    def candidate_profile(
-        provider: runtime_records.RegisteredProvider,
-        model: str,
-        expected: ExecutionProfileIdentity,
-    ) -> ExecutionProfileIdentity:
-        options, options_process_local = (
-            (provider_options, provider_options_process_local)
-            if resolve_candidate_provider_options is None
-            else resolve_candidate_provider_options(provider, model)
-        )
-        candidate = resolve_execution_profile_identity(
-            registered_agent=registered_agent,
-            provider_name=provider.name,
-            model=model,
-            durable_system_prompt=None,
-            runtime_name="cayu",
-            runtime_version=runtime_version,
-            runtime_build_provenance=runtime_build_provenance,
-            redactor=redactor,
-            process_identity=process_identity,
-            registered_environment=registered_environment,
-            runtime_hooks=runtime_hooks,
-            loop_policies=loop_policies,
-            loop_policy_identities=loop_policy_identities,
-            invocation_loop_policies=(
-                () if invocation_loop_policies is None else invocation_loop_policies
-            ),
-            invocation_loop_policy_identities=invocation_loop_policy_identities,
-            invocation_loop_policy_instance_identities=(invocation_loop_policy_instance_identities),
-            registered_provider=provider,
-            provider_options=options,
-            provider_options_process_local=options_process_local,
-            thinking=thinking,
-            app_budget_limit_ids=app_budget_limit_ids,
-            request_budget_limit_ids=request_budget_limit_ids,
-            structured_output=structured_output,
-            # When only authenticating a stored invocation, its authoritative
-            # components replace these temporary construction inputs below.
-            finalization={} if finalization is None else finalization,
-            # A tool a later release dropped is profile drift, not a malformed
-            # ceiling: leaving it out yields a candidate that differs from the
-            # stored profile, so recovery refuses with a profile mismatch and a
-            # session stranded by it can still be closed.
-            tool_capability_ceiling=(
-                None
-                if tool_capability_ceiling is None
-                # In the current registration's order, so reordered tools read as a
-                # changed profile too.
-                else tuple(
-                    name for name in registered_agent.tools if name in tool_capability_ceiling
-                )
-            ),
-        )
-        # A simulating fork's tools have their effects taken away, as when it ran.
-        candidate = _execution_profile_with_simulated_tools(
-            candidate,
-            sorted(fork_simulated_tools(session.metadata)),
-            stand_ins=sorted(fork_stand_in_tools(session.metadata)),
-        )
-        if invocation_loop_policies is None and expected.schema_version >= 2:
-            candidate = execution_profile_with_component(
-                candidate,
-                expected.component(ExecutionProfileComponentClass.INVOCATION_POLICIES),
-            )
-        candidate = execution_profile_with_component(
-            candidate,
-            expected.component(ExecutionProfileComponentClass.DURABLE_SYSTEM_PROJECTION),
-        )
-        if expected.schema_version >= 4 and not invocation_semantics_available:
-            for component_class in (
-                ExecutionProfileComponentClass.PROVIDER_REQUEST_POLICY,
-                ExecutionProfileComponentClass.INVOCATION_BUDGET_POLICY,
-                ExecutionProfileComponentClass.STRUCTURED_OUTPUT,
-                ExecutionProfileComponentClass.FINALIZATION,
-            ):
-                candidate = execution_profile_with_component(
-                    candidate,
-                    expected.component(component_class),
-                )
-        return candidate
+    def candidate_profile(**kwargs: Any) -> ExecutionProfileIdentity:
+        return resolve_execution_profile_identity(**kwargs)
 
     model_failover = None
     if frozen_candidate_profile is not None:
         if type(frozen_candidate_profile) is not ExecutionProfileIdentity:
             raise TypeError("frozen_candidate_profile must be an ExecutionProfileIdentity or None.")
         candidate = frozen_candidate_profile
-    elif snapshot.profile.model_failover is not None:
-        binding = snapshot.profile.model_failover
-        if resolve_provider is None or resolve_candidate_provider_options is None:
-            raise ValueError(
-                "Failover continuation requires every candidate configuration resolver."
-            )
-        expected_profiles = {
-            (target.provider_name, target.model): stored.as_profile()
-            for target, stored in zip(
-                binding.plan.candidates, binding.candidate_profiles, strict=True
-            )
-        }
-        model_failover = resolve_model_failover_execution_profile(
-            policy=ModelFailoverPolicy(
-                fallbacks=tuple(
-                    ModelTarget(provider_name=target.provider_name, model=target.model)
-                    for target in binding.plan.candidates[1:]
-                ),
-                max_total_attempts=binding.plan.max_total_attempts,
-            ),
-            primary=ModelTarget(provider_name=registered_provider.name, model=session.model),
-            registered_primary=registered_provider,
-            resolve_provider=resolve_provider,
-            resolve_candidate_profile=lambda provider, model: candidate_profile(
-                provider, model, expected_profiles[(provider.name, model)]
-            ),
-            redactor=redactor,
-        )
-        candidate = model_failover.profile
     else:
-        candidate = candidate_profile(registered_provider, session.model, snapshot.profile)
+        candidate, model_failover = candidate_execution_profile_for_session(
+            session=session,
+            expected_profile=snapshot.profile,
+            registered_agent=registered_agent,
+            registered_provider=registered_provider,
+            runtime_version=runtime_version,
+            redactor=redactor,
+            runtime_build_provenance=runtime_build_provenance,
+            process_identity=process_identity,
+            registered_environment=registered_environment,
+            runtime_hooks=runtime_hooks,
+            loop_policies=loop_policies,
+            loop_policy_identities=loop_policy_identities,
+            invocation_loop_policies=invocation_loop_policies,
+            invocation_loop_policy_identities=invocation_loop_policy_identities,
+            invocation_loop_policy_instance_identities=invocation_loop_policy_instance_identities,
+            provider_options=provider_options,
+            provider_options_process_local=provider_options_process_local,
+            thinking=thinking,
+            app_budget_limit_ids=app_budget_limit_ids,
+            request_budget_limit_ids=request_budget_limit_ids,
+            structured_output=structured_output,
+            finalization=finalization,
+            invocation_semantics_available=invocation_semantics_available,
+            tool_capability_ceiling=tool_capability_ceiling,
+            resolve_provider=resolve_provider,
+            resolve_candidate_provider_options=resolve_candidate_provider_options,
+            resolve_identity=candidate_profile,
+        )
     return ExecutionProfileContinuationPlan(
         snapshot=snapshot,
         candidate_profile=candidate,
@@ -1075,10 +1175,646 @@ def tool_execution_behavior_material(
     return {**entry, "runs_tools": inner_tools}, process_local
 
 
+_CONTEXT_PROCESS_LOCAL_SLOT_PREFIXES: Mapping[str, str] = {
+    "context-policy": "context_policy",
+    "context-policy:compaction": "context_compactor",
+    "context-overflow-policy": "context_overflow_policy",
+    "context-overflow-policy:compaction": "context_compactor",
+    "context-window-keep": "context_window_keep",
+    "context-compactor": "context_compactor",
+    "prompt-cache-fallback": "context_compactor",
+    "model-compactor-provider": "context_compactor_provider",
+    "prompt-cache-compactor-provider": "context_compactor_provider",
+}
+
+
+def _short_component_class_name(qualified_name: str) -> str:
+    return qualified_name.rsplit(":", 1)[-1].rsplit(".", 1)[-1]
+
+
+def _callable_identity_parts(value: object) -> tuple[str, str]:
+    """Return `(short_name, dedup_discriminator)` for a callable or custom behavior object."""
+    if isinstance(value, partial):
+        inner_short, inner_key = _callable_identity_parts(value.func)
+        return inner_short, f"partial:{inner_key}"
+    if inspect.ismethod(value):
+        func_name = str(getattr(value.__func__, "__name__", type(value.__func__).__name__))
+        owner = _qualified_type_name(value.__self__)
+        return f"{type(value.__self__).__name__}.{func_name}", f"{owner}.{func_name}"
+    if inspect.isfunction(value):
+        module = str(getattr(value, "__module__", "") or "")
+        qualname = str(getattr(value, "__qualname__", "") or "")
+        name = str(getattr(value, "__name__", "") or "")
+        short = "lambda" if not name or name == "<lambda>" else name
+        code = value.__code__
+        pos = next(iter(code.co_positions()), None)
+        col = pos[2] if pos is not None and pos[2] is not None else 0
+        return short, f"{module}:{qualname}@L{code.co_firstlineno}:C{col}"
+    if inspect.isbuiltin(value):
+        module = str(getattr(value, "__module__", "") or "")
+        name = str(getattr(value, "__name__", "") or type(value).__name__)
+        qualname = str(getattr(value, "__qualname__", "") or name)
+        return name, f"{module}:{qualname}"
+    return type(value).__name__, _qualified_type_name(value)
+
+
+def _append_undeclared_tool_policy_entries(
+    entries: list[tuple[str, dict[str, Any], tuple[str, ...]]],
+    *,
+    policy: object,
+    agent_name: str,
+    material: dict[str, Any],
+) -> None:
+    """Unwrap built-in policy wrappers so warnings name and key on undeclared inner parts."""
+    if material.get("kind") != "process_local_unverifiable":
+        return
+
+    from cayu.approvals.authorization_grant_policy import ToolAuthorizationGrantPolicy
+    from cayu.approvals.tool_call_preauthorizations import PreauthorizedToolCallPolicy
+    from cayu.runtime.execution_identity import copy_execution_profile_behavior_identity
+    from cayu.tools.policy import ApprovalFloorToolPolicy, GuardedToolPolicy, RequiredArguments
+    from cayu.tools.policy_router import ToolPolicyRouter
+
+    before = len(entries)
+    seen: set[int] = set()
+
+    def walk(node: object, *, is_root: bool) -> None:
+        node_id = id(node)
+        if node_id in seen:
+            return
+        seen.add(node_id)
+        if (
+            not is_root
+            and copy_execution_profile_behavior_identity(
+                getattr(node, "execution_profile_identity", None)
+            )
+            is not None
+        ):
+            return
+        node_type = type(node)
+        if node_type is ApprovalFloorToolPolicy:
+            floor_policy = cast("ApprovalFloorToolPolicy", node)
+            for _tool_name, reason in sorted(floor_policy.reasons.items()):
+                if isinstance(reason, str):
+                    continue
+                if (
+                    copy_execution_profile_behavior_identity(
+                        getattr(reason, "execution_profile_identity", None)
+                    )
+                    is None
+                ):
+                    short_name, discriminator = _callable_identity_parts(reason)
+                    entries.append(
+                        (
+                            f"tool_policy:{agent_name}/{short_name}",
+                            material,
+                            ("tool_policy", discriminator),
+                        )
+                    )
+            walk(floor_policy.inner, is_root=False)
+            return
+        if node_type is ToolPolicyRouter:
+            router = cast("ToolPolicyRouter", node)
+            for _route_name, route in sorted(router.routes.items()):
+                walk(route, is_root=False)
+            walk(router.default, is_root=False)
+            return
+        if node_type is GuardedToolPolicy:
+            guarded = cast("GuardedToolPolicy", node)
+            if type(guarded.then) is not RequiredArguments:
+                walk(guarded.then, is_root=False)
+            for guard in guarded.guards:
+                if type(guard) is not RequiredArguments:
+                    walk(guard, is_root=False)
+            return
+        if node_type is ToolAuthorizationGrantPolicy or node_type is PreauthorizedToolCallPolicy:
+            then_policy = getattr(node, "then", None)
+            if then_policy is not None:
+                walk(then_policy, is_root=False)
+            return
+        if _cayu_policy_material(node) is None:
+            short_name, discriminator = _callable_identity_parts(node)
+            entries.append(
+                (
+                    f"tool_policy:{agent_name}/{short_name}",
+                    material,
+                    ("tool_policy", discriminator),
+                )
+            )
+
+    walk(policy, is_root=True)
+    if len(entries) == before:
+        # Preserve a genuine process-local policy when no leaf was unclassified
+        # (for example, missing runtime_version or redacted built-in config).
+        short_name, discriminator = _callable_identity_parts(policy)
+        entries.append(
+            (
+                f"tool_policy:{agent_name}/{short_name}",
+                material,
+                ("tool_policy", discriminator),
+            )
+        )
+
+
+def _collect_undeclared_window_keeps(
+    policy: object,
+    *,
+    behavior_identities: Mapping[int, ExecutionProfileBehaviorIdentity | None],
+    out: list[object],
+    _seen: set[int] | None = None,
+) -> None:
+    from cayu.context.base import MessageWindowContextPolicy, UsageTriggeredContextPolicy
+    from cayu.context.plan import PlanContextPolicy
+    from cayu.memory.context import AutomaticRecallContextPolicy
+
+    seen = set() if _seen is None else _seen
+    policy_id = id(policy)
+    if policy_id in seen or behavior_identities.get(policy_id) is not None:
+        return
+    seen.add(policy_id)
+    policy_type = type(policy)
+    if policy_type is MessageWindowContextPolicy:
+        window = cast("MessageWindowContextPolicy", policy)
+        if window.keep is not None and behavior_identities.get(id(window.keep)) is None:
+            out.append(window.keep)
+        return
+    if policy_type is AutomaticRecallContextPolicy or policy_type is PlanContextPolicy:
+        wrapped = cast("AutomaticRecallContextPolicy | PlanContextPolicy", policy)
+        _collect_undeclared_window_keeps(
+            wrapped.base_policy,
+            behavior_identities=behavior_identities,
+            out=out,
+            _seen=seen,
+        )
+        return
+    if policy_type is UsageTriggeredContextPolicy:
+        usage_policy = cast("UsageTriggeredContextPolicy", policy)
+        _collect_undeclared_window_keeps(
+            usage_policy.base_policy,
+            behavior_identities=behavior_identities,
+            out=out,
+            _seen=seen,
+        )
+        _collect_undeclared_window_keeps(
+            usage_policy.triggered_policy,
+            behavior_identities=behavior_identities,
+            out=out,
+            _seen=seen,
+        )
+
+
+def _collect_undeclared_context_policy_leaves(
+    policy: object,
+    *,
+    behavior_identities: Mapping[int, ExecutionProfileBehaviorIdentity | None],
+    out: list[object],
+    _seen: set[int] | None = None,
+) -> None:
+    from cayu.context.adaptive import AdaptiveCompactionContextPolicy
+    from cayu.context.base import (
+        CheckpointCompactionContextPolicy,
+        DefaultContextPolicy,
+        MessageWindowContextPolicy,
+        RecentTurnsContextPolicy,
+        UsageTriggeredContextPolicy,
+    )
+    from cayu.context.plan import PlanContextPolicy
+    from cayu.memory.context import AutomaticRecallContextPolicy
+
+    seen = set() if _seen is None else _seen
+    policy_id = id(policy)
+    if policy_id in seen or behavior_identities.get(policy_id) is not None:
+        return
+    seen.add(policy_id)
+    policy_type = type(policy)
+    if policy_type is AutomaticRecallContextPolicy or policy_type is PlanContextPolicy:
+        wrapped = cast("AutomaticRecallContextPolicy | PlanContextPolicy", policy)
+        _collect_undeclared_context_policy_leaves(
+            wrapped.base_policy,
+            behavior_identities=behavior_identities,
+            out=out,
+            _seen=seen,
+        )
+        return
+    if policy_type is UsageTriggeredContextPolicy:
+        usage_policy = cast("UsageTriggeredContextPolicy", policy)
+        _collect_undeclared_context_policy_leaves(
+            usage_policy.base_policy,
+            behavior_identities=behavior_identities,
+            out=out,
+            _seen=seen,
+        )
+        _collect_undeclared_context_policy_leaves(
+            usage_policy.triggered_policy,
+            behavior_identities=behavior_identities,
+            out=out,
+            _seen=seen,
+        )
+        return
+    if policy_type in {
+        DefaultContextPolicy,
+        MessageWindowContextPolicy,
+        RecentTurnsContextPolicy,
+        AdaptiveCompactionContextPolicy,
+        CheckpointCompactionContextPolicy,
+    }:
+        return
+    out.append(policy)
+
+
+def _collect_process_local_materials(value: object, out: list[dict[str, Any]]) -> None:
+    if type(value) is dict:
+        material = cast("dict[str, Any]", value)
+        if material.get("kind") == "process_local_unverifiable":
+            out.append(material)
+            return
+        for item in material.values():
+            _collect_process_local_materials(item, out)
+    elif type(value) is list:
+        for item in value:
+            _collect_process_local_materials(item, out)
+
+
+def _append_tool_undeclared_entries(
+    entries: list[tuple[str, dict[str, Any], tuple[str, ...]]],
+    *,
+    agent_name: str,
+    prefix: str,
+    tool: runtime_records.RegisteredTool,
+    material: dict[str, Any],
+) -> None:
+    profile_tool = runtime_replay_profile_source(tool.tool)
+    entries.append(
+        (
+            f"tool:{agent_name}/{prefix}",
+            material,
+            ("tool", tool.name, _qualified_type_name(profile_tool)),
+        )
+    )
+    for inner, part in zip(tool.runs_tools, material.get("runs_tools", ()), strict=True):
+        inner_prefix = f"{prefix}/{inner.name}"
+        _append_tool_undeclared_entries(
+            entries,
+            agent_name=agent_name,
+            prefix=inner_prefix,
+            tool=inner,
+            material=part["implementation"],
+        )
+        command_policy = getattr(inner.tool, "command_policy", None)
+        policy_material = part.get("command_policy")
+        if command_policy is not None and isinstance(policy_material, dict):
+            entries.append(
+                (
+                    f"command_policy:{agent_name}/{inner_prefix}",
+                    policy_material,
+                    ("command_policy", _qualified_type_name(command_policy)),
+                )
+            )
+
+
+def _undeclared_execution_identity_entries(
+    *,
+    registered_agent: runtime_records.RegisteredAgentState | None = None,
+    registered_provider: runtime_records.RegisteredProvider | None = None,
+    registered_environment: runtime_records.RegisteredEnvironment | None = None,
+    runtime_hooks: tuple[runtime_records.RegisteredRuntimeHook, ...] = (),
+    loop_policies: tuple[Any, ...] = (),
+    loop_policy_identities: tuple[ExecutionProfileBehaviorIdentity | None, ...] = (),
+    runtime_version: str | None,
+    process_identity: str,
+    redactor: SecretRedactor,
+) -> tuple[tuple[str, str, tuple[str, ...]], ...]:
+    """Return `(component_name, process_scope, dedup_key)` for undeclared components."""
+    entries: list[tuple[str, dict[str, Any], tuple[str, ...]]] = []
+    if registered_agent is not None:
+        agent_name = registered_agent.spec.name
+        for index, tool in enumerate(registered_agent.tools.values()):
+            material, _ = tool_execution_behavior_material(
+                tool,
+                index=index,
+                runtime_version=runtime_version,
+                process_identity=process_identity,
+                redactor=redactor,
+            )
+            _append_tool_undeclared_entries(
+                entries,
+                agent_name=agent_name,
+                prefix=tool.name,
+                tool=tool,
+                material=material,
+            )
+            command_policy = getattr(
+                runtime_replay_profile_source(tool.tool),
+                "command_policy",
+                None,
+            )
+            if command_policy is not None:
+                command_material, _ = _behavior_identity_material(
+                    identity=tool.command_policy_execution_profile_identity,
+                    value=command_policy,
+                    runtime_version=runtime_version,
+                    process_identity=process_identity,
+                    slot=f"command-policy:{tool.name}",
+                    cayu_owned_material=_secret_safe_cayu_owned_material(
+                        _cayu_policy_material(command_policy),
+                        redactor=redactor,
+                    ),
+                )
+                entries.append(
+                    (
+                        f"command_policy:{agent_name}/{tool.name}",
+                        command_material,
+                        ("command_policy", _qualified_type_name(command_policy)),
+                    )
+                )
+
+        tool_policy = registered_agent.tool_policy
+        tool_policy_material, _ = _behavior_identity_material(
+            identity=registered_agent.tool_policy_execution_profile_identity,
+            value=tool_policy,
+            runtime_version=runtime_version,
+            process_identity=process_identity,
+            slot="tool-policy",
+            cayu_owned_material=_secret_safe_cayu_owned_material(
+                _cayu_policy_material(tool_policy),
+                redactor=redactor,
+            ),
+        )
+        _append_undeclared_tool_policy_entries(
+            entries,
+            policy=tool_policy,
+            agent_name=agent_name,
+            material=tool_policy_material,
+        )
+
+        from cayu.tools.exposure import AllRegisteredToolsExposurePolicy
+
+        exposure_policy = registered_agent.tool_exposure_policy
+        if type(exposure_policy) is not AllRegisteredToolsExposurePolicy:
+            exposure_material, _ = _behavior_identity_material(
+                identity=registered_agent.tool_exposure_policy_execution_profile_identity,
+                value=exposure_policy,
+                runtime_version=runtime_version,
+                process_identity=process_identity,
+                slot="tool-exposure-policy",
+                cayu_owned_material=_secret_safe_cayu_owned_material(
+                    _cayu_policy_material(exposure_policy),
+                    redactor=redactor,
+                ),
+            )
+            entries.append(
+                (
+                    f"tool_exposure_policy:{agent_name}/{type(exposure_policy).__name__}",
+                    exposure_material,
+                    ("tool_exposure_policy", _qualified_type_name(exposure_policy)),
+                )
+            )
+
+        if len(registered_agent.loop_policies) != len(
+            registered_agent.loop_policy_execution_profile_identities
+        ):
+            raise RuntimeError("Loop-policy execution-profile identities are inconsistent.")
+        for index, (policy, identity) in enumerate(
+            zip(
+                registered_agent.loop_policies,
+                registered_agent.loop_policy_execution_profile_identities,
+                strict=True,
+            )
+        ):
+            loop_material, _ = _behavior_identity_material(
+                identity=identity,
+                value=policy,
+                runtime_version=runtime_version,
+                process_identity=process_identity,
+                slot=f"loop-policy:{index}",
+            )
+            entries.append(
+                (
+                    f"loop_policy:{agent_name}/{type(policy).__name__}",
+                    loop_material,
+                    ("loop_policy", _qualified_type_name(policy)),
+                )
+            )
+
+        for index, hook in enumerate(registered_agent.runtime_hooks):
+            hook_material, _ = _behavior_identity_material(
+                identity=hook.execution_profile_identity,
+                value=hook.hook,
+                runtime_version=runtime_version,
+                process_identity=process_identity,
+                slot=f"runtime-hook:{index}:{hook.name}",
+            )
+            entries.append(
+                (
+                    f"runtime_hook:{agent_name}/{hook.name}",
+                    hook_material,
+                    ("runtime_hook", hook.name, _qualified_type_name(hook.hook)),
+                )
+            )
+
+        request_model = _RequestModel(
+            provider_name=(
+                registered_provider.name
+                if registered_provider is not None
+                else (registered_agent.spec.provider_name or "")
+            ),
+            billing_provider_name=(
+                None
+                if registered_provider is None
+                else registered_provider.provider.billing_provider_name
+            ),
+            model=registered_agent.spec.model,
+        )
+        context_slots: list[tuple[object, ExecutionProfileBehaviorIdentity | None, str]] = [
+            (
+                registered_agent.context_policy,
+                registered_agent.context_policy_execution_profile_identity,
+                "context-policy",
+            )
+        ]
+        if registered_agent.context_overflow_policy is not None:
+            context_slots.append(
+                (
+                    registered_agent.context_overflow_policy,
+                    registered_agent.context_overflow_policy_execution_profile_identity,
+                    "context-overflow-policy",
+                )
+            )
+        for policy_obj, policy_identity, slot in context_slots:
+            projected = _project_context_policy(
+                policy_obj,
+                identity=policy_identity,
+                behavior_identities=registered_agent.context_behavior_execution_profile_identities,
+                request_model=request_model,
+                runtime_version=runtime_version,
+                process_identity=process_identity,
+                slot=slot,
+                redactor=redactor,
+            )
+            found: list[dict[str, Any]] = []
+            for section in (projected.selection, projected.recall, projected.compaction):
+                _collect_process_local_materials(section, found)
+            keeps: list[object] = []
+            _collect_undeclared_window_keeps(
+                policy_obj,
+                behavior_identities=registered_agent.context_behavior_execution_profile_identities,
+                out=keeps,
+            )
+            keep_iter = iter(keeps)
+            context_leaves: list[object] = []
+            _collect_undeclared_context_policy_leaves(
+                policy_obj,
+                behavior_identities=registered_agent.context_behavior_execution_profile_identities,
+                out=context_leaves,
+            )
+            for item in found:
+                item_slot = str(item.get("slot", ""))
+                prefix = _CONTEXT_PROCESS_LOCAL_SLOT_PREFIXES.get(
+                    item_slot,
+                    "context_policy",
+                )
+                if item_slot == "context-window-keep":
+                    keep_fn = next(keep_iter, None)
+                    if keep_fn is not None:
+                        short_name, discriminator = _callable_identity_parts(keep_fn)
+                        entries.append(
+                            (
+                                f"{prefix}:{agent_name}/{short_name}",
+                                item,
+                                (prefix, discriminator),
+                            )
+                        )
+                        continue
+                if item_slot in {"context-policy", "context-overflow-policy"} and context_leaves:
+                    for leaf in context_leaves:
+                        short_name, discriminator = _callable_identity_parts(leaf)
+                        entries.append(
+                            (
+                                f"{prefix}:{agent_name}/{short_name}",
+                                item,
+                                (prefix, discriminator),
+                            )
+                        )
+                    continue
+                qualified = str(item.get("component", ""))
+                class_name = _short_component_class_name(qualified)
+                entries.append(
+                    (
+                        f"{prefix}:{agent_name}/{class_name}",
+                        item,
+                        (prefix, qualified),
+                    )
+                )
+
+    if len(loop_policies) != len(loop_policy_identities):
+        raise RuntimeError("Loop-policy execution-profile identities are inconsistent.")
+    for index, (policy, identity) in enumerate(
+        zip(loop_policies, loop_policy_identities, strict=True)
+    ):
+        loop_material, _ = _behavior_identity_material(
+            identity=identity,
+            value=policy,
+            runtime_version=runtime_version,
+            process_identity=process_identity,
+            slot=f"loop-policy:{index}",
+        )
+        entries.append(
+            (
+                f"loop_policy:{type(policy).__name__}",
+                loop_material,
+                ("loop_policy", _qualified_type_name(policy)),
+            )
+        )
+
+    for index, hook in enumerate(runtime_hooks):
+        hook_material, _ = _behavior_identity_material(
+            identity=hook.execution_profile_identity,
+            value=hook.hook,
+            runtime_version=runtime_version,
+            process_identity=process_identity,
+            slot=f"runtime-hook:{index}:{hook.name}",
+        )
+        entries.append(
+            (
+                f"runtime_hook:{hook.name}",
+                hook_material,
+                ("runtime_hook", hook.name, _qualified_type_name(hook.hook)),
+            )
+        )
+
+    if registered_provider is not None:
+        material, _, _ = _provider_adapter_material(
+            registered_provider=registered_provider,
+            provider_name=registered_provider.name,
+            runtime_version=runtime_version,
+            process_identity=process_identity,
+            redactor=redactor,
+        )
+        profile_provider = runtime_replay_profile_source(registered_provider.provider)
+        entries.append(
+            (
+                f"provider:{registered_provider.name}",
+                material,
+                ("provider", _qualified_type_name(profile_provider)),
+            )
+        )
+
+    if registered_environment is not None:
+        env_material, _, _ = _environment_identity_material(
+            registered_environment=registered_environment,
+            execution_requirements={},
+            runtime_version=runtime_version,
+            process_identity=process_identity,
+            redactor=redactor,
+        )
+        env_data = env_material["environment"]
+        env_name = registered_environment.spec.name
+        entries.append(
+            (
+                f"environment:{env_name}",
+                env_data["behavior"],
+                ("environment", env_name),
+            )
+        )
+        runner_entry = env_data["runner"]
+        if isinstance(runner_entry, dict) and registered_environment.environment.runner is not None:
+            runner = registered_environment.environment.runner
+            entries.append(
+                (
+                    f"runner:{env_name}/{type(runner).__name__}",
+                    runner_entry,
+                    ("runner", _qualified_type_name(runner)),
+                )
+            )
+        factory_entry = env_data["factory"]
+        if isinstance(factory_entry, dict) and registered_environment.factory_backed:
+            factory = registered_environment.factory or registered_environment.environment
+            entries.append(
+                (
+                    f"environment_factory:{env_name}/{type(factory).__name__}",
+                    factory_entry,
+                    ("environment_factory", _qualified_type_name(factory)),
+                )
+            )
+
+    deduped: dict[tuple[str, str], tuple[str, ...]] = {}
+    for name, material, dedup_key in entries:
+        if (
+            material.get("kind") == "process_local_unverifiable"
+            and redactor.redact_text(name) == name
+        ):
+            deduped.setdefault((name, material["process_scope"]), dedup_key)
+    return tuple((name, scope, deduped[(name, scope)]) for name, scope in sorted(deduped))
+
+
 def undeclared_execution_identity_components(
     *,
-    registered_agent: runtime_records.RegisteredAgentState | None,
-    registered_provider: runtime_records.RegisteredProvider | None,
+    registered_agent: runtime_records.RegisteredAgentState | None = None,
+    registered_provider: runtime_records.RegisteredProvider | None = None,
+    registered_environment: runtime_records.RegisteredEnvironment | None = None,
+    runtime_hooks: tuple[runtime_records.RegisteredRuntimeHook, ...] = (),
+    loop_policies: tuple[Any, ...] = (),
+    loop_policy_identities: tuple[ExecutionProfileBehaviorIdentity | None, ...] = (),
     runtime_version: str | None,
     process_identity: str,
     redactor: SecretRedactor,
@@ -1088,35 +1824,18 @@ def undeclared_execution_identity_components(
     Only positive `process_local_unverifiable` evidence qualifies. Private built-in
     configuration is a different cause and must not be called a missing declaration.
     """
-    entries: list[tuple[str, dict[str, Any]]] = []
-    if registered_agent is not None:
-        for index, tool in enumerate(registered_agent.tools.values()):
-            material, _ = tool_execution_behavior_material(
-                tool,
-                index=index,
-                runtime_version=runtime_version,
-                process_identity=process_identity,
-                redactor=redactor,
-            )
-            entries.append((f"tool:{registered_agent.spec.name}/{tool.name}", material))
-            for inner, part in zip(tool.runs_tools, material.get("runs_tools", ()), strict=True):
-                name = f"tool:{registered_agent.spec.name}/{tool.name}/{inner.name}"
-                entries.append((name, part["implementation"]))
-    if registered_provider is not None:
-        material, _, _ = _provider_adapter_material(
+    return tuple(
+        (name, scope)
+        for name, scope, _ in _undeclared_execution_identity_entries(
+            registered_agent=registered_agent,
             registered_provider=registered_provider,
-            provider_name=registered_provider.name,
+            registered_environment=registered_environment,
+            runtime_hooks=runtime_hooks,
+            loop_policies=loop_policies,
+            loop_policy_identities=loop_policy_identities,
             runtime_version=runtime_version,
             process_identity=process_identity,
             redactor=redactor,
-        )
-        entries.append((f"provider:{registered_provider.name}", material))
-    return tuple(
-        sorted(
-            (name, material["process_scope"])
-            for name, material in entries
-            if material.get("kind") == "process_local_unverifiable"
-            and redactor.redact_text(name) == name
         )
     )
 
@@ -1375,7 +2094,14 @@ def _cayu_policy_material_extractors() -> dict[type[object], _ExecutionProfileMa
     return {policy_type: policy_type._execution_profile_material for policy_type in policy_types}
 
 
-def _cayu_policy_material(policy: object) -> dict[str, Any] | None:
+def _cayu_policy_material(
+    policy: object, *, _seen: frozenset[int] = frozenset()
+) -> dict[str, Any] | None:
+    policy_id = id(policy)
+    if policy_id in _seen:
+        return None
+    seen = _seen | {policy_id}
+
     from cayu.runtime.execution_identity import copy_execution_profile_behavior_identity
     from cayu.tools.policy import ApprovalFloorToolPolicy, GuardedToolPolicy, RequiredArguments
     from cayu.tools.policy_router import ToolPolicyRouter
@@ -1394,13 +2120,16 @@ def _cayu_policy_material(policy: object) -> dict[str, Any] | None:
             if identity is None:
                 return None
             floor[name] = {"identity": identity.model_dump(mode="json")}
-        inner = _policy_component(policy.inner)
+        inner = _policy_component(policy.inner, _seen=seen)
         return None if inner is None else {"floor": floor, "inner": inner}
 
     if type(policy) is ToolPolicyRouter:
         # A route's own material or declared identity; the router adds only the routing.
-        routed = {name: _policy_component(route) for name, route in sorted(policy.routes.items())}
-        default = _policy_component(policy.default)
+        routed = {
+            name: _policy_component(route, _seen=seen)
+            for name, route in sorted(policy.routes.items())
+        }
+        default = _policy_component(policy.default, _seen=seen)
         if default is None or any(component is None for component in routed.values()):
             return None
         return {"routes": routed, "default": default}
@@ -1412,7 +2141,7 @@ def _cayu_policy_material(policy: object) -> dict[str, Any] | None:
                     "component": f"{type(value).__module__}:{type(value).__qualname__}",
                     "material": RequiredArguments._execution_profile_material(value),
                 }
-            return _policy_component(value)
+            return _policy_component(value, _seen=seen)
 
         downstream = component(policy.then)
         guards = [component(guard) for guard in policy.guards]
@@ -1428,15 +2157,17 @@ def _cayu_policy_material(policy: object) -> dict[str, Any] | None:
         material: dict[str, Any] = policy._execution_profile_material()
         if policy.then is None:
             return {**material, "then": None}
-        then = _policy_component(policy.then)
+        then = _policy_component(policy.then, _seen=seen)
         return None if then is None else {**material, "then": then}
     return _material_from_exact_type(policy, _cayu_policy_material_extractors())
 
 
-def _policy_component(value: object) -> dict[str, Any] | None:
+def _policy_component(
+    value: object, *, _seen: frozenset[int] = frozenset()
+) -> dict[str, Any] | None:
     from cayu.runtime.execution_identity import copy_execution_profile_behavior_identity
 
-    material = _cayu_policy_material(value)
+    material = _cayu_policy_material(value, _seen=_seen)
     if material is not None:
         return {
             "component": f"{type(value).__module__}:{type(value).__qualname__}",
@@ -1474,12 +2205,18 @@ def _context_component_materials(
     *,
     registered_agent: runtime_records.RegisteredAgentState,
     request_model: _RequestModel,
+    provider: ModelProvider | None,
     runtime_version: str | None,
     process_identity: str,
     redactor: SecretRedactor,
 ) -> _ContextComponentMaterials:
+    context_policy, overflow_policy = registered_agent.session_context_policies(
+        provider_name=request_model.provider_name,
+        provider=provider,
+        model=request_model.model,
+    )
     primary = _project_context_policy(
-        registered_agent.context_policy,
+        context_policy,
         identity=registered_agent.context_policy_execution_profile_identity,
         behavior_identities=(registered_agent.context_behavior_execution_profile_identities),
         request_model=request_model,
@@ -1488,7 +2225,6 @@ def _context_component_materials(
         slot="context-policy",
         redactor=redactor,
     )
-    overflow_policy = registered_agent.context_overflow_policy
     if overflow_policy is None:
         overflow = _ContextComponentMaterials(
             selection={"kind": "none", "version": 1},
@@ -2260,10 +2996,14 @@ def resolve_model_failover_execution_profile(
         if type(registered) is not runtime_records.RegisteredProvider:
             raise TypeError("Failover requires exact registered provider snapshots.")
         if registered.name != target.provider_name:
-            raise ValueError("Failover provider registration conflicts with its target.")
+            raise missing_here(
+                ValueError("Failover provider registration conflicts with its target.")
+            )
     modes = tuple(_failover_execution_mode(registered) for registered in providers)
     if len(set(modes)) != 1:
-        raise ValueError("Failover candidates must preserve the primary execution mode.")
+        raise missing_here(
+            ValueError("Failover candidates must preserve the primary execution mode.")
+        )
     profiles = _copy_failover_candidate_profiles(
         tuple(
             resolve_candidate_profile(registered, target.model)

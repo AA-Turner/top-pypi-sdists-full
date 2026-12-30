@@ -116,7 +116,8 @@ def _acquire_service(
                 # backend is slow — and MCP callers are agents that retry
                 # anyway, so server-side persistence buys latency, not
                 # reliability. Worst-case pin drops to ~62s, which the
-                # manifest's grace budget covers with room.
+                # manifest's grace budget covers with room. An AI search waits
+                # up to 60 s and is never run twice (`Client.search`).
                 #
                 # The client identity here is THIS process's package version,
                 # which is the truth under stdio: the local server ships in the

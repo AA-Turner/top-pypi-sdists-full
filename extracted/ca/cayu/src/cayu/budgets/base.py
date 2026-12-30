@@ -34,6 +34,7 @@ from cayu._validation import (
     MIN_DURABLE_JSON_INTEGER,
     canonical_durable_json_bytes,
     copy_durable_json_object,
+    require_durable_nonblank,
     require_execution_unit_id,
     revalidate_model_input,
 )
@@ -46,7 +47,16 @@ from cayu.budgets._managed_amounts import (
     holding_answer,
     kept_answers,
 )
+from cayu.budgets._pending_charges import (
+    WITHOUT_AMOUNT,
+    ChargeOutcome,
+    KeptCharge,
+    PendingCharge,
+    correction,
+    kept_correction,
+)
 from cayu.budgets._price_book_identity import price_book_for_identity
+from cayu.budgets.amounts import StoredSetAmount
 from cayu.budgets.billing import (
     UNRESOLVED_BILLING_IDENTITY,
     BillingIdentity,
@@ -73,7 +83,11 @@ from cayu.budgets.pricing import (
     resolve_price_book,
     session_cost_totals,
 )
-from cayu.budgets.request_charges import reported_amount, request_charge_from_payload
+from cayu.budgets.request_charges import (
+    pending_request_charge,
+    reported_amount,
+    request_charge_from_payload,
+)
 from cayu.budgets.usage import ModelCompletionPurpose
 from cayu.events import (
     Event,
@@ -93,6 +107,14 @@ from cayu.runtime._cost_accounting import CostAccountingSnapshot
 BudgetScope = Literal["app", "agent", "causal", "session", "run"]
 if TYPE_CHECKING:
     from cayu.budgets._batch import BudgetBatchMember, BudgetBatchResult
+    from cayu.budgets.request_charge_reads import (
+        LateChargeQuery,
+        LateChargeRow,
+        LateChargeRows,
+        LateRequestChargeCursor,
+        LateRequestChargePage,
+        RequestChargeSettlement,
+    )
     from cayu.budgets.reservation_reads import (
         BudgetKeyTotal,
         BudgetReservationCursor,
@@ -1308,6 +1330,9 @@ class BudgetLimit(BaseModel):
 _BUDGET_LIMIT_FIELDS = set(BudgetLimit.model_fields)
 #: The identity namespace of an application's ``BudgetPolicy`` limits.
 _APP_POLICY_NAMESPACE = "app_policy"
+#: That of the spending ceilings an operator sets in Cayu Cloud. A ceiling is configured
+#: without a reservation and gets one for each call, sized by that call.
+_CEILING_NAMESPACE = "managed_ceiling"
 
 
 class _BudgetLimitDigests(NamedTuple):
@@ -1320,7 +1345,7 @@ class _BudgetLimitDigests(NamedTuple):
 # Validated budget limits and their digests, by a hash of the limit's JSON form
 # and how its book counts; see _budget_limit_digests.
 _DEFINITION_DIGESTS: OrderedDict[
-    tuple[str, bool, int | None], tuple[_BudgetLimitDigests, BudgetLimit]
+    tuple[str, bool, bool, int | None], tuple[_BudgetLimitDigests, BudgetLimit]
 ] = OrderedDict()
 _DEFINITION_DIGESTS_LOCK = Lock()
 _DEFINITION_DIGESTS_MAX = 64
@@ -1398,6 +1423,8 @@ class _EffectiveBudgetLimit(BudgetLimit):
     identity_occurrence: StrictInt = Field(ge=0, exclude=True, repr=False)
     # What this process knows of the amount Cayu Cloud manages, for a ledger to compare.
     managed_amount: ManagedAmount | None = Field(default=None, exclude=True, repr=False)
+    # Unique name of a reserving app-policy limit within its policy snapshot (e.g. "app-month").
+    policy_limit_name: str | None = Field(default=None, exclude=True, repr=False)
 
     @field_validator("budget_limit_id", "definition_id")
     @classmethod
@@ -2119,6 +2146,8 @@ class BudgetLedger(ABC):
     _producer_budget_readback_version = 0
     # Set by a class whose own ``reserve`` admits by the latest answer any process gave it.
     _reads_managed_amounts = False
+    # Set by a class that records monotonic opening spend for mid-window ceilings.
+    _records_opening_spend = False
 
     def _keeps_managed_amounts(self) -> bool:
         """Whether this ledger may answer with another amount than the limit it was given.
@@ -2133,7 +2162,26 @@ class BudgetLedger(ABC):
                 "_reads_managed_amounts"
             )
             is True
-            for name in ("reserve", "reserve_batch", "_learn_managed_amounts")
+            for name in (
+                "reserve",
+                "reserve_batch",
+                "_learn_managed_amounts",
+                "_read_set_amount",
+                "_write_set_amount",
+            )
+        )
+
+    def _keeps_opening_spend(self) -> bool:
+        """Whether this ledger records opening spend for mid-window spending ceilings."""
+
+        methods = ("reserve", "reserve_batch", "_record_opening_spend", "_completed_settled_amount")
+        return all(
+            name not in vars(self)
+            and next(owner for owner in type(self).__mro__ if name in owner.__dict__).__dict__.get(
+                "_records_opening_spend"
+            )
+            is True
+            for name in methods
         )
 
     async def _learn_managed_amounts(self, limits: tuple[_EffectiveBudgetLimit, ...]) -> None:
@@ -2143,6 +2191,44 @@ class BudgetLedger(ABC):
         """
 
         raise NotImplementedError("This BudgetLedger does not keep managed amounts.")
+
+    async def _read_set_amount(
+        self, application_name: str, limit_name: str
+    ) -> StoredSetAmount | None:
+        """Read the stored self-hosted amount for ``(application_name, limit_name)``."""
+
+        raise NotImplementedError("This BudgetLedger does not keep set budget amounts.")
+
+    async def _write_set_amount(
+        self,
+        application_name: str,
+        limit_name: str,
+        amount: Decimal | None,
+        *,
+        expected_revision: int,
+        set_by: str,
+    ) -> tuple[bool, StoredSetAmount | None]:
+        """Compare-and-swap one self-hosted amount row.
+
+        Returns ``(True, stored)`` when ``expected_revision`` matched and the write
+        committed, or ``(False, current)`` when another revision stands.
+        """
+
+        raise NotImplementedError("This BudgetLedger does not keep set budget amounts.")
+
+    async def _record_opening_spend(
+        self, *, limit: _EffectiveBudgetLimit, window_start: datetime, amount: Decimal
+    ) -> Decimal:
+        """Record or raise opening spend for ``limit`` in the window starting at ``window_start``."""
+
+        raise NotImplementedError("This BudgetLedger does not record opening spend.")
+
+    async def _completed_settled_amount(
+        self, *, limit: _EffectiveBudgetLimit, since: datetime | None, until: datetime | None
+    ) -> Decimal:
+        """Sum settled amounts in ``[since, until)``, excluding conservative settlements."""
+
+        raise NotImplementedError("This BudgetLedger does not report completed settled amounts.")
 
     def _supports_producer_budget_readback(self) -> bool:
         if (
@@ -2193,6 +2279,124 @@ class BudgetLedger(ABC):
         redispatch. The runtime's durable dispatch owner still grants execution.
         """
         raise NotImplementedError("This ledger does not qualify atomic batch reservation.")
+
+    # Set by a class whose own ``reserve`` counts a charge it was given later.
+    _keeps_pending_charges = False
+
+    async def _keep_pending_charge(
+        self,
+        *,
+        reservation_id: str,
+        request_id: str,
+        provider_name: str,
+        counted_amount: Decimal,
+        estimated_amount: Decimal | None,
+    ) -> None:
+        """Remember a call whose charge is pending, before it settles at ``counted_amount``.
+
+        Keeping one again changes nothing.
+        """
+
+        raise NotImplementedError("This BudgetLedger does not keep pending charges.")
+
+    async def _pending_charges(self, limit: _EffectiveBudgetLimit) -> tuple[PendingCharge, ...]:
+        """The settled calls in the limit's current window without a charge, oldest first."""
+
+        raise NotImplementedError("This BudgetLedger does not keep pending charges.")
+
+    async def _settle_pending_charge(
+        self, *, reservation_id: str, request_id: str, amount: Decimal, outcome: ChargeOutcome
+    ) -> RequestChargeSettlement:
+        """Count a call at ``amount`` from now on, unless something settled it before."""
+
+        raise NotImplementedError("This BudgetLedger does not keep pending charges.")
+
+    async def list_late_request_charges(
+        self,
+        *,
+        scope: BudgetScope,
+        key: str | None,
+        provider_name: str | None = None,
+        request_id: str | None = None,
+        include_settled: bool = False,
+        after: LateRequestChargeCursor | None = None,
+        limit: int = 100,
+    ) -> LateRequestChargePage:
+        """List the calls under a budget key whose charge didn't come with their answer.
+
+        Without ``include_settled`` these are the calls that count in full because nobody
+        has said what they were charged, the oldest first. Pass a page's ``next_cursor``
+        as ``after`` for the next one.
+        A custom ledger that doesn't implement this read raises ``NotImplementedError``.
+        """
+
+        from cayu.budgets.request_charge_reads import late_charge_page, late_charge_query
+
+        query = late_charge_query(
+            scope=scope,
+            key=key,
+            provider_name=provider_name,
+            request_id=request_id,
+            include_settled=include_settled,
+            after=after,
+            limit=limit,
+        )
+        return late_charge_page(await self._read_late_charges(query), limit=query.limit)
+
+    async def _read_late_charges(self, query: LateChargeQuery) -> LateChargeRows:
+        """Read a page's rows and, when there is a next page, that page's first row."""
+
+        raise NotImplementedError("This BudgetLedger does not keep pending charges.")
+
+    async def settle_request_charge(
+        self,
+        *,
+        reservation_id: str,
+        request_id: str,
+        amount: Decimal | None,
+        settled_by: str,
+        reason: str,
+    ) -> RequestChargeSettlement:
+        """Say what a call was charged, in its limit's currency; ``None`` is its full hold.
+
+        The first amount stays. When the provider or a person gave one before, this
+        changes nothing and returns that one with ``changed`` false. ``KeyError`` when the
+        ledger keeps no such request. The caller checks that ``settled_by`` may do this.
+        """
+
+        reservation_id = require_clean_nonblank(reservation_id, "reservation_id")
+        request_id = require_durable_nonblank(request_id, "request_id")
+        settled_by = require_clean_nonblank(settled_by, "settled_by")
+        reason = require_clean_nonblank(reason, "reason")
+        if amount is not None and (
+            type(amount) is not Decimal or not amount.is_finite() or amount < 0
+        ):
+            raise ValueError("amount must be a finite Decimal of at least 0, or None.")
+        return await self._settle_by_hand(
+            reservation_id=reservation_id,
+            request_id=request_id,
+            amount=amount,
+            settled_by=settled_by,
+            reason=reason,
+        )
+
+    async def _settle_by_hand(
+        self,
+        *,
+        reservation_id: str,
+        request_id: str,
+        amount: Decimal | None,
+        settled_by: str,
+        reason: str,
+    ) -> RequestChargeSettlement:
+        raise NotImplementedError("This BudgetLedger does not keep pending charges.")
+
+    async def _estimate_correction(self, limit: _EffectiveBudgetLimit) -> Decimal:
+        """What to add to a total of estimates over the limit's current window, so that each
+        call counts there as in ``total_reservations`` once its charge is no longer pending.
+        """
+
+        raise NotImplementedError("This BudgetLedger does not keep pending charges.")
 
     async def register_budget_binding(
         self,
@@ -2513,9 +2717,13 @@ class InMemoryBudgetStore(BudgetStore):
     """In-memory budget store for tests and local apps."""
 
     def __init__(self) -> None:
-        from cayu.runtime._cost_accounting_refresh import CostAccountingAuthority
+        from cayu.runtime._cost_accounting_refresh import (
+            CostAccountingAuthority,
+            CostBaselineCache,
+        )
 
         self._cost_accounting_authority = CostAccountingAuthority()
+        self._cost_baselines = CostBaselineCache()
         self._events: list[Event] = []
         self._events_by_id: dict[tuple[str, str], Event] = {}
         from cayu.runtime._cost_accounting_index import CostEventIndex
@@ -2584,18 +2792,28 @@ class InMemoryBudgetStore(BudgetStore):
             cost_accounting_query,
             cost_pending_events,
         )
-        from cayu.runtime._cost_accounting_refresh import CostAccountingRead
+        from cayu.runtime._cost_accounting_refresh import (
+            CostAccountingRead,
+            cost_accounting_cursor,
+        )
         from cayu.sessions.event_queries import _event_record_matches
 
         if scope == "causal":
             raise ValueError(
                 "InMemoryBudgetStore cannot resolve causal budget scope. Use SessionBudgetStore."
             )
+        if previous is not None and type(previous) is not CostAccountingSnapshot:
+            raise TypeError("previous must be a CostAccountingSnapshot.")
+        copied_window = copy_budget_window(window)
         query = cost_accounting_query(
-            _budget_cost_query(scope=scope, key=key, window=window, now=now)
+            _budget_cost_query(scope=scope, key=key, window=copied_window, now=now)
         )
         pending = cost_pending_events(query, additional_events)
         kinds = frozenset(str(kind) for kind in COST_EVENT_TYPES)
+        pricing_snapshot, normalized_currency, base_cursor = cost_accounting_cursor(
+            query, pricing, currency, reported_charges
+        )
+        window_key = copied_window.storage_key
         async with self._lock:
             pending = tuple(
                 event
@@ -2603,15 +2821,22 @@ class InMemoryBudgetStore(BudgetStore):
                 if (existing := self._events_by_id.get((event.session_id, event.id))) is None
                 or not cost_pending_events(query, (existing,))
             )
+            selected_previous = self._cost_baselines.select(
+                query,
+                cursor=base_cursor,
+                authority=self._cost_accounting_authority,
+                caller_previous=previous,
+            )
             reducer = CostAccountingRead(
                 query,
-                pricing,
-                currency=currency,
+                pricing_snapshot,
+                currency=normalized_currency,
                 additional_events=pending,
-                previous=previous,
+                previous=selected_previous,
                 reported_charges=reported_charges,
                 authority=self._cost_accounting_authority,
                 through_sequence=len(self._events),
+                _pricing_is_snapshot=True,
             )
             scanned = 0
             for _group_key, records in self._cost_event_index.groups(reducer):
@@ -2630,7 +2855,9 @@ class InMemoryBudgetStore(BudgetStore):
                             frozenset(),
                         ):
                             reducer.add(sequence, event)
-            return reducer.snapshot()
+            snapshot = reducer.snapshot()
+            self._cost_baselines.remember(snapshot, window_key=window_key)
+            return snapshot
 
 
 class SessionBudgetStore(BudgetStore):
@@ -2674,6 +2901,8 @@ class SessionBudgetStore(BudgetStore):
                 EventQuery(
                     event_types=(
                         EventType.MODEL_COMPLETED,
+                        EventType.MODEL_ERROR,
+                        EventType.MODEL_ATTEMPT_DISCARDED,
                         EventType.MODEL_AUXILIARY_ATTEMPT_SETTLED,
                     ),
                     causal_budget_id=causal_budget_id,
@@ -2705,14 +2934,19 @@ class SessionBudgetStore(BudgetStore):
         previous: CostAccountingSnapshot | None = None,
         reported_charges: bool = False,
     ) -> CostAccountingSnapshot:
-        return await self._session_store.read_cost_accounting(
-            _budget_cost_query(scope=scope, key=key, window=window, now=now),
-            pricing,
-            currency=currency,
-            additional_events=additional_events,
-            previous=previous,
-            **({"reported_charges": True} if reported_charges else {}),
-        )
+        from cayu.runtime._cost_accounting_refresh import budget_cost_window
+
+        copied_window = copy_budget_window(window)
+        query = _budget_cost_query(scope=scope, key=key, window=copied_window, now=now)
+        with budget_cost_window(copied_window.storage_key):
+            return await self._session_store.read_cost_accounting(
+                query,
+                pricing,
+                currency=currency,
+                additional_events=additional_events,
+                previous=previous,
+                **({"reported_charges": True} if reported_charges else {}),
+            )
 
 
 def _budget_cost_query(
@@ -2738,6 +2972,8 @@ class InMemoryBudgetLedger(BudgetLedger):
 
     _producer_budget_readback_version = 1
     _reads_managed_amounts = True
+    _records_opening_spend = True
+    _keeps_pending_charges = True
 
     def __init__(
         self,
@@ -2749,7 +2985,11 @@ class InMemoryBudgetLedger(BudgetLedger):
         self._reservation_ids_by_session: dict[str, list[str]] = {}
         # The latest amount given for a managed limit, by application and limit.
         self._managed_amounts: dict[tuple[str, str], tuple[ManagedAmountAnswer, ...]] = {}
+        # Self-hosted amounts keyed by (application_name, limit_name).
+        self._set_amounts: dict[tuple[str, str], StoredSetAmount] = {}
         self._settlements: dict[str, BudgetSettlementRecord] = {}
+        # A settled call's requests whose charge came, or comes, after its answer.
+        self._charges: dict[str, dict[str, KeptCharge]] = {}
         self._lock = asyncio.Lock()
         self._clock = utc_clock(clock)
         self._reservation_ttl_seconds = _validate_reservation_ttl(reservation_ttl_seconds)
@@ -2831,7 +3071,12 @@ class InMemoryBudgetLedger(BudgetLedger):
             )
             for member in members:
                 self._reap_expired_unlocked(now, limit=member.limit)
-                used = _ledger_used_amount(self._records.values(), limit=member.limit, now=now)
+                used = _ledger_used_amount(
+                    self._records.values(),
+                    limit=member.limit,
+                    now=now,
+                    kept_charges=self._charges,
+                )
                 failure = batch_failure(
                     member,
                     used,
@@ -2852,6 +3097,50 @@ class InMemoryBudgetLedger(BudgetLedger):
                     record.reservation_id,
                 )
             return result
+
+    async def _record_opening_spend(
+        self, *, limit: _EffectiveBudgetLimit, window_start: datetime, amount: Decimal
+    ) -> Decimal:
+        from cayu.budgets._opening_spend import (
+            opening_spend_record,
+            validate_existing_opening_spend,
+        )
+
+        record = opening_spend_record(limit, window_start=window_start, amount=amount)
+        async with self._lock:
+            existing = self._records.get(record.reservation_id)
+            if existing is None:
+                self._records[record.reservation_id] = record.model_copy(deep=True)
+                insort(
+                    self._reservation_ids_by_session.setdefault(record.session_id, []),
+                    record.reservation_id,
+                )
+                return record.reserved_amount
+            standing = validate_existing_opening_spend(existing, record)
+            if record.reserved_amount > standing:
+                self._records[record.reservation_id] = record.model_copy(deep=True)
+                return record.reserved_amount
+            return standing
+
+    async def _completed_settled_amount(
+        self, *, limit: _EffectiveBudgetLimit, since: datetime | None, until: datetime | None
+    ) -> Decimal:
+        since_utc = None if since is None else _utc_datetime(since, "since")
+        until_utc = None if until is None else _utc_datetime(until, "until")
+        async with self._lock:
+            return _exact_sum(
+                record.actual_amount or Decimal("0")
+                for record in self._records.values()
+                if record.budget_limit_id == limit.budget_limit_id
+                and record.status == "reconciled"
+                and (since_utc is None or record.updated_at >= since_utc)
+                and (until_utc is None or record.updated_at < until_utc)
+                and (
+                    (settled := self._settlements.get(budget_settlement_id(record.reservation_id)))
+                    is None
+                    or settled.settlement_kind != "conservative"
+                )
+            )
 
     @property
     def reservation_ttl_seconds(self) -> int | None:
@@ -2928,6 +3217,7 @@ class InMemoryBudgetLedger(BudgetLedger):
                 self._records.values(),
                 limit=limit,
                 now=now,
+                kept_charges=self._charges,
             )
             projected = current + request
             limit = self._at_stored_amount_unlocked(limit, now)
@@ -3159,6 +3449,123 @@ class InMemoryBudgetLedger(BudgetLedger):
             self._records[reservation_id] = released
             return reconciliation.model_copy(deep=True)
 
+    async def _keep_pending_charge(
+        self,
+        *,
+        reservation_id: str,
+        request_id: str,
+        provider_name: str,
+        counted_amount: Decimal,
+        estimated_amount: Decimal | None,
+    ) -> None:
+        async with self._lock:
+            if reservation_id in self._records:
+                kept = self._charges.setdefault(reservation_id, {})
+                kept.setdefault(
+                    request_id, KeptCharge(provider_name, counted_amount, estimated_amount)
+                )
+
+    def _kept_charges_unlocked(
+        self, limit: _EffectiveBudgetLimit
+    ) -> Iterable[tuple[str, str, KeptCharge]]:
+        """The kept charges in the limit's current window, the oldest call first."""
+
+        since, until = limit.window.bounds(now=self._clock())
+        records = sorted(
+            (
+                record
+                for record in map(self._records.__getitem__, self._charges)
+                if _reservation_matches_limit(record, limit)
+                and _reservation_share(record, since=since, until=until, expired_before=None)[0]
+                == "settled"
+            ),
+            key=lambda record: (record.created_at, record.reservation_id),
+        )
+        for record in records:
+            for request_id, kept in sorted(self._charges[record.reservation_id].items()):
+                yield record.reservation_id, request_id, kept
+
+    async def _pending_charges(self, limit: _EffectiveBudgetLimit) -> tuple[PendingCharge, ...]:
+        async with self._lock:
+            return tuple(
+                PendingCharge(reservation_id, request_id, kept.provider_name, kept.counted_amount)
+                for reservation_id, request_id, kept in self._kept_charges_unlocked(limit)
+                if kept.charged_amount is None
+            )
+
+    async def _estimate_correction(self, limit: _EffectiveBudgetLimit) -> Decimal:
+        async with self._lock:
+            return correction(
+                (kept.estimated_amount, kept.charged_amount)
+                for _, _, kept in self._kept_charges_unlocked(limit)
+                if kept.estimated_amount is not None
+            )
+
+    async def _settle_pending_charge(
+        self, *, reservation_id: str, request_id: str, amount: Decimal, outcome: ChargeOutcome
+    ) -> RequestChargeSettlement:
+        async with self._lock:
+            kept = self._charges[reservation_id][request_id]
+            changed = kept.outcome is None
+            if changed:
+                kept.charged_amount = amount
+                kept.outcome = outcome
+            return _standing(kept, changed=changed)
+
+    async def _settle_by_hand(
+        self,
+        *,
+        reservation_id: str,
+        request_id: str,
+        amount: Decimal | None,
+        settled_by: str,
+        reason: str,
+    ) -> RequestChargeSettlement:
+        async with self._lock:
+            kept = self._charges.get(reservation_id, {})[request_id]
+            changed = kept.outcome in (None, *WITHOUT_AMOUNT)
+            if changed:
+                kept.charged_amount = kept.counted_amount if amount is None else amount
+                kept.outcome, kept.settled_by, kept.reason = "by_hand", settled_by, reason
+            return _standing(kept, changed=changed)
+
+    async def _read_late_charges(self, query: LateChargeQuery) -> LateChargeRows:
+        from cayu.budgets.request_charge_reads import LateChargeRow, LateChargeRows
+
+        after = None
+        if query.after is not None:
+            after = (query.after.created_at, query.after.reservation_id, query.after.request_id)
+        async with self._lock:
+            rows = nsmallest(
+                query.limit + 1,
+                (
+                    LateChargeRow(
+                        record,
+                        request_id,
+                        kept.provider_name,
+                        kept.counted_amount,
+                        kept.charged_amount,
+                        kept.outcome,
+                        kept.settled_by,
+                        kept.reason,
+                    )
+                    for record in map(self._records.__getitem__, self._charges)
+                    if record.status == "reconciled"
+                    and (record.scope, record.key) == (query.scope, query.key)
+                    for request_id, kept in self._charges[record.reservation_id].items()
+                    if query.request_id in (None, request_id)
+                    and query.provider_name in (None, kept.provider_name)
+                    and (query.include_settled or kept.outcome in (None, *WITHOUT_AMOUNT))
+                    and (
+                        after is None
+                        or (record.created_at, record.reservation_id, request_id) > after
+                    )
+                ),
+                key=_late_charge_position,
+            )
+            rows = [row._replace(record=row.record.model_copy(deep=True)) for row in rows]
+            return LateChargeRows(rows, self._clock())
+
     async def load_settlement(self, settlement_id: str) -> BudgetSettlementRecord | None:
         settlement_id = require_clean_nonblank(settlement_id, "settlement_id")
         async with self._lock:
@@ -3203,6 +3610,7 @@ class InMemoryBudgetLedger(BudgetLedger):
                     window=records[0].window,
                     now=now,
                     expired_before=_expired_before(now, self._reservation_ttl_seconds),
+                    kept_charges=self._charges,
                 )
                 for limit, records in by_limit.items()
             }
@@ -3235,7 +3643,8 @@ class InMemoryBudgetLedger(BudgetLedger):
             for record in records:
                 settled = self._settlements.get(budget_settlement_id(record.reservation_id))
                 kind = None if settled is None else settled.settlement_kind
-                rows.append((record.model_copy(deep=True), kind))
+                changed = kept_correction(self._charges.get(record.reservation_id))
+                rows.append((record.model_copy(deep=True), kind, changed))
             return ReservationRows(rows, accounting_now=now, lease_now=now)
 
     async def list_pending_settlements(
@@ -3305,12 +3714,46 @@ class InMemoryBudgetLedger(BudgetLedger):
                     self._managed_amounts.get(key, ()), managed.answer, now=now
                 )
 
+    async def _read_set_amount(
+        self, application_name: str, limit_name: str
+    ) -> StoredSetAmount | None:
+        async with self._lock:
+            return self._set_amounts.get((application_name, limit_name))
+
+    async def _write_set_amount(
+        self,
+        application_name: str,
+        limit_name: str,
+        amount: Decimal | None,
+        *,
+        expected_revision: int,
+        set_by: str,
+    ) -> tuple[bool, StoredSetAmount | None]:
+        key = (application_name, limit_name)
+        async with self._lock:
+            current = self._set_amounts.get(key)
+            current_revision = 0 if current is None else current.revision
+            if current_revision != expected_revision:
+                return False, current
+            stored = StoredSetAmount(
+                amount=amount,
+                revision=current_revision + 1,
+                set_by=set_by,
+                set_at=self._clock(),
+            )
+            self._set_amounts[key] = stored
+            return True, stored
+
     def _at_stored_amount_unlocked(
         self, limit: _EffectiveBudgetLimit, now: datetime
     ) -> _EffectiveBudgetLimit:
         managed = limit.managed_amount
         if managed is None:
             return limit
+        if managed.limit_name is not None:
+            return _limit_at_set_amount(
+                limit, self._set_amounts.get((managed.application_id, managed.limit_name))
+            )
         key = (managed.application_id, limit.budget_limit_id)
         return _limit_at_stored_amount(limit, self._managed_amounts.get(key, ()), now=now)
 
@@ -3553,8 +3996,13 @@ def copy_request_budget_limits(
 
 
 #: The owners of the caps the runtime builds for one session and reserves against before
-#: each model step: a fork controller's per-fork cap and a knowledge recheck's cap.
-_RESERVED_SESSION_CAP_PREFIXES = ("fork_controller:", "knowledge_recheck:")
+#: each model step: a fork controller's per-fork cap, a knowledge recheck's cap and a
+#: knowledge maintenance run's cap.
+_RESERVED_SESSION_CAP_PREFIXES = (
+    "fork_controller:",
+    "knowledge_recheck:",
+    "knowledge_maintenance_run:",
+)
 
 
 def reserved_session_cap(
@@ -3573,7 +4021,7 @@ def reserved_session_cap(
     """
 
     if not owner.startswith(_RESERVED_SESSION_CAP_PREFIXES):
-        raise ValueError("owner must name a fork controller or a knowledge recheck.")
+        raise ValueError("owner must name a fork controller or a knowledge run.")
     session_id = require_clean_nonblank(session_id, "session_id")
     instance_id = require_clean_nonblank(instance_id, "instance_id")
     [cap] = _effective_budget_limits(
@@ -3869,6 +4317,7 @@ class _UnpricedCost(NamedTuple):
 
     model_steps: int
     missing_usage_model_steps: int
+    interrupted_model_steps: int
     missing_pricing_model_steps: int
     unsupported_pricing_model_steps: int
     auxiliary_attempts: int
@@ -3882,6 +4331,7 @@ class _UnpricedCost(NamedTuple):
         reasons = [
             f"{count} model step(s) {description}"
             for count, description in (
+                (self.interrupted_model_steps, "broke off before reporting usage"),
                 (self.missing_usage_model_steps, "have missing or invalid completion usage"),
                 (self.missing_pricing_model_steps, "have no matching pricing"),
                 (self.unsupported_pricing_model_steps, "have unsupported pricing inputs"),
@@ -3891,6 +4341,7 @@ class _UnpricedCost(NamedTuple):
         # Totals recorded before the categories existed carry only the overall count.
         uncategorized = self.model_steps - (
             self.missing_usage_model_steps
+            + self.interrupted_model_steps
             + self.missing_pricing_model_steps
             + self.unsupported_pricing_model_steps
         )
@@ -3907,13 +4358,19 @@ def _unpriced_cost(
     summary: SessionCostTotals,
     *,
     since: SessionCostTotals | None = None,
+    reserved: bool = False,
 ) -> _UnpricedCost:
     """Count ``summary``'s unpriced evidence, less what ``since`` already held."""
 
     def counts(totals: SessionCostTotals) -> _UnpricedCost:
         return _UnpricedCost(
-            model_steps=totals.unpriced_model_steps,
-            missing_usage_model_steps=totals.missing_usage_model_steps,
+            # An interrupted dispatch keeps its full reservation in the
+            # ledger. Do not also stop that limit for an unpriced call.
+            model_steps=totals.unpriced_model_steps
+            - (totals.interrupted_model_steps if reserved else 0),
+            missing_usage_model_steps=totals.missing_usage_model_steps
+            - totals.interrupted_model_steps,
+            interrupted_model_steps=0 if reserved else totals.interrupted_model_steps,
             missing_pricing_model_steps=totals.missing_pricing_model_steps,
             unsupported_pricing_model_steps=totals.unsupported_pricing_model_steps,
             auxiliary_attempts=totals.unpriced_auxiliary_attempts,
@@ -3950,7 +4407,7 @@ def budget_check_from_totals(
         raise ValueError("Cost accounting currency does not match the budget limit.")
     summary.session_id = _budget_summary_id(limit)
     limit_reached = False
-    unpriced = _unpriced_cost(summary)
+    unpriced = _unpriced_cost(summary, reserved=limit.reservation is not None)
     if unpriced.any_unpriced() and not limit.allow_unpriced:
         limit_reached = True
         message = f"Budget cannot be verified because {unpriced.reasons()}."
@@ -4061,6 +4518,18 @@ def inherited_causal_budget_limits(
     )
 
 
+def _budget_limit_name(limit: BudgetLimit) -> str:
+    """A budget limit's canonical name from its scope, optional key, and window."""
+
+    parts: list[str] = [limit.scope] if limit.key is None else [limit.scope, limit.key]
+    window = limit.window
+    if window.kind == "calendar":
+        parts.append(str(window.period))
+    elif window.kind == "rolling":
+        parts.append(f"{window.duration_seconds}s")
+    return "-".join(parts)
+
+
 def _copy_effective_budget_limit(limit: _EffectiveBudgetLimit) -> _EffectiveBudgetLimit:
     if type(limit) is not _EffectiveBudgetLimit:
         raise TypeError("Effective budget limits must be runtime-owned limit instances.")
@@ -4074,6 +4543,7 @@ def _copy_effective_budget_limit(limit: _EffectiveBudgetLimit) -> _EffectiveBudg
         identity_occurrences=limit.identity_occurrences,
         identity_occurrence=limit.identity_occurrence,
         managed_amount=limit.managed_amount,
+        policy_limit_name=limit.policy_limit_name,
     )
 
 
@@ -4097,7 +4567,20 @@ def _with_managed_amount(
         identity_occurrences=limit.identity_occurrences,
         identity_occurrence=limit.identity_occurrence,
         managed_amount=managed,
+        policy_limit_name=limit.policy_limit_name,
     )
+
+
+def _is_ceiling(limit: BudgetLimit) -> bool:
+    return type(limit) is _EffectiveBudgetLimit and limit.identity_namespace == _CEILING_NAMESPACE
+
+
+def _ceiling_for_call(
+    ceiling: _EffectiveBudgetLimit, reservation: BudgetReservation
+) -> _EffectiveBudgetLimit:
+    """A ceiling that reserves what one call can use, in the same ledger entry as every call."""
+
+    return ceiling.model_copy(update={"reservation": copy_budget_reservation(reservation)})
 
 
 def _limit_at_stored_amount(
@@ -4109,6 +4592,22 @@ def _limit_at_stored_amount(
     if managed is None:
         return limit
     amount = managed.amount(holding_answer(stored, now=now) or managed.answer)
+    return (
+        limit
+        if amount == limit.max_estimated_cost
+        else _with_managed_amount(limit, managed, amount)
+    )
+
+
+def _limit_at_set_amount(
+    limit: _EffectiveBudgetLimit, stored: StoredSetAmount | None
+) -> _EffectiveBudgetLimit:
+    """The limit at its self-hosted stored amount, or else its code amount."""
+
+    managed = limit.managed_amount
+    if managed is None:
+        return limit
+    amount = managed.code_amount if stored is None or stored.amount is None else stored.amount
     return (
         limit
         if amount == limit.max_estimated_cost
@@ -4171,6 +4670,12 @@ def _effective_budget_limits(
 
     definitions = Counter(digests.definition for _, digests in prepared if digests is not None)
     definitions_seen: Counter[str] = Counter()
+    policy_names = (
+        [_budget_limit_name(item) for item, _ in prepared]
+        if namespace == _APP_POLICY_NAMESPACE
+        else []
+    )
+    policy_name_counts = Counter(policy_names)
     effective: list[_EffectiveBudgetLimit] = []
     seen_ids: set[str] = set()
     for index, (limit, digests) in enumerate(prepared):
@@ -4181,6 +4686,15 @@ def _effective_budget_limits(
                 raise AssertionError("Configured budget limit is missing its digests.")
             indexes = siblings[digests.ledger]
             occurrence = indexes.index(index)
+            policy_limit_name = (
+                policy_names[index]
+                if (
+                    namespace == _APP_POLICY_NAMESPACE
+                    and limit.reservation is not None
+                    and policy_name_counts[policy_names[index]] == 1
+                )
+                else None
+            )
             copied = _EffectiveBudgetLimit(
                 **_copy_budget_limit_fields(limit),
                 budget_limit_id=_budget_limit_ledger_id(
@@ -4199,6 +4713,7 @@ def _effective_budget_limits(
                 identity_definition_sha256=digests.definition,
                 identity_occurrences=len(indexes),
                 identity_occurrence=occurrence,
+                policy_limit_name=policy_limit_name,
             )
             definitions_seen[digests.definition] += 1
         if copied.budget_limit_id in seen_ids:
@@ -4216,9 +4731,15 @@ def _budget_limit_digests(limit: BudgetLimit, *, namespace: str) -> _BudgetLimit
     keeps the exact book its run or operation recorded. The amount of a policy's cap
     that reserves stays out of its ledger digest: whoever changes it still means the
     same budget, and what that budget has used counts against the new amount.
+    A ceiling leaves out its amount and what each call reserves under it.
     """
 
-    app_policy = namespace == _APP_POLICY_NAMESPACE
+    ceiling = namespace == _CEILING_NAMESPACE
+    if ceiling and limit.reservation is not None:
+        fields = _copy_budget_limit_fields(limit)
+        fields["reservation"] = None
+        limit = BudgetLimit(**fields)
+    app_policy = ceiling or namespace == _APP_POLICY_NAMESPACE
     # Recomputing the digest revalidates and walks the whole price book, and a
     # model step copies its limits many times. A limit equal to one validated
     # earlier has that one's digest.
@@ -4227,10 +4748,10 @@ def _budget_limit_digests(limit: BudgetLimit, *, namespace: str) -> _BudgetLimit
             limit.model_dump_json(include=_BUDGET_LIMIT_FIELDS, warnings=False).encode()
         ).hexdigest()
     except Exception:
-        return _computed_budget_limit_digests(limit, app_policy=app_policy)[0]
+        return _computed_budget_limit_digests(limit, app_policy=app_policy, ceiling=ceiling)[0]
     # The same limit counts differently in a policy, and there the same prices do in
     # a book built on the bundled one.
-    key = (content, app_policy, limit.pricing._own_prices if app_policy else None)
+    key = (content, app_policy, ceiling, limit.pricing._own_prices if app_policy else None)
     with _DEFINITION_DIGESTS_LOCK:
         cached = _DEFINITION_DIGESTS.get(key)
         if cached is not None:
@@ -4240,7 +4761,9 @@ def _budget_limit_digests(limit: BudgetLimit, *, namespace: str) -> _BudgetLimit
         for name in _BUDGET_LIMIT_FIELDS
     ):
         return cached[0]
-    digests, configured = _computed_budget_limit_digests(limit, app_policy=app_policy)
+    digests, configured = _computed_budget_limit_digests(
+        limit, app_policy=app_policy, ceiling=ceiling
+    )
     with _DEFINITION_DIGESTS_LOCK:
         _DEFINITION_DIGESTS[key] = (digests, configured)
         while len(_DEFINITION_DIGESTS) > _DEFINITION_DIGESTS_MAX:
@@ -4249,7 +4772,7 @@ def _budget_limit_digests(limit: BudgetLimit, *, namespace: str) -> _BudgetLimit
 
 
 def _computed_budget_limit_digests(
-    limit: BudgetLimit, *, app_policy: bool
+    limit: BudgetLimit, *, app_policy: bool, ceiling: bool = False
 ) -> tuple[_BudgetLimitDigests, BudgetLimit]:
     configured = BudgetLimit(**_copy_budget_limit_fields(limit))
     identified = (
@@ -4262,7 +4785,7 @@ def _computed_budget_limit_digests(
     semantic_value = _semantic_budget_identity_value(python_value, json_value)
     definition = _budget_limit_digest(semantic_value)
     ledger = definition
-    if app_policy and configured.reservation is not None:
+    if ceiling or (app_policy and configured.reservation is not None):
         del semantic_value["max_estimated_cost"]
         ledger = _budget_limit_digest(semantic_value)
     return _BudgetLimitDigests(definition=definition, ledger=ledger), configured
@@ -4860,11 +5383,13 @@ def budget_actual_cost_for_event(
     if settles_at_reported_charge(limit):
         amount = reported_amount(event.payload, limit.currency)
         if amount is None:
-            raise RequestChargeMissing(
-                "no request charge was reported; charged reserved amount"
-                if request_charge_from_payload(event.payload) is None
-                else "the reported charge is in another currency; charged reserved amount"
-            )
+            if request_charge_from_payload(event.payload) is not None:
+                why = "the reported charge is in another currency"
+            elif pending_request_charge(event.payload) is not None:
+                why = "the request charge is still pending"
+            else:
+                why = "no request charge was reported"
+            raise RequestChargeMissing(f"{why}; charged reserved amount")
         return _BudgetActualCost(amount, None)
     summary = estimate_session_cost(
         session_id=_budget_summary_id(limit),
@@ -4950,8 +5475,9 @@ def _budget_reservation_amount(
             f"Budget limit settles at the provider's reported charge, and {provider_name} is "
             "not declared to report one. Declare it on the provider: request_charge=... on "
             "ChatCompletionsProvider, reports_request_charge=True on GatewayProvider or on "
-            "a provider of your own. Declare it only where every answer carries its charge: "
-            "each call without one is charged its whole reservation."
+            "a provider of your own. Declare it only where every answer carries its charge, "
+            "or the charge can be read later: each call without one is charged its whole "
+            "reservation."
         )
     reserved_input_tokens = (
         reservation.max_input_tokens
@@ -5093,8 +5619,11 @@ def _reservation_share(
     since: datetime | None,
     until: datetime | None,
     expired_before: datetime | None,
+    correction: Decimal = Decimal("0"),
 ) -> tuple[Literal["settled", "reserved", "expired", "none"], Decimal]:
     """How one reservation counts against its limit, and for how much.
+
+    ``correction`` is what charges read since its settlement change in that amount.
 
     The SQL ledgers apply the same rule in ``_counted_reservations``. ``expired_before``
     is ``None`` where expired holds were already released, as admission does first.
@@ -5114,7 +5643,7 @@ def _reservation_share(
         or (until is not None and record.updated_at >= until)
     ):
         return "none", Decimal("0")
-    return "settled", record.actual_amount or Decimal("0")
+    return "settled", _exact_sum((record.actual_amount or Decimal("0"), correction))
 
 
 def _counted_reservations(
@@ -5123,13 +5652,18 @@ def _counted_reservations(
     window: BudgetWindow,
     now: datetime | None,
     expired_before: datetime | None = None,
+    kept_charges: Mapping[str, Mapping[str, KeptCharge]] | None = None,
 ) -> _CountedReservations:
     since, until = window.bounds(now=now)
     totals = dict.fromkeys(("settled", "reserved", "expired", "none"), Decimal("0"))
     with localcontext(prec=MAX_PREC):
         for record in records:
             share, amount = _reservation_share(
-                record, since=since, until=until, expired_before=expired_before
+                record,
+                since=since,
+                until=until,
+                expired_before=expired_before,
+                correction=kept_correction((kept_charges or {}).get(record.reservation_id)),
             )
             totals[share] += amount
     return _CountedReservations(totals["settled"], totals["reserved"], totals["expired"])
@@ -5147,16 +5681,35 @@ def _expired_before(now: datetime, ttl_seconds: int | None) -> datetime | None:
     return None if ttl_seconds is None else utc_duration_cutoff(now, ttl_seconds)
 
 
+def _late_charge_position(row: LateChargeRow) -> tuple[datetime, str, str]:
+    return row.record.created_at, row.record.reservation_id, row.request_id
+
+
+def _standing(kept: KeptCharge, *, changed: bool) -> RequestChargeSettlement:
+    from cayu.budgets.request_charge_reads import RequestChargeSettlement
+
+    assert kept.charged_amount is not None and kept.outcome is not None
+    return RequestChargeSettlement(
+        changed=changed,
+        amount=kept.charged_amount,
+        outcome=kept.outcome,
+        settled_by=kept.settled_by,
+        reason=kept.reason,
+    )
+
+
 def _ledger_used_amount(
     records: Iterable[BudgetReservationRecord],
     *,
     limit: _EffectiveBudgetLimit,
     now: datetime | None = None,
+    kept_charges: Mapping[str, Mapping[str, KeptCharge]] | None = None,
 ) -> Decimal:
     return _counted_reservations(
         (record for record in records if _reservation_matches_limit(record, limit)),
         window=limit.window,
         now=now,
+        kept_charges=kept_charges,
     ).used
 
 

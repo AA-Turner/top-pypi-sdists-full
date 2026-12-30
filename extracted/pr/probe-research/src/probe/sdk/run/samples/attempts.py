@@ -10,6 +10,7 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 from ....generated.samples import PartRole
+from .dataset_row import DATASET_NAME
 
 #: At most one beat per attempt per this many seconds (an attempt's first progress and a new phase go at once).
 HEARTBEAT_MIN_SECONDS = 30.0
@@ -22,6 +23,8 @@ PROGRESS_FIELDS = ("phase", "turns", "tokens", "activity")
 #: The snapshot's fields that describe the attempt, never progress: kept on every beat (a beat without them resets
 #: them on the server); a new phase clears its limit.
 KEPT_FIELDS = ("phase_limit_s", "is_output_visible")
+#: What an attempt's start says of its task.
+TASK_FIELDS = ("task_key", "scenario", DATASET_NAME)
 
 
 class AttemptBeats:
@@ -40,13 +43,14 @@ class AttemptBeats:
         self._flusher: threading.Thread | None = None
         self._stopped = threading.Event()
 
-    def record_start(self, key: str, task: dict | None = None) -> None:
-        """An attempt started (its start part went): its first beat waits a window; ``task`` (its
-        `task_key` and `scenario`) rides every beat."""
+    def record_start(self, key: str, start: Mapping[str, Any]) -> None:
+        """An attempt started (``start``, its part, went): its first beat waits a window; its task (`TASK_FIELDS`)
+        rides every beat."""
+        task = {name: start[name] for name in TASK_FIELDS if start.get(name) is not None}
         with self._lock:
             self._remember(key, self._clock())
             if task:
-                self._tasks[key] = dict(task)
+                self._tasks[key] = task
 
     def update_progress(self, key: str, changes: Mapping[str, Any], at: str) -> bool:
         """Merge ``changes`` (phase, turns, tokens, activity) into the snapshot; a value that changed is progress and

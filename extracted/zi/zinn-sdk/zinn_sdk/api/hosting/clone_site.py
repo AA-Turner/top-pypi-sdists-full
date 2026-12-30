@@ -120,8 +120,8 @@ def sync_detailed(
     left, the domain taken) creates nothing.
 
     Refusals carry a machine code in `error.details[0].code`: `site_not_active`, `app_copy_unavailable`
-    (a stack other than WordPress/WooCommerce, temporarily: its config would still name this site's
-    database on the copy) and `clone_not_supported` (422), `backup_in_flight` (409).
+    (an app whose copy would still name this site's database, temporarily; WordPress, WooCommerce, HTML
+    and PHP sites can be copied) and `clone_not_supported` (422), `backup_in_flight` (409).
 
     ⛔ *"As staging"* is a different product — a private copy on the SAME site that publishes back — and
     lives at `/v1/sites/{siteId}/wordpress/staging`.
@@ -180,8 +180,8 @@ def sync(
     left, the domain taken) creates nothing.
 
     Refusals carry a machine code in `error.details[0].code`: `site_not_active`, `app_copy_unavailable`
-    (a stack other than WordPress/WooCommerce, temporarily: its config would still name this site's
-    database on the copy) and `clone_not_supported` (422), `backup_in_flight` (409).
+    (an app whose copy would still name this site's database, temporarily; WordPress, WooCommerce, HTML
+    and PHP sites can be copied) and `clone_not_supported` (422), `backup_in_flight` (409).
 
     ⛔ *"As staging"* is a different product — a private copy on the SAME site that publishes back — and
     lives at `/v1/sites/{siteId}/wordpress/staging`.
@@ -235,8 +235,8 @@ async def asyncio_detailed(
     left, the domain taken) creates nothing.
 
     Refusals carry a machine code in `error.details[0].code`: `site_not_active`, `app_copy_unavailable`
-    (a stack other than WordPress/WooCommerce, temporarily: its config would still name this site's
-    database on the copy) and `clone_not_supported` (422), `backup_in_flight` (409).
+    (an app whose copy would still name this site's database, temporarily; WordPress, WooCommerce, HTML
+    and PHP sites can be copied) and `clone_not_supported` (422), `backup_in_flight` (409).
 
     ⛔ *"As staging"* is a different product — a private copy on the SAME site that publishes back — and
     lives at `/v1/sites/{siteId}/wordpress/staging`.
@@ -293,8 +293,8 @@ async def asyncio(
     left, the domain taken) creates nothing.
 
     Refusals carry a machine code in `error.details[0].code`: `site_not_active`, `app_copy_unavailable`
-    (a stack other than WordPress/WooCommerce, temporarily: its config would still name this site's
-    database on the copy) and `clone_not_supported` (422), `backup_in_flight` (409).
+    (an app whose copy would still name this site's database, temporarily; WordPress, WooCommerce, HTML
+    and PHP sites can be copied) and `clone_not_supported` (422), `backup_in_flight` (409).
 
     ⛔ *"As staging"* is a different product — a private copy on the SAME site that publishes back — and
     lives at `/v1/sites/{siteId}/wordpress/staging`.

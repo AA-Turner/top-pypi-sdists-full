@@ -1,8 +1,10 @@
+# Python internals
 from http import HTTPStatus
 from typing import Any
 from urllib.parse import quote
 from uuid import UUID
 
+# Other libraries
 import httpx
 
 from ... import errors
@@ -17,6 +19,7 @@ from ...types import Response
 def _get_kwargs(
     workspace_id: UUID,
 ) -> dict[str, Any]:
+
     _kwargs: dict[str, Any] = {
         "method": "post",
         "url": "/api/v1/workspaces/{workspace_id}/-issue-dataplane-token".format(
@@ -91,8 +94,6 @@ def sync_detailed(
     workspace variables, even on an archived workspace. Cache the token and request a new one
     before `expires_at`.
 
-    Requires the viewer role (or higher) in the workspace.
-
     Args:
         workspace_id (UUID):
 
@@ -128,8 +129,6 @@ def sync(
     workspace variables, even on an archived workspace. Cache the token and request a new one
     before `expires_at`.
 
-    Requires the viewer role (or higher) in the workspace.
-
     Args:
         workspace_id (UUID):
 
@@ -159,8 +158,6 @@ async def asyncio_detailed(
     Viewers and developers can read files, logs and telemetry; owners can also read and change
     workspace variables, even on an archived workspace. Cache the token and request a new one
     before `expires_at`.
-
-    Requires the viewer role (or higher) in the workspace.
 
     Args:
         workspace_id (UUID):
@@ -194,8 +191,6 @@ async def asyncio(
     Viewers and developers can read files, logs and telemetry; owners can also read and change
     workspace variables, even on an archived workspace. Cache the token and request a new one
     before `expires_at`.
-
-    Requires the viewer role (or higher) in the workspace.
 
     Args:
         workspace_id (UUID):

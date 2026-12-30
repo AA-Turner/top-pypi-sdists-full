@@ -10,9 +10,10 @@ from __future__ import annotations
 import importlib
 import os
 import threading
+from collections.abc import Callable
 from contextlib import suppress
 from functools import wraps
-from typing import TYPE_CHECKING, Any, Callable, Optional, TypeVar, cast
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 if TYPE_CHECKING:
     # Current package
@@ -21,8 +22,8 @@ if TYPE_CHECKING:
 F = TypeVar("F", bound=Callable[..., Any])
 
 _lock = threading.Lock()
-_runtime: Optional["Runtime[Sync]"] = None
-_workspace: Optional["Workspace[Sync]"] = None
+_runtime: Runtime[Sync] | None = None
+_workspace: Workspace[Sync] | None = None
 #: Whether the held credential is the login the CLI stores, which it can renew.
 #: An API key and a runner-injected token cannot be renewed from here.
 _stored_login = False
@@ -50,7 +51,7 @@ def tool_error(message: str) -> Exception:
     return cast(Exception, module.ToolError(message))
 
 
-def setting(attr: str) -> Optional[str]:
+def setting(attr: str) -> str | None:
     """Read one runtime setting as dlt resolves it, as the CLI does.
 
     The remote workspace (`workspace_id`) is the one of the environment that the call
@@ -89,7 +90,7 @@ def reread_config() -> None:
         Container()[PluggableRunContext].reload_providers()
 
 
-def workspace() -> "Workspace[Sync]":
+def workspace() -> Workspace[Sync]:
     """Return the workspace this call serves, connecting when it changes.
 
     The credential and the URL come from the `[runtime]` config, as dlt resolves it.
@@ -151,7 +152,7 @@ def workspace() -> "Workspace[Sync]":
         return _workspace
 
 
-def runtime() -> "Runtime[Sync]":
+def runtime() -> Runtime[Sync]:
     """Return the connection the workspace was reached through.
 
     Returns:

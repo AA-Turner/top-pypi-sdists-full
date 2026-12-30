@@ -79,6 +79,21 @@ def drop_unknown_fields(value: Any) -> Any:
 FieldReasons = Annotated[dict[CaptureField, Refusal], BeforeValidator(drop_unknown_fields)]
 
 
+class TokenCount(StrEnum):
+    """What a producer's `response_tokens` count. None: it never said (an older SDK), so they may include text a tool
+    returned."""
+
+    GENERATED = "generated"  # only what the model wrote
+
+
+def drop_unknown_token_count(value: Any) -> Any:
+    """A count this side does not know (a newer peer's) reads as not stated: never a refused batch."""
+    return value if value in {count.value for count in TokenCount} else None
+
+
+StatedTokenCount = Annotated[TokenCount | None, BeforeValidator(drop_unknown_token_count)]
+
+
 class RewindPoint(BaseModel):
     """`Rewind(step=R)` from the reopen in epoch `write_epoch`: older epochs' samples at or past R are rewound."""
 
@@ -118,9 +133,11 @@ class Plan(Record):
     #: What each producer's framework cannot give a sample, and why (`{producer: {field: why}}`). Its own answer,
     #: never a capture reason: a support gap is not missing data.
     unsupported: dict[Producer, FieldReasons] = Field(default_factory=dict)
+    #: What the run's token counts mean, when every producer that describes its samples says so (`TokenCount`).
+    token_count: StatedTokenCount = None
     #: read: written by `POST /v1/runs/{id}/reopen` with `rewind_to_step`, never by a producer.
     rewinds: list[RewindPoint] = Field(default_factory=list)
-    #: read: the cap counter (distinct generator samples admitted).
+    #: read: the run's distinct generator samples, each counted once however often it was sent; the cap is on it.
     sample_count: int = 0
     updated_at: datetime | None = None
 
@@ -218,3 +235,5 @@ class Capture(BaseModel):
     #: What each producer declared its framework cannot give a sample, with why (`Plan.unsupported`): beside the
     #: answer, never one of its reasons.
     unsupported: dict[Producer, FieldReasons] = Field(default_factory=dict)
+    #: `Plan.token_count`. None: the run's token counts may include text a tool returned.
+    token_count: StatedTokenCount = None

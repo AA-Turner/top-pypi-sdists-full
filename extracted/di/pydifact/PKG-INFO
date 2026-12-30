@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pydifact
-Version: 0.2.3
+Version: 0.3.2
 Summary: Pydifact is a library that aims to provide complete support for reading and writing EDIFACT files. These file format, despite being old, is still a standard in many business cases. In Austria e.g., it is used for the transfer of medical reports between medical doctors.
 Author-email: Christian González <christian.gonzalez@nerdocs.at>
 License-Expression: MIT
@@ -15,6 +15,11 @@ Classifier: Operating System :: MacOS :: MacOS X
 Classifier: Operating System :: Microsoft :: Windows
 Classifier: Operating System :: POSIX
 Classifier: Programming Language :: Python :: 3
+Classifier: Programming Language :: Python :: 3.10
+Classifier: Programming Language :: Python :: 3.11
+Classifier: Programming Language :: Python :: 3.12
+Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
 Classifier: Topic :: Software Development :: Libraries
 Requires-Python: >=3.10
 Description-Content-Type: text/markdown
@@ -22,6 +27,9 @@ License-File: LICENSE
 Dynamic: license-file
 
 # pydifact
+
+[![Tests](https://github.com/nerdocs/pydifact/actions/workflows/unittests.yml/badge.svg)](https://github.com/nerdocs/pydifact/actions/workflows/unittests.yml)
+[![Python Version](https://img.shields.io/python/required-version-toml?tomlFilePath=https://raw.githubusercontent.com/nerdocs/pydifact/master/pyproject.toml)](https://github.com/nerdocs/pydifact/blob/master/pyproject.toml)
 
 A Python library to parse and serialize UN/EDIFACT interchanges.
 
@@ -101,10 +109,12 @@ Or you can create an EDI interchange on the fly:
 from pydifact.segmentcollection import Interchange
 from pydifact.segments import Segment
 
-interchange = Interchange(syntax_identifier=("IBMA",1),
-                          sender="MeMyselfAndIrene",
-                          recipient="TheOtherOne",
-                          control_reference="KLuzs7c6")
+interchange = Interchange(
+    syntax_identifier=("IBMA", 1),
+    sender="MeMyselfAndIrene",
+    recipient="TheOtherOne",
+    control_reference="KLuzs7c6",
+)
 interchange.add_segment(Segment("QTY", ["12", "3"]))
 
 print(interchange.serialize())
@@ -126,6 +136,26 @@ collection = RawSegmentCollection.from_str("UNH+1+ORDERS:D:96A:UN:EAN008'")
 for segment in collection.segments:
     print(f"Segment tag: {segment.tags}, content: {segment.elements}")
 ```
+
+By default, the segments (and the `UNB` header of an interchange) are validated
+against the EDIFACT specifications while parsing. For files that don't strictly
+adhere to them, validation can be switched off:
+
+```python
+interchange = Interchange.from_file("./tests/data/wikipedia_en.edi", validate=False)
+collection = RawSegmentCollection.from_str(
+    "UNH+1+ORDERS:D:96A:UN:EAN008'", validate=False
+)
+```
+
+If you pass your own `Parser`, create it with `Parser(validate=False)` to skip the
+segment validation.
+
+Some deviations from the specification are accepted anyway, e.g. content in front
+of the `UNA` segment or leading whitespace. Each of them emits a
+`NonConformantEDIWarning`, which can be switched off with
+`warn_non_conformant=False` (on `Parser`, `from_str()` and `from_file()`) or a
+standard `warnings` filter.
 
 
 ## Limitations
@@ -154,10 +184,12 @@ This installs all the python packages needed for development and testing.
 
 ### Code formatting
 
-Format all python files using [black](https://black.readthedocs.io) before committing:
+Format all python files and sort imports using [ruff](https://docs.astral.sh/ruff/)
+before committing:
 
 ```bash
-uv run black .
+uv run ruff format .
+uv run ruff check --fix .
 ```
 
 Happy coding, PR are more than welcome to make this library better, or to add a feature that matches your needs.
@@ -180,6 +212,15 @@ There are some additional tests to check the performance of parsing huge files -
 make test-extended
 ```
 
+To run the tests against all supported Python versions (the same matrix as in CI), use
+
+```bash
+make test-all
+```
+
+The list of supported versions is declared once, as `Programming Language :: Python :: 3.X` classifiers in
+`pyproject.toml`; both `make test-all` and the CI matrix read it from there.
+
 ## Credits
 The official formats for UN/EDIFAT provided by UN Secretariat are raw text files located [here](http://www.unece.org/tradewelcome/un-centre-for-trade-facilitation-and-e-business-uncefact/outputs/standards/unedifact/directories/download.html) and 
 html (.htm) files located [here](http://www.unece.org/tradewelcome/un-centre-for-trade-facilitation-and-e-business-uncefact/outputs/standards/unedifact/directories/2011-present.html), similarly for service codes as text and html files located at https://www.gefeg.com/jswg/.
@@ -188,6 +229,13 @@ There are many other helpful projects and people who made this possible:
 * [untid-parser](https://github.com/php-edifact/untdid-parser) by [Stefano](https://github.com/sabas) - thanks for your help.
 
 For a contributors' list, see [Contributors](https://github.com/nerdocs/pydifact/graphs/contributors).
+
+## Sponsor
+
+If you want to support the project, consider becoming a sponsor on [GitHub Sponsors](https://github.com/sponsors/nerdocs).
+Or buy me a "coffee" at [Buy me a coffee](https://buymeacoffee.com/nerdoc).
+
+If you are around Salzburg/Austria, we can meet for a real coffee too. ;-)
 
 ## License
 

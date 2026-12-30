@@ -1,8 +1,10 @@
+# Python internals
 from http import HTTPStatus
 from typing import Any
 from urllib.parse import quote
 from uuid import UUID
 
+# Other libraries
 import httpx
 
 from ... import errors
@@ -102,8 +104,6 @@ def sync_detailed(
 
     Answers 400 for a playground workspace and 409 for an archived one.
 
-    Requires the workspace owner role.
-
     Args:
         workspace_id (UUID):
         body (UpdateWorkspaceRequest):
@@ -139,8 +139,6 @@ def sync(
 
     Answers 400 for a playground workspace and 409 for an archived one.
 
-    Requires the workspace owner role.
-
     Args:
         workspace_id (UUID):
         body (UpdateWorkspaceRequest):
@@ -170,8 +168,6 @@ async def asyncio_detailed(
     Updates the information for a workspace.
 
     Answers 400 for a playground workspace and 409 for an archived one.
-
-    Requires the workspace owner role.
 
     Args:
         workspace_id (UUID):
@@ -205,8 +201,6 @@ async def asyncio(
     Updates the information for a workspace.
 
     Answers 400 for a playground workspace and 409 for an archived one.
-
-    Requires the workspace owner role.
 
     Args:
         workspace_id (UUID):

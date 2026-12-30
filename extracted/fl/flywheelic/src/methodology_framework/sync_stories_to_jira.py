@@ -528,7 +528,8 @@ def main(argv: list[str] | None = None) -> int:
     routing_label = resolve_routing_label(dict(os.environ))
     story_points_by_estimate = read_story_points_mapping(repo_root / BINDINGS_PATH)
 
-    all_stories = load_all_stories(stories_dir)
+    outline_paths: set[Path] = set()
+    all_stories = load_all_stories(stories_dir, outline_paths=outline_paths)
     logger.info("Loaded %d story files.", len(all_stories))
 
     # Foreign-key filtering (METH-91). A converted adopter's retired stories keep
@@ -702,7 +703,9 @@ def main(argv: list[str] | None = None) -> int:
         except WritebackError as exc:
             logger.error("Epic jira_key writeback failed: %s", exc)
             return 1
-        failed = False
+        finally:
+            _log_outline_failures(outline_paths, repo_root)
+        failed = bool(outline_paths)
         if divergences:
             log_terminal_state_divergences(divergences)
             failed = True
@@ -728,12 +731,15 @@ def main(argv: list[str] | None = None) -> int:
             continue
         try:
             story = parse_story_file(path)
-            target_stories.append(story)
         except Exception as exc:
             reason = _first_line(exc)
             parse_failures.append((path, reason))
             logger.error("Failed to parse %s — skipped for this run: %s", path, reason)
             continue
+        if story.has_authoring_stage:
+            outline_paths.add(path)
+            continue
+        target_stories.append(story)
 
     if args.since_ref:
         renames = get_renamed_files(args.since_ref, repo_root, stories_dir_rel)
@@ -744,8 +750,6 @@ def main(argv: list[str] | None = None) -> int:
                 if full_new.exists():
                     try:
                         story = parse_story_file(full_new)
-                        if not any(s.slug == story.slug for s in target_stories):
-                            target_stories.append(story)
                     except Exception as exc:
                         reason = _first_line(exc)
                         parse_failures.append((full_new, reason))
@@ -755,6 +759,11 @@ def main(argv: list[str] | None = None) -> int:
                             reason,
                         )
                         continue
+                    if story.has_authoring_stage:
+                        outline_paths.add(full_new)
+                        continue
+                    if not any(s.slug == story.slug for s in target_stories):
+                        target_stories.append(story)
 
     # Exclude closed-epic stories from the target set (read-only). all_stories
     # keeps them so the reconcile reverse-map and slug resolution still see them.
@@ -963,8 +972,10 @@ def main(argv: list[str] | None = None) -> int:
             exc,
         )
         return 1
+    finally:
+        _log_outline_failures(outline_paths, repo_root)
 
-    failed = False
+    failed = bool(outline_paths)
     if divergences:
         log_terminal_state_divergences(divergences)
         failed = True
@@ -1046,6 +1057,17 @@ def main(argv: list[str] | None = None) -> int:
         failed = True
 
     return 1 if failed else 0
+
+
+def _log_outline_failures(outline_paths: set[Path], repo_root: Path) -> None:
+    if not outline_paths:
+        return
+    logger.error(
+        "%d outline story file(s) carry authoring_stage and were skipped — failing the run:",
+        len(outline_paths),
+    )
+    for path in sorted(outline_paths):
+        logger.error("  - %s", _repo_relative(path, repo_root).as_posix())
 
 
 def _log_fb_branch_create_failures(actions: list[SyncAction]) -> bool:

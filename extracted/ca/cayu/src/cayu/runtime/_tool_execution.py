@@ -9,6 +9,14 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, cast
 
 from cayu._exception_groups import exception_cause, exception_tree_contains
+from cayu._owner_cancellation import (
+    absorb_stale_must_cancel,
+    active_signed_count,
+    adjust_active_signed,
+    has_pending_external_cancel,
+    internal_cancel,
+    internal_uncancel,
+)
 from cayu._task_wait import restore_task_cancellation_requests
 from cayu._validation import (
     DurableValueError,
@@ -97,14 +105,18 @@ class _ToolTimeoutOwner:
 
     __slots__ = (
         "_cancellation_baseline",
+        "_entry_pending_cancel",
         "_expired",
         "_external_request_count",
         "_handle",
         "_latest_external_message",
         "_marker",
         "_owned_request_consumed",
+        "_owned_request_uncancelled",
+        "_previous_cancel_message",
         "_request_dispatched",
         "_same_task",
+        "_signed_active",
         "_stops_at",
         "_task",
     )
@@ -121,13 +133,17 @@ class _ToolTimeoutOwner:
             raise RuntimeError("Tool timeout requires an active asyncio task.")
         self._task = task
         self._cancellation_baseline = task.cancelling()
+        self._entry_pending_cancel = has_pending_external_cancel(task)
         self._marker = _ToolTimeoutCancellationMarker()
         self._expired = False
         self._external_request_count = 0
         self._latest_external_message: object | None = None
+        self._previous_cancel_message: object | None = getattr(task, "_cancel_message", None)
         self._request_dispatched = False
         self._same_task = same_task
+        self._signed_active = False
         self._owned_request_consumed = False
+        self._owned_request_uncancelled = False
         loop = asyncio.get_running_loop()
         self._stops_at = loop.time() + timeout_seconds
         self._handle: asyncio.TimerHandle | None = loop.call_later(
@@ -148,18 +164,29 @@ class _ToolTimeoutOwner:
         # contributes no cancellation request for that handoff to subtract.
         if self._task.cancelling() > self._cancellation_baseline:
             return
-        self._request_dispatched = True
-        self._task.cancel(self._marker)
+        if internal_cancel(self._task, self._marker, signed=True):
+            self._request_dispatched = True
+            self._signed_active = True
 
-    def close(self) -> None:
+    def _cancel_handle(self) -> None:
         handle = self._handle
         self._handle = None
         if handle is not None:
             handle.cancel()
 
+    def _release_signed(self) -> None:
+        if self._signed_active:
+            self._signed_active = False
+            adjust_active_signed(self._task, -1)
+
+    def close(self) -> None:
+        self._cancel_handle()
+        self._release_signed()
+
     def consume_request(self) -> None:
         """Remove this owner's request after its timeout callback has fired."""
 
+        self._cancel_handle()
         pending_requests = max(
             self._task.cancelling() - self._cancellation_baseline,
             0,
@@ -172,8 +199,36 @@ class _ToolTimeoutOwner:
         )
         if self._external_request_count > 0:
             self._latest_external_message = getattr(self._task, "_cancel_message", None)
-        if owned_request_is_pending:
-            self._task.uncancel()
+        if (
+            owned_request_is_pending
+            and internal_uncancel(self._task, signed=self._signed_active) > 0
+        ):
+            self._signed_active = False
+            self._owned_request_uncancelled = True
+            if getattr(self._task, "_cancel_message", None) is self._marker:
+                cast("Any", self._task)._cancel_message = self._previous_cancel_message
+        else:
+            self._release_signed()
+
+    async def absorb_stale_cancellation(self) -> None:
+        """Absorb a stale pending delivery left after uncancelling at ``c_0 > 0``."""
+
+        if (
+            self._owned_request_uncancelled
+            and self._external_request_count == 0
+            and not self._entry_pending_cancel
+            and active_signed_count(self._task) == 0
+        ):
+            try:
+                await absorb_stale_must_cancel(self._task)
+            except asyncio.CancelledError:
+                pending_requests = max(
+                    self._task.cancelling() - self._cancellation_baseline,
+                    0,
+                )
+                self._external_request_count = max(pending_requests, 1)
+                self._latest_external_message = getattr(self._task, "_cancel_message", None)
+                raise
 
     def callers_consumed(self, consumed_requests: int) -> int:
         """How many requests a shield consumed beyond this owner's own.
@@ -536,6 +591,19 @@ def durable_output_limit_failure(
     return _execution_outcome(failed, controls)
 
 
+def _timeout_stop_controls(
+    *,
+    timeout_seconds: float | None,
+    run_time_limited: bool,
+) -> dict[str, Any]:
+    if timeout_seconds is None:
+        return {}
+    return {
+        "stopped_by": "run_time_limit" if run_time_limited else "tool_timeout",
+        "stopped_after_seconds": round(timeout_seconds, 3),
+    }
+
+
 def _isolated_failure_outcome(
     *,
     terminal_outcome: str,
@@ -544,6 +612,7 @@ def _isolated_failure_outcome(
     failure_code: str,
     redactor: SecretRedactor,
     cleanup_failure_code: str | None = None,
+    timeout_controls: dict[str, Any] | None = None,
 ) -> ToolExecutionOutcome:
     result, controls = tool_results.terminal_failure_result(
         terminal_outcome=terminal_outcome,
@@ -552,13 +621,15 @@ def _isolated_failure_outcome(
         redactor=redactor,
     )
     structured = dict(result.structured or {})
-    isolated_controls = {
+    isolated_controls: dict[str, Any] = {
         "isolated_tool_failure_code": failure_code,
         "tool_execution_boundary": "posix_process",
         "tool_timeout_strength": "hard_process_deadline",
     }
     if cleanup_failure_code is not None:
         isolated_controls["isolated_tool_cleanup_failure_code"] = cleanup_failure_code
+    if timeout_controls:
+        isolated_controls.update(timeout_controls)
     structured.update(isolated_controls)
     controls.update(isolated_controls)
     return _execution_outcome(
@@ -641,6 +712,10 @@ def _tool_timeout_outcome(
                 is_error=True,
             )
         )
+    stop_controls = _timeout_stop_controls(
+        timeout_seconds=timeout_seconds,
+        run_time_limited=run_time_limited,
+    )
     if type(tool) is ProcessIsolatedTool:
         return _isolated_failure_outcome(
             terminal_outcome="tool_execution_timeout",
@@ -648,6 +723,7 @@ def _tool_timeout_outcome(
             message=message,
             failure_code="hard_process_deadline_exceeded",
             redactor=redactor,
+            timeout_controls=stop_controls,
         )
     result, controls = tool_results.terminal_failure_result(
         terminal_outcome="tool_execution_timeout",
@@ -658,6 +734,7 @@ def _tool_timeout_outcome(
     timeout_controls = {
         "tool_execution_boundary": "in_process",
         "tool_timeout_strength": "cooperative_in_process",
+        **stop_controls,
     }
     structured = dict(result.structured or {})
     structured.update(timeout_controls)
@@ -876,8 +953,8 @@ async def _run_tool(
             try:
                 raw_result = await invoke_registered_tool()
             finally:
-                timer.close()
                 timer.consume_request()
+                await timer.absorb_stale_cancellation()
         else:
 
             async def invoke_tool() -> ToolResult:
@@ -895,8 +972,8 @@ async def _run_tool(
                 # count used to distinguish the deadline from caller control.
                 raw_result = await operation_task
             finally:
-                timer.close()
                 timer.consume_request()
+                await timer.absorb_stale_cancellation()
     except asyncio.CancelledError as exc:
         if timer is None:
             raise
@@ -921,6 +998,10 @@ async def _run_tool(
                 failure_code="process_cleanup_unproven",
                 cleanup_failure_code=cleanup_failure.code,
                 redactor=_active_redactor(redactor),
+                timeout_controls=_timeout_stop_controls(
+                    timeout_seconds=timer_seconds,
+                    run_time_limited=run_time_limited,
+                ),
             )
         if type(tool) is ProcessIsolatedTool and isinstance(
             cleanup_failure,
@@ -933,6 +1014,10 @@ async def _run_tool(
                 failure_code="hard_process_deadline_exceeded",
                 cleanup_failure_code=cleanup_failure.code,
                 redactor=_active_redactor(redactor),
+                timeout_controls=_timeout_stop_controls(
+                    timeout_seconds=timer_seconds,
+                    run_time_limited=run_time_limited,
+                ),
             )
         return _tool_timeout_outcome(
             tool=tool,
@@ -979,6 +1064,14 @@ async def _run_tool(
             failure_code=exc.code,
             cleanup_failure_code=exc.cleanup_code,
             redactor=_active_redactor(redactor),
+            timeout_controls=(
+                _timeout_stop_controls(
+                    timeout_seconds=tool.limits.deadline_seconds,
+                    run_time_limited=False,
+                )
+                if exc.primary_kind == "timeout" and type(tool) is ProcessIsolatedTool
+                else None
+            ),
         )
     except IsolatedToolCleanupUnproven as exc:
         ctx._discard_policy_denials_for(tool)
@@ -998,6 +1091,14 @@ async def _run_tool(
             message="Isolated tool exceeded its hard process deadline.",
             failure_code="hard_process_deadline_exceeded",
             redactor=_active_redactor(redactor),
+            timeout_controls=(
+                _timeout_stop_controls(
+                    timeout_seconds=tool.limits.deadline_seconds,
+                    run_time_limited=False,
+                )
+                if type(tool) is ProcessIsolatedTool
+                else None
+            ),
         )
     except IsolatedToolInvalidOutput as exc:
         ctx._discard_policy_denials_for(tool)
@@ -1452,6 +1553,7 @@ def validate_tool_policy_result(result: ToolPolicyResult) -> ToolPolicyResult:
         metadata=copy_durable_metadata(result.metadata, "metadata"),
         command_denial_code=result.command_denial_code,
         approval_expires_in_seconds=result.approval_expires_in_seconds,
+        replay_after_worker_loss=result.replay_after_worker_loss,
     )
 
 

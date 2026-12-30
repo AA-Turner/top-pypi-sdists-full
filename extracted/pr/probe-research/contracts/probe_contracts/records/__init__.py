@@ -1,6 +1,9 @@
 """Shared domain concepts as classes: the records and the vocabularies their fields use."""
 
-from .artifact import AnchorLevel, Artifact, ArtifactStatus
+from .agent import ActionStatus, Agent, Template
+from .alert import Alert
+from .checkpoint import Checkpoint
+from .cluster import Cluster
 from .command import (
     CLAIM_WITHIN_SECONDS,
     COMMAND_ARGS,
@@ -30,6 +33,15 @@ from .command import (
     StopArgs,
     WatchArgs,
 )
+from .computer import Computer
+from .data import Data, IdentityStrength, SourceKind, SourceProvider
+from .decision import (
+    Decision,
+    DecisionActorKind,
+    DecisionEffect,
+    DecisionTargetType,
+    DecisionWriter,
+)
 from .edit import (
     EDIT_OP_ARGS,
     DisplayText,
@@ -51,38 +63,93 @@ from .edit import (
     ShiftStepArgs,
     ShiftTimeArgs,
 )
-from .experiment import Experiment
-from .lineage import LineageEntityType, LineageRelation
-from .metric_point import MetricNonFinite, MetricPoint
-from .plan import PLAN_STAGE_KEY_PATTERN, PlanStageStatus
+from .experiment import Experiment, ExperimentOutcome
+from .field_facts import (
+    OPEN_FIELD,
+    PUBLIC_OPEN_FIELD,
+    Column,
+    FieldFacts,
+    Key,
+    Unit,
+    ValueType,
+    Worked,
+    get_field_facts,
+)
+from .file import AnchorLevel, Artifact, ArtifactKind, ArtifactStatus, File, FileDisk, FileStorage
+from .gpu import Gpu
+from .integration import Integration, MirrorSource
+from .job import Job, JobPhase
+from .machine import Machine
+from .member import Member
+from .message import Message, MessageState, SenderKind
+from .metric import Metric, MetricGoal, MetricNonFinite, MetricPoint
+from .note import Note, NoteKind
+from .pane import Pane
+from .paper import Paper, PaperLineageState
+from .plan import (
+    PLAN_STAGE_KEY_PATTERN,
+    Plan,
+    PlanLinkRole,
+    PlanRecordKind,
+    PlanStageStatus,
+    PlanState,
+    PlanStatusSource,
+)
 from .project import Project, ProjectKind
 from .records import Record
+from .relation import LineageEntityType, LineageRelation, Relation, RelationEnd, UseRole
 from .run import (
+    ENDED_RUN_STATUSES,
+    FAILED_RUN_STATUSES,
     OPEN_RUN_STATUSES,
+    RUN_STATUS_GROUP_WORDS,
+    RUN_STATUS_GROUPS,
     WAITING_AGAIN_STATUSES,
+    WAITING_AGAIN_WORD,
     ParentRelation,
     Run,
     RunCounts,
     RunStatus,
+    RunStatusGroup,
     RunType,
+    get_run_status_word,
 )
+from .session import Session
 from .span import Span
+from .summary import Summary
+from .team import Team
+from .thread import Thread
+from .view import View
 
 __all__ = [
     "CLAIM_WITHIN_SECONDS",
     "COMMAND_ARGS",
     "EDIT_OP_ARGS",
+    "ENDED_RUN_STATUSES",
+    "FAILED_RUN_STATUSES",
+    "OPEN_FIELD",
     "OPEN_RUN_STATUSES",
     "PLAN_STAGE_KEY_PATTERN",
+    "PUBLIC_OPEN_FIELD",
     "RUN_KINDS",
+    "RUN_STATUS_GROUPS",
+    "RUN_STATUS_GROUP_WORDS",
     "SAMPLE_KINDS",
     "WAITING_AGAIN_STATUSES",
+    "WAITING_AGAIN_WORD",
     "WATCH_SECONDS",
+    "ActionStatus",
+    "Agent",
+    "Alert",
     "AnchorLevel",
     "Artifact",
+    "ArtifactKind",
     "ArtifactStatus",
     "CancelArgs",
+    "Checkpoint",
     "CheckpointArgs",
+    "Cluster",
+    "Column",
     "Command",
     "CommandAnswer",
     "CommandAsk",
@@ -94,8 +161,15 @@ __all__ = [
     "CommandOut",
     "CommandState",
     "CommandWriter",
+    "Computer",
     "ConfigArgs",
     "CustomArgs",
+    "Data",
+    "Decision",
+    "DecisionActorKind",
+    "DecisionEffect",
+    "DecisionTargetType",
+    "DecisionWriter",
     "DisplayText",
     "EditActorKind",
     "EditCounts",
@@ -104,18 +178,48 @@ __all__ = [
     "EditState",
     "EditTarget",
     "Experiment",
+    "ExperimentOutcome",
+    "FieldFacts",
+    "File",
+    "FileDisk",
+    "FileStorage",
+    "Gpu",
     "HideArgs",
+    "IdentityStrength",
+    "Integration",
+    "Job",
+    "JobPhase",
+    "Key",
     "LineageEntityType",
     "LineageRelation",
+    "Machine",
+    "Member",
+    "Message",
+    "MessageState",
+    "Metric",
+    "MetricGoal",
     "MetricNonFinite",
     "MetricPoint",
+    "MirrorSource",
     "MoveSeriesArgs",
+    "Note",
+    "NoteKind",
+    "Pane",
+    "Paper",
+    "PaperLineageState",
     "ParentRelation",
     "PauseArgs",
+    "Plan",
+    "PlanLinkRole",
+    "PlanRecordKind",
     "PlanStageStatus",
+    "PlanState",
+    "PlanStatusSource",
     "Project",
     "ProjectKind",
     "Record",
+    "Relation",
+    "RelationEnd",
     "RenameArgs",
     "ResumeArgs",
     "RetryArgs",
@@ -126,14 +230,30 @@ __all__ = [
     "RunCounts",
     "RunEdit",
     "RunStatus",
+    "RunStatusGroup",
     "RunType",
     "ScaleArgs",
+    "SenderKind",
+    "Session",
     "SetConfigArgs",
     "SetDisplayArgs",
     "SetPassMarkArgs",
     "ShiftStepArgs",
     "ShiftTimeArgs",
+    "SourceKind",
+    "SourceProvider",
     "Span",
     "StopArgs",
+    "Summary",
+    "Team",
+    "Template",
+    "Thread",
+    "Unit",
+    "UseRole",
+    "ValueType",
+    "View",
     "WatchArgs",
+    "Worked",
+    "get_field_facts",
+    "get_run_status_word",
 ]

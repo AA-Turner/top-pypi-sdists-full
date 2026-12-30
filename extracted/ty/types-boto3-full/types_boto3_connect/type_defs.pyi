@@ -108,6 +108,7 @@ from .literals import (
     EvaluationSuggestedAnswerStatusType,
     EvaluationTranscriptTypeType,
     EvaluationTypeType,
+    EventPositionType,
     EventSourceNameType,
     ExecutionRecordStatusType,
     FailureReasonCodeType,
@@ -136,6 +137,7 @@ from .literals import (
     MetricFilterBooleanConditionComparisonType,
     MetricFilterNumberConditionComparisonType,
     MetricFilterStringConditionComparisonType,
+    MetricResultTypeType,
     MetricStatusType,
     MetricThresholdComparisonType,
     MetricTypeType,
@@ -186,6 +188,7 @@ from .literals import (
     ReferenceStatusType,
     ReferenceTypeType,
     RehydrationTypeType,
+    RelationshipCardinalityType,
     ResponseModeType,
     RoutingCriteriaStepStatusType,
     RulePublishStatusType,
@@ -257,6 +260,9 @@ __all__ = (
     "AgentsCriteriaOutputTypeDef",
     "AgentsCriteriaTypeDef",
     "AgentsCriteriaUnionTypeDef",
+    "AggregateReductionOutputTypeDef",
+    "AggregateReductionTypeDef",
+    "AggregateReductionUnionTypeDef",
     "AiAgentInfoTypeDef",
     "AiAgentInputTypeDef",
     "AiAgentSearchCriteriaTypeDef",
@@ -900,6 +906,7 @@ __all__ = (
     "EvaluationTranscriptPointOfInterestTypeDef",
     "EvaluationTypeDef",
     "EvaluatorUserUnionTypeDef",
+    "EventAggregateTypeDef",
     "EventBridgeActionDefinitionTypeDef",
     "ExecutionRecordTypeDef",
     "ExpiryTypeDef",
@@ -1259,9 +1266,11 @@ __all__ = (
     "MetricFilterBooleanConditionTypeDef",
     "MetricFilterNumberConditionOutputTypeDef",
     "MetricFilterNumberConditionTypeDef",
+    "MetricFilterNumberConditionUnionTypeDef",
     "MetricFilterOutputTypeDef",
     "MetricFilterStringConditionOutputTypeDef",
     "MetricFilterStringConditionTypeDef",
+    "MetricFilterStringConditionUnionTypeDef",
     "MetricFilterTypeDef",
     "MetricFilterV2OutputTypeDef",
     "MetricFilterV2TypeDef",
@@ -1412,6 +1421,18 @@ __all__ = (
     "RedactionConfigurationTypeDef",
     "ReferenceSummaryTypeDef",
     "ReferenceTypeDef",
+    "RelatedEventSourceAttributeConditionOutputTypeDef",
+    "RelatedEventSourceAttributeConditionTypeDef",
+    "RelatedEventSourceAttributeConditionUnionTypeDef",
+    "RelatedEventSourceConditionOutputTypeDef",
+    "RelatedEventSourceConditionTypeDef",
+    "RelatedEventSourceConditionUnionTypeDef",
+    "RelatedEventSourceOutputTypeDef",
+    "RelatedEventSourceTypeDef",
+    "RelatedEventSourceUnionTypeDef",
+    "RelationshipCardinalityReductionOutputTypeDef",
+    "RelationshipCardinalityReductionTypeDef",
+    "RelationshipCardinalityReductionUnionTypeDef",
     "ReleasePhoneNumberRequestTypeDef",
     "ReplicateInstanceRequestTypeDef",
     "ReplicateInstanceResponseTypeDef",
@@ -1585,6 +1606,7 @@ __all__ = (
     "SignInConfigTypeDef",
     "SignInConfigUnionTypeDef",
     "SignInDistributionTypeDef",
+    "SingleEventSelectionTypeDef",
     "SingleSelectQuestionAutomationRuleOutputTypeDef",
     "SingleSelectQuestionAutomationRuleTypeDef",
     "SingleSelectQuestionAutomationRuleUnionTypeDef",
@@ -1977,6 +1999,11 @@ class AgentsCriteriaOutputTypeDef(TypedDict):
 
 class AgentsCriteriaTypeDef(TypedDict):
     AgentIds: NotRequired[Sequence[str]]
+
+class EventAggregateTypeDef(TypedDict):
+    MetricName: str
+    Alias: str
+    Stat: str
 
 class AiAgentInfoTypeDef(TypedDict):
     AiUseCase: NotRequired[AiUseCaseType]
@@ -4861,6 +4888,10 @@ class VoicemailRecordingReferenceTypeDef(TypedDict):
     Status: NotRequired[ReferenceStatusType]
     Arn: NotRequired[str]
 
+class SingleEventSelectionTypeDef(TypedDict):
+    SelectedPosition: EventPositionType
+    PositionAttribute: NotRequired[str]
+
 class ReleasePhoneNumberRequestTypeDef(TypedDict):
     PhoneNumberId: str
     ClientToken: NotRequired[str]
@@ -6073,6 +6104,12 @@ class MatchCriteriaOutputTypeDef(TypedDict):
 
 AgentsCriteriaUnionTypeDef = Union[AgentsCriteriaTypeDef, AgentsCriteriaOutputTypeDef]
 
+class AggregateReductionOutputTypeDef(TypedDict):
+    Aggregates: list[EventAggregateTypeDef]
+
+class AggregateReductionTypeDef(TypedDict):
+    Aggregates: Sequence[EventAggregateTypeDef]
+
 class WisdomInfoTypeDef(TypedDict):
     SessionArn: NotRequired[str]
     AiAgents: NotRequired[list[AiAgentInfoTypeDef]]
@@ -6537,12 +6574,14 @@ class MetricSearchCriteriaPaginatorTypeDef(TypedDict):
     AndConditions: NotRequired[Sequence[Mapping[str, Any]]]
     StringCondition: NotRequired[StringConditionTypeDef]
     BooleanCondition: NotRequired[BooleanConditionTypeDef]
+    DateTimeCondition: NotRequired[DateTimeConditionTypeDef]
 
 class MetricSearchCriteriaTypeDef(TypedDict):
     OrConditions: NotRequired[Sequence[Mapping[str, Any]]]
     AndConditions: NotRequired[Sequence[Mapping[str, Any]]]
     StringCondition: NotRequired[StringConditionTypeDef]
     BooleanCondition: NotRequired[BooleanConditionTypeDef]
+    DateTimeCondition: NotRequired[DateTimeConditionTypeDef]
 
 CaseSlaConfigurationOutputTypeDef = TypedDict(
     "CaseSlaConfigurationOutputTypeDef",
@@ -7877,12 +7916,25 @@ class ListWorkspacesResponseTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
     NextToken: NotRequired[str]
 
+MetricFilterNumberConditionUnionTypeDef = Union[
+    MetricFilterNumberConditionTypeDef, MetricFilterNumberConditionOutputTypeDef
+]
+
 class MetricFilterOutputTypeDef(TypedDict):
     MetricFilterKey: str
     Negate: NotRequired[bool]
     NumberCondition: NotRequired[MetricFilterNumberConditionOutputTypeDef]
     StringCondition: NotRequired[MetricFilterStringConditionOutputTypeDef]
     BooleanCondition: NotRequired[MetricFilterBooleanConditionTypeDef]
+
+class RelatedEventSourceAttributeConditionOutputTypeDef(TypedDict):
+    NumberCondition: NotRequired[MetricFilterNumberConditionOutputTypeDef]
+    StringCondition: NotRequired[MetricFilterStringConditionOutputTypeDef]
+    BooleanCondition: NotRequired[MetricFilterBooleanConditionTypeDef]
+
+MetricFilterStringConditionUnionTypeDef = Union[
+    MetricFilterStringConditionTypeDef, MetricFilterStringConditionOutputTypeDef
+]
 
 class MetricFilterTypeDef(TypedDict):
     MetricFilterKey: str
@@ -8342,6 +8394,12 @@ class AttributeConditionOutputTypeDef(TypedDict):
 
 class MatchCriteriaTypeDef(TypedDict):
     AgentsCriteria: NotRequired[AgentsCriteriaUnionTypeDef]
+
+class RelationshipCardinalityReductionOutputTypeDef(TypedDict):
+    SingleEventSelection: NotRequired[SingleEventSelectionTypeDef]
+    AggregateReduction: NotRequired[AggregateReductionOutputTypeDef]
+
+AggregateReductionUnionTypeDef = Union[AggregateReductionTypeDef, AggregateReductionOutputTypeDef]
 
 class SearchEmailAddressesResponseTypeDef(TypedDict):
     EmailAddresses: list[EmailAddressMetadataTypeDef]
@@ -8936,6 +8994,15 @@ class CalculationComponentOutputTypeDef(TypedDict):
     MetricId: NotRequired[str]
     MetricFilters: NotRequired[list[MetricFilterOutputTypeDef]]
 
+class RelatedEventSourceConditionOutputTypeDef(TypedDict):
+    Attribute: str
+    Condition: RelatedEventSourceAttributeConditionOutputTypeDef
+
+class RelatedEventSourceAttributeConditionTypeDef(TypedDict):
+    NumberCondition: NotRequired[MetricFilterNumberConditionUnionTypeDef]
+    StringCondition: NotRequired[MetricFilterStringConditionUnionTypeDef]
+    BooleanCondition: NotRequired[MetricFilterBooleanConditionTypeDef]
+
 class CalculationComponentTypeDef(TypedDict):
     Alias: str
     MetricName: NotRequired[str]
@@ -9347,6 +9414,10 @@ class ExpressionPaginatorTypeDef(TypedDict):
     NotAttributeCondition: NotRequired[AttributeConditionOutputTypeDef]
 
 MatchCriteriaUnionTypeDef = Union[MatchCriteriaTypeDef, MatchCriteriaOutputTypeDef]
+
+class RelationshipCardinalityReductionTypeDef(TypedDict):
+    SingleEventSelection: NotRequired[SingleEventSelectionTypeDef]
+    AggregateReduction: NotRequired[AggregateReductionUnionTypeDef]
 
 class ListAttachedFilesConfigurationsResponseTypeDef(TypedDict):
     AttachedFilesConfigurations: list[AttachedFilesConfigurationSummaryTypeDef]
@@ -9838,6 +9909,18 @@ class MetricCalculationOutputTypeDef(TypedDict):
     CalculationComponents: list[CalculationComponentOutputTypeDef]
     Calculation: str
 
+class RelatedEventSourceOutputTypeDef(TypedDict):
+    Alias: str
+    Relationship: str
+    ParentAlias: NotRequired[str]
+    RelationshipCardinality: NotRequired[RelationshipCardinalityType]
+    Conditions: NotRequired[list[RelatedEventSourceConditionOutputTypeDef]]
+    RelationshipCardinalityReduction: NotRequired[RelationshipCardinalityReductionOutputTypeDef]
+
+RelatedEventSourceAttributeConditionUnionTypeDef = Union[
+    RelatedEventSourceAttributeConditionTypeDef, RelatedEventSourceAttributeConditionOutputTypeDef
+]
+
 class MetricCalculationTypeDef(TypedDict):
     CalculationComponents: Sequence[CalculationComponentTypeDef]
     Calculation: str
@@ -9848,6 +9931,7 @@ AnalyticsMetricExpressionComponentUnionTypeDef = Union[
 MetricV2UnionTypeDef = Union[MetricV2TypeDef, MetricV2OutputTypeDef]
 
 class MetricResultV2TypeDef(TypedDict):
+    MetricResultType: NotRequired[MetricResultTypeType]
     Dimensions: NotRequired[dict[str, str]]
     MetricInterval: NotRequired[MetricIntervalTypeDef]
     Collections: NotRequired[list[MetricDataV2TypeDef]]
@@ -10044,6 +10128,10 @@ class AttributeConditionTypeDef(TypedDict):
     Range: NotRequired[RangeTypeDef]
     MatchCriteria: NotRequired[MatchCriteriaUnionTypeDef]
     ComparisonOperator: NotRequired[str]
+
+RelationshipCardinalityReductionUnionTypeDef = Union[
+    RelationshipCardinalityReductionTypeDef, RelationshipCardinalityReductionOutputTypeDef
+]
 
 class AnalyticsWidgetMetricConfigurationOutputTypeDef(TypedDict):
     Metrics: list[AnalyticsWidgetMetricOutputTypeDef]
@@ -10376,6 +10464,7 @@ MetricDefinitionTypeDef = TypedDict(
         "SupportedStats": NotRequired[list[str]],
         "DefaultStat": NotRequired[str],
         "PrimaryEventSource": NotRequired[str],
+        "RelatedEventSources": NotRequired[list[RelatedEventSourceOutputTypeDef]],
         "PrimaryEventSourceEffectiveTimestampType": NotRequired[str],
         "CreatedTime": NotRequired[datetime],
         "CreatedUser": NotRequired[CreatedByInfoTypeDef],
@@ -10385,6 +10474,11 @@ MetricDefinitionTypeDef = TypedDict(
         "Tags": NotRequired[dict[str, str]],
     },
 )
+
+class RelatedEventSourceConditionTypeDef(TypedDict):
+    Attribute: str
+    Condition: RelatedEventSourceAttributeConditionUnionTypeDef
+
 MetricCalculationUnionTypeDef = Union[MetricCalculationTypeDef, MetricCalculationOutputTypeDef]
 
 class AnalyticsMetricDefinitionTypeDef(TypedDict):
@@ -10400,10 +10494,11 @@ class AnalyticsMetricDefinitionTypeDef(TypedDict):
 
 class GetMetricDataV2RequestTypeDef(TypedDict):
     ResourceArn: str
-    StartTime: TimestampTypeDef
-    EndTime: TimestampTypeDef
     Filters: Sequence[FilterV2TypeDef]
     Metrics: Sequence[MetricV2UnionTypeDef]
+    StartTime: NotRequired[TimestampTypeDef]
+    EndTime: NotRequired[TimestampTypeDef]
+    SnapshotTimes: NotRequired[Sequence[TimestampTypeDef]]
     Interval: NotRequired[IntervalDetailsTypeDef]
     Groupings: NotRequired[Sequence[str]]
     NextToken: NotRequired[str]
@@ -10683,24 +10778,9 @@ class SearchMetricsResponseTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
     NextToken: NotRequired[str]
 
-class CreateMetricRequestTypeDef(TypedDict):
-    InstanceId: str
-    Name: str
-    MetricCalculation: MetricCalculationUnionTypeDef
-    Unit: MetricUnitType
-    Status: NotRequired[MetricStatusType]
-    ClientToken: NotRequired[str]
-    Description: NotRequired[str]
-    PositiveTrendIndicator: NotRequired[TrendIndicatorType]
-    Tags: NotRequired[Mapping[str, str]]
-
-class UpdateMetricContentRequestTypeDef(TypedDict):
-    InstanceId: str
-    MetricId: str
-    MetricCalculation: NotRequired[MetricCalculationUnionTypeDef]
-    Unit: NotRequired[MetricUnitType]
-    PositiveTrendIndicator: NotRequired[TrendIndicatorType]
-
+RelatedEventSourceConditionUnionTypeDef = Union[
+    RelatedEventSourceConditionTypeDef, RelatedEventSourceConditionOutputTypeDef
+]
 AnalyticsMetricDefinitionUnionTypeDef = Union[
     AnalyticsMetricDefinitionTypeDef, AnalyticsMetricDefinitionOutputTypeDef
 ]
@@ -10959,6 +11039,14 @@ class RuleActionTypeDef(TypedDict):
     ExtractInformationAction: NotRequired[ExtractInformationActionDefinitionUnionTypeDef]
     SendInAppNotificationAction: NotRequired[SendInAppNotificationActionDefinitionUnionTypeDef]
 
+class RelatedEventSourceTypeDef(TypedDict):
+    Alias: str
+    Relationship: str
+    ParentAlias: NotRequired[str]
+    RelationshipCardinality: NotRequired[RelationshipCardinalityType]
+    Conditions: NotRequired[Sequence[RelatedEventSourceConditionUnionTypeDef]]
+    RelationshipCardinalityReduction: NotRequired[RelationshipCardinalityReductionUnionTypeDef]
+
 class AnalyticsWidgetMetricTypeDef(TypedDict):
     MetricDefinition: AnalyticsMetricDefinitionUnionTypeDef
     DisplayProperties: NotRequired[str]
@@ -11041,6 +11129,7 @@ class EvaluationTypeDef(TypedDict):
     SourceValues: NotRequired[list[EvaluationResolvedSourceTypeDef]]
 
 RuleActionUnionTypeDef = Union[RuleActionTypeDef, RuleActionOutputTypeDef]
+RelatedEventSourceUnionTypeDef = Union[RelatedEventSourceTypeDef, RelatedEventSourceOutputTypeDef]
 
 class AnalyticsWidgetMetricConfigurationTypeDef(TypedDict):
     Metrics: Sequence[AnalyticsWidgetMetricTypeDef]
@@ -11101,6 +11190,28 @@ class UpdateRuleRequestTypeDef(TypedDict):
     Actions: Sequence[RuleActionUnionTypeDef]
     PublishStatus: RulePublishStatusType
     PreEvaluationFilters: NotRequired[PreEvaluationFiltersUnionTypeDef]
+
+class CreateMetricRequestTypeDef(TypedDict):
+    InstanceId: str
+    Name: str
+    MetricCalculation: MetricCalculationUnionTypeDef
+    Unit: MetricUnitType
+    Status: NotRequired[MetricStatusType]
+    RelatedEventSources: NotRequired[Sequence[RelatedEventSourceUnionTypeDef]]
+    PrimaryEventSource: NotRequired[str]
+    ClientToken: NotRequired[str]
+    Description: NotRequired[str]
+    PositiveTrendIndicator: NotRequired[TrendIndicatorType]
+    Tags: NotRequired[Mapping[str, str]]
+
+class UpdateMetricContentRequestTypeDef(TypedDict):
+    InstanceId: str
+    MetricId: str
+    MetricCalculation: NotRequired[MetricCalculationUnionTypeDef]
+    Unit: NotRequired[MetricUnitType]
+    PositiveTrendIndicator: NotRequired[TrendIndicatorType]
+    RelatedEventSources: NotRequired[Sequence[RelatedEventSourceUnionTypeDef]]
+    PrimaryEventSource: NotRequired[str]
 
 AnalyticsWidgetMetricConfigurationUnionTypeDef = Union[
     AnalyticsWidgetMetricConfigurationTypeDef, AnalyticsWidgetMetricConfigurationOutputTypeDef

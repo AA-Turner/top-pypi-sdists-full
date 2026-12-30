@@ -1508,14 +1508,10 @@ from cayu.storage import KnowledgeAccessScope, KnowledgeStore
 from configuration.settings import configured_data_volume
 
 _PROJECT_ROOT = Path(__file__).parents[1]
-_LOCAL_ENVIRONMENT_IDENTITY = (
-    ExecutionProfileBehaviorIdentity(
-        name="__PROJECT_NAME__.standard.local_environment",
-        behavior_version="1",
-        implementation_version="1",
-    )
-    if __RECOVERY_ENABLED__
-    else None
+_LOCAL_ENVIRONMENT_IDENTITY = ExecutionProfileBehaviorIdentity(
+    name="__PROJECT_NAME__.standard.local_environment",
+    behavior_version="1",
+    implementation_version="1",
 )
 
 
@@ -2571,7 +2567,7 @@ def convention_files(
 ) -> dict[str, str]:
     """Return the complete architecture overlay for one normalized plan."""
 
-    from cayu.knowledge.upkeep import KNOWLEDGE_UPKEEP_PROMPT
+    from cayu.knowledge.upkeep import KNOWLEDGE_REMEMBER_PROMPT, KNOWLEDGE_UPKEEP_PROMPT
 
     selected = set(plan.capabilities)
     removed = removed_capability_files(plan)
@@ -2595,6 +2591,11 @@ def convention_files(
                 "is only a pending proposal until reviewed."
             )
             # Written out: `cayu check` proves only literal prompt parts free of side effects.
+            # With organizations, a note waiting for review is shown to the organization's other
+            # members, whatever the conversation's sharing choice, so saving unasked is left for
+            # the project to add.
+            if "organizations" not in selected:
+                capability_prompts.append(KNOWLEDGE_REMEMBER_PROMPT)
             capability_prompts.append(KNOWLEDGE_UPKEEP_PROMPT)
         if "human-input" in selected:
             capability_prompts.append(

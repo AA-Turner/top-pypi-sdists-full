@@ -25,6 +25,7 @@ if TYPE_CHECKING:
         TaskGroupEvent,
         TaskGroupInvocationObligation,
         TaskGroupQuiescenceResolution,
+        TaskGroupQuiescenceStatus,
         TaskGroupSnapshot,
     )
     from cayu.tasks.handler_cancellation import TaskStopRequest
@@ -125,6 +126,7 @@ from cayu.tasks.queries import (
 )
 from cayu.tasks.records import (
     Task,
+    TaskClaimLost,
     TaskSessionClosureClaim,
     TaskStatus,
 )
@@ -302,6 +304,22 @@ class TaskStore(ABC):
         """Read bounded, ordered, task-store-owned group evidence."""
         raise NotImplementedError("This TaskStore does not support task groups.")
 
+    async def list_task_groups(
+        self,
+        *,
+        quiescence_statuses: Sequence[TaskGroupQuiescenceStatus] | None = None,
+        after_group_id: str | None = None,
+        limit: int = 100,
+    ) -> list[TaskGroupSnapshot]:
+        """Read an ordered bounded page of task group snapshots."""
+        raise NotImplementedError("This TaskStore does not support listing task groups.")
+
+    async def find_task_group_id(self, task_id: str) -> str | None:
+        """Return the task group ID containing ``task_id``, if any."""
+        if not self.supports_task_groups:
+            return None
+        raise NotImplementedError("This TaskStore does not support task group lookup.")
+
     async def create_task_graph(self, request: TaskGraphCreate) -> TaskGraphCreationReceipt:
         """Atomically admit a bounded graph, or replay its exact creation receipt.
 
@@ -321,6 +339,8 @@ class TaskStore(ABC):
         """Read one bounded page of durable, task-store-owned graph events."""
         raise NotImplementedError("This TaskStore does not support task graphs.")
 
+    # ``release_task`` keeps its ``status_reason``, and ``claim_task`` clears it.
+    supports_release_reasons: ClassVar[bool] = False
     supports_task_scheduling: ClassVar[bool] = False
     # True when lease_clock reads the clock this store decides lease expiry by.
     supports_lease_clock: ClassVar[bool] = False
@@ -387,8 +407,13 @@ class TaskStore(ABC):
         policy: DurableWorkerDemandPolicy,
         *,
         clock: Callable[[], float],
+        application: object | None = None,
     ) -> DurableWorkerPoller:
-        """Join the fair active-poller group for one exact claim-filter cohort."""
+        """Join the fair active-poller group for one exact claim-filter cohort.
+
+        A cohort shares its claims out among its workers, so each of them must be able to
+        run what another one would. Workers that differ by ``application`` don't share.
+        """
 
         copied_queries = tuple(copy_task_query(query) for query in queries)
         if not copied_queries:
@@ -396,6 +421,7 @@ class TaskStore(ABC):
         for query in copied_queries:
             _ensure_claim_query_supported(query)
         cohort_key = (
+            application,
             policy,
             tuple(
                 sorted(
@@ -1563,8 +1589,19 @@ class TaskStore(ABC):
 
         raise NotImplementedError("This TaskStore does not support keys for active tasks.")
 
+    async def load_blocking_task(self, task: Task, *, _access_bounds=None) -> Task | None:
+        """The task that a ``pending`` one waits for because of its ``concurrency_key``.
+
+        That is the one a worker holds the key for. Without one, for a queued dispatch, it
+        is the earliest unfinished dispatch of the same session, in any queue: that one is
+        claimed first. ``None`` when nothing holds ``task`` up, and also from a store that
+        doesn't implement this.
+        """
+
+        return None
+
     async def save_task_series(
-        self, series: TaskSeries, *, requeue: bool = False
+        self, series: TaskSeries, *, requeue: bool = False, withdraw_due: bool = False
     ) -> TaskSeriesState:
         """Store ``series`` (replacing its definition if it exists) and queue its next occurrence.
 
@@ -1580,8 +1617,13 @@ class TaskStore(ABC):
         transaction, a queued occurrence that isn't due yet and isn't what the
         definition would queue from now is cancelled (``error["code"]``
         ``task_series_occurrence_withdrawn``), and an active series gets the
-        definition's first occurrence after now. One that is due, claimed, running or
-        on hold is kept, and the series follows the new definition when it ends. The
+        definition's first occurrence after now. By default, one that is due, claimed,
+        running or on hold is kept, and the series follows the new definition when it
+        ends. With ``withdraw_due=True`` (which requires ``requeue=True`` and raises
+        ``ValueError`` without it), a due occurrence no worker ever claimed is also
+        withdrawn when its time isn't on the new timetable; one whose time the new
+        timetable still has stays even when only the task template changed, and one
+        that was claimed, given back by a worker or put on hold stays as it is. The
         new occurrence never reuses a cancelled one's task id. Nothing is written when
         neither the definition nor the queued occurrence would change.
         """
@@ -1614,14 +1656,17 @@ class TaskStore(ABC):
         raise NotImplementedError("This TaskStore does not support task series.")
 
     async def reconcile_task_series(
-        self, wanted: tuple[TaskSeries, ...], *, prefix: str
+        self, wanted: tuple[TaskSeries, ...], *, prefix: str, withdraw_due: bool = False
     ) -> TaskSeriesReconciliation:
         """Store ``wanted`` and retire every other series whose id starts with ``prefix``.
 
         Call :func:`cayu.tasks.reconcile_task_series`, which checks the arguments. One
-        transaction saves each wanted series as ``save_task_series(requeue=True)`` does
-        and deletes the others as ``delete_task_series(withdraw_queued=True)`` does.
-        Calls for one prefix must run one after the other.
+        transaction saves each wanted series as
+        ``save_task_series(requeue=True, withdraw_due=withdraw_due)`` does and deletes
+        the others as ``delete_task_series(withdraw_queued=True)`` does, also
+        withdrawing a retired series' due unclaimed occurrence when
+        ``withdraw_due=True``. ``withdrawn`` lists every occurrence task id this call
+        cancelled. Calls for one prefix must run one after the other.
         """
 
         raise NotImplementedError("This TaskStore does not reconcile task series.")
@@ -1707,6 +1752,31 @@ class TaskStore(ABC):
         """Return store-authoritative elapsed evidence without releasing ownership."""
 
         raise NotImplementedError("This TaskStore does not support task retry deadlines.")
+
+    async def inspect_task_retry_dispatch(
+        self,
+        task_id: str,
+        worker_id: str,
+        *,
+        claim_generation: int,
+    ) -> tuple[Task, bool]:
+        """Return the current claim and whether the retry deadline elapsed.
+
+        Native stores inspect both under one lock. Stores that implement only the
+        deadline read must also refresh cancellation before execution entry.
+        """
+        elapsed = await self.task_retry_deadline_elapsed(
+            task_id, worker_id, claim_generation=claim_generation
+        )
+        task = await self.load_task(task_id)
+        if (
+            task is None
+            or task.worker_id != worker_id
+            or task.claim_generation != claim_generation
+            or task.lease_expires_at is None
+        ):
+            raise TaskClaimLost("The retry attempt lost its claim during dispatch inspection.")
+        return task, elapsed
 
     @abstractmethod
     async def cancel_task(
@@ -1844,15 +1914,17 @@ class TaskStore(ABC):
         """Atomically requeue a restartable task fenced after its worker was lost.
 
         Require the exact fenced claim the request names, an expired lease by
-        the store's clock, an ordinary task without a session, created with
-        ``restartable=True``, a fence that worker loss left rather than an
-        explicit cancellation request, and fewer restarts after worker loss than
-        its cap (the task's ``max_restarts``, else the request's). Past the cap,
-        raise ``TaskRestartLimitReached`` and change nothing. When
-        ``restart_history`` already holds this request's evidence for the same
-        claim, return the task unchanged. Otherwise return the
-        task to ``pending`` with ``restart_count`` one higher and a restart
-        record appended to ``restart_history``, preserving identity and input.
+        the store's clock (unless the worker holding that exact claim supplies
+        its ``claim_generation``, which must then match the stored claim), an
+        ordinary task without a session, created with ``restartable=True``, a
+        fence that worker loss left rather than an explicit cancellation
+        request, and fewer restarts after worker loss than its cap (the task's
+        ``max_restarts``, else the request's). Past the cap, raise
+        ``TaskRestartLimitReached`` and change nothing. When ``restart_history``
+        already holds this request's evidence for the same claim, return the
+        task unchanged. Otherwise return the task to ``pending`` with
+        ``restart_count`` one higher and a restart record appended to
+        ``restart_history``, preserving identity and input.
         """
         raise NotImplementedError(
             "This task store does not support restarting tasks after worker loss."
@@ -1867,8 +1939,12 @@ class TaskStore(ABC):
         lease_expires_at: datetime | None = None,
         claim_generation: int | None = None,
         defer_seconds: float | None = None,
+        status_reason: str | None = None,
     ) -> Task:
         """Release the live claim ``claim_generation`` names back to pending.
+
+        ``status_reason`` says why the task waits, for whoever looks at it. The next claim
+        clears it. A store that keeps it sets ``supports_release_reasons``.
 
         With a positive finite ``defer_seconds``, require the generation and
         an ordinary unattached restartable task without a managed schedule.

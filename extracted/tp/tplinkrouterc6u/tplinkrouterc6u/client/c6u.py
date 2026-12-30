@@ -38,6 +38,8 @@ from tplinkrouterc6u.common.dataclass import (
     RouterPortStatus,
     QoSSettings,
     SecuritySettings,
+    RebootSchedule,
+    AutoUpgrade,
 )
 from tplinkrouterc6u.common.exception import ClientException, ClientError, SessionExpired
 from tplinkrouterc6u.client_abstract import AbstractRouter
@@ -203,7 +205,9 @@ class TplinkEncryption(TplinkRequest):
         try:
             self._request_pwd()
             return True
-        except ClientException:
+        except Exception:
+            # Transport failures from login?form=keys, including a malformed
+            # status line, mean this LuCI probe did not match.
             return False
 
     def authorize(self) -> None:
@@ -350,6 +354,9 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         self._internet_status = True
         # None until the first probe, then True for supported or False to skip.
         self._easymesh: bool | None = None
+        # AXE75 firmware omits get_mesh_device_list_all and lists satellites with
+        # mesh_sclient_list_all. None until that fallback is probed.
+        self._easymesh_sclient_list: bool | None = None
         self._onemesh: bool | None = None
         # None until a vpn_user_list write succeeds, then 'flat' or 'envelope'.
         # BE550 accepts the flat fields; some firmwares still want the LuCI old/new envelope.
@@ -365,6 +372,7 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         self._url_internet_status = 'admin/status?form=internet'
         self._url_smart_network = 'admin/smart_network?form=game_accelerator&operation=loadDevice'
         self._url_easymesh_device_list = 'admin/easymesh_network?form=get_mesh_device_list_all&operation=read'
+        self._url_easymesh_sclient_list = 'admin/easymesh_network?form=mesh_sclient_list_all&operation=read'
         self._url_easymesh_sclient_detail = 'admin/easymesh_network?form=mesh_sclient_detail&operation=read'
         self._url_easymesh_device_manage = 'admin/easymesh_network?form=available_mesh_device_manage'
         self._url_onemesh_topology = 'admin/onemesh_network?form=mesh_topology&operation=read'
@@ -391,6 +399,8 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         self._url_device_isolation_list = 'admin/iot_security?form=isolated_list'
         self._url_led = 'admin/ledgeneral?form=setting'
         self._url_led_night_mode = 'admin/ledpm?form=setting'
+        self._url_reboot_schedule = 'admin/reboot?form=set'
+        self._url_auto_upgrade = 'admin/firmware?form=auto_upgrade'
         self._url_parental_owner_list = 'admin/smart_network?form=patrol_owner_list'
         self._url_parental_owner_block = 'admin/smart_network?form=patrol_owner_block'
         referer = '{}/webpages/index.html'.format(self.host)
@@ -689,18 +699,9 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
     def _mesh_topology(self, easy, one):
         # Repeated probes of unsupported forms can freeze some routers. After
         # a successful probe, report errors and let the next scan try again.
-        if self._easymesh is not False:
-            try:
-                data = self.request(self._url_easymesh_device_list, 'operation=read')
-            except SessionExpired:
-                raise
-            except Exception:
-                if self._easymesh:
-                    raise
-                self._easymesh = False
-            else:
-                self._easymesh = True
-                return easy(data)
+        data = self._load_easymesh()
+        if data is not None:
+            return easy(data)
 
         if self._onemesh is not False:
             try:
@@ -716,6 +717,116 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
                 return one(data) if data else []
         return []
 
+    def _load_easymesh(self):
+        """Return EasyMesh device rows, or None when both EasyMesh forms are absent.
+
+        ``get_mesh_device_list_all`` stays the first probe. Some firmware, including
+        Archer AXE75, answers that form with ``no such callback`` and lists only
+        satellites on ``mesh_sclient_list_all``. A successful empty primary list
+        still means EasyMesh and skips the fallback.
+        """
+        if self._easymesh is False:
+            return None
+
+        if self._easymesh_sclient_list is True:
+            data = self.request(self._url_easymesh_sclient_list, 'operation=read')
+            rows = self._easymesh_rows_from_sclient_list(data)
+            # Known support must not fall through to OneMesh on a later odd payload.
+            return rows if rows is not None else []
+
+        if self._easymesh is True:
+            return self.request(self._url_easymesh_device_list, 'operation=read')
+
+        try:
+            data = self.request(self._url_easymesh_device_list, 'operation=read')
+        except SessionExpired:
+            raise
+        except Exception:
+            pass
+        else:
+            self._easymesh = True
+            return data
+
+        if self._easymesh_sclient_list is not False:
+            try:
+                data = self.request(self._url_easymesh_sclient_list, 'operation=read')
+            except SessionExpired:
+                raise
+            except Exception:
+                self._easymesh_sclient_list = False
+            else:
+                rows = self._easymesh_rows_from_sclient_list(data)
+                if rows is not None:
+                    self._easymesh = True
+                    self._easymesh_sclient_list = True
+                    return rows
+                self._easymesh_sclient_list = False
+
+        self._easymesh = False
+        return None
+
+    @staticmethod
+    def _mesh_text(value):
+        if not isinstance(value, str):
+            return value
+        value = value.strip()
+        return value or None
+
+    def _read_mesh_topology_payload(self):
+        data = self.request(self._url_onemesh_topology, 'operation=read')
+        return data if isinstance(data, dict) else None
+
+    def _easymesh_rows_from_sclient_list(self, data):
+        """Turn a satellite-only EasyMesh list into the device-list shape.
+
+        The fallback form omits the controller, ``role`` and ``parent_mac``.
+        Controller identity comes from ``mesh_topology``, which this firmware
+        still answers. A topology miss leaves the satellites in the result.
+        """
+        if not isinstance(data, list):
+            return None
+
+        rows = []
+        main_mac = None
+        try:
+            topology = self._read_mesh_topology_payload()
+        except SessionExpired:
+            raise
+        except Exception:
+            topology = None
+        if topology:
+            main_mac = self._mesh_text(topology.get('mac'))
+            if main_mac:
+                rows.append({
+                    'mac': main_mac,
+                    'ip': self._mesh_text(topology.get('ip')),
+                    'name': self._mesh_text(topology.get('name')),
+                    'model': self._mesh_text(topology.get('model')),
+                    'role': 'main_router',
+                    'device_type': topology.get('device_type'),
+                    'client_num': topology.get('mesh_nclient_num'),
+                })
+
+        main_key = str(get_mac(main_mac)) if main_mac else None
+        for item in data:
+            if not isinstance(item, dict):
+                continue
+            mac = self._mesh_text(item.get('mac'))
+            if not mac:
+                continue
+            if main_key and str(get_mac(mac)) == main_key:
+                continue
+            row = dict(item)
+            row['mac'] = mac
+            row['ip'] = self._mesh_text(item.get('ip'))
+            row['name'] = self._mesh_text(item.get('name'))
+            if not row.get('role'):
+                row['role'] = 'satellite_router'
+            if not row.get('mesh_type'):
+                row['mesh_type'] = 'easymesh'
+            rows.append(row)
+        return rows
+
     def get_mesh_nodes(self) -> list[MeshNode]:
         """Return nodes reported by the main EasyMesh or OneMesh router.
 
@@ -723,7 +834,8 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         until a new client is created, so unsupported routers are not re-probed.
         After a successful probe, later scan errors are raised to the caller.
         ``SessionExpired`` never latches support. A successful empty EasyMesh
-        list does not fall through to OneMesh.
+        list does not fall through to OneMesh. When ``get_mesh_device_list_all``
+        is missing, ``mesh_sclient_list_all`` is tried before OneMesh.
         """
         return self._mesh_topology(self._parse_easymesh_nodes, self._parse_onemesh_nodes)
 
@@ -736,6 +848,8 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         new client, and after known support scan errors propagate. A failed
         per-AP detail request skips that AP; ``SessionExpired`` is raised.
         A successful empty EasyMesh list does not fall through to OneMesh.
+        On the ``mesh_sclient_list_all`` fallback, a missing controller detail
+        is filled from ``mesh_topology``.
         """
         return self._mesh_topology(self._parse_easymesh_clients, self._parse_onemesh_clients)
 
@@ -827,7 +941,11 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
             except SessionExpired:
                 raise
             except Exception:
-                continue
+                sclient_detail = None
+            # The satellite list omits the controller. Its detail form was not
+            # confirmed on AXE75, while mesh_topology already lists those clients.
+            if not sclient_detail and self._easymesh_sclient_list and ap.get('role') == 'main_router':
+                sclient_detail = self._controller_clients_from_topology()
             if not sclient_detail:
                 continue
 
@@ -947,6 +1065,27 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         if 'operation=read' in path:
             path = path + '&mac=' + mac
         return self.request(path, form_data)
+
+    def _controller_clients_from_topology(self) -> dict | None:
+        try:
+            topology = self._read_mesh_topology_payload()
+        except SessionExpired:
+            raise
+        except Exception:
+            return None
+        if not topology:
+            return None
+
+        clients = []
+        for item in self._mesh_item_list(topology.get('mesh_nclient_list')):
+            if not isinstance(item, dict):
+                continue
+            client = dict(item)
+            # Controller rows use wire_type; EasyMesh detail uses connection_type.
+            if not client.get('connection_type'):
+                client['connection_type'] = client.get('wire_type')
+            clients.append(client)
+        return {'mesh_nclient_list': clients}
 
     def get_ipv4_status(self) -> IPv4Status:
         ipv4_status = IPv4Status()
@@ -1567,6 +1706,146 @@ class TplinkBaseRouter(AbstractRouter, TplinkRequest):
         if self._status_flag(stored, 'enable') != enable:
             raise ClientException(
                 'Router accepted LED={} but did not store it'.format(enable))
+
+    def get_reboot_schedule(self) -> RebootSchedule:
+        """System → Reboot → Reboot Schedule: on/off, time, every day / week / month and which day.
+
+        The form and its values were checked in the Archer AX72 v2 web UI (firmware 1.11.0):
+        ``enable`` on/off, ``time`` HH:MM, ``cycle`` day/week/month, ``day`` Mon, Tues, Wed,
+        Thur, Fri, Sat, Sun or 1-28. Missing fields stay ``None``.
+        A non-object reply is treated as missing optional fields.
+        ``SessionExpired`` when the session ran out.
+        """
+        data = self._request_form(self._url_reboot_schedule, 'read')
+        data = data if isinstance(data, dict) else {}
+        return RebootSchedule(
+            enable=self._status_flag(data, 'enable', required=False),
+            time=data.get('time') or None,
+            cycle=data.get('cycle') or None,
+            day=data.get('day') or None,
+        )
+
+    def set_reboot_schedule(self, enable: bool, time: str = None, cycle: str = None, day: str = None) -> None:
+        """Turn the Reboot Schedule on or off or change it, then re-read it.
+
+        What is not given keeps its current value, because the web page sends the whole form.
+        The router applies the schedule only when its time comes from the internet.
+        ``ClientError`` when the write fails or the readback flag, or a field that was asked for,
+        is missing or unreadable; ``ClientException`` when a valid stored value does not match;
+        ``SessionExpired`` when the session ran out.
+        """
+        current = self._request_form(self._url_reboot_schedule, 'read')
+        current = current if isinstance(current, dict) else {}
+        values = {'operation': 'write', 'enable': 'on' if enable else 'off'}
+        for key, value in (('time', time), ('cycle', cycle), ('day', day)):
+            value = current.get(key) if value is None else value
+            if value is not None:
+                values[key] = value
+        # Same write handling as set_led(): a successful write may come without a data
+        # block, so the answer is not trusted and the form is re-read.
+        try:
+            answer = self.request(self._url_reboot_schedule, urlencode(values), ignore_errors=True)
+        except SessionExpired:
+            raise
+        except ClientError as error:
+            answer = error
+        if isinstance(answer, dict) and (
+                answer.get('errorcode') not in (None, 0, '0')
+                or answer.get('success') is False):
+            raise ClientError(
+                'TplinkRouter - {} - Reboot schedule write failed: {}'.format(
+                    self.__class__.__name__, answer.get('errorcode', answer)))
+        stored = self._request_form(self._url_reboot_schedule, 'read')
+        stored = stored if isinstance(stored, dict) else {}
+        if self._status_flag(stored, 'enable') != enable:
+            raise ClientException(
+                'Router accepted reboot schedule enable={} but did not store it'.format(enable))
+        requested = {'time': time, 'cycle': cycle, 'day': day}
+        for key in ('time', 'cycle', 'day'):
+            if key not in values:
+                continue
+            if stored.get(key) in (None, ''):
+                # A field the caller asked for must read back; one kept from the old form may be
+                # dropped by the router (``day`` with a daily cycle), so only that one is skipped.
+                if requested[key] is not None:
+                    raise ClientError(
+                        'Reboot schedule {} missing or unreadable after the write'.format(key))
+                continue
+            if stored.get(key) != values[key]:
+                raise ClientException('Router accepted reboot schedule {}={} but stored {}'.format(
+                    key, values[key], stored.get(key)))
+
+    def get_auto_upgrade(self) -> AutoUpgrade:
+        """System → Firmware Update → Auto Update: on/off and the hour it runs (0-23, router time).
+
+        The form was checked in the Archer AX72 v2 web UI (firmware 1.11.0): ``enable`` on/off and
+        ``time`` as the hour. The page shows it only in router mode, when the router reports
+        support for it. Missing fields stay ``None``. A non-object reply is treated as
+        missing optional fields. ``SessionExpired`` when the session ran out.
+        """
+        data = self._request_form(self._url_auto_upgrade, 'read')
+        data = data if isinstance(data, dict) else {}
+        return AutoUpgrade(
+            enable=self._status_flag(data, 'enable', required=False),
+            time=self._auto_upgrade_hour(data.get('time')),
+        )
+
+    def set_auto_upgrade(self, enable: bool, time: int = None) -> None:
+        """Turn firmware Auto Update on or off, and set its hour (0-23) when given, then re-read it.
+
+        The router updates only when its time comes from the internet; the web UI notes that it
+        moves the update to the next day when someone is using the internet at that hour.
+        ``ValueError`` for an hour outside 0-23, ``ClientError`` when the write fails or the
+        readback flag, or the hour when one was given, is missing or unreadable,
+        ``ClientException`` when a valid stored value does not match, ``SessionExpired`` when the
+        session ran out.
+        """
+        values = {'operation': 'write', 'enable': 'on' if enable else 'off'}
+        if time is not None:
+            if isinstance(time, bool) or not isinstance(time, int) or not 0 <= time <= 23:
+                raise ValueError('Auto update hour must be 0-23, got {!r}'.format(time))
+            values['time'] = time
+        # Same write handling as set_led(): the write answer is not trusted, the form is re-read.
+        try:
+            answer = self.request(self._url_auto_upgrade, urlencode(values), ignore_errors=True)
+        except SessionExpired:
+            raise
+        except ClientError as error:
+            answer = error
+        if isinstance(answer, dict) and (
+                answer.get('errorcode') not in (None, 0, '0')
+                or answer.get('success') is False):
+            raise ClientError(
+                'TplinkRouter - {} - Auto update write failed: {}'.format(
+                    self.__class__.__name__, answer.get('errorcode', answer)))
+        stored = self._request_form(self._url_auto_upgrade, 'read')
+        stored = stored if isinstance(stored, dict) else {}
+        if self._status_flag(stored, 'enable') != enable:
+            raise ClientException(
+                'Router accepted auto update enable={} but did not store it'.format(enable))
+        stored_hour = self._auto_upgrade_hour(stored.get('time'))
+        if time is not None and stored_hour is None:
+            raise ClientError('Auto update time missing or unreadable after the write')
+        if time is not None and stored_hour != time:
+            raise ClientException(
+                'Router accepted auto update time={} but stored {}'.format(time, stored_hour))
+
+    @staticmethod
+    def _auto_upgrade_hour(value) -> int | None:
+        # int() would accept True as 1 and 3.9 as 3, so a requested hour could
+        # appear stored when the firmware sent a boolean or a fraction.
+        if isinstance(value, bool) or value is None:
+            return None
+        if isinstance(value, int):
+            hour = value
+        elif isinstance(value, str):
+            text = value.strip()
+            if not text.isdigit():
+                return None
+            hour = int(text)
+        else:
+            return None
+        return hour if 0 <= hour <= 23 else None
 
     def led_night_mode_status(self) -> bool | None:
         """Whether the LED night schedule is on; ``None`` when the flag is unreadable.
@@ -2348,6 +2627,7 @@ class TplinkRouter(TplinkEncryption, TplinkRouterJson):
         self._url_ipv4_port_forwards = 'admin/nat?form=vs'
         self._url_smart_network = 'admin/smart_network?form=game_accelerator'
         self._url_easymesh_device_list = 'admin/easymesh_network?form=get_mesh_device_list_all'
+        self._url_easymesh_sclient_list = 'admin/easymesh_network?form=mesh_sclient_list_all'
         self._url_easymesh_sclient_detail = 'admin/easymesh_network?form=mesh_sclient_detail'
         self._url_onemesh_topology = 'admin/onemesh_network?form=mesh_topology'
         self._url_openvpn = 'admin/openvpn?form=config'

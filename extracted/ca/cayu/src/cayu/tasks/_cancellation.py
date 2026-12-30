@@ -17,6 +17,7 @@ from cayu.tasks.cancellation import (
     TaskCancellationReconciliationEvent,
     TaskCancellationReconciliationEventType,
     TaskCancellationReconciliationEvidence,
+    TaskCancellationReconciliationOutcome,
     TaskCancellationReconciliationRequest,
     TaskCancellationReconciliationResult,
     TaskRetryCancellationReconciliation,
@@ -133,7 +134,7 @@ def _task_cancellation_requested_task(
             raise TaskTerminalizationConflict(
                 "Task cancellation request conflicts with its event identity."
             )
-        return _explicit_cancellation_kept(task, payload, error)
+        return _explicit_cancellation_kept(task, payload, error, updated_at)
     cancellation_error = (
         {"code": TaskStatus.CANCELLED.value}
         if error is None
@@ -313,6 +314,33 @@ def _validate_ordinary_task_terminalization_against_cancellation(
         raise TaskTerminalizationConflict("Task cancellation request must win terminalization.")
 
 
+_TASK_WORKER_QUIESCENCE_VALIDATOR_ID = "cayu.task-worker"
+
+
+def _allows_live_claim_cancellation_reconciliation(
+    task: Task,
+    request: TaskCancellationReconciliationRequest,
+) -> bool:
+    """Whether ``request`` is the owning worker's quiescent restart-limit settlement.
+
+    Only the live worker that lost its lease, observed its handler stop, and hit
+    the task's restart cap may reconcile cancellation while its original lease is
+    still active. Ordinary operator reconciliations still require an expired lease.
+    """
+    from cayu.tasks.restart import RESTART_LIMIT_EVIDENCE_PREFIX, fenced_by_worker_loss
+
+    return (
+        request.claim_generation is not None
+        and request.evidence.validator_id == _TASK_WORKER_QUIESCENCE_VALIDATOR_ID
+        and request.evidence.outcome is TaskCancellationReconciliationOutcome.QUIESCENT
+        and request.evidence.evidence_id.startswith(RESTART_LIMIT_EVIDENCE_PREFIX)
+        and task.restartable
+        and task.session_id is None
+        and task.interrupted_handoff_id is None
+        and fenced_by_worker_loss(task)
+    )
+
+
 def _validated_owner_lost_task_cancellation(
     task: Task,
     request: TaskCancellationReconciliationRequest,
@@ -363,13 +391,31 @@ def _validated_task_cancellation(
         or task.worker_id != request.original_worker_id
         or task.interrupted_handoff_id != request.original_handoff_id
         or task.lease_expires_at != request.original_lease_expires_at
+        or (
+            request.claim_generation is not None
+            and task.claim_generation != request.claim_generation
+        )
         or payload["terminalization_idempotency_key"] != request.cancellation_idempotency_key
     ):
         conflict = "Task cancellation reconciliation identity is stale."
-    elif require_owner_lost and (task.lease_expires_at is None or task.lease_expires_at > now):
+    elif (
+        require_owner_lost
+        and not _allows_live_claim_cancellation_reconciliation(task, request)
+        and (task.lease_expires_at is None or task.lease_expires_at > now)
+    ):
         conflict = "Task cancellation owner lease is still active."
     elif request.reconciliation_requested_at > now:
         conflict = "Task cancellation reconciliation request is from the future."
+    else:
+        from cayu.tasks.restart import RESTART_LIMIT_EVIDENCE_PREFIX, fenced_by_worker_loss
+
+        if request.evidence.evidence_id.startswith(
+            RESTART_LIMIT_EVIDENCE_PREFIX
+        ) and not fenced_by_worker_loss(task):
+            conflict = (
+                "The task's cancellation was requested explicitly, so it must not be "
+                "reconciled as a restart limit."
+            )
 
     for metadata_key, expected in (
         (
@@ -508,7 +554,7 @@ def _reconciled_task_cancellation(
             "worker_id": None,
             "lease_expires_at": None,
             "interrupted_handoff_id": None,
-            "started_at": task.started_at or committed_at,
+            "started_at": task.started_at,
             "completed_at": committed_at,
             "updated_at": committed_at,
         },
@@ -534,7 +580,7 @@ def _reconciled_task_cancellation(
 
 
 def _explicit_cancellation_kept(
-    task: Task, payload: dict[str, Any], error: dict[str, Any] | None
+    task: Task, payload: dict[str, Any], error: dict[str, Any] | None, updated_at: datetime
 ) -> Task:
     """Keep an explicit cancellation that arrives after a worker-loss fence.
 
@@ -556,7 +602,10 @@ def _explicit_cancellation_kept(
     ):
         return task.model_copy(deep=True)
     return task.model_copy(
-        update={"status_payload": {**payload, "error": requested}},
+        update={
+            "status_payload": {**payload, "error": requested},
+            "updated_at": normalize_utc_datetime(updated_at, "updated_at"),
+        },
         deep=True,
     )
 
@@ -585,7 +634,7 @@ def _task_retry_cancellation_requested_task(
             "error",
             "event",
         }:
-            return _explicit_cancellation_kept(task, payload, error)
+            return _explicit_cancellation_kept(task, payload, error, updated_at)
         # Cayu 0.3.0 persisted the same fenced cancellation intent before the
         # bounded cancellation event was added. Replaying that exact request is
         # the only supported upgrade path: preserve its original occurrence

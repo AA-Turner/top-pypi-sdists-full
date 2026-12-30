@@ -25,6 +25,7 @@ MAXIMIZE_OPTIMIZERS = optimizers_with_argument('maximize')
 BETA_OPTIMIZER_NAMES = optimizers_with_argument('betas')
 MODEL_OPTIMIZERS = optimizers_with_argument('model')
 DISTANCE_ADAPTIVE_OPTIMIZERS = optimizers_with_argument('d0')
+SAM_STYLE_OPTIMIZERS = frozenset(name for name, cls in OPTIMIZERS.items() if hasattr(cls, 'first_step'))
 
 
 GRADIENT_OPTIONS = {
@@ -100,4 +101,4 @@ SKIP_CREATE_OPTIMIZER = NATIVE_OPTIMIZERS | {'demo', 'distributedmuon'}
 
 
 SKIP_NO_GRADIENT_TEST = SKIP_CAPABILITY_PROBE - {'bsam'}
-SKIP_BF16_OPTIMIZERS = frozenset({'adai', 'prodigy', 'nero', 'lorarite'})
+SKIP_BF16_OPTIMIZERS = frozenset({'prodigy', 'nero', 'lorarite'})

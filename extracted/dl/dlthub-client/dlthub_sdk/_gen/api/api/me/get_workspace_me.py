@@ -1,8 +1,10 @@
+# Python internals
 from http import HTTPStatus
 from typing import Any
 from urllib.parse import quote
 from uuid import UUID
 
+# Other libraries
 import httpx
 
 from ... import errors
@@ -15,6 +17,7 @@ from ...types import Response
 def _get_kwargs(
     workspace_id: UUID,
 ) -> dict[str, Any]:
+
     _kwargs: dict[str, Any] = {
         "method": "get",
         "url": "/api/v1/workspaces/{workspace_id}/me".format(
@@ -80,14 +83,12 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[ErrorResponse | WorkspaceMeResponse]:
-    """WorkspaceMe
+    """GetWorkspaceMe
 
     Gets your context in a workspace: the workspace, your role in it, its organization and your
     role and membership id there.
 
     Also records this workspace as your latest, which `get_me` returns in `latest_workspace`.
-
-    Requires the viewer role (or higher) in the workspace.
 
     Args:
         workspace_id (UUID):
@@ -115,14 +116,12 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> ErrorResponse | WorkspaceMeResponse | None:
-    """WorkspaceMe
+    """GetWorkspaceMe
 
     Gets your context in a workspace: the workspace, your role in it, its organization and your
     role and membership id there.
 
     Also records this workspace as your latest, which `get_me` returns in `latest_workspace`.
-
-    Requires the viewer role (or higher) in the workspace.
 
     Args:
         workspace_id (UUID):
@@ -145,14 +144,12 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[ErrorResponse | WorkspaceMeResponse]:
-    """WorkspaceMe
+    """GetWorkspaceMe
 
     Gets your context in a workspace: the workspace, your role in it, its organization and your
     role and membership id there.
 
     Also records this workspace as your latest, which `get_me` returns in `latest_workspace`.
-
-    Requires the viewer role (or higher) in the workspace.
 
     Args:
         workspace_id (UUID):
@@ -178,14 +175,12 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> ErrorResponse | WorkspaceMeResponse | None:
-    """WorkspaceMe
+    """GetWorkspaceMe
 
     Gets your context in a workspace: the workspace, your role in it, its organization and your
     role and membership id there.
 
     Also records this workspace as your latest, which `get_me` returns in `latest_workspace`.
-
-    Requires the viewer role (or higher) in the workspace.
 
     Args:
         workspace_id (UUID):

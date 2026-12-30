@@ -58,6 +58,7 @@ __all__ = (
     "PresetSpeke20VideoType",
     "RegionName",
     "ResourceServiceName",
+    "SampleAesAudioSetupInformationTagType",
     "ScteFilterType",
     "ScteInManifestsType",
     "ScteInSegmentsType",
@@ -123,6 +124,7 @@ PresetSpeke20VideoType = Literal[
     "SHARED",
     "UNENCRYPTED",
 ]
+SampleAesAudioSetupInformationTagType = Literal["COMBINED_WITH_TIMESTAMP", "SEPARATE"]
 ScteFilterType = Literal[
     "ALTERNATE_CONTENT_OPPORTUNITY",
     "BREAK",

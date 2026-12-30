@@ -11,7 +11,7 @@ from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, 
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from functools import partial, wraps
-from typing import Any, NoReturn, ParamSpec, TypeVar
+from typing import TYPE_CHECKING, Any, NoReturn, ParamSpec, TypeVar
 from uuid import uuid4
 
 from pydantic import (
@@ -147,8 +147,10 @@ from cayu.runtime._environment_lifecycle import (
     EnvironmentLifecycle,
 )
 from cayu.runtime._event_writer import RuntimeEventWriter
+from cayu.runtime._foreground_child_stop import checkpoint_with_round_of_accepted_gate
 from cayu.runtime._foreground_gate_continuation import ForegroundGatePolicyOwner
 from cayu.runtime._foreground_subagent_recovery import ForegroundSubagentRecoveryRequired
+from cayu.runtime._held_tool_call_stop import taken_calls
 from cayu.runtime._interaction_transcript_range import interaction_transcript_range
 from cayu.runtime._interruption_coordinator import (
     _PENDING_INTERRUPTION_CASCADE_CHECKPOINT_KEY,
@@ -209,6 +211,7 @@ from cayu.runtime._session_control import (
     SessionInterruptedByRequest,
     clear_current_task_cancellation,
 )
+from cayu.runtime._session_drives import cut_off_by_shutdown
 from cayu.runtime._stopped_turn_copy_back import copy_back_is_done
 from cayu.runtime._stored_approval import closed_with_grant
 from cayu.runtime._terminal_event_publication import TerminalEventPublication
@@ -324,6 +327,7 @@ from cayu.sessions._terminal_evidence import (
     _INTERRUPTION_TYPE_OPERATOR_REQUESTED,
     _INTERRUPTION_TYPE_RUNTIME_INTERRUPTED,
     _SESSION_RUN_OPERATION_ID_PAYLOAD_KEY,
+    INTERRUPTION_REASON_APPLICATION_SHUTDOWN,
     INTERRUPTION_REASON_TASK_CANCELLED,
     _event_with_session_run_operation,
     _session_run_operation_from_checkpoint,
@@ -348,6 +352,7 @@ from cayu.sessions.interactions import (
 )
 from cayu.sessions.pending_actions import _pending_tool_action_kind
 from cayu.sessions.records import (
+    CheckpointTransform,
     PendingActionKind,
     Session,
     SessionStatus,
@@ -370,6 +375,9 @@ from cayu.vaults.redaction import SecretRedactor
 from cayu.workspaces.observation_recovery import (
     retain_workspace_observation_pending_cancellation_requests,
 )
+
+if TYPE_CHECKING:
+    from cayu.runtime._held_tool_calls import HeldToolCalls
 
 _INTERACTION_TRANSITION_REPLAY_MAX_ATTEMPTS = 3
 
@@ -762,6 +770,7 @@ def _interaction_transition_replay_is_authoritatively_rejected(
     """Return whether retry cannot reconcile the rejected transition."""
 
     from cayu.runtime._session_steering import SessionSteeringBoundaryReached
+    from cayu.sessions.messaging import SessionQueuedMessagesPending
 
     leaves = tuple(
         candidate
@@ -769,7 +778,15 @@ def _interaction_transition_replay_is_authoritatively_rejected(
         if not isinstance(candidate, BaseExceptionGroup)
     )
     return bool(leaves) and all(
-        isinstance(leaf, (SessionStatusConflict, SessionSteeringBoundaryReached)) for leaf in leaves
+        isinstance(
+            leaf,
+            (
+                SessionStatusConflict,
+                SessionSteeringBoundaryReached,
+                SessionQueuedMessagesPending,
+            ),
+        )
+        for leaf in leaves
     )
 
 
@@ -1082,6 +1099,13 @@ def _checkpoint_with_pending_session_interrupt(
                 supersession_intent.model_dump(mode="json")
             )
             copied_checkpoint.pop(AMBIGUOUS_PENDING_USER_INPUT_CHECKPOINT_KEY)
+        if expected_foreground_child_wait is not None:
+            if redactor is None:
+                raise TypeError("A foreground wait's stop requires its runtime redactor.")
+            # The stop closes the round below its answered gate, whoever finishes it.
+            copied_checkpoint = checkpoint_with_round_of_accepted_gate(
+                copied_checkpoint, session=session, redactor=redactor
+            )
         copied_checkpoint[_PENDING_SESSION_INTERRUPT_CHECKPOINT_KEY] = copy_json_value(
             transition_payload,
             "interrupt_payload",
@@ -1247,6 +1271,19 @@ def _raise_primary_with_secondary_failure(
     raise primary
 
 
+_PENDING_INTERACTION_ACTION_CHECKPOINT_KEYS = (
+    "foreground_child_wait",
+    "foreground_child_terminal",
+    _PENDING_SESSION_INTERRUPT_CHECKPOINT_KEY,
+    PENDING_WAKE_CHECKPOINT_KEY,
+    pending_approval_reader.PENDING_TOOL_APPROVAL_CHECKPOINT_KEY,
+    "pending_user_input",
+    "user_input_resolution_intent",
+    "pending_tool_round",
+    "session_continuations",
+)
+
+
 def _pending_interaction_action_kind(
     checkpoint: dict[str, Any] | None,
     *,
@@ -1314,6 +1351,12 @@ async def _provider_operation_owns_model_completion(
 
 
 _ABANDONED_RUN_REASON = "event_stream_closed"
+
+
+def _cut_off_reason(session: Session) -> str:
+    if cut_off_by_shutdown(session):
+        return INTERRUPTION_REASON_APPLICATION_SHUTDOWN
+    return _ABANDONED_RUN_REASON
 
 
 def _abandonable_statuses(run_publishes_stop: bool) -> set[SessionStatus]:
@@ -1389,6 +1432,7 @@ class SessionFinalization:
         terminal_finalization: TerminalEvidenceFinalization,
         terminal_event_publication: TerminalEventPublication,
         tool_terminal_publisher: ToolTerminalPublisher,
+        held_calls: HeldToolCalls,
         foreground_gate_policy_owner: ForegroundGatePolicyOwner,
         background_interruption_coordinator: BackgroundInterruptionCoordinator,
         deferred_input: DeferredInteractionInput,
@@ -1411,6 +1455,7 @@ class SessionFinalization:
         self._terminal_finalization = terminal_finalization
         self._terminal_event_publication = terminal_event_publication
         self._tool_terminal_publisher = tool_terminal_publisher
+        self._held_calls = held_calls
         self._foreground_gate_policy_owner = foreground_gate_policy_owner
         self._background_interruption_coordinator = background_interruption_coordinator
         self._deferred_input = deferred_input
@@ -1451,6 +1496,7 @@ class SessionFinalization:
         create_if_missing: bool,
         retry_request: dict[str, Any] | None = None,
         allow_during_drain: bool = False,
+        allow_failed_retry: bool = True,
     ) -> asyncio.Task[None] | None:
         return self._background_interruption_coordinator.schedule(
             parent_session_id=parent_session_id,
@@ -1458,6 +1504,7 @@ class SessionFinalization:
             create_if_missing=create_if_missing,
             retry_request=retry_request,
             allow_during_drain=allow_during_drain,
+            allow_failed_retry=allow_failed_retry,
         )
 
     def supports_terminal_interaction_publication_protocol(self) -> bool:
@@ -1545,6 +1592,7 @@ class SessionFinalization:
         observed_at: datetime | None = None,
         event_id: str | None = None,
         settlement_status: SessionStatus | None = None,
+        allow_released_invocation_authority: bool = False,
         tool_completion_result: ToolCompletionResult | None = None,
     ) -> Event | None:
         interaction_id = _current_session_interaction_id(session.id)
@@ -1583,15 +1631,34 @@ class SessionFinalization:
         ):
             if settlement_status is None:
                 return None
-            checkpoint = await self.session_store.load_checkpoint(session.id)
+            from cayu.sessions import _page_reads as page_reads
+            from cayu.sessions.checkpoints import ACTIVE_INVOCATION_EXECUTION_PROFILE_CHECKPOINT_KEY
+
+            checkpoint = await page_reads.load_checkpoint_fields_or_full(
+                self.session_store,
+                session.id,
+                (ACTIVE_INVOCATION_EXECUTION_PROFILE_CHECKPOINT_KEY,),
+            )
             active_profile = active_invocation_execution_profile_from_checkpoint(checkpoint)
             if active_profile is not None:
+                if (
+                    allow_released_invocation_authority
+                    and session.status is settlement_status
+                    and active_invocation_execution_profile_is_released(
+                        active_profile,
+                        session_id=session.id,
+                        run_epoch=session.run_epoch,
+                    )
+                ):
+                    return None
                 settlement = await self.session_store.load_invocation_settlement_transition(
                     session.id,
                     expected_session_instance_id=session.instance_id,
                     expected_active_invocation_profile=active_profile,
                 )
                 if settlement is not None and settlement.to_status is settlement_status:
+                    if not allow_released_invocation_authority:
+                        _mark_session_interaction_settled(session.id, interaction_id, settlement)
                     return None
             # An equal pause reason does not prove equal session settlement.
             # Recovery may retain the same round while changing FAILED to
@@ -1855,9 +1922,12 @@ class SessionFinalization:
             steering_receipt_from_record,
         )
         from cayu.runtime.session_steering import SessionSteeringConflict
+        from cayu.sessions.checkpoints import ACTIVE_INVOCATION_EXECUTION_PROFILE_CHECKPOINT_KEY
 
-        checkpoint = await self.session_store.load_checkpoint(session.id)
-        profile = active_invocation_execution_profile_from_checkpoint(checkpoint)
+        fields = await self.session_store.load_checkpoint_fields(
+            [session.id], (ACTIVE_INVOCATION_EXECUTION_PROFILE_CHECKPOINT_KEY,)
+        )
+        profile = active_invocation_execution_profile_from_checkpoint(fields.get(session.id))
         if profile is None:
             return
         key = steering_operation_key(session.instance_id, profile.interaction_id)
@@ -1877,6 +1947,7 @@ class SessionFinalization:
             or profile.run_epoch != session.run_epoch
         ):
             raise SessionSteeringConflict()
+        checkpoint = await self.session_store.load_checkpoint(session.id)
         if _pending_interaction_action_kind(checkpoint, run_epoch=session.run_epoch) is not None:
             return
         if await self.session_store.load_active_model_completion_stage(session.id) is not None:
@@ -2142,6 +2213,10 @@ class SessionFinalization:
             # Only a turn that completed proposes one, and a stop does not take that back.
             completion_finalization.TURN_COMPLETED_KEY: True,
         }
+        if completion_finalization.copy_back_given_up(
+            await self.session_store.load_checkpoint(session.id), marker
+        ):
+            return None
         return None if await copy_back_is_done(self.session_store, session.id, marker) else marker
 
     async def published_stop_owes_copy_back(
@@ -2437,6 +2512,7 @@ class SessionFinalization:
         environment_name: str | None,
         to_status: SessionStatus,
         only_if_no_queued_messages: bool = False,
+        abort_if_queued_messages: bool = False,
         from_statuses: set[SessionStatus] | None = None,
         recovered_active_through: datetime | None = None,
         observed_at: datetime | None = None,
@@ -2708,7 +2784,17 @@ class SessionFinalization:
         pending_action_kind: str | None = None
         outcome_checkpoint: dict[str, Any] | None = None
         if to_status is not SessionStatus.COMPLETED and terminal_decision is None:
-            outcome_checkpoint = await self.session_store.load_checkpoint(session.id)
+            narrow_outcome_read = owed_outcome is None
+            if narrow_outcome_read:
+                from cayu.sessions import _page_reads as page_reads
+
+                outcome_checkpoint = await page_reads.load_checkpoint_fields_or_full(
+                    self.session_store,
+                    session.id,
+                    _PENDING_INTERACTION_ACTION_CHECKPOINT_KEYS,
+                )
+            else:
+                outcome_checkpoint = await self.session_store.load_checkpoint(session.id)
             pending_action_kind = _pending_interaction_action_kind(
                 outcome_checkpoint,
                 run_epoch=session.run_epoch,
@@ -2716,6 +2802,22 @@ class SessionFinalization:
                     interaction_id if to_status is SessionStatus.INTERRUPTED else None
                 ),
             )
+            if (
+                pending_action_kind is None
+                and narrow_outcome_read
+                and outcome_checkpoint is not None
+                and "session_continuations" in outcome_checkpoint
+            ):
+                # An unparked external wait verifies invocation authority from
+                # the active profile and receipt ledger in the full checkpoint.
+                outcome_checkpoint = await self.session_store.load_checkpoint(session.id)
+                pending_action_kind = _pending_interaction_action_kind(
+                    outcome_checkpoint,
+                    run_epoch=session.run_epoch,
+                    interrupting_interaction_id=(
+                        interaction_id if to_status is SessionStatus.INTERRUPTED else None
+                    ),
+                )
             if (
                 pending_action_kind is None
                 and to_status is SessionStatus.INTERRUPTED
@@ -2765,6 +2867,9 @@ class SessionFinalization:
             event_type=event_type,
             status=interaction_status,
             settlement_status=to_status,
+            allow_released_invocation_authority=(
+                invocation_context is None and allow_released_invocation_authority
+            ),
             tool_completion_result=tool_completion_result,
             pending_action_kind=pending_action_kind,
             recovered_active_through=recovered_active_through,
@@ -2839,8 +2944,9 @@ class SessionFinalization:
         if (
             owed_outcome is not None
             and OUTCOME_SESSION_STATUS[owed_outcome.outcome] is to_status
-            # A recovered continuation keeps its claim's own terminal path.
-            and expected_recovery_claim_id is None
+            # A recovered continuation keeps its claim's own terminal path unless
+            # the recovery path explicitly installs its owed outcome decision.
+            and (expected_recovery_claim_id is None or owed_outcome.install_under_recovery_claim)
             # An outcome another owner already elected keeps its own decision.
             and invocation_terminal_decision_from_checkpoint(outcome_checkpoint) is None
         ):
@@ -2928,7 +3034,11 @@ class SessionFinalization:
         replay_deadline: float | None = None
         loop = asyncio.get_running_loop()
         for attempt in range(_INTERACTION_TRANSITION_REPLAY_MAX_ATTEMPTS):
-            if settlement_command is not None and expected_recovery_claim_id is None:
+            if (
+                settlement_command is not None
+                and expected_recovery_claim_id is None
+                and not abort_if_queued_messages
+            ):
                 transition_awaitable = self.session_store.apply_invocation_lifecycle_command(
                     settlement_command
                 )
@@ -2945,6 +3055,8 @@ class SessionFinalization:
                     "terminal_decision": replay_transition.terminal_decision,
                     "expected_recovery_claim_id": expected_recovery_claim_id,
                 }
+                if abort_if_queued_messages:
+                    transition_kwargs["abort_if_queued_messages"] = True
                 if replay_transition.checkpoint_mutation is not None:
                     transition_kwargs["checkpoint_mutation"] = replay_transition.checkpoint_mutation
                 if settlement_command is not None:
@@ -5125,6 +5237,12 @@ class SessionFinalization:
                 lambda: self.session_store.load_checkpoint(session.id),
                 operation_name="Live interruption terminal-decision read",
             )
+            if taken_calls(decision_checkpoint):
+                # Whoever stopped this run may be lost since.
+                await finalization.await_operation(
+                    lambda: self._held_calls.withdraw_taken(session.id),
+                    operation_name="Live interruption held-call withdrawal",
+                )
             terminal_decision = invocation_terminal_decision_from_checkpoint(decision_checkpoint)
             if (
                 terminal_decision is None
@@ -5293,6 +5411,7 @@ class SessionFinalization:
                         parent_session_id=session.id,
                         interrupt_payload=prepared_terminal_event.payload,
                         create_if_missing=False,
+                        allow_failed_retry=False,
                     )
                 async for emitted in self.emit_atomically_persisted_terminal_event_with_hooks(
                     finalize_result=terminal_finalize_result,
@@ -5308,6 +5427,7 @@ class SessionFinalization:
                     yield emitted
                 return
             interaction_event: Event | None = None
+            interrupted_here = loaded_interrupted.status is not SessionStatus.INTERRUPTED
             if preserve_interaction_id is not None:
                 assert invocation_context is not None
                 recovery_claim_id = invocation_context.recovery_claim_id
@@ -5366,9 +5486,26 @@ class SessionFinalization:
             async def finalize_interrupted_session(
                 loaded_interrupted: Session,
             ) -> AsyncGenerator[Event, None]:
+                async def still_owned_by_this_recovery() -> bool:
+                    # Whoever else would write this event needs the claim first. Held
+                    # after the look, it was held since the status was set.
+                    assert recovery_claim_id is not None
+                    owned = await self._recovery_ownership.load_owned_incomplete_recovery_claim_snapshot(
+                        session.id,
+                        recovery_claim_id,
+                        expected_run_epoch=loaded_interrupted.run_epoch,
+                        require_unexpired=True,
+                    )
+                    return owned is not None
+
                 existing_interrupt_event = await self._session_control.wait_for_interrupted_event(
                     session.id,
                     interruption_request_id=interruption_request_id,
+                    only_writer=(
+                        still_owned_by_this_recovery
+                        if interrupted_here and recovery_claim_id is not None
+                        else None
+                    ),
                 )
                 if existing_interrupt_event is not None:
                     if exact_interrupt_marker_retained:
@@ -5401,6 +5538,7 @@ class SessionFinalization:
                             parent_session_id=session.id,
                             interrupt_payload=existing_interrupt_event.payload,
                             create_if_missing=False,
+                            allow_failed_retry=False,
                         )
                     turn_completed_event = (
                         active_run.turn_completed_event
@@ -5496,6 +5634,7 @@ class SessionFinalization:
                         parent_session_id=session.id,
                         interrupt_payload=interrupted_event.payload,
                         create_if_missing=False,
+                        allow_failed_retry=False,
                     )
                 for event in terminal_prefix:
                     yield event
@@ -5629,7 +5768,7 @@ class SessionFinalization:
             "reason": (
                 INTERRUPTION_REASON_TASK_CANCELLED
                 if _enclosing_task_cancelled()
-                else _ABANDONED_RUN_REASON
+                else _cut_off_reason(request.session)
             ),
             "abandoned": True,
         }
@@ -5637,6 +5776,9 @@ class SessionFinalization:
         retained_repair_payload: dict[str, Any] | None = None
         if not terminal_repair:
             checkpoint = await self.session_store.load_checkpoint(request.session.id)
+            if taken_calls(checkpoint):
+                # Whoever stopped this run may be lost since.
+                await self._held_calls.withdraw_taken(request.session.id)
             marker = (
                 None
                 if checkpoint is None
@@ -6135,7 +6277,7 @@ class SessionFinalization:
                 environment_name=finalized.environment_name,
                 payload={
                     "interruption_type": _INTERRUPTION_TYPE_RUNTIME_INTERRUPTED,
-                    "reason": _ABANDONED_RUN_REASON,
+                    "reason": _cut_off_reason(finalized),
                     "abandoned": True,
                 },
             )
@@ -6212,6 +6354,7 @@ class SessionFinalization:
         registered_environment: runtime_records.RegisteredEnvironment | None,
         execution_profile: ExecutionProfileIdentity,
         invocation_context: InvocationContext | None,
+        checkpoint_transform: CheckpointTransform | None = None,
     ) -> tuple[Session | None, list[Event]]:
         """End a continuation's status, or finish the stop that moved the session.
 
@@ -6219,9 +6362,17 @@ class SessionFinalization:
         ``from_statuses`` leaves out. Its events come back in place of the session.
         """
         try:
-            transitioned = await self.session_store.transition_status(
-                session.id, from_statuses=from_statuses, to_status=to_status
-            )
+            if checkpoint_transform is None:
+                transitioned = await self.session_store.transition_status(
+                    session.id, from_statuses=from_statuses, to_status=to_status
+                )
+            else:
+                transitioned = await self.session_store.transition_status_and_checkpoint(
+                    session.id,
+                    from_statuses=from_statuses,
+                    to_status=to_status,
+                    checkpoint_transform=checkpoint_transform,
+                )
         except SessionStatusConflict as conflict:
             stop = self.finalize_interruption_on_conflict(
                 conflict,

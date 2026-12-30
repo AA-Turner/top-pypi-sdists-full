@@ -10,6 +10,7 @@ from .cosine_kernel import CosineKernel
 from .cylindrical_kernel import CylindricalKernel
 from .distributional_input_kernel import DistributionalInputKernel
 from .gaussian_symmetrized_kl_kernel import GaussianSymmetrizedKLKernel
+from .gibbs_kernel import GibbsKernel
 from .grid_interpolation_kernel import GridInterpolationKernel
 from .grid_kernel import GridKernel
 from .hamming_kernel import HammingIMQKernel
@@ -36,6 +37,7 @@ from .rq_kernel import RQKernel
 from .scale_kernel import ScaleKernel
 from .spectral_delta_kernel import SpectralDeltaKernel
 from .spectral_mixture_kernel import SpectralMixtureKernel
+from .spherical_linear_kernel import SphericalLinearKernel
 
 __all__ = [
     "keops",
@@ -49,6 +51,7 @@ __all__ = [
     "CosineKernel",
     "DistributionalInputKernel",
     "GaussianSymmetrizedKLKernel",
+    "GibbsKernel",
     "GridKernel",
     "GridInterpolationKernel",
     "HammingIMQKernel",
@@ -73,5 +76,6 @@ __all__ = [
     "ScaleKernel",
     "SpectralDeltaKernel",
     "SpectralMixtureKernel",
+    "SphericalLinearKernel",
     "Matern52KernelGrad",
 ]

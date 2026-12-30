@@ -16,7 +16,13 @@ enum Frame {
     /// Shell code inside `$(` (or `(` nesting within it).
     Code,
     Single,
+    /// `$'...'`, where `\'` is no end.
+    AnsiC,
     Double,
+    /// `${...}`, in `"..."` if `quoted`: `'` is an ordinary character there.
+    Brace {
+        quoted: bool,
+    },
     Backtick,
 }
 
@@ -40,6 +46,20 @@ struct CaseCtx {
     depth: usize,
 }
 
+/// A keyword whose next words come before the command that it starts.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Lead {
+    #[default]
+    None,
+    /// `function name {`
+    Function,
+    /// `time -p cmd`
+    Time,
+    /// `coproc cmd` or `coproc NAME { ...; }`
+    Coproc,
+    CoprocName,
+}
+
 /// Word and `case` tracking for one `Code` frame.
 #[derive(Debug, Clone, Default)]
 struct CodeState {
@@ -49,7 +69,14 @@ struct CodeState {
     word_quoted: bool,
     /// The next word starts a command.
     cmd_pos: bool,
+    lead: Lead,
     cases: Vec<CaseCtx>,
+    /// Paren depth at which an arithmetic `((` started in this frame; `<<`
+    /// inside it is a shift, not a heredoc.
+    arith_at: Option<usize>,
+    /// Here-documents whose bodies start after this frame's next newline: a
+    /// newline inside a nested `$(` is not the end of their line.
+    heredocs: Vec<Heredoc>,
 }
 
 /// Longest keyword we need to recognise (`case`, `esac`).
@@ -101,12 +128,11 @@ pub(crate) struct SubstScanner {
     code: Vec<CodeState>,
     mode: Mode,
     prev: Option<char>,
+    /// The last char was a `$` that can start an expansion: neither escaped
+    /// nor the second one of `$$`.
+    dollar: bool,
     /// `<` chars seen in a row in code context.
     lt_run: usize,
-    pending_heredocs: Vec<Heredoc>,
-    /// Paren depth at which an arithmetic `((` started in the top code frame;
-    /// `<<` inside it is a shift, not a heredoc.
-    arith_at: Option<usize>,
 }
 
 impl Default for SubstScanner {
@@ -126,9 +152,8 @@ impl SubstScanner {
             }],
             mode: Mode::Normal,
             prev: None,
+            dollar: false,
             lt_run: 0,
-            pending_heredocs: Vec::new(),
-            arith_at: None,
         }
     }
 
@@ -144,13 +169,19 @@ impl SubstScanner {
 
     fn feed_inner(&mut self, c: char) -> Step {
         match std::mem::replace(&mut self.mode, Mode::Normal) {
-            Mode::Escape => Step::Body,
+            Mode::Escape => {
+                // `\<newline>` is no part of a word: a comment can follow.
+                if c != '\n' && self.top() == Frame::Code {
+                    self.quote_word();
+                }
+                Step::Body
+            }
             Mode::Comment => {
                 if c == '\n' {
-                    self.on_newline();
-                } else {
-                    self.mode = Mode::Comment;
+                    // Ends the command, as any newline does.
+                    return self.feed_code(c, false);
                 }
+                self.mode = Mode::Comment;
                 Step::Body
             }
             Mode::Body { mut line } => {
@@ -159,20 +190,17 @@ impl SubstScanner {
                     self.mode = Mode::Body { line };
                     return Step::Body;
                 }
-                let doc = &self.pending_heredocs[0];
+                let docs = &mut self.code.last_mut().expect("code frame").heredocs;
+                let doc = &docs[0];
                 let candidate = if doc.strip_tabs {
                     line.trim_start_matches('\t')
                 } else {
                     line.as_str()
                 };
                 if candidate == doc.delimiter {
-                    self.pending_heredocs.remove(0);
+                    docs.remove(0);
                 }
-                if !self.pending_heredocs.is_empty() {
-                    self.mode = Mode::Body {
-                        line: String::new(),
-                    };
-                }
+                self.on_newline();
                 Step::Body
             }
             Mode::Delimiter {
@@ -181,6 +209,19 @@ impl SubstScanner {
                 started,
                 quote,
             } => {
+                if quote == Some('\\') {
+                    // One literal character; `\<newline>` is none at all.
+                    if c != '\n' {
+                        word.push(c);
+                    }
+                    self.mode = Mode::Delimiter {
+                        strip_tabs,
+                        word,
+                        started: started || c != '\n',
+                        quote: None,
+                    };
+                    return Step::Body;
+                }
                 if let Some(q) = quote {
                     if c != q {
                         word.push(c);
@@ -215,8 +256,10 @@ impl SubstScanner {
                 let ends =
                     c.is_whitespace() || matches!(c, ';' | '|' | '&' | '(' | ')' | '<' | '>');
                 if ends {
-                    if !word.is_empty() {
-                        self.pending_heredocs.push(Heredoc {
+                    if !word.is_empty()
+                        && let Some(st) = self.code.last_mut()
+                    {
+                        st.heredocs.push(Heredoc {
                             delimiter: word,
                             strip_tabs,
                         });
@@ -225,6 +268,10 @@ impl SubstScanner {
                     return self.feed_inner(c);
                 }
                 if c == '\'' || c == '"' {
+                    // `<<$'E'` ends at `E`.
+                    if self.prev == Some('$') && word.ends_with('$') {
+                        word.pop();
+                    }
                     self.mode = Mode::Delimiter {
                         strip_tabs,
                         word,
@@ -233,9 +280,16 @@ impl SubstScanner {
                     };
                     return Step::Body;
                 }
-                if c != '\\' {
-                    word.push(c);
+                if c == '\\' {
+                    self.mode = Mode::Delimiter {
+                        strip_tabs,
+                        word,
+                        started,
+                        quote: Some(c),
+                    };
+                    return Step::Body;
                 }
+                word.push(c);
                 self.mode = Mode::Delimiter {
                     strip_tabs,
                     word,
@@ -249,7 +303,7 @@ impl SubstScanner {
     }
 
     fn on_newline(&mut self) {
-        if !self.pending_heredocs.is_empty() {
+        if self.code.last().is_some_and(|st| !st.heredocs.is_empty()) {
             self.mode = Mode::Body {
                 line: String::new(),
             };
@@ -257,10 +311,22 @@ impl SubstScanner {
     }
 
     fn feed_normal(&mut self, c: char) -> Step {
+        let after_dollar = std::mem::replace(&mut self.dollar, false);
+        self.dollar = c == '$' && !after_dollar;
         match self.top() {
             Frame::Single => {
                 if c == '\'' {
                     self.stack.pop();
+                }
+                Step::Body
+            }
+            Frame::AnsiC => {
+                match c {
+                    '\\' => self.mode = Mode::Escape,
+                    '\'' => {
+                        self.stack.pop();
+                    }
+                    _ => {}
                 }
                 Step::Body
             }
@@ -270,8 +336,24 @@ impl SubstScanner {
                     '"' => {
                         self.stack.pop();
                     }
-                    '(' if self.prev == Some('$') => self.push_code(),
+                    '(' if after_dollar => self.push_code(),
+                    '{' if after_dollar => self.stack.push(Frame::Brace { quoted: true }),
                     '`' => self.stack.push(Frame::Backtick),
+                    _ => {}
+                }
+                Step::Body
+            }
+            Frame::Brace { quoted } => {
+                match c {
+                    '\\' => self.mode = Mode::Escape,
+                    '}' => {
+                        self.stack.pop();
+                    }
+                    '"' => self.stack.push(Frame::Double),
+                    '`' => self.stack.push(Frame::Backtick),
+                    '(' if after_dollar => self.push_code(),
+                    '{' if after_dollar => self.stack.push(Frame::Brace { quoted }),
+                    '\'' if !quoted => self.push_single(after_dollar),
                     _ => {}
                 }
                 Step::Body
@@ -286,7 +368,7 @@ impl SubstScanner {
                 }
                 Step::Body
             }
-            Frame::Code => self.feed_code(c),
+            Frame::Code => self.feed_code(c, after_dollar),
         }
     }
 
@@ -321,6 +403,7 @@ impl SubstScanner {
         let depth = self.parens.last().copied().unwrap_or(0);
         let kw = |k: &str| keyword && word == k;
         let mut next_cmd_pos = false;
+        let lead = std::mem::take(&mut st.lead);
         match st.cases.last_mut().map(|c| (c.phase, c.depth)) {
             Some((CasePhase::Subject, _)) => {
                 if let Some(c) = st.cases.last_mut() {
@@ -358,18 +441,26 @@ impl SubstScanner {
                     && keyword
                     && matches!(
                         word.as_str(),
-                        "if" | "then"
-                            | "else"
-                            | "elif"
-                            | "do"
-                            | "while"
-                            | "until"
-                            | "{"
-                            | "!"
-                            | "time"
+                        "if" | "then" | "else" | "elif" | "do" | "while" | "until" | "{" | "!"
                     )
                 {
                     next_cmd_pos = true;
+                } else if cmd_pos && kw("function") {
+                    st.lead = Lead::Function;
+                } else if cmd_pos && kw("time") {
+                    st.lead = Lead::Time;
+                    next_cmd_pos = true;
+                } else if cmd_pos && kw("coproc") {
+                    st.lead = Lead::Coproc;
+                    next_cmd_pos = true;
+                } else {
+                    match lead {
+                        Lead::Function => next_cmd_pos = true,
+                        Lead::Time => next_cmd_pos = matches!(word.as_str(), "-p" | "--"),
+                        Lead::Coproc => st.lead = Lead::CoprocName,
+                        Lead::CoprocName => next_cmd_pos = kw("{"),
+                        Lead::None => {}
+                    }
                 }
             }
         }
@@ -392,15 +483,33 @@ impl SubstScanner {
         }
     }
 
+    fn arith_at(&self) -> Option<usize> {
+        self.code.last().and_then(|st| st.arith_at)
+    }
+
+    fn set_arith_at(&mut self, at: Option<usize>) {
+        if let Some(st) = self.code.last_mut() {
+            st.arith_at = at;
+        }
+    }
+
     fn set_cmd_pos(&mut self, on: bool) {
         if let Some(st) = self.code.last_mut() {
             st.cmd_pos = on;
         }
     }
 
-    fn feed_code(&mut self, c: char) -> Step {
+    fn push_single(&mut self, after_dollar: bool) {
+        self.stack.push(if after_dollar {
+            Frame::AnsiC
+        } else {
+            Frame::Single
+        });
+    }
+
+    fn feed_code(&mut self, c: char, after_dollar: bool) -> Step {
         let lt_run = if c == '<' { self.lt_run + 1 } else { 0 };
-        let heredoc_op = self.lt_run == 2 && c != '<' && self.arith_at.is_none();
+        let heredoc_op = self.lt_run == 2 && c != '<' && self.arith_at().is_none();
         self.lt_run = lt_run;
         if heredoc_op {
             // `<<` followed by something other than a third `<`.
@@ -412,6 +521,11 @@ impl SubstScanner {
             };
             return self.feed_inner(c);
         }
+        if c == '{' && after_dollar {
+            self.quote_word();
+            self.stack.push(Frame::Brace { quoted: false });
+            return Step::Body;
+        }
         let word_char = !c.is_whitespace()
             && !matches!(
                 c,
@@ -419,6 +533,7 @@ impl SubstScanner {
             );
         if word_char {
             if c == '#'
+                && self.code.last().is_none_or(|st| st.word.is_empty())
                 && self
                     .prev
                     .is_none_or(|p| p.is_whitespace() || matches!(p, ';' | '|' | '&' | '(' | ')'))
@@ -437,13 +552,10 @@ impl SubstScanner {
             return Step::Body;
         }
         match c {
-            '\\' => {
-                self.quote_word();
-                self.mode = Mode::Escape;
-            }
+            '\\' => self.mode = Mode::Escape,
             '\'' => {
                 self.quote_word();
-                self.stack.push(Frame::Single);
+                self.push_single(after_dollar);
             }
             '"' => {
                 self.quote_word();
@@ -458,6 +570,11 @@ impl SubstScanner {
                 self.set_cmd_pos(true);
                 self.on_newline();
             }
+            // `$(`, `<(` and `>(` are a part of the word that they are in.
+            '(' if matches!(self.prev, Some('$' | '<' | '>')) => {
+                self.quote_word();
+                self.push_code();
+            }
             '(' => {
                 self.end_word();
                 // The optional `(` before a case pattern is not nesting.
@@ -465,11 +582,11 @@ impl SubstScanner {
                     self.set_case_phase(CasePhase::Pattern { started: true });
                     return Step::Body;
                 }
-                if let Some(depth) = self.parens.last_mut() {
-                    *depth += 1;
-                    if self.prev == Some('(') && self.arith_at.is_none() {
-                        self.arith_at = Some(depth.saturating_sub(2));
-                    }
+                let depth = self.parens.last_mut().expect("code frame");
+                *depth += 1;
+                let depth = *depth;
+                if self.prev == Some('(') && self.arith_at().is_none() {
+                    self.set_arith_at(Some(depth.saturating_sub(2)));
                 }
                 self.set_cmd_pos(true);
             }
@@ -484,10 +601,13 @@ impl SubstScanner {
                 let depth = self.parens.last_mut().expect("code frame");
                 if *depth > 0 {
                     *depth -= 1;
-                    if self.arith_at.is_some_and(|at| *depth <= at) {
-                        self.arith_at = None;
+                    let depth = *depth;
+                    let arith_ends = self.arith_at().is_some_and(|at| depth <= at);
+                    if arith_ends {
+                        self.set_arith_at(None);
                     }
-                    self.set_cmd_pos(false);
+                    // `f() {` and `for ((;;)) {` go on with a command.
+                    self.set_cmd_pos(arith_ends || self.prev == Some('('));
                 } else {
                     // Closes this `$(` frame.
                     self.parens.pop();
@@ -556,6 +676,36 @@ mod tests {
             Some("echo \"$(echo ')')\"")
         );
         assert_eq!(body("echo `echo )`) x"), Some("echo `echo )`"));
+    }
+
+    #[test]
+    fn ansi_c_quotes_hide_parens() {
+        for text in [
+            r"echo $'it\'s )'",
+            r"echo a$'\')'')b'",
+            r"echo $$'a\' ''",
+            r"echo \$'a\' ''",
+            r#"echo "$'" $'\')'"#,
+            r#"echo "$(echo $'\')')""#,
+        ] {
+            assert_eq!(body(&format!("{text}) x")), Some(text));
+        }
+    }
+
+    #[test]
+    fn braces_hide_parens() {
+        for text in [
+            "echo ${x:-a)b}",
+            "echo ${x:-a # b)}",
+            "echo ${x#)} ${#x}",
+            "echo ${x:-')}'}",
+            "echo \"${x:-\"a)b\"}\"",
+            "echo \"${x:-it's)}\"",
+            "echo \"${x:-${y:-)}}\"",
+            "echo \"\\$(\" \"\\${\" $\\{",
+        ] {
+            assert_eq!(body(&format!("{text}) x")), Some(text));
+        }
     }
 
     #[test]

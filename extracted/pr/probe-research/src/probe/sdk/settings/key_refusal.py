@@ -26,7 +26,7 @@ def record_ended_login(token: str | None, base_url: str, message: object) -> Non
         from ...foundation.server_messages import get_ended_credential
 
         reason = get_ended_credential(message)  # type: ignore[arg-type]
-        if not reason or not token or not _is_login(token, base_url):
+        if not reason or not token or not is_login(token, base_url):
             return
         from ...foundation.retired_mark import save_retired_mark
 
@@ -42,7 +42,7 @@ def record_accepted_login(token: str | None, base_url: str) -> None:
         from ...foundation.retired_mark import clear_retired_mark, get_fingerprint, load_retired_mark
 
         mark = load_retired_mark()
-        if mark is None or not token or not _is_login(token, base_url):
+        if mark is None or not token or not is_login(token, base_url):
             return
         fingerprint = get_fingerprint(token)
         if mark.fingerprint == fingerprint:
@@ -73,15 +73,16 @@ def is_login_retired(*, should_clear_stale: bool = False) -> bool:
     return True
 
 
-def _is_login(token: str, base_url: str) -> bool:
+def is_login(token: str, base_url: str) -> bool:
     """Is `token` the current context's key, used at that context's server (`base_url`'s origin)?"""
     from .hosted import is_same_service
-    from .settings import DEFAULT_BASE_URL, load_context
+    from .key_home import get_saved_server
+    from .settings import load_context
 
     context = load_context()
     if context.get("token") != token:
         return False
-    return is_same_service(_get_origin(base_url), _get_origin(context.get("base_url") or DEFAULT_BASE_URL))
+    return is_same_service(_get_origin(base_url), _get_origin(get_saved_server(context)))
 
 
 def _get_origin(url: object) -> str:

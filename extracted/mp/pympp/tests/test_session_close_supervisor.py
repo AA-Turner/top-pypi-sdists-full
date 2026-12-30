@@ -7,6 +7,7 @@ closes answered by a fake JSON-RPC node.
 
 from __future__ import annotations
 
+import time
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -14,6 +15,7 @@ import pytest
 
 from mpp.errors import VerificationFailedError
 from mpp.methods.tempo.session import _abi as abi
+from mpp.methods.tempo.session import _chain as chain
 from mpp.methods.tempo.session.server import _close_supervisor, supervise_closes
 from mpp.methods.tempo.session.server._close_supervisor import CloseSupervision
 from mpp.methods.tempo.session.server._schedule import ResolvedSettlementSchedule
@@ -72,6 +74,21 @@ async def life() -> Supervised:
     return life
 
 
+def record_closes(monkeypatch: pytest.MonkeyPatch) -> list[tuple[int, int, str]]:
+    """The (cumulative, capture, signature) of each close sent from now on."""
+    closes: list[tuple[int, int, str]] = []
+    send = chain.close_on_chain
+
+    async def close(
+        rpc_url: str, account: Any, descriptor: Any, *amounts: Any, **kwargs: Any
+    ) -> str:
+        closes.append(amounts)
+        return await send(rpc_url, account, descriptor, *amounts, **kwargs)
+
+    monkeypatch.setattr(chain, "close_on_chain", close)
+    return closes
+
+
 def outcomes(supervision: CloseSupervision) -> list[str]:
     return [channel.outcome for channel in supervision.channels]
 
@@ -94,6 +111,37 @@ class TestCloseRequests:
         batch_read = [p for p in life.rpc.methods("eth_call") if p[1] == hex(BLOCK)]
         assert batch_read
         assert outcomes(await life.supervise()) == ["finalized"]
+
+    async def test_payee_transactions_of_a_mach_channel_pay_fees_in_stablecoins(
+        self, life: Supervised, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from mpp.methods.tempo import CHAIN_ID as MAINNET
+        from mpp.methods.tempo._defaults import MACH
+        from mpp.methods.tempo._fee_token import default_fee_tokens
+
+        await life.update(token=MACH, chain_id=MAINNET, spent=900, units=9)
+        seen: list[tuple[str, Any]] = []
+
+        def record(name: str) -> Any:
+            async def send(*args: Any, candidate_fee_tokens: Any = None, **kwargs: Any) -> str:
+                seen.append((name, tuple(candidate_fee_tokens)))
+                raise RuntimeError("stop")
+
+            return send
+
+        monkeypatch.setattr(chain, "settle_on_chain", record("settle"))
+        monkeypatch.setattr(chain, "close_on_chain", record("close"))
+        schedule = ResolvedSettlementSchedule(units=1)
+        options: dict[str, Any] = {"chain_id": MAINNET, "settlement_schedule": schedule}
+        custom = ["0x20c0000000000000000000000000000000000009"]
+        await life.supervise(**options)
+        await life.update(pending_settlement=None)
+        await life.supervise(**options, candidate_fee_tokens=custom)
+        life.rpc.states[life.channel_id] = (0, DEPOSIT, CLOSE_REQUESTED)
+        await life.supervise(chain_id=MAINNET)
+        assert ("settle", default_fee_tokens(MAINNET)) in seen
+        assert ("settle", tuple(custom)) in seen
+        assert ("close", default_fee_tokens(MAINNET)) in seen
 
     async def test_a_close_paying_less_than_spent_is_unrecovered(self, life: Supervised) -> None:
         life.rpc.states[life.channel_id] = (0, DEPOSIT, CLOSE_REQUESTED)
@@ -121,6 +169,77 @@ class TestCloseRequests:
         channel = await life.channel()
         # The pending close stops charges: the record carries the on-chain request.
         assert channel.close_requested_at == CLOSE_REQUESTED and channel.settled_on_chain == 600
+
+    @pytest.mark.parametrize(
+        ("settled", "spent", "voucher_amount"),
+        [
+            pytest.param(600, 600, 900, id="spent-settled"),
+            pytest.param(900, 900, 900, id="voucher-at-settled"),
+            pytest.param(900, 600, 900, id="less-spent-than-settled"),
+            pytest.param(0, 0, None, id="no-voucher-nothing-spent"),
+        ],
+    )
+    async def test_close_settled_closes_with_nothing_left_to_capture(
+        self,
+        life: Supervised,
+        monkeypatch: pytest.MonkeyPatch,
+        settled: int,
+        spent: int,
+        voucher_amount: int | None,
+    ) -> None:
+        await life.update(spent=spent)
+        if voucher_amount is None:
+            await life.update(highest_voucher=None, highest_voucher_amount=0)
+        before = await life.channel()
+        life.rpc.states[life.channel_id] = (settled, DEPOSIT, CLOSE_REQUESTED)
+        life.rpc.logs = [closed_log(life.descriptor, life.channel_id, settled, DEPOSIT - settled)]
+        closes = record_closes(monkeypatch)
+        settlements: list[SessionSettlementContext] = []
+        supervision = await life.supervise(
+            close_settled=True, on_session_settlement=settlements.append
+        )
+        assert outcomes(supervision) == ["closed"]
+        assert supervision.closed == 1 and supervision.complete
+        assert supervision.channels[0].tx_hash
+        assert closes == [(settled, settled, "0x")]
+        assert [(s.trigger, s.amount, s.delta) for s in settlements] == [("close", settled, 0)]
+        channel = await life.channel()
+        assert channel.finalized and (channel.deposit, channel.close_requested_at) == (0, 0)
+        assert channel.pending_close_valid_before is None
+        assert (channel.settled_on_chain, channel.spent) == (settled, spent)
+        # The close used no voucher, so the record keeps its highest one.
+        assert channel.highest_voucher == before.highest_voucher
+        assert (
+            channel.highest_voucher_amount == before.highest_voucher_amount == (voucher_amount or 0)
+        )
+
+    async def test_close_settled_still_captures_spend_with_the_voucher(
+        self, life: Supervised, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        voucher = (await life.channel()).highest_voucher
+        assert voucher is not None
+        life.rpc.states[life.channel_id] = (100, DEPOSIT, CLOSE_REQUESTED)
+        life.rpc.logs = [closed_log(life.descriptor, life.channel_id, 600, DEPOSIT - 600)]
+        closes = record_closes(monkeypatch)
+        assert outcomes(await life.supervise(close_settled=True)) == ["closed"]
+        assert closes == [(900, 600, voucher.signature)]
+
+    async def test_close_settled_leaves_a_channel_without_a_request_open(
+        self, life: Supervised, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        life.rpc.states[life.channel_id] = (600, DEPOSIT, 0)
+        closes = record_closes(monkeypatch)
+        assert outcomes(await life.supervise(close_settled=True)) == ["open"]
+        assert closes == []
+
+    async def test_close_settled_waits_for_an_earlier_close_that_may_land(
+        self, life: Supervised, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        await life.update(pending_close_valid_before=int(time.time()) + 20)
+        life.rpc.states[life.channel_id] = (600, DEPOSIT, CLOSE_REQUESTED)
+        closes = record_closes(monkeypatch)
+        assert outcomes(await life.supervise(close_settled=True)) == ["closing"]
+        assert closes == [] and not (await life.channel()).finalized
 
     @pytest.mark.parametrize(
         ("fields", "logged", "match"),
@@ -299,7 +418,6 @@ class TestBatches:
 async def test_cancelled_payer_close_does_not_clear_live_server_close(
     life: Supervised, monkeypatch
 ) -> None:
-    from mpp.methods.tempo.session import _chain as chain
     from mpp.methods.tempo.session.server._store import (
         PENDING_CLOSE_CLOCK_SKEW_SECONDS,
         PENDING_CLOSE_VALIDITY_SECONDS,
@@ -329,7 +447,6 @@ async def test_cancelled_payer_close_does_not_clear_live_server_close(
 
 
 async def test_unsent_close_releases_reservation_and_uses_fresh_deadline(life, monkeypatch):
-    from mpp.methods.tempo.session import _chain as chain
     from mpp.methods.tempo.session.server._store import PENDING_CLOSE_VALIDITY_SECONDS
 
     now = NOW + 100
@@ -356,8 +473,6 @@ async def test_unsent_close_releases_reservation_and_uses_fresh_deadline(life, m
 async def test_lost_cas_does_not_authorize_a_second_close(life, monkeypatch, store_raises):
     from dataclasses import replace
     from unittest.mock import AsyncMock
-
-    from mpp.methods.tempo.session import _chain as chain
 
     monkeypatch.setattr("mpp.methods.tempo.session.server._close_supervisor.time.time", lambda: NOW)
     original_update = life.store.update_channel

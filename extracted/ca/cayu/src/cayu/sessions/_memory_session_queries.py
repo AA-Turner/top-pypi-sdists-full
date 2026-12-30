@@ -19,7 +19,7 @@ from cayu.budgets.aggregates import (
     UsageRollupStoreResult,
     _cooperate_with_in_memory_aggregate_cancellation,
 )
-from cayu.events import EventType
+from cayu.events import Event, EventType
 from cayu.runtime._child_session_notifications import (
     ChildSessionLifecycleEntry,
     ChildSessionLifecyclePage,
@@ -29,6 +29,7 @@ from cayu.runtime._child_session_notifications import (
 from cayu.sessions import _child_lifecycle_rules as child_lifecycle_rules
 from cayu.sessions import queries as session_query_rules
 from cayu.sessions import usage as session_usage_rules
+from cayu.sessions._decided_approvals import DecidedApproval, decided_approval
 from cayu.sessions._terminal_evidence import (
     QueuedDispatchTerminalReceipt,
     QueuedDispatchTerminalReceiptQuery,
@@ -103,6 +104,7 @@ from cayu.sessions.topology import (
     decode_session_topology_cursor,
 )
 from cayu.sessions.usage import UsageRollupQuery, copy_usage_rollup_query
+from cayu.tools.outcomes import tool_call_held
 
 if TYPE_CHECKING:
     from cayu.sessions._access_rules import SessionReadBounds
@@ -433,6 +435,17 @@ async def aggregate_usage(
         )
 
 
+async def list_decided_approvals(read: LockedSessionQuery) -> list[DecidedApproval]:
+    async with read() as state:
+        found = [
+            decided
+            for session_id, checkpoint in state.checkpoints.items()
+            if (session := state.sessions.get(session_id)) is not None
+            and (decided := decided_approval(session, checkpoint)) is not None
+        ]
+    return sorted(found)
+
+
 async def list_queued_dispatch_terminal_receipts(
     read: LockedSessionQuery,
     query: QueuedDispatchTerminalReceiptQuery | None = None,
@@ -703,6 +716,7 @@ async def list_sessions(
     *,
     checkpoint_marker: str | None,
     access_bounds: SessionReadBounds | None = None,
+    only: Callable[[Session], bool] | None = None,
 ) -> SessionListResult:
     from cayu.sessions._access_rules import session_read_admitted
 
@@ -748,6 +762,7 @@ async def list_sessions(
                     or session_read_admitted(access_bounds, session, state.sessions.get)
                 )
                 and session_query_rules._session_matches(session, base_query)
+                and (only is None or only(session))
                 and _session_matches_debug_state(
                     session,
                     state.session_event_records.get(session.id, []),
@@ -785,7 +800,7 @@ def _session_matches_debug_state(
 ) -> bool:
     if debug_state is None:
         return True
-    has_tool_debug_event = any(_is_tool_debug_event(record.event.type) for record in records)
+    has_tool_debug_event = any(_is_tool_debug_event(record.event) for record in records)
     has_session_failure = session.status == SessionStatus.FAILED
     has_interruption = session.status == SessionStatus.INTERRUPTED
     if debug_state == SessionDebugState.TOOL_ISSUE:
@@ -799,5 +814,7 @@ def _session_matches_debug_state(
     return False
 
 
-def _is_tool_debug_event(event_type: EventType | str) -> bool:
-    return event_type in {EventType.TOOL_CALL_FAILED, EventType.TOOL_CALL_BLOCKED}
+def _is_tool_debug_event(event: Event) -> bool:
+    return event.type == EventType.TOOL_CALL_FAILED or (
+        event.type == EventType.TOOL_CALL_BLOCKED and not tool_call_held(event.payload)
+    )

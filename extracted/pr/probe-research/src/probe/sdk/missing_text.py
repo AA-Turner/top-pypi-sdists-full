@@ -27,7 +27,7 @@ class TextField(StrEnum):
     GROUP = "group"
 
 
-_PLACEHOLDERS = {TextField.NAME: '--name "<title>"', TextField.DESCRIPTION: '--description "<what it tests>"',
+PLACEHOLDERS = {TextField.NAME: '--name "<title>"', TextField.DESCRIPTION: '--description "<what it tests>"',
                  TextField.GROUP: '--group "<topic>"'}
 
 
@@ -50,7 +50,7 @@ def find_missing_text(kind: NamedKind, row: Mapping[str, Any]) -> list[TextField
 def describe_missing_text(kind: NamedKind, ref: str, missing: list[TextField]) -> str:
     """The line for `missing` (never empty): what is not there, and the command that sets it."""
     them = "them" if len(missing) > 1 else "it"
-    options = " ".join(_PLACEHOLDERS[field] for field in missing)
+    options = " ".join(PLACEHOLDERS[field] for field in missing)
     lacks = " or ".join(filter(None, [", ".join(missing[:-1]), missing[-1]]))
     return f"probe: this {kind} has no {lacks}. Set {them}: probe {kind} set {ref} {options}"
 

@@ -9,17 +9,17 @@ The OpenAI Agents SDK is instrumented in two layers:
   2. This handler's ``wrap_run``, which owns the *root*. The processor never
      sees the caller's input (the SDK's trace events don't carry it), so a
      processor-only run records a root span with an empty input and is not
-     replayable. ``wrap_run`` is a thin drop-in for ``Runner.run`` that opens a
+     runnable. ``wrap_run`` is a thin drop-in for ``Runner.run`` that opens a
      ``@bitfab.span`` root carrying the input and final output, so the run is
-     replayable with no hand-written ``@span``. The processor's spans nest
+     runnable with no hand-written ``@span``. The processor's spans nest
      underneath it automatically (it remaps onto the active span context).
 
-When ``wrap_run`` runs inside an enclosing Bitfab span (the replay auto-wrap,
-or a caller's own ``@span``), that span is already the replayable root: the
+When ``wrap_run`` runs inside an enclosing Bitfab span (the one a scenario run adds,
+or a caller's own ``@span``), that span is already the runnable root: the
 handler skips opening a second one and lets the processor nest the run's spans
 under the existing root. This mirrors the Claude Agent SDK and LangGraph
 handlers, which no-op their root span under an enclosing span, and keeps a
-replayed run's span tree identical to the original (no doubled root agent span).
+scenario run's span tree identical to the original (no doubled root agent span).
 
 Use both together: register the processor once at startup, then call
 ``await handler.wrap_run(agent, input)`` in place of
@@ -32,7 +32,7 @@ from typing import Any, Callable
 
 
 class BitfabOpenAIAgentHandler:
-    """OpenAI Agents SDK handler that records a replayable root span.
+    """OpenAI Agents SDK handler that records a runnable root span.
 
     Example::
 
@@ -69,8 +69,8 @@ class BitfabOpenAIAgentHandler:
     def _inside_enclosing_span(self) -> bool:
         """True when a Bitfab span is already open around this run.
 
-        The enclosing span (the replay auto-wrap, or a caller's own ``@span``)
-        is the replayable root; opening another here would double the root agent
+        The enclosing span (the one a scenario run adds, or a caller's own ``@span``)
+        is the runnable root; opening another here would double the root agent
         span. The tracing processor nests the run's spans under whichever span is
         active, so skipping ours keeps the tree correct.
         """
@@ -80,10 +80,10 @@ class BitfabOpenAIAgentHandler:
         )
 
     async def wrap_run(self, agent: Any, input: Any, **run_kwargs: Any) -> Any:
-        """Drop-in replacement for ``Runner.run`` that records a replayable root.
+        """Drop-in replacement for ``Runner.run`` that records a runnable root.
 
         The ``input`` is captured as the root span's input (as a single
-        positional argument, so ``replay(key, fn)`` re-feeds it), and the run's
+        positional argument, so ``run_scenarios(key, fn)`` re-feeds it), and the run's
         ``final_output`` is recorded as the root output.
 
         The process-wide tracing processor (``get_openai_tracing_processor``)
@@ -93,7 +93,7 @@ class BitfabOpenAIAgentHandler:
         Args:
             agent: The OpenAI Agents SDK ``Agent`` to run.
             input: The run input (string or input items). Recorded as the
-                replayable root input.
+                runnable root input.
             **run_kwargs: Forwarded verbatim to ``Runner.run`` (e.g. ``context``,
                 ``max_turns``, ``run_config``, ``hooks``).
 
@@ -163,9 +163,9 @@ class BitfabOpenAIAgentHandler:
             you break early, the run's span is best-effort (Python finalizes the
             abandoned generator later), and the recorded output may be missing.
 
-            ``bitfab.replay()`` does not drive this async generator: to replay a
-            recorded run as a regression, use the non-streaming ``wrap_run``
-            (a coroutine), which replay re-runs directly.
+            ``run_scenarios()`` does not drive this async generator: to run a
+            recorded trace again as a regression check, use the non-streaming
+            ``wrap_run`` (a coroutine), which a scenario run calls directly.
         """
         # Imported here so `agents` stays an optional dependency: importing this
         # module never requires openai-agents, only calling wrap_run_streamed does.

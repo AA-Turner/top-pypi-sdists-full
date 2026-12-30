@@ -1,9 +1,11 @@
+# Python internals
 import datetime
 from http import HTTPStatus
 from typing import Any
 from urllib.parse import quote
 from uuid import UUID
 
+# Other libraries
 import httpx
 
 from ... import errors
@@ -37,6 +39,7 @@ def _get_kwargs(
     cursor: None | str | Unset = UNSET,
     recent_pipeline_runs_limit: int | None | Unset = UNSET,
 ) -> dict[str, Any]:
+
     params: dict[str, Any] = {}
 
     params["limit"] = limit

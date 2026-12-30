@@ -232,6 +232,23 @@ class TestCli:
         assert CHANGELOG_PATH not in err
 
 
+def test_generated_router_carries_regression_evidence_and_suite_mode(
+    rendered: dict[str, str],
+) -> None:
+    skill = rendered[SKILL_PATH]
+    rules = next(line for line in skill.splitlines() if line.startswith("    - **`rules`:**"))
+    run = next(line for line in skill.splitlines() if line.startswith("    - **`run`:**"))
+    assert "Do not require a managed PR suite result." in rules
+    assert "require a passing managed PR suite result" in run
+    assert "regression_evidence.base_run" in skill
+    paired_evidence = (
+        "record `base_run` in the test story and `passing_run` in the dependent code story"
+    )
+    changelog_entry = "1.26.0 (2026-12-24): Record base and passing regression runs"
+    assert paired_evidence in skill
+    assert changelog_entry in rendered[CHANGELOG_PATH]
+
+
 def test_flywheel_carries_a_fresh_render(capsys: pytest.CaptureFixture[str]) -> None:
     rc = _cli(REPO_ROOT, "--check")
     assert rc == 0, (

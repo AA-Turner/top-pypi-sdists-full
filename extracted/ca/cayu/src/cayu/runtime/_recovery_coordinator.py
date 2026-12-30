@@ -40,7 +40,6 @@ from cayu._validation import (
 )
 from cayu.approvals.actors import resolution_decision_fields
 from cayu.approvals.review import (
-    HumanReviewCall,
     HumanReviewConflict,
     HumanReviewContext,
     HumanReviewDenied,
@@ -49,15 +48,12 @@ from cayu.approvals.review import (
     HumanReviewReference,
     HumanReviewSource,
     HumanReviewView,
-    build_long_field,
-    build_review,
-    require_current_review,
-    require_review_authority,
 )
 from cayu.approvals.tools import (
     PendingToolApproval,
     PendingToolCallApproval,
     ToolApprovalDecision,
+    ToolApprovalDecisionConflict,
     ToolApprovalProfileAdoptionRefused,
     ToolApprovalRecoveryOutcome,
     ToolApprovalRecoveryRequest,
@@ -137,6 +133,7 @@ from cayu.observability.hooks import RuntimeHookPhase
 from cayu.releases import release_event_fields
 from cayu.runtime import _approval_publication as approval_publication
 from cayu.runtime import _approval_support as approval_support
+from cayu.runtime import _human_review_inspection as human_review_inspection
 from cayu.runtime import _invocation_secrets as invocation_secrets
 from cayu.runtime import _resume_ledger as resume_ledger
 from cayu.runtime import _runtime_records as runtime_records
@@ -208,6 +205,7 @@ from cayu.runtime._fork_tool_call_limit import (
     planned_denial_publication,
 )
 from cayu.runtime._fork_workspaces import scoped_event_stream
+from cayu.runtime._held_tool_calls import is_held
 from cayu.runtime._incomplete_session_recovery import (
     IncompleteSessionRecovery,
 )
@@ -232,11 +230,15 @@ from cayu.runtime._manual_recovery_publication import (
     ManualRecoveryPublication,
     reconcile_manual_recovery_persistence,
 )
+from cayu.runtime._owed_copy_back import failed_run_marker, stores_marker
 from cayu.runtime._paused_tool_round import ApprovalRoundPause, PausedToolRound, UserInputRoundPause
 from cayu.runtime._pending_profile_adoption import (
+    PausedCallRevalidationResult,
     PendingProfileAdoption,
     adopted_pause_profile_fingerprints,
     approval_deferred_component_classes,
+    coordinator_paused_call_adoption,
+    coordinator_profile_differs,
     decide_pending_profile_adoption,
     require_paused_round_exposure,
     revalidate_paused_tool_calls,
@@ -312,6 +314,7 @@ from cayu.runtime._run_limits import (
 from cayu.runtime._session_control import (
     SessionControl,
 )
+from cayu.runtime._session_drives import decision_settled
 from cayu.runtime._session_engine import SessionEngine
 from cayu.runtime._session_finalization import (
     SessionFinalization,
@@ -320,7 +323,7 @@ from cayu.runtime._session_finalization import (
 )
 from cayu.runtime._session_preparation import _require_native_structured_output_support
 from cayu.runtime._stored_approval import StoredApproval, closed_with_grant, resolution_digest
-from cayu.runtime._stranded_approval_denial import require_stranded_approval_review
+from cayu.runtime._stranded_approval_denial import StrandedApprovalReviewCheck
 from cayu.runtime._terminal_event_publication import TerminalEventPublication
 from cayu.runtime._terminal_evidence_finalization import (
     _RECOVERY_RESUMABLE_SESSION_STATUSES,
@@ -639,14 +642,32 @@ class RecoveryCoordinator:
             lineage_or_allowance_refuses=lineage_or_allowance_refuses,
         )
 
+    def session_execution_profile_differs(self, session: Any) -> bool:
+        return coordinator_profile_differs(self, session)
+
+    async def inspect_paused_call_adoption(
+        self, session: Session, checkpoint: dict[str, Any] | None, **kwargs: Any
+    ) -> PausedCallRevalidationResult | None:
+        return await coordinator_paused_call_adoption(self, session, checkpoint, **kwargs)
+
+    async def _review_revalidation(
+        self, session: Session, checkpoint: dict[str, Any] | None, *references: Any
+    ) -> PausedCallRevalidationResult | None:
+        if self._human_review_policy is None or not any(references):
+            return None
+        return await self.inspect_paused_call_adoption(session, checkpoint)
+
     def _build_human_review(
         self,
         session: Session,
         checkpoint: dict[str, Any] | None,
         context: HumanReviewContext,
+        *,
+        revalidation: PausedCallRevalidationResult | None = None,
     ) -> HumanReviewView:
-        policy, source, content = self._human_review_source(session, checkpoint)
-        return self._review_view(session, policy, source, content, context)
+        return human_review_inspection.build_human_review(
+            self, session, checkpoint, context, revalidation=revalidation
+        )
 
     def _review_view(
         self,
@@ -656,225 +677,44 @@ class RecoveryCoordinator:
         content: object,
         context: HumanReviewContext,
     ) -> HumanReviewView:
-        return build_review(
-            policy=policy,
-            context=context,
-            source=source,
-            session_id=session.id,
-            session_instance_id=session.instance_id,
-            authoritative_content=content,
-            redactor=self._secret_redactor,
-            now=self._clock(),
-        )
+        return human_review_inspection.review_view(self, session, policy, source, content, context)
 
     def _human_review_source(
-        self, session: Session, checkpoint: dict[str, Any] | None
+        self,
+        session: Session,
+        checkpoint: dict[str, Any] | None,
+        *,
+        revalidation: PausedCallRevalidationResult | None = None,
     ) -> tuple[HumanReviewPolicy, HumanReviewSource, object]:
-        policy = self._human_review_policy
-        if policy is None:
-            raise HumanReviewDenied()
-        approval = pending_approval_reader.pending_approval_from_checkpoint(
-            checkpoint,
-            redactor=self._secret_redactor,
+        return human_review_inspection.human_review_source(
+            self, session, checkpoint, revalidation=revalidation
         )
-        if approval is not None:
-            approval, pending_round = _pending_approval_and_round_for_atomic_claim(
-                checkpoint,
-                approval_id=approval.approval_id,
-                tool_round_id=approval.tool_round_id,
-                gating_tool_call_id=approval.tool_call_id,
-                redactor=self._secret_redactor,
-                runtime_session=session,
-            )
-            pending = approval
-            kind = "tool_approval"
-            interaction_id = approval.approval_id
-            scope = approval.secret_resolution_scope
-            content = [approval.model_dump(mode="json"), pending_round.model_dump(mode="json")]
-            resolution_intent = pending_approval_reader.approval_resolution_intent_from_checkpoint(
-                checkpoint, redactor=self._secret_redactor
-            )
-            question, options = None, ()
-            expires_at = approval.expires_at
-        else:
-            pending, resolution_intent = user_input_lifecycle_authority_from_checkpoint(
-                checkpoint,
-                redactor=self._secret_redactor,
-                current_run_epoch=session.run_epoch,
-                runtime_session=session,
-            )
-            if (
-                pending is None
-                or pending.session_id != session.id
-                or pending.session_instance_id != session.instance_id
-            ):
-                raise HumanReviewConflict()
-            kind = "user_input"
-            interaction_id = pending.input_id
-            scope = (
-                "unknown"
-                if pending.assistant_publication is None
-                else pending.assistant_publication.secret_resolution_scope
-            )
-            content = pending.model_dump(mode="json")
-            question, options = pending.question, tuple(pending.options)
-            expires_at = None
-        if resolution_intent is not None:
-            # Publication progress can change the checkpoint after a decision
-            # was accepted. Bind a fresh recovery view to that exact progress
-            # and claim; it must never become a new grant to execute the round.
-            content = [content, resolution_intent.model_dump(mode="json")]
-        if len(pending.tool_calls) > 128:
-            raise HumanReviewConflict()
-        calls = tuple(
-            HumanReviewCall(
-                tool_call_id=call.tool_call_id,
-                tool_name=call.tool_name,
-                on_grant=pending_approval_reader.call_on_grant(call),
-            )
-            for call in pending.tool_calls
-        )
-        executable = resolution_intent is None and all(
-            pending_approval_reader.effective_tool_policy_evidence(call)
-            is not ToolPolicyEvidence.AMBIGUOUS
-            for call in pending.tool_calls
-        )
-        source = HumanReviewSource(
-            kind=kind,
-            interaction_id=interaction_id,
-            tool_round_id=pending.tool_round_id,
-            tool_call_id=pending.tool_call_id,
-            secret_resolution_scope=scope,
-            calls=calls,
-            arguments_by_call={
-                call.tool_call_id: copy_json_value(call.arguments, "review arguments")
-                for call in pending.tool_calls
-            },
-            question=question,
-            options=options,
-            expires_at=expires_at,
-            executable=executable,
-        )
-        return policy, source, content
 
     async def inspect_human_review(
         self,
         session_id: str,
         context: HumanReviewContext,
+        *,
+        revalidate_paused_calls: bool = True,
     ) -> HumanReviewView:
-        session = await self._session_store.load(session_id)
-        if session is None:
-            raise HumanReviewDenied()
-        _refuse_controller_fork(session)
-        policy = require_review_authority(
-            self._human_review_policy,
-            context,
-            session_id=session.id,
-            session_metadata=session.metadata,
-            action="inspect",
+        return await human_review_inspection.inspect_human_review(
+            self, session_id, context, revalidate_paused_calls=revalidate_paused_calls
         )
-        unavailable = HumanReviewView(
-            status="unavailable",
-            session_id=session_id,
-            guidance="No current review is available; refresh pending interactions.",
-        )
-        try:
-            checkpoint = await self._session_store.load_checkpoint(session_id)
-            if session.status in {
-                SessionStatus.COMPLETED,
-                SessionStatus.INTERRUPTING,
-            }:
-                return unavailable
-            approval_intent = pending_approval_reader.approval_resolution_intent_from_checkpoint(
-                checkpoint, redactor=self._secret_redactor
-            )
-            _pending, intent = user_input_lifecycle_authority_from_checkpoint(
-                checkpoint,
-                redactor=self._secret_redactor,
-                current_run_epoch=session.run_epoch,
-                runtime_session=session,
-            )
-            if (
-                session.status is SessionStatus.FAILED
-                and approval_intent is None
-                and intent is None
-            ):
-                return unavailable
-            result = self._build_human_review(session, checkpoint, context)
-            # Never return a view read across incarnation, claim or checkpoint changes.
-            current = await self._session_store.load(session_id)
-            if (
-                current != session
-                or await self._session_store.load_checkpoint(session_id) != checkpoint
-            ):
-                return unavailable
-            policy.audit(action="inspect", status=result.status)
-            return result
-        except Exception:
-            return unavailable
 
     async def read_human_review_long_field(
         self, session_id: str, reference: HumanReviewReference, key: str
     ) -> HumanReviewLongFieldView:
-        session = await self._session_store.load(session_id)
-        if session is None:
-            raise HumanReviewDenied()
-        _refuse_controller_fork(session)
-        for action in ("inspect", "decide"):
-            require_review_authority(
-                self._human_review_policy,
-                reference.context,
-                session_id=session.id,
-                session_metadata=session.metadata,
-                action=action,
-            )
-        checkpoint = await self._session_store.load_checkpoint(session_id)
-        if session.status in {SessionStatus.COMPLETED, SessionStatus.INTERRUPTING}:
-            raise HumanReviewConflict()
-        try:
-            policy, source, content = self._human_review_source(session, checkpoint)
-            current = self._review_view(session, policy, source, content, reference.context)
-        except Exception:
-            raise HumanReviewConflict() from None
-        # Only the exact current, permitted view the approver holds opens its long fields.
-        require_current_review(reference, current, denying=False)
-        result = build_long_field(
-            policy=policy,
-            context=reference.context,
-            source=source,
-            view=current,
-            key=key,
-            redactor=self._secret_redactor,
+        return await human_review_inspection.read_human_review_long_field(
+            self, session_id, reference, key
         )
-        if (
-            await self._session_store.load(session_id) != session
-            or await self._session_store.load_checkpoint(session_id) != checkpoint
-        ):
-            raise HumanReviewConflict()
-        try:
-            policy.audit(action="inspect", status=f"long_field_{result.status}")
-        except Exception:
-            raise HumanReviewDenied() from None
-        return result
 
     async def require_human_review_resolution_authority(
         self,
         session_id: str,
         reference: HumanReviewReference | None,
     ) -> None:
-        session = await self._session_store.load(session_id)
-        if session is not None:
-            _refuse_controller_fork(session)
-        if self._human_review_policy is None and reference is None:
-            return
-        if reference is None or session is None:
-            raise HumanReviewDenied()
-        require_review_authority(
-            self._human_review_policy,
-            reference.context,
-            session_id=session_id,
-            session_metadata=session.metadata,
-            action="decide",
+        await human_review_inspection.require_human_review_resolution_authority(
+            self, session_id, reference
         )
 
     def _require_human_review_decision(
@@ -885,32 +725,21 @@ class RecoveryCoordinator:
         *,
         denying: bool,
         accepted_request: bool = False,
+        revalidation: PausedCallRevalidationResult | None = None,
     ) -> None:
-        if reference is None and self._human_review_policy is None:
-            return
-        if reference is None:
-            raise HumanReviewDenied()
-        policy = require_review_authority(
-            self._human_review_policy,
-            reference.context,
-            session_id=session.id,
-            session_metadata=session.metadata,
-            action="decide",
+        human_review_inspection.require_human_review_decision(
+            self,
+            reference,
+            session,
+            checkpoint,
+            denying=denying,
+            accepted_request=accepted_request,
+            revalidation=revalidation,
         )
-        # Callers may reuse an accepted decision only after matching its exact
-        # durable request digest inside this same atomic claim. Its original
-        # view is not a new decision against mutable publication progress.
-        if not accepted_request:
-            current = self._build_human_review(session, checkpoint, reference.context)
-            require_current_review(reference, current, denying=denying)
-        try:
-            policy.audit(action="decide", status="denied" if denying else "accepted")
-        except Exception:
-            raise HumanReviewDenied() from None
 
     @property
     def require_tool_approval_review(self) -> Callable[..., None]:
-        return partial(require_stranded_approval_review, self)
+        return StrandedApprovalReviewCheck(self)
 
     async def _exact_persisted_user_input_manual_recovery(
         self,
@@ -980,6 +809,14 @@ class RecoveryCoordinator:
                 to_status=SessionStatus.INTERRUPTED,
             )
         except SessionStatusConflict as conflict:
+            async for event in self._pending_tool_round_recovery.close_round_a_stop_ended(
+                session=session,
+                registered_agent=registered_agent,
+                registered_environment=registered_environment,
+                execution_profile=execution_profile,
+                invocation_context=invocation_context,
+            ):
+                yield event
             async for event in self._session_finalization.finalize_interruption_on_conflict(
                 conflict,
                 session_id=session.id,
@@ -1590,6 +1427,12 @@ class RecoveryCoordinator:
         registered_environment = invocation_context.registered_environment
         budget_policy_snapshot = invocation_context.budget_policy
         claimed_intent: UserInputResolutionIntent | None = None
+        review_revalidation = await self._review_revalidation(
+            loaded_session,
+            checkpoint,
+            getattr(response, "review_reference", None),
+            None if effect_reconciliation is None else effect_reconciliation.review_reference,
+        )
 
         def claim_exact_user_input(
             current_session: Session,
@@ -1617,6 +1460,7 @@ class RecoveryCoordinator:
                         and selected_effect_terminal.reconciliation_request_digest
                         == reconciliation_request_digest(effect_reconciliation)
                     ),
+                    revalidation=review_revalidation,
                 )
             # A due timer, not a person, answers a sleep; its authority was
             # proven above and no human decision exists to review.
@@ -1631,6 +1475,7 @@ class RecoveryCoordinator:
                     current_checkpoint,
                     denying=False,
                     accepted_request=current_intent is not None,
+                    revalidation=review_revalidation,
                 )
             claimed_checkpoint, claimed_intent = checkpoint_with_user_input_resolution_intent(
                 current_checkpoint,
@@ -1960,6 +1805,7 @@ class RecoveryCoordinator:
         if expired_replay is None:
             approval_support.validate_round_recovery_target(
                 events=await self._session_store.load_events(loaded_session.id),
+                staged_terminals=pending.staged_terminals,
                 pending_calls=pending.tool_calls,
                 tool_call_id=request.tool_call_id,
                 input_id=pending.input_id,
@@ -1995,6 +1841,9 @@ class RecoveryCoordinator:
         registered_environment = invocation_context.registered_environment
         budget_policy_snapshot = invocation_context.budget_policy
         claimed_intent: UserInputResolutionIntent | None = None
+        review_revalidation = await self._review_revalidation(
+            loaded_session, checkpoint, request.review_reference
+        )
 
         def claim_exact_user_input_recovery(
             current_session: Session,
@@ -2021,6 +1870,7 @@ class RecoveryCoordinator:
                     and current_intent.resolution_stage == "manual-recovery"
                     and current_intent.resolution_request_digest == resolution_request_digest
                 ),
+                revalidation=review_revalidation,
             )
             claimed_checkpoint, claimed_intent = checkpoint_with_user_input_resolution_intent(
                 current_checkpoint,
@@ -2376,6 +2226,25 @@ class RecoveryCoordinator:
             # become durable authority before that happens.
             can_create_resolution_intent = False
             candidate_error = exc
+        # A decision waiting to start is already final. A contrary answer must
+        # not claim a run merely to tell the caller that it was rejected.
+        if (
+            candidate_intent is not None
+            and candidate_intent.resolution_request_digest is not None
+            and candidate_intent.decision is not request.decision
+            and candidate_history is not None
+            and not candidate_history.has_executed_or_recovered_result
+            and not candidate_history.has_nonexecuting_approval_resolution
+            and candidate_events is not None
+            and not any(
+                event.type is EventType.TOOL_CALL_STARTED
+                and event.payload.get("tool_round_id") == candidate_approval.tool_round_id
+                for event in candidate_events
+            )
+        ):
+            if self._human_review_policy is not None:
+                raise HumanReviewConflict()
+            raise ToolApprovalDecisionConflict(candidate_intent.decision)
         effective_structured_output = _effective_approval_structured_output(
             structured_output=request.structured_output,
             pending_approval=candidate_approval,
@@ -2427,7 +2296,7 @@ class RecoveryCoordinator:
         budget_policy_snapshot = invocation_context.budget_policy
         # An exact retry reuses the arguments its claimed intent pinned, and an
         # expired approval is denied, so neither re-authorizes an edit.
-        approved_arguments = (
+        admitted_edit = (
             await admit_approved_tool_arguments(
                 request,
                 approval=candidate_approval,
@@ -2469,11 +2338,21 @@ class RecoveryCoordinator:
                 request_metadata=candidate_round.request_metadata,
                 recorded_call_ids=candidate_outcomes.keys(),
                 gating_arguments=None if pinned is None else pinned.arguments,
-                gating_reauthorized=approved_arguments is not None,
+                gating_reauthorized=admitted_edit is not None,
                 session=loaded_session,
                 invocation_context=invocation_context,
                 admission=self._tool_invocation.admission,
                 redactor=self._secret_redactor,
+            )
+        if (
+            profile_adoption is not None
+            and candidate_intent is None
+            and not can_create_resolution_intent
+        ):
+            if candidate_events is None and candidate_error is not None:
+                raise candidate_error
+            raise ToolApprovalProfileAdoptionRefused(
+                "A previous resolution has no exact request identity for adoption."
             )
         covered = await approval_knowledge_coverage_for(
             self,
@@ -2486,6 +2365,9 @@ class RecoveryCoordinator:
         pending_round: pending_rounds.PendingToolRound | None = None
         claimed_intent: pending_approval_reader.ApprovalResolutionIntent | None = None
         decision_admitted = False
+        review_revalidation = await self._review_revalidation(
+            loaded_session, checkpoint, request.review_reference
+        )
 
         def claim_exact_approval(
             _current_session: Session,
@@ -2518,14 +2400,17 @@ class RecoveryCoordinator:
                     or current_intent.reviewed_approval_digest is not None
                 )
             )
-            if (
-                current_intent is not None
-                and not accepted_request
-                and self._human_review_policy is not None
-            ):
-                raise HumanReviewConflict()
+            if current_intent is not None and not accepted_request:
+                if self._human_review_policy is not None:
+                    raise HumanReviewConflict()
+                if profile_adoption is not None:
+                    # Resuming to report the conflict would also commit the retry's profile.
+                    raise ToolApprovalProfileAdoptionRefused(
+                        "Only an exact retry of the stored decision can adopt a new "
+                        "execution profile."
+                    )
             if stored is not None:
-                stored.require_claimable(loaded_session, checkpoint, self)
+                checkpoint = stored.claim(loaded_session, checkpoint, self)
             elif foreground_gate is None or not accepted_request:
                 # A finished child continues the decision that was accepted before the
                 # child started. Under a review policy that is a reviewed one only.
@@ -2535,6 +2420,7 @@ class RecoveryCoordinator:
                     checkpoint,
                     denying=request.decision is ToolApprovalDecision.DENY,
                     accepted_request=accepted_request,
+                    revalidation=review_revalidation,
                 )
             claimed_checkpoint = _checkpoint_with_legacy_approval_round(
                 checkpoint,
@@ -2588,12 +2474,15 @@ class RecoveryCoordinator:
             if intent_decision is None:
                 claimed_intent = None
                 return claimed_checkpoint
+            # Never before the time it was checked at, should the clock be set back.
+            pause_resolved_at = max(received_at, self._clock())
+            if admitted_edit is not None:
+                admitted_edit.require_open_window(pause_resolved_at)
             claimed_checkpoint = approval_support.checkpoint_with_approval_resolution_intent(
                 claimed_checkpoint,
                 approval=pending_approval,
                 decision=intent_decision,
-                # Never before the time it was checked at, should the clock be set back.
-                pause_resolved_at=max(received_at, self._clock()),
+                pause_resolved_at=pause_resolved_at,
                 resolution_request_digest=resolution_request_digest,
                 redactor=self._secret_redactor,
                 reviewed_approval_digest=(
@@ -2604,7 +2493,7 @@ class RecoveryCoordinator:
                     )
                 ),
                 runtime_session=_current_session,
-                approved_arguments=approved_arguments,
+                approved_arguments=None if admitted_edit is None else admitted_edit.arguments,
                 knowledge_coverage=covered,
             )
             claimed_checkpoint = StoredApproval.keep(claimed_checkpoint, request, self)
@@ -3066,6 +2955,9 @@ class RecoveryCoordinator:
         pending_approval: PendingToolApproval | None = None
         pending_round: pending_rounds.PendingToolRound | None = None
         claimed_resolution_intent: pending_approval_reader.ApprovalResolutionIntent | None = None
+        review_revalidation = await self._review_revalidation(
+            loaded_session, checkpoint, request.review_reference
+        )
 
         def claim_exact_approval(
             _current_session: Session,
@@ -3083,7 +2975,11 @@ class RecoveryCoordinator:
             if pending_approval != candidate_approval or pending_round != candidate_round:
                 raise RuntimeError("Pending tool approval changed before it was claimed.")
             self._require_human_review_decision(
-                request.review_reference, _current_session, checkpoint, denying=True
+                request.review_reference,
+                _current_session,
+                checkpoint,
+                denying=True,
+                revalidation=review_revalidation,
             )
             current_intent = pending_approval_reader.approval_resolution_intent_from_checkpoint(
                 checkpoint,
@@ -3600,6 +3496,12 @@ class RecoveryCoordinator:
             # Its missing terminal evidence is not lost, so nothing here repairs it.
             raise SessionRunFenced(
                 "The previous invocation still owns terminal hooks or trailing cleanup."
+            )
+        if not loaded_session.execution_deadline.expired:
+            # After a stored lookup is repeated, and before anything is stored. No turn
+            # follows once the deadline has passed.
+            await self._environment_lifecycle.workspace_claims.require_free(
+                loaded_session, registered_environment
             )
         if (
             loaded_session.status in _RECOVERY_RESUMABLE_SESSION_STATUSES
@@ -4499,6 +4401,15 @@ class RecoveryCoordinator:
                     and simulated_call(session, registered_agent, tool_call) is None
                 ):
                     await round_owner.record_continuation_scope(tool_call.id)
+                    if is_held(policy_result):
+                        policy_result = await self._tool_invocation.held_calls.settle(
+                            session,
+                            registered_agent,
+                            tool_call,
+                            policy_result,
+                            taint_labels=call_taint_labels,
+                            budget_limits=effective_budget_limits,
+                        )
                     # Published as the live path publishes it: a refusal at a
                     # fork's tool-call limit keeps its own ``denied_by``.
                     public_policy_result, denied_by = planned_denial_publication(
@@ -4507,6 +4418,7 @@ class RecoveryCoordinator:
                         secret_resolution_scope=pause_secret_resolution_scope,
                         registered_tool=registered_tool,
                         arguments=tool_call.arguments,
+                        arguments_state=tool_call.arguments_state,
                     )
                     reason = tool_execution.policy_denial_reason(public_policy_result)
                     blocked_result = tool_execution.blocked_tool_result(
@@ -5012,6 +4924,9 @@ class RecoveryCoordinator:
             model_step_id=pending_approval.model_step_id,
             model_attempt_id=pending_approval.model_attempt_id,
         )
+        continuation_started = time.monotonic()
+        usage = self._run_limit_controller.usage_tracker(session.id)
+        usage_started = False
         pending_approval_cleared = False
         clear_event: Event | None = None
         close_intent: dict[str, Any] | None = None
@@ -5057,6 +4972,9 @@ class RecoveryCoordinator:
             invocation_context=invocation_context,
         )
         try:
+            # A failed close can still owe a turn for tools already dispatched.
+            await usage.mark_current_position()
+            usage_started = True
             transcript_snapshot = await self._session_store.load_transcript_snapshot(session.id)
             try:
                 transcript = [
@@ -5576,6 +5494,15 @@ class RecoveryCoordinator:
                     and simulated_call(session, registered_agent, tool_call) is None
                 ):
                     await round_owner.record_continuation_scope(tool_call.id)
+                    if is_held(policy_result):
+                        policy_result = await self._tool_invocation.held_calls.settle(
+                            session,
+                            registered_agent,
+                            tool_call,
+                            policy_result,
+                            taint_labels=call_taint_labels,
+                            budget_limits=effective_budget_limits,
+                        )
                     # Published as the live path publishes it: a refusal at a
                     # fork's tool-call limit keeps its own ``denied_by``.
                     public_policy_result, denied_by = planned_denial_publication(
@@ -5584,6 +5511,7 @@ class RecoveryCoordinator:
                         secret_resolution_scope=pause_secret_resolution_scope,
                         registered_tool=registered_tool,
                         arguments=tool_call.arguments,
+                        arguments_state=tool_call.arguments_state,
                     )
                     reason = tool_execution.policy_denial_reason(public_policy_result)
                     result = tool_execution.blocked_tool_result(
@@ -5934,6 +5862,7 @@ class RecoveryCoordinator:
                 )
             )
             pending_approval_cleared = True
+            decision_settled(session.id)
             materialized = await self._deferred_input.materialize_expected(
                 session.id,
                 deferred_messages,
@@ -6012,24 +5941,6 @@ class RecoveryCoordinator:
                     )
 
             if manual_recovery is not None or not pending_approval_cleared:
-                # A requested interruption commits ``interrupting`` with its
-                # request and cascade markers, so that status is not replaced.
-                # Every other status is, as the continuation's own stops may
-                # have moved it before they failed.
-                paused, stop_events = await self._session_finalization.transition_unless_stopped(
-                    session,
-                    to_status=SessionStatus.INTERRUPTED,
-                    from_statuses=set(SessionStatus) - {SessionStatus.INTERRUPTING},
-                    registered_agent=registered_agent,
-                    registered_environment=environment.registered_environment,
-                    execution_profile=execution_profile_snapshot.profile,
-                    invocation_context=environment.invocation_context,
-                )
-                if paused is None:
-                    for event in stop_events:
-                        yield event
-                    return
-                session = paused
                 payload = {
                     **_continuation_failure_payload(
                         exc,
@@ -6052,24 +5963,70 @@ class RecoveryCoordinator:
                     payload["manual_recovery_required"] = True
                 elif isinstance(exc, resume_ledger.ToolCallEvidenceConflict):
                     payload[tool_call_evidence.TOOL_EVIDENCE_CONFLICT_PAYLOAD_KEY] = True
-                async for event in self._terminal_event_publication.publish_recovered(
-                    RecoveryTerminalEventRequest(
-                        event=Event(
-                            type=EventType.SESSION_INTERRUPTED,
-                            session_id=session.id,
-                            agent_name=registered_agent.spec.name,
-                            environment_name=environment.name,
-                            payload=payload,
-                        ),
-                        phase=RuntimeHookPhase.AFTER_SESSION_INTERRUPTED,
-                        session=session,
+                from cayu.runtime._session_outcome_publication import (
+                    SessionOutcomeContext,
+                    SessionOutcomeState,
+                )
+
+                invocation = environment.invocation_context
+                assert invocation is not None
+                paused_event = Event(
+                    type=EventType.SESSION_INTERRUPTED,
+                    session_id=session.id,
+                    agent_name=registered_agent.spec.name,
+                    environment_name=environment.name,
+                    payload=payload,
+                )
+                if not usage_started:
+                    # The first read failed before dispatch. Anchor the empty
+                    # turn now instead of counting the entire session history.
+                    await usage.mark_current_position()
+                # The same transition as a live pause settles the resumed
+                # interaction and records the exact session event still owed.
+                outcome = SessionOutcomeContext(
+                    state=SessionOutcomeState(session=session),
+                    registered_agent=registered_agent,
+                    registered_environment=environment.registered_environment,
+                    execution_profile=execution_profile_snapshot.profile,
+                    invocation_context=invocation,
+                    environment_name=environment.name,
+                    run_started_at=continuation_started,
+                    turn_usage_tracker=usage,
+                    active_run=None,
+                    task_id=None,
+                    task_worker_id=None,
+                    task_lease_expires_at=None,
+                    task_handoff_id=None,
+                    request_loop_policies=invocation.request_loop_policies,
+                )
+                try:
+                    async with contextlib.aclosing(
+                        self._engine._session_outcomes.publish_interrupted_outcome(
+                            outcome, paused_event, run_publishes_stop=True
+                        )
+                    ) as publication:
+                        # Preserve the approval retry stream: its failure is
+                        # reported by the session event. Persist the interaction
+                        # and turn evidence before yielding that event.
+                        async for event in publication:
+                            if event.type not in {
+                                EventType.INTERACTION_PAUSED,
+                                EventType.TURN_COMPLETED,
+                            }:
+                                yield event
+                except SessionStatusConflict as conflict:
+                    # Deliver an operator stop as one unit only after its
+                    # interruption owner has run hooks and released the fence.
+                    stop = self._session_finalization.finalize_interruption_on_conflict(
+                        conflict,
+                        session_id=session.id,
                         registered_agent=registered_agent,
                         registered_environment=environment.registered_environment,
                         execution_profile=execution_profile_snapshot.profile,
-                        invocation_context=environment.invocation_context,
+                        invocation_context=invocation,
                     )
-                ):
-                    yield event
+                    for event in [item async for item in stop]:
+                        yield event
                 return
 
             if clear_event is None or close_intent is None:
@@ -6215,6 +6172,7 @@ class RecoveryCoordinator:
         # The session decides between this failure and a stop, so it moves before the
         # task fails. ``failed`` is this failure's own status, left by an owner that
         # was lost here, which recovery finishes.
+        stored_markers: list[dict[str, Any]] = []
         failed, stop_events = await self._session_finalization.transition_unless_stopped(
             session,
             to_status=SessionStatus.FAILED,
@@ -6223,11 +6181,22 @@ class RecoveryCoordinator:
             registered_environment=registered_environment,
             execution_profile=execution_profile,
             invocation_context=invocation_context,
+            checkpoint_transform=stores_marker(
+                await failed_run_marker(
+                    self._environment_lifecycle,
+                    session.id,
+                    registered_environment,
+                    execution_profile,
+                ),
+                stored_markers,
+            ),
         )
         if failed is None:
             for event in stop_events:
                 yield event
             return
+        if stored_markers:
+            self._environment_lifecycle.note_completion_marker(session.id, stored_markers[-1])
         session = failed
         task_events: list[Event] = []
         if fail_task is not None:
@@ -6594,6 +6563,7 @@ class RecoveryCoordinator:
             events = await self._session_store.load_events(session.id)
             approval_support.validate_round_recovery_target(
                 events=events,
+                staged_terminals=pending.staged_terminals,
                 pending_calls=pending.tool_calls,
                 tool_call_id=request.tool_call_id,
                 input_id=pending.input_id,
@@ -7562,6 +7532,7 @@ class RecoveryCoordinator:
                 inactive_for_seconds=None,
                 target_status=SessionStatus.RUNNING,
                 checkpoint_transform=claim_checkpoint,
+                leaves=self._recovery_ownership.leaves_ending_runs(session.id),
             )
         )
         outcome = await await_shielded_task_outcome(transition_task)
@@ -7725,6 +7696,7 @@ class RecoveryCoordinator:
                             },
                             inactive_for_seconds=None,
                             checkpoint_transform=fence_interruption,
+                            leaves=self._recovery_ownership.leaves_ending_runs(session.id),
                         )
                     ),
                     cancellation=outcome.cancellation,
@@ -8503,6 +8475,34 @@ class RecoveryCoordinator:
                 steps=(("manual tool-round recovery supervisor stop", stop_supervisor),),
             )
 
+    async def _next_unsettled_call(
+        self,
+        session: Session,
+        pending_round: pending_rounds.PendingToolRound,
+        registered_agent: runtime_records.RegisteredAgentState,
+        registered_environment: runtime_records.RegisteredEnvironment | None,
+    ) -> PendingToolCallApproval | None:
+        """One verified result leaves every other dispatched call independently recoverable."""
+        events = await self._session_store.load_events(session.id)
+        recorded_outcomes, started_ids = tool_round_recovery.recorded_tool_outcomes(
+            events=events,
+            pending_round=pending_round,
+        )
+        (
+            isolated_dispatched_ids,
+            isolated_call_ids,
+        ) = await self._pending_tool_round_recovery.isolated_tool_dispatch_ids(
+            session=session,
+            pending_round=pending_round,
+            registered_agent=registered_agent,
+            registered_environment=registered_environment,
+        )
+        effective_started_ids = (started_ids - isolated_call_ids) | isolated_dispatched_ids
+        remaining_ids = effective_started_ids - set(recorded_outcomes)
+        return next(
+            (call for call in pending_round.tool_calls if call.tool_call_id in remaining_ids), None
+        )
+
     async def _recover_tool_round_claimed(
         self,
         *,
@@ -8737,26 +8737,10 @@ class RecoveryCoordinator:
                     async for event in settlement_stream:
                         yield event
                 return
-            events = await self._session_store.load_events(session.id)
-            recorded_outcomes, started_ids = tool_round_recovery.recorded_tool_outcomes(
-                events=events,
-                pending_round=pending_round,
+            next_call = await self._next_unsettled_call(
+                session, pending_round, registered_agent, registered_environment
             )
-            (
-                isolated_dispatched_ids,
-                isolated_call_ids,
-            ) = await self._pending_tool_round_recovery.isolated_tool_dispatch_ids(
-                session=session,
-                pending_round=pending_round,
-                registered_agent=registered_agent,
-                registered_environment=registered_environment,
-            )
-            effective_started_ids = (started_ids - isolated_call_ids) | isolated_dispatched_ids
-            remaining_ids = effective_started_ids - set(recorded_outcomes)
-            if remaining_ids:
-                next_call = next(
-                    call for call in pending_round.tool_calls if call.tool_call_id in remaining_ids
-                )
+            if next_call is not None:
                 async for event in self._interrupt_for_resumable_manual_recovery(
                     session=session,
                     registered_agent=registered_agent,
@@ -9657,6 +9641,26 @@ class RecoveryCoordinator:
                 ) as settlement_stream:
                     async for event in settlement_stream:
                         yield event
+                return
+            next_call = await self._next_unsettled_call(
+                session, pending_round, registered_agent, registered_environment
+            )
+            if next_call is not None:
+                async for event in self._interrupt_for_resumable_manual_recovery(
+                    session=session,
+                    registered_agent=registered_agent,
+                    registered_environment=registered_environment,
+                    execution_profile=execution_profile_snapshot.profile,
+                    invocation_context=invocation_context,
+                    payload={
+                        "interruption_type": _INTERRUPTION_TYPE_RUNTIME_INTERRUPTED,
+                        "manual_recovery_required": True,
+                        **pending_rounds.pending_tool_round_identity(pending_round).payload(),
+                        "tool_call_id": next_call.tool_call_id,
+                        "tool_name": next_call.tool_name,
+                    },
+                ):
+                    yield event
                 return
             continuation = await self._recovery_admission.prepare_recovered_tool_round_continuation(
                 session=session,

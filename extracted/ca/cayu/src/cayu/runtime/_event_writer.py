@@ -10,6 +10,7 @@ from uuid import uuid4
 
 from cayu._event_schema import event_payload_policy
 from cayu.budgets.base import BudgetStore
+from cayu.budgets.pricing import _interrupted_attempt
 from cayu.events import (
     Event,
     EventType,
@@ -123,6 +124,7 @@ class RuntimeEventWriter:
         self._session_store = session_store
         self._budget_store = budget_store
         self._event_sinks = tuple(event_sinks)
+        self._internal_event_sinks: tuple[tuple[EventSink, int], ...] = ()
         self._secret_redactor = secret_redactor or SecretRedactor()
         store_alias_codec = session_store.public_authority_alias_codec
         if (
@@ -510,8 +512,17 @@ class RuntimeEventWriter:
             raise RuntimeError("First event delivery returned conflicting claim authority.")
         await self._deliver_persisted_side_effect_claim(claim)
 
-    async def recover_persisted_side_effects(self, *, limit: int = 100) -> list[Event]:
-        """Deliver a bounded batch of committed event side effects after a crash."""
+    async def recover_persisted_side_effects(
+        self, *, limit: int = 100, finish_slow_claims: bool = False
+    ) -> list[Event]:
+        """Deliver a bounded batch of committed event side effects after a crash.
+
+        A claim that takes longer than a second gives way to the other events. With
+        ``finish_slow_claims`` it is made again after them, for as long as the store itself
+        allows, and any error of the store, its own timeout too, ends the sweep and reaches
+        the caller. What wasn't claimed by then stays claimable. Without it a later sweep
+        retries.
+        """
 
         if type(limit) is not int or not 1 <= limit <= 1000:
             raise ValueError("limit must be between 1 and 1000.")
@@ -551,24 +562,43 @@ class RuntimeEventWriter:
         for identity, timed_out_at in tuple(self._recovery_claim_timeouts.items()):
             if now - timed_out_at >= _RECOVERY_TIMEOUT_MEMORY_TTL_SECONDS:
                 self._recovery_claim_timeouts.pop(identity, None)
-        for candidate in candidates:
+        # A claim that was too slow is added again at the end, without this limit.
+        attempts: list[tuple[PersistedEventSideEffectDelivery, float | None]] = [
+            (candidate, _PERSISTED_SIDE_EFFECT_RECOVERY_CLAIM_TIMEOUT_SECONDS)
+            for candidate in candidates
+        ]
+        for candidate, claim_limit in attempts:
             identity = (candidate.session_id, candidate.event_id)
             summary = summaries.setdefault(candidate.session_id, _SideEffectRecoverySummary())
+            claim_timeout = asyncio.timeout(claim_limit)
             try:
-                async with asyncio.timeout(_PERSISTED_SIDE_EFFECT_RECOVERY_CLAIM_TIMEOUT_SECONDS):
+                async with claim_timeout:
                     claim = await self._session_store.claim_persisted_event_side_effect(
                         session_id=candidate.session_id,
                         event_id=candidate.event_id,
                     )
-            except TimeoutError:
+            except Exception as exc:
+                if not isinstance(exc, TimeoutError) or (
+                    finish_slow_claims and not claim_timeout.expired()
+                ):
+                    # The store's own error, or its own time limit: it ends the sweep.
+                    summary.pending += claim_limit is not None
+                    summary.needs_attention = True
+                    self._log_recovery_batches(summaries)
+                    raise
                 summary.pending += 1
                 summary.claim_timeouts += 1
+                if finish_slow_claims:
+                    attempts.append((candidate, None))
+                    continue
                 summary.needs_attention |= identity in self._recovery_claim_timeouts
                 self._recovery_claim_timeouts.pop(identity, None)
                 self._recovery_claim_timeouts[identity] = asyncio.get_running_loop().time()
                 while len(self._recovery_claim_timeouts) > _RECOVERY_TIMEOUT_MEMORY_LIMIT:
                     self._recovery_claim_timeouts.pop(next(iter(self._recovery_claim_timeouts)))
                 continue
+            if claim_limit is None:
+                summary.pending -= 1
             if claim is None:
                 # Another worker may have claimed or delivered this candidate.
                 summary.skipped += 1
@@ -607,6 +637,10 @@ class RuntimeEventWriter:
             else:
                 summary.pending += 1
                 summary.needs_attention |= candidate.status is PersistedEventSideEffectStatus.FAILED
+        self._log_recovery_batches(summaries)
+        return recovered
+
+    def _log_recovery_batches(self, summaries: dict[str, _SideEffectRecoverySummary]) -> None:
         for session_id, summary in summaries.items():
             public_session_id = session_id
             if self._secret_redactor.redact_text(session_id) != session_id:
@@ -627,7 +661,6 @@ class RuntimeEventWriter:
                 summary.claim_timeouts,
                 "; inspect event-side-effect health" if summary.needs_attention else "",
             )
-        return recovered
 
     async def _deliver_persisted_side_effect_claim(
         self,
@@ -735,11 +768,7 @@ class RuntimeEventWriter:
         return delivered_event, True
 
     async def _forward_budget_event_if_required(self, event: Event) -> None:
-        if event.type in {
-            EventType.MODEL_COMPLETED,
-            EventType.MODEL_HOSTED_TOOL_CALL,
-            EventType.MODEL_AUXILIARY_ATTEMPT_SETTLED,
-        }:
+        if _budget_event(event):
             await self._budget_store.append_event(event.model_copy(deep=True))
 
     async def _handle_unclaimed_persisted_side_effect(self, event: Event) -> int:
@@ -803,19 +832,31 @@ class RuntimeEventWriter:
                 public.id,
                 public.type,
                 delivery.attempts,
-                claim.event.type
-                in {
-                    EventType.MODEL_COMPLETED,
-                    EventType.MODEL_HOSTED_TOOL_CALL,
-                    EventType.MODEL_AUXILIARY_ATTEMPT_SETTLED,
-                },
+                _budget_event(claim.event),
             )
         return delivery
+
+    def _attach_event_sink(self, sink: EventSink, *, after_sequence: int = 0) -> None:
+        if not isinstance(sink, EventSink):
+            raise TypeError("sink must be an EventSink.")
+        if type(after_sequence) is not int or after_sequence < 0:
+            raise ValueError("after_sequence must be a non-negative integer.")
+        self._internal_event_sinks = (*self._internal_event_sinks, (sink, after_sequence))
 
     async def _emit_to_sinks(self, delivery: _EventSinkDelivery) -> list[Exception]:
         failures: list[Exception] = []
         event = delivery.event
-        for sink in self._event_sinks:
+        sinks = self._event_sinks
+        if self._internal_event_sinks:
+            sinks = (
+                *sinks,
+                *(
+                    sink
+                    for sink, after_sequence in self._internal_event_sinks
+                    if delivery.event_sequence > after_sequence
+                ),
+            )
+        for sink in sinks:
             try:
                 await _emit_event_sink(sink, delivery)
             except Exception as exc:
@@ -1045,3 +1086,11 @@ def _add_exception_note(exc: BaseException, note: str) -> None:
     portable_note = portable_persisted_event_side_effect_error(note)
     with suppress(BaseException):
         BaseException.add_note(exc, portable_note)
+
+
+def _budget_event(event: Event) -> bool:
+    return event.type in {
+        EventType.MODEL_COMPLETED,
+        EventType.MODEL_HOSTED_TOOL_CALL,
+        EventType.MODEL_AUXILIARY_ATTEMPT_SETTLED,
+    } or _interrupted_attempt(event)

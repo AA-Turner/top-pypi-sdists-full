@@ -5,6 +5,7 @@
 //! skill manifest rules and tool result selection are unchanged so the
 //! projected tree and printed output match mcpfs.
 
+use crate::shared_sort::SharedSort as _;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
@@ -85,7 +86,7 @@ const CANCEL_GRACE: Duration = Duration::from_secs(2);
 /// A request with a deadline. The client enforces it so that it can cancel the
 /// request on the server; the outer timeout covers clients that do not.
 /// THREAT[TM-MCP-004].
-async fn request_within(
+pub(super) async fn request_within(
     session: &Session,
     method: &str,
     params: Value,
@@ -336,7 +337,7 @@ async fn add_skills(
     // HashMap order is arbitrary; project in URI order so inode numbering is
     // deterministic (the tree itself is sorted either way).
     let mut files: Vec<_> = files.into_iter().collect();
-    files.sort_unstable_by(|a, b| a.0.cmp(b.0));
+    files.shared_sort_by(|a, b| a.0.cmp(b.0));
     for (uri, file) in files {
         project_skill_file(paths, uri, file, None)?;
     }
@@ -436,10 +437,15 @@ pub(crate) async fn catalog(
         }
     };
     let supported = |name: &str| caps.get(name).is_some_and(|v| !v.is_null());
-    let (resources, skills, tools) = futures_util::future::try_join3(
+    let events = caps
+        .get("extensions")
+        .and_then(|e| e.get(super::events::EXTENSION))
+        .is_some_and(|v| !v.is_null());
+    let (resources, skills, tools, events) = futures_util::future::try_join4(
         discover(supported("resources"), "resources/list", "resources"),
         discover(skill_settings.is_some(), LIST_SKILLS, "skills"),
         discover(supported("tools"), "tools/list", "tools"),
+        discover(events, super::events::LIST, "events"),
     )
     .await?;
     for uri in extra {
@@ -457,6 +463,7 @@ pub(crate) async fn catalog(
         let entry = paths.tool_entry(name, &desc, helper)?;
         paths.insert(vec!["tools".into(), component(name)], entry)?;
     }
+    super::events::project(&mut paths, &events, helper)?;
     Tree::build(paths)
 }
 
@@ -534,6 +541,11 @@ pub(crate) async fn call(
     )
     .await?;
     ensure!(result.is_object(), "expected a tools/call result");
+    // The stateless revision asks the client for input in the result.
+    ensure!(
+        result["resultType"] != "input_required",
+        "the server asked for input, which mounted tools cannot give"
+    );
     let content = result.get("content").cloned().unwrap_or(json!([]));
     let (bytes, status) = if result["isError"] == true {
         (wire::call_tool_result(&result), ToolStatus::Error)

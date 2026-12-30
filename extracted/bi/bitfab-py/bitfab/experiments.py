@@ -29,7 +29,7 @@ class ExperimentRunBy(TypedDict):
 
 
 class Experiment(TypedDict):
-    """One replay run. ``metadata`` holds the caller-owned tags passed at replay start and is ``{}`` when none were set."""
+    """One experiment's run. ``metadata`` holds the caller-owned tags passed when the run started and is ``{}`` when none were set."""
 
     id: str
     name: str | None
@@ -71,7 +71,7 @@ class ExperimentPage(TypedDict):
 
 
 class ExperimentTotals(TypedDict):
-    """How the run's replays ended. ``total`` counts one replay per trace per attempt and the rest split it by outcome. ``traces`` counts distinct traces, and ``judging`` counts traces, replays or originals, with an assertion verdict still being judged. ``awaitingLabels`` is deprecated: read ``awaitingVerdicts``."""
+    """How the experiment's scenario runs ended. ``total`` counts one scenario run per trace per attempt and the rest split it by outcome. ``traces`` counts distinct traces, and ``judging`` counts traces, scenario runs or originals, with an assertion verdict still being judged. ``awaitingLabels`` is deprecated: read ``awaitingVerdicts``."""
 
     total: int
     traces: int
@@ -120,7 +120,7 @@ class ExperimentJitter(TypedDict):
 
 
 class ExperimentRollup(TypedDict):
-    """``traces`` tallies replayed traces, ``verdicts`` tallies scored assertions and graders, ``checks`` tallies raw checks before the pass threshold, and ``categories`` tallies the assertions in each category. ``labels`` is deprecated: read ``verdicts``."""
+    """``traces`` tallies the traces that were run, ``verdicts`` tallies scored assertions, ``checks`` tallies raw checks before the pass threshold, and ``categories`` tallies the assertions in each category. ``labels`` is deprecated: read ``verdicts``."""
 
     traces: ExperimentTally
     skippedTraces: int
@@ -162,6 +162,8 @@ class ExperimentSummaryExample(TypedDict):
 
 
 class ExperimentSummaryCriterion(TypedDict):
+    """An assertion whose verdict flipped. The ``"grader"`` kind is deprecated: graders were removed from Bitfab."""
+
     criterionId: str
     kind: Literal["grader", "assertion"]
     label: str
@@ -172,6 +174,8 @@ class ExperimentSummaryCriterion(TypedDict):
 
 
 class ExperimentSummaryGroup(TypedDict):
+    """A category with at least one flip. The ``"grader"`` kind is deprecated: graders were removed from Bitfab."""
+
     groupId: str
     kind: Literal["category", "grader", "uncategorized"]
     title: str
@@ -246,7 +250,7 @@ def _iso_with_offset(value: datetime | str) -> str:
 
 
 class ExperimentsClient:
-    """Read the organization's replay runs and their scored results."""
+    """Read the organization's experiments and their scored results."""
 
     def __init__(self, http_client: HttpClient) -> None:
         self._http_client = http_client
@@ -316,7 +320,7 @@ class ExperimentsClient:
         """Archive or unarchive a run by id, and return it.
 
         ``archived=True`` keeps the run's traces and results, leaves it out of
-        ``list`` unless ``include_archived=True``, and stops a replay from
+        ``list`` unless ``include_archived=True``, and stops a run from
         picking it as its default baseline. ``archived=False`` unarchives it.
         A run outside this organization raises ``requests.HTTPError`` with a
         404.

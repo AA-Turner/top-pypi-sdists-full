@@ -19,20 +19,42 @@ You should have received a copy of the GNU General Public License
 along with evo.  If not, see <http://www.gnu.org/licenses/>.
 """
 
+from __future__ import annotations
+
 import logging
-import typing
 from enum import Enum, unique
 from functools import cached_property
+from itertools import pairwise
+from typing import TYPE_CHECKING
 
 import numpy as np
 
-from evo import EvoException
-import evo.core.transformations as tr
 import evo.core.geometry as geometry
-from evo.core import lie_algebra as lie
+import evo.core.transformations as tr
+from evo import EvoException
 from evo.core import filters
+from evo.core import lie_algebra as lie
 from evo.core.pose_cache import PoseCache
 from evo.core.sync_method import SyncMethod
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from evo.type_aliases import (
+        SE3,
+        EulerAngles,
+        FloatArray1D,
+        FloatScalar,
+        IndexArray,
+        PositionsXYZ,
+        PositionsXYZLike,
+        QuaternionsWXYZ,
+        QuaternionsWXYZLike,
+        Sim3,
+        TimestampArray,
+        TimestampArrayLike,
+        Vector3,
+    )
 
 logger = logging.getLogger(__name__)
 
@@ -52,7 +74,7 @@ class Plane(Enum):
     YZ = "yz"
 
 
-class PosePath3D(object):
+class PosePath3D:
     """
     just a path, no temporal information
     also: base class for real trajectory
@@ -60,9 +82,9 @@ class PosePath3D(object):
 
     def __init__(
         self,
-        positions_xyz: np.ndarray | None = None,
-        orientations_quat_wxyz: np.ndarray | None = None,
-        poses_se3: typing.Sequence[np.ndarray] | None = None,
+        positions_xyz: PositionsXYZLike | None = None,
+        orientations_quat_wxyz: QuaternionsWXYZLike | None = None,
+        poses_se3: Sequence[SE3] | None = None,
         meta: dict | None = None,
         name: str | None = None,
     ):
@@ -97,7 +119,7 @@ class PosePath3D(object):
         equal &= all(
             [
                 np.allclose(p1, p2)
-                for p1, p2 in zip(self.poses_se3, other.poses_se3)
+                for p1, p2 in zip(self.poses_se3, other.poses_se3, strict=True)
             ]
         )
         # q and -q represent the same rotation, check sign per pose.
@@ -115,18 +137,18 @@ class PosePath3D(object):
         return not self == other
 
     @property
-    def positions_xyz(self) -> np.ndarray:
+    def positions_xyz(self) -> PositionsXYZ:
         return self._cache.positions_xyz
 
     @property
-    def distances(self) -> np.ndarray:
+    def distances(self) -> FloatArray1D:
         return self._cache.distances
 
     @property
-    def orientations_quat_wxyz(self) -> np.ndarray:
+    def orientations_quat_wxyz(self) -> QuaternionsWXYZ:
         return self._cache.orientations_quat_wxyz
 
-    def get_orientations_euler(self, axes="sxyz") -> np.ndarray:
+    def get_orientations_euler(self, axes="sxyz") -> EulerAngles:
         if self._cache.has_poses_se3():
             return np.array(
                 [
@@ -142,7 +164,7 @@ class PosePath3D(object):
         )
 
     @property
-    def poses_se3(self) -> typing.Sequence[np.ndarray]:
+    def poses_se3(self) -> Sequence[SE3]:
         return self._cache.poses_se3
 
     @property
@@ -170,7 +192,7 @@ class PosePath3D(object):
             self.__dict__.pop(name, None)
 
     def transform(
-        self, t: np.ndarray, right_mul: bool = False, propagate: bool = False
+        self, t: Sim3, right_mul: bool = False, propagate: bool = False
     ) -> None:
         """
         apply a left or right multiplicative transformation to the whole path
@@ -187,10 +209,10 @@ class PosePath3D(object):
             ids = np.arange(0, self.num_poses, 1, dtype=int)
             rel_poses = [
                 lie.relative_se3(poses[int(i)], poses[int(j)]).dot(t)
-                for i, j in zip(ids, ids[1:])
+                for i, j in pairwise(ids)
             ]
             new_poses = [poses[0]]
-            for i, j in zip(ids[:-1], ids):
+            for i, j in zip(ids[:-1], ids, strict=False):
                 new_poses.append(new_poses[j].dot(rel_poses[i]))
         else:
             new_poses = [np.dot(t, p) for p in poses]
@@ -239,7 +261,7 @@ class PosePath3D(object):
 
     def align(
         self,
-        traj_ref: "PosePath3D",
+        traj_ref: PosePath3D,
         correct_scale: bool = False,
         correct_only_scale: bool = False,
         n: int = -1,
@@ -287,7 +309,7 @@ class PosePath3D(object):
 
         return r_a, t_a, s
 
-    def align_origin(self, traj_ref: "PosePath3D") -> np.ndarray:
+    def align_origin(self, traj_ref: PosePath3D) -> SE3:
         """
         align the origin to the origin of a reference trajectory
         :param traj_ref: reference trajectory
@@ -302,7 +324,7 @@ class PosePath3D(object):
         self.transform(to_ref_origin)
         return to_ref_origin
 
-    def reduce_to_ids(self, ids: typing.Sequence[int] | np.ndarray) -> None:
+    def reduce_to_ids(self, ids: Sequence[int] | IndexArray) -> None:
         """
         reduce the elements to the ones specified in ids
         :param ids: list of integer indices
@@ -343,15 +365,13 @@ class PosePath3D(object):
         )
         self.reduce_to_ids(filtered_ids)
 
-    def _jumps(self, dist: float) -> np.ndarray:
+    def _jumps(self, dist: float) -> IndexArray:
         jumps = np.where(self.distances[1:] - self.distances[:-1] > dist)
         if len(jumps[0]) == 0:
             return np.array([0, self.num_poses])
         return np.concatenate([[0], jumps[0] + 1, [self.num_poses]])
 
-    def split_distance_gaps(
-        self, dist: float
-    ) -> typing.Sequence["PosePath3D"]:
+    def split_distance_gaps(self, dist: float) -> Sequence[PosePath3D]:
         """
         Determines translation gaps in the path and splits it into multiple
         paths at the gaps.
@@ -416,33 +436,33 @@ class PosePath3D(object):
         return {}  # no idea yet
 
 
-class PoseTrajectory3D(PosePath3D, object):
+class PoseTrajectory3D(PosePath3D):
     """
     a PosePath with temporal information
     """
 
     def __init__(
         self,
-        positions_xyz: np.ndarray | None = None,
-        orientations_quat_wxyz: np.ndarray | None = None,
-        timestamps: np.ndarray | None = None,
-        poses_se3: typing.Sequence[np.ndarray] | None = None,
+        positions_xyz: PositionsXYZLike | None = None,
+        orientations_quat_wxyz: QuaternionsWXYZLike | None = None,
+        timestamps: TimestampArrayLike | None = None,
+        poses_se3: Sequence[SE3] | None = None,
         meta: dict | None = None,
         name: str | None = None,
     ):
         """
         :param timestamps: optional nx1 list of timestamps
         """
-        super(PoseTrajectory3D, self).__init__(
+        super().__init__(
             positions_xyz, orientations_quat_wxyz, poses_se3, meta, name
         )
         # this is a bit ugly...
         if timestamps is None:
             raise TrajectoryException("no timestamps provided")
-        self.timestamps = np.array(timestamps)
+        self.timestamps: TimestampArray = np.array(timestamps)
 
     def __str__(self) -> str:
-        s = super(PoseTrajectory3D, self).__str__()
+        s = super().__str__()
         return (
             s + f", {self.timestamps[-1] - self.timestamps[0]:.3f}s duration"
         )
@@ -452,7 +472,7 @@ class PoseTrajectory3D(PosePath3D, object):
             return False
         if not self.num_poses == other.num_poses:
             return False
-        equal = super(PoseTrajectory3D, self).__eq__(other)
+        equal = super().__eq__(other)
         equal &= np.allclose(self.timestamps, other.timestamps)
         return equal
 
@@ -460,7 +480,7 @@ class PoseTrajectory3D(PosePath3D, object):
         return not self == other
 
     @cached_property
-    def speeds(self) -> np.ndarray:
+    def speeds(self) -> FloatArray1D:
         """
         :return: array with speed of motion between poses
         """
@@ -479,8 +499,8 @@ class PoseTrajectory3D(PosePath3D, object):
             ]
         )
 
-    def reduce_to_ids(self, ids: typing.Sequence[int] | np.ndarray) -> None:
-        super(PoseTrajectory3D, self).reduce_to_ids(ids)
+    def reduce_to_ids(self, ids: Sequence[int] | IndexArray) -> None:
+        super().reduce_to_ids(ids)
         self.timestamps = self.timestamps[ids]
 
     def reduce_to_time_range(
@@ -522,15 +542,17 @@ class PoseTrajectory3D(PosePath3D, object):
 
     def interpolate(
         self,
-        timestamps: np.ndarray,
+        timestamps: TimestampArrayLike | FloatScalar,
         extrapolate: bool = False,
-    ) -> "PoseTrajectory3D":
+    ) -> PoseTrajectory3D:
         """
         Interpolates the trajectory at the given timestamps using linear
         interpolation for the positions and spherical linear interpolation
         (slerp) for the orientations.
 
-        :param timestamps: timestamps at which to interpolate the poses
+        :param timestamps: scalar timestamp or 1D array-like of timestamps at
+                           which to interpolate the poses; a scalar produces
+                           a trajectory containing a single pose
         :param extrapolate: if False (default), timestamps outside of the
                             trajectory's time range are clamped to the first
                             or last pose; if True, the first/last segment is
@@ -575,12 +597,12 @@ class PoseTrajectory3D(PosePath3D, object):
 
     def sync_with(
         self,
-        other: "PoseTrajectory3D",
+        other: PoseTrajectory3D,
         *,
         sync_method: SyncMethod = SyncMethod.nearest_time,
         max_diff: float = 0.01,
         offset_2: float = 0.0,
-    ) -> tuple["PoseTrajectory3D", "PoseTrajectory3D"]:
+    ) -> tuple[PoseTrajectory3D, PoseTrajectory3D]:
         """
         Synchronizes this trajectory with another one in time, see
         sync.associate_trajectories().
@@ -603,9 +625,7 @@ class PoseTrajectory3D(PosePath3D, object):
             offset_2=offset_2,
         )
 
-    def split_time_gaps(
-        self, dt: float
-    ) -> typing.Sequence["PoseTrajectory3D"]:
+    def split_time_gaps(self, dt: float) -> Sequence[PoseTrajectory3D]:
         """
         Determines time gaps in the trajectory and splits it into multiple
         trajectories at the gaps.
@@ -616,19 +636,17 @@ class PoseTrajectory3D(PosePath3D, object):
         gaps = np.where(self.timestamps[1:] - self.timestamps[:-1] > dt)[0]
         if len(gaps) == 0:
             return [self]
-        gaps = np.concatenate([[0], gaps + 1, [self.num_poses]])
+        boundaries = [0, *(gaps + 1).tolist(), self.num_poses]
         return [
             PoseTrajectory3D(
-                timestamps=self.timestamps[gaps[i] : gaps[i + 1]],
-                poses_se3=self.poses_se3[gaps[i] : gaps[i + 1]],
+                timestamps=self.timestamps[start:stop],
+                poses_se3=self.poses_se3[start:stop],
                 name=self.name,
             )
-            for i in range(len(gaps) - 1)
+            for start, stop in pairwise(boundaries)
         ]
 
-    def split_distance_gaps(
-        self, dist: float
-    ) -> typing.Sequence["PoseTrajectory3D"]:
+    def split_distance_gaps(self, dist: float) -> Sequence[PoseTrajectory3D]:
         """
         Determines translation gaps in the path and splits it into multiple
         trajectories at the gaps.
@@ -646,9 +664,7 @@ class PoseTrajectory3D(PosePath3D, object):
             for i in range(len(jumps) - 1)
         ]
 
-    def split_speed_outliers(
-        self, v_max: float
-    ) -> typing.Sequence["PoseTrajectory3D"]:
+    def split_speed_outliers(self, v_max: float) -> Sequence[PoseTrajectory3D]:
         """
         Splits the trajectory into multiple trajectories at speed outliers.
         Can be used for example to handle jumps due to tracking loss.
@@ -674,7 +690,7 @@ class PoseTrajectory3D(PosePath3D, object):
     def check(self) -> tuple[bool, dict]:
         if self.num_poses == 0:
             return True, {}
-        valid, details = super(PoseTrajectory3D, self).check()
+        valid, details = super().check()
         len_stamps_valid = len(self.timestamps) == len(self.positions_xyz)
         valid &= len_stamps_valid
         details["nr. of stamps"] = "ok" if len_stamps_valid else "wrong"
@@ -695,7 +711,7 @@ class PoseTrajectory3D(PosePath3D, object):
         """
         :return: dictionary with some infos about the trajectory
         """
-        infos = super(PoseTrajectory3D, self).get_infos()
+        infos = super().get_infos()
         infos["duration (s)"] = self.timestamps[-1] - self.timestamps[0]
         infos["t_start (s)"] = self.timestamps[0]
         infos["t_end (s)"] = self.timestamps[-1]
@@ -707,7 +723,7 @@ class PoseTrajectory3D(PosePath3D, object):
         """
         if self.num_poses < 2:
             return {}
-        stats = super(PoseTrajectory3D, self).get_statistics()
+        stats = super().get_statistics()
         try:
             speeds = self.speeds
             vmax = speeds.max()
@@ -737,7 +753,7 @@ class Trajectory(PoseTrajectory3D):
 
 
 def calc_speed(
-    xyz_1: np.ndarray, xyz_2: np.ndarray, t_1: float, t_2: float
+    xyz_1: Vector3, xyz_2: Vector3, t_1: float, t_2: float
 ) -> float:
     """
     :param xyz_1: position at timestamp 1
@@ -753,7 +769,7 @@ def calc_speed(
     return float(np.linalg.norm(xyz_2 - xyz_1) / (t_2 - t_1))
 
 
-def merge(trajectories: typing.Sequence[PoseTrajectory3D]) -> PoseTrajectory3D:
+def merge(trajectories: Sequence[PoseTrajectory3D]) -> PoseTrajectory3D:
     """
     Merges multiple trajectories into a single, timestamp-sorted one.
     :param trajectories: list of PoseTrajectory3D objects

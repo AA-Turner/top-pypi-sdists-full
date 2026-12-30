@@ -52,13 +52,15 @@ def _headers_carry_token(headers: RequestHeaders | None) -> bool:
 def carries_sandbox_token(
     *, body: Any = None, headers: RequestHeaders | None = None
 ) -> bool:
-    """Whether a request came from a Bitfab replay whose writes must stay in a sandbox.
+    """Whether a request came from a Bitfab scenario run whose writes must stay in a sandbox.
 
     Needs no API key and no ``Bitfab`` client, and calls nothing, so a server
     can refuse the request instead of running it against its real database::
 
         if carries_sandbox_token(body=body, headers=request.headers):
-            return JSONResponse({"error": "Replays not supported"}, status_code=503)
+            return JSONResponse(
+                {"error": "Scenario runs not supported"}, status_code=503
+            )
 
     It does not check that the token is valid, so an expired or forged one is
     also ``True``. A Retell variable that was never filled in

@@ -426,6 +426,8 @@ export interface GraphNode {
   push?: boolean;
   /** A folder of files people upload (folders.ts): its rows are the files. */
   files?: boolean;
+  /** A table people fill in (tables.ts): its rows are what they entered. */
+  editable?: { rows_from: string | null; apply: "auto" | "manual" } | null;
   /** Its newest post to the timeline from a run exuvia started (`at`, epoch seconds) and how many it has; null: none. */
   posted?: { at: number; count: number } | null;
 }
@@ -444,6 +446,9 @@ export interface ProjectDoc {
   title: string;
   bytes: number;
 }
+
+/** The files a project lists its packages in: Python's for nodes, npm's for views. */
+export type ManifestPath = "pyproject.toml" | "package.json";
 
 /** One requirement in the project's pyproject.toml, and what is installed for it. */
 export interface PackageRow {
@@ -492,6 +497,8 @@ export interface NpmState {
   builtins: string[];
   /** Where the modules are fetched from. */
   cdn: string;
+  /** The text of package.json; null when the project has none. */
+  manifest: string | null;
 }
 
 /** One of the project's environment variables (`GET /api/env`; exuvia/envvars.py).
@@ -579,9 +586,11 @@ export interface ProjectView {
   runtime: "react";
   entry: string;
   reads: string[];
+  /** The editable tables whose rows people change in it (`useEditable`, `<EditableTable>`): `edits` in its view.json. */
+  edits?: string[];
   /** The project documents it shows the text of (`useDoc`), by short name: `README`, `plan`. */
   docs?: string[];
-  /** What it may ask the page to do (`copyLink`, `share`, `run`, `openExternal`, `connect`, or `action:<name>`): `actions` in its view.json. */
+  /** What it may ask the page to do (`copyLink`, `share`, `run`, `openExternal`, `connect`, `ask`, or `action:<name>`): `actions` in its view.json. */
   actions?: ViewActionEntry[];
   /** Pinned on the canvas, rendered live in a card this size; null: a small card under what it reads. */
   canvas?: { width: number; height: number } | null;
@@ -721,6 +730,8 @@ export interface Project {
   views: ProjectView[];
   actions?: ProjectAction[];
   stages?: NodeStage[];
+  /** The files its packages are listed in, those there are. */
+  manifests?: ManifestPath[];
 }
 
 /** `GET /api/views/{name}`: a view with every file's source. */
@@ -1258,6 +1269,108 @@ export interface SheetPreview {
   more: boolean;
 }
 
+/** A value entered in an editable table. A date is `2027-01-31`, a time `2027-01-31T09:30:00` in UTC. */
+export type Entered = string | number | boolean | null;
+export type EnteredRow = Record<string, Entered>;
+
+/** One column of an editable table, as its node declares it (exuvia/tablespec.py). */
+export interface EditColumn {
+  name: string;
+  type: "text" | "integer" | "number" | "boolean" | "date" | "datetime";
+  choices: string[] | null;
+  default: Entered;
+  key: boolean;
+  required: boolean;
+  /** Entered in place of the source's value, which counts where nothing is: a row without it is not the same as one with none. */
+  override: boolean;
+  help: string;
+}
+
+/** What was entered for a row, and when it last changed: `revision` is the save that did. */
+export interface SavedRow {
+  values: EnteredRow;
+  revision: number;
+  updated_at: number;
+  updated_by: string | null;
+  /** Saved by an agent (which kind), for `updated_by`; null: by hand. */
+  by_agent?: string | null;
+}
+
+/** Where a table's last save is: `applied` once SQL, Python and views read it. */
+export interface TableState {
+  status: "applied" | "publishing" | "waiting" | "failed";
+  revision: number;
+  published: number | null;
+  published_at: number | null;
+  error: string | null;
+  /** The rows don't fit the table's declaration: trying again won't help. */
+  refused: boolean;
+  /** What follows from the table is being run. */
+  updating?: boolean;
+  /** Some of what follows from it failed, and shows older rows. */
+  behind?: boolean;
+}
+
+export type RowsShown = "all" | "missing" | "entered" | "unmatched";
+
+/** An editable table for its editor (`GET /api/tables/{name}`): a page of rows, beside those of the node it is about. */
+export interface EditTable {
+  columns: EditColumn[];
+  key: string[];
+  apply: "auto" | "manual";
+  /** Agents may change its rows too (`agents=True` in its code). */
+  agents?: boolean;
+  /** The node the rows are about, and the columns shown of it. */
+  source: { node: string; columns: Column[]; error: string | null; made_at?: number | null } | null;
+  state: TableState;
+  rows: { key: EnteredRow; source: Record<string, unknown> | null; row: (SavedRow & { problems: { column: string | null; message: string }[] }) | null }[];
+  total: number;
+  offset: number;
+  counts: Partial<Record<RowsShown, number>>;
+  /** The nodes that read it; none are named to somebody who may only fill it in. */
+  read_by: string[];
+  description?: string;
+  /** Why the source's rows are not shown to somebody who may only fill it in, if so. */
+  notice?: string | null;
+  limits: { rows: number; edits: number };
+}
+
+/** One row of a save. `base` is the row's revision as it was read, 0 when there was none. */
+export interface RowEdit {
+  key: EnteredRow;
+  base: number;
+  set?: EnteredRow;
+  unset?: string[];
+  delete?: boolean;
+}
+
+export interface RowsSaved {
+  revision: number;
+  rows: { key: EnteredRow; row: SavedRow | null }[];
+}
+
+/** What a pasted row would do (`POST /api/tables/{name}/check`). */
+export interface CheckedRow {
+  key: EnteredRow;
+  status: "new" | "changed" | "same" | "wrong";
+  errors: { column: string | null; message: string }[];
+  edit: RowEdit | null;
+}
+
+/** One save of an editable table, with the rows it changed (the first hundred; `total` counts all). */
+export interface TableSave {
+  revision: number;
+  saved_at: number;
+  saved_by: string | null;
+  by_agent?: string | null;
+  /** The save this one undid. */
+  reverts: number | null;
+  reverted: boolean;
+  total: number;
+  rows: { key: EnteredRow; before: EnteredRow | null; after: EnteredRow | null }[];
+}
+
+const tableUrl = (name: string, rest = "", view?: string) => `/api${view ? `/views/${encodeURIComponent(view)}` : ""}/tables/${encodeURIComponent(name)}${rest}`;
 const folderUrl = (name: string, rest = "") => `/api/folders/${encodeURIComponent(name)}${rest}`;
 
 /** Send one file's bytes, saying how many have gone. A request of its own kind: fetch can't tell. */
@@ -1285,6 +1398,18 @@ function stageFile(folder: string, file: File, onSent: (bytes: number) => void, 
 }
 
 export const api = {
+  /** With `view`, as that view's (its view.json names the table in `edits`), at the parameters it shows. */
+  editTable: (name: string, q: { offset: number; limit: number; find: string; show: RowsShown }, view?: string, viewParams?: Record<string, unknown>) => {
+    const params = view ? viewParams : graphParamsBody();
+    return req<EditTable>("GET", tableUrl(name, `?${new URLSearchParams({ offset: String(q.offset), limit: String(q.limit), find: q.find, show: q.show, ...(params && { params: JSON.stringify(params) }) })}`, view));
+  },
+  /** Save rows of an editable table, all or none: a 409's `detail.conflicts` says which were changed since, a 422's `detail.errors` what is wrong. */
+  saveRows: (name: string, request_id: string, edits: RowEdit[], view?: string) => req<RowsSaved>("POST", tableUrl(name, "/rows", view), { request_id, edits }),
+  checkRows: (name: string, rows: Record<string, string>[]) => req<{ rows: CheckedRow[] }>("POST", tableUrl(name, "/check"), { rows }),
+  tableChanges: (name: string, q: { before?: number; key?: EnteredRow }, view?: string) =>
+    req<{ saves: TableSave[]; more: boolean }>("GET", tableUrl(name, `/changes?${new URLSearchParams({ ...(q.before != null && { before: String(q.before) }), ...(q.key && { key: JSON.stringify(q.key) }) })}`, view)),
+  revertRows: (name: string, request_id: string, revision: number, view?: string) => runReq<RowsSaved>("POST", tableUrl(name, "/revert", view), { request_id, revision }),
+  publishTable: (name: string, view?: string) => runReq<TableState>("POST", tableUrl(name, "/publish", view)),
   folder: (name: string) => req<Folder>("GET", folderUrl(name)),
   createFolder: (name: string, description = "") => req<Folder>("POST", "/api/folders", { name, description }),
   /** Take back a folder nothing was ever added to; refused for any other. */
@@ -1474,6 +1599,9 @@ export const api = {
       ...(opts?.forceUpstream ? { force_upstream: true } : {}),
       params: Object.keys(params).length ? params : null,
     }),
+  /** Bring nodes a view reads up to date, as the view offers it (`run` in its `actions`): the run a viewer may start where the owner lets them. */
+  runView: (view: string, nodes: string[], params: Record<string, unknown>) =>
+    runReq<RunBatchResponse>("POST", `/api/views/${encodeURIComponent(view)}/run`, { nodes, params: Object.keys(params).length ? params : null }),
   /** Run a declared project action (`POST /api/actions/{name}`). */
   runAction: (name: string, args: Record<string, unknown> = {}) =>
     req<{ ok: boolean; action: string; result: unknown; refreshed: string[] }>(
@@ -1991,6 +2119,8 @@ export const usersApi = {
 
 /** A project role on a hub with sharing (exuvia/sharing.py): viewers read, editors change, owners share. */
 export type Role = "viewer" | "editor" | "owner";
+/** What a project's owner can let its viewers do besides look: run what a view offers, chat with the agent (which then only reads). */
+export type ViewerOption = "run" | "chat";
 /** What everyone else signed in on the hub gets on a project. */
 export type GeneralAccess = "private" | "view" | "edit";
 
@@ -2047,6 +2177,8 @@ export interface HubListing {
   sharing: { people: boolean; default_access: GeneralAccess } | null;
   /** The groups the caller has a role on. */
   groups?: HubGroup[];
+  /** Editable tables they were given to fill in, in projects they don't edit (exuvia/table_grants.py). */
+  tables?: { project: string; project_name: string; table: string }[];
   /** The hub's own variables, which every project gets: how many, and whether the caller (an admin) can change them. */
   hub_env?: { variables: number; can_edit: boolean };
   /** The MCP servers on offer for the agent: how many, and whether the caller (an admin) can change them. Absent when that is off. */
@@ -2091,6 +2223,12 @@ export interface Access {
     has_policy?: Record<string, boolean>;
     grant_roles?: Record<string, string[]>;
   };
+  /** Editable tables this person was given to fill in, whatever their role (exuvia/table_grants.py). */
+  tables?: string[];
+  /** The project's name, for whoever has a role on it or `tables`. */
+  name?: string;
+  /** For somebody with no role but `tables`: what to confirm before an edit starts the runs that follow. */
+  run_confirm?: string;
   /** The hub shares projects (else everyone who gets in can do everything). */
   sharing: boolean;
   /** People can be named (the hub signs people in); else it shares by link only. */
@@ -2104,6 +2242,10 @@ export interface Access {
   admin?: "on" | "off";
   can_request?: boolean;
   requested?: { role: Role; message: string; created_at: number } | null;
+  /** What they may do of what viewers can be let do: both, for an editor. */
+  may?: Record<ViewerOption, boolean>;
+  /** Which of those they asked the owner for. */
+  requested_options?: ViewerOption[];
   /** The group the project is in, and the caller's role on it (null: none). */
   group?: (GroupRef & { access: Role | null }) | null;
   /** Its code is managed outside the hub (exuvia/locks.py): it can be run here, not changed. */
@@ -2149,7 +2291,16 @@ export interface AccessRequest {
   created_at: number;
 }
 
-/** `GET /api/projects/<id>/sharing`. `links` and `requests` come to whoever can manage it. */
+/** A viewer asking to run what views offer, or to chat with the agent. */
+export interface OptionRequest {
+  user_id: string;
+  user: Person;
+  option: ViewerOption;
+  message: string;
+  created_at: number;
+}
+
+/** `GET /api/projects/<id>/sharing`. `links`, `requests` and `option_requests` come to whoever can manage it. */
 export interface Sharing {
   project: string;
   you: Role;
@@ -2160,9 +2311,12 @@ export interface Sharing {
   general: GeneralAccess;
   /** The project has no settings of its own: it follows the hub's default. */
   default: boolean;
+  /** What its viewers can do besides look. */
+  viewers: Record<ViewerOption, boolean>;
   people: Member[];
   links?: ShareLink[];
   requests?: AccessRequest[];
+  option_requests?: OptionRequest[];
 }
 
 export interface PublisherGrant {
@@ -2185,6 +2339,21 @@ export interface PublishersSummary {
   can_manage: boolean;
   push_nodes: string[];
   publishers: PublisherGrant[];
+}
+
+/** `GET /api/projects/<id>/table-editors`: who may fill in which editable tables without editing the project. */
+export interface TableEditors {
+  project: string;
+  editors: {
+    id: string;
+    user: { id: string; name: string; email: string | null };
+    created_at: number;
+    last_used: number | null;
+    /** `source`: it is about other rows than when it was given, which stay hidden until it is given again. `gone`: there is no such table now. */
+    tables: { name: string; problem: "source" | "gone" | null }[];
+  }[];
+  /** The project's editable tables: the node each is about, the columns shown of it, and why it can't be given. */
+  tables: { name: string; source: string | null; shows: string[]; refused: string | null }[];
 }
 
 export interface AppAccessGrant {
@@ -2259,12 +2428,13 @@ export interface AppAccessSummary {
 export const access = async () => (await sendTo("GET", apiUrl("/api/access"))).json() as Promise<Access>;
 
 const sharingUrl = (project: string, rest = "") => `/api/projects/${encodeURIComponent(project)}/sharing${rest}`;
+const tableEditorsUrl = (project: string, id?: string) => `/api/projects/${encodeURIComponent(project)}/table-editors${id ? `/${encodeURIComponent(id)}` : ""}`;
 const json = async <T,>(r: Promise<Response>) => (await r).json() as Promise<T>;
 
 /** A hub project's sharing (exuvia/routes_sharing.py `_sharing_routes`). */
 export const sharingApi = {
   get: (p: string) => json<Sharing>(sendTo("GET", sharingUrl(p))),
-  patch: (p: string, change: { general?: GeneralAccess; owner?: string }) => json<Sharing>(sendTo("PATCH", sharingUrl(p), change)),
+  patch: (p: string, change: { general?: GeneralAccess; owner?: string; viewers?: Partial<Record<ViewerOption, boolean>> }) => json<Sharing>(sendTo("PATCH", sharingUrl(p), change)),
   share: (p: string, who: { user?: string; email?: string; role: Role }) => json<Sharing>(sendTo("PUT", sharingUrl(p, "/people"), who)),
   /** Take someone off; the answer is `{left: true}` when you took yourself off and can't open it any more. */
   unshare: (p: string, principal: string) =>
@@ -2273,6 +2443,10 @@ export const sharingApi = {
     json<ShareLink & { token: string; url: string }>(sendTo("POST", sharingUrl(p, "/links"), b)),
   revokeLink: (p: string, id: string) => json<Sharing>(sendTo("DELETE", sharingUrl(p, `/links/${encodeURIComponent(id)}`))),
   request: (p: string, b: { role: Role; message?: string }) => json<{ ok: true }>(sendTo("POST", sharingUrl(p, "/requests"), b)),
+  /** As a viewer, ask the owner to let viewers do `option`. */
+  requestOption: (p: string, option: ViewerOption) => json<{ ok: true }>(sendTo("POST", sharingUrl(p, "/requests"), { option })),
+  dismissOption: (p: string, uid: string, option: ViewerOption) =>
+    json<Sharing>(sendTo("DELETE", sharingUrl(p, `/requests/${encodeURIComponent(uid)}?option=${option}`))),
   approve: (p: string, uid: string, role?: Role) =>
     json<Sharing>(sendTo("POST", sharingUrl(p, `/requests/${encodeURIComponent(uid)}/approve`), { role })),
   dismiss: (p: string, uid: string) => json<Sharing>(sendTo("DELETE", sharingUrl(p, `/requests/${encodeURIComponent(uid)}`))),
@@ -2286,6 +2460,10 @@ export const sharingApi = {
   ) => json<PublisherGrant & { token?: string }>(sendTo("POST", `/api/projects/${encodeURIComponent(p)}/publishers`, b)),
   revokePublisher: (p: string, id: string) =>
     json<{ ok: true }>(sendTo("DELETE", `/api/projects/${encodeURIComponent(p)}/publishers/${encodeURIComponent(id)}`)),
+  tableEditors: (p: string) => json<TableEditors>(sendTo("GET", tableEditorsUrl(p))),
+  giveTables: (p: string, who: { user: string }, tables: string[]) => json<TableEditors>(sendTo("POST", tableEditorsUrl(p), { ...who, tables })),
+  setTables: (p: string, id: string, tables: string[]) => json<TableEditors>(sendTo("PATCH", tableEditorsUrl(p, id), { tables })),
+  takeTables: (p: string, id: string) => json<TableEditors>(sendTo("DELETE", tableEditorsUrl(p, id))),
   appAccess: (p: string, view: string) =>
     json<AppAccessSummary>(sendTo("GET", `/api/projects/${encodeURIComponent(p)}/apps/${encodeURIComponent(view)}/access`)),
   approveAppOutputs: (p: string, view: string, b: { reads: string[]; docs?: string[] }) =>
@@ -2708,7 +2886,7 @@ export type AuditEntry = {
   target: string | null;
   target_name: string | null;
   outcome: "ok" | "denied";
-  detail: Record<string, string | number | boolean | string[]>;
+  detail: Record<string, string | number | boolean | string[] | Record<string, boolean>>;
 };
 
 /** Which entries of the audit log: every word of `q` is in them, and only those refused with `denied`. */
@@ -2884,6 +3062,8 @@ export interface AgentMessage {
   session_id: string | null;
   selected: string | null;
   view: OnScreen | null;
+  /** Asked in `view` itself, in a chat of its own (views/agentChat.ts): the turn only reads. */
+  in_view?: boolean;
 }
 
 /** POST + read an SSE body (EventSource only does GET). */

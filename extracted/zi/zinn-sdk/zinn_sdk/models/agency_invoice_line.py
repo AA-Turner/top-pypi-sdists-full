@@ -28,6 +28,8 @@ class AgencyInvoiceLine:
         discount_bps (int | Unset):
         tax_rate_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        source_ref (str | Unset): Where the line came from — a time-entry id when the invoice was generated from tracked
+            time. Empty for a line typed by hand.
         id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example: 0190f1a2-3b4c-7d8e-9f01-234567890abc.
         position (int | Unset):
         quantity_display (str | Unset): The quantity as the document prints it, at the precision that makes the row
@@ -36,8 +38,6 @@ class AgencyInvoiceLine:
             "VAT" from 20% to 17.5% next April cannot restate last month's invoice.
         tax_rate_name (str | Unset):
         line_total_minor (int | Unset):
-        source_ref (str | Unset): Where the line came from — a time-entry id when the invoice was generated from tracked
-            time. Empty for a line typed by hand.
     """
 
     description: str | Unset = UNSET
@@ -49,13 +49,13 @@ class AgencyInvoiceLine:
     unit_label: str | Unset = UNSET
     discount_bps: int | Unset = UNSET
     tax_rate_id: UUID | Unset = UNSET
+    source_ref: str | Unset = UNSET
     id: UUID | Unset = UNSET
     position: int | Unset = UNSET
     quantity_display: str | Unset = UNSET
     tax_rate_bps: int | Unset = UNSET
     tax_rate_name: str | Unset = UNSET
     line_total_minor: int | Unset = UNSET
-    source_ref: str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -81,6 +81,8 @@ class AgencyInvoiceLine:
         if not isinstance(self.tax_rate_id, Unset):
             tax_rate_id = str(self.tax_rate_id)
 
+        source_ref = self.source_ref
+
         id: str | Unset = UNSET
         if not isinstance(self.id, Unset):
             id = str(self.id)
@@ -94,8 +96,6 @@ class AgencyInvoiceLine:
         tax_rate_name = self.tax_rate_name
 
         line_total_minor = self.line_total_minor
-
-        source_ref = self.source_ref
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -118,6 +118,8 @@ class AgencyInvoiceLine:
             field_dict["discount_bps"] = discount_bps
         if tax_rate_id is not UNSET:
             field_dict["tax_rate_id"] = tax_rate_id
+        if source_ref is not UNSET:
+            field_dict["source_ref"] = source_ref
         if id is not UNSET:
             field_dict["id"] = id
         if position is not UNSET:
@@ -130,8 +132,6 @@ class AgencyInvoiceLine:
             field_dict["tax_rate_name"] = tax_rate_name
         if line_total_minor is not UNSET:
             field_dict["line_total_minor"] = line_total_minor
-        if source_ref is not UNSET:
-            field_dict["source_ref"] = source_ref
 
         return field_dict
 
@@ -166,6 +166,8 @@ class AgencyInvoiceLine:
         else:
             tax_rate_id = UUID(_tax_rate_id)
 
+        source_ref = d.pop("source_ref", UNSET)
+
         _id = d.pop("id", UNSET)
         id: UUID | Unset
         if isinstance(_id, Unset):
@@ -183,8 +185,6 @@ class AgencyInvoiceLine:
 
         line_total_minor = d.pop("line_total_minor", UNSET)
 
-        source_ref = d.pop("source_ref", UNSET)
-
         agency_invoice_line = cls(
             description=description,
             kind=kind,
@@ -195,13 +195,13 @@ class AgencyInvoiceLine:
             unit_label=unit_label,
             discount_bps=discount_bps,
             tax_rate_id=tax_rate_id,
+            source_ref=source_ref,
             id=id,
             position=position,
             quantity_display=quantity_display,
             tax_rate_bps=tax_rate_bps,
             tax_rate_name=tax_rate_name,
             line_total_minor=line_total_minor,
-            source_ref=source_ref,
         )
 
         agency_invoice_line.additional_properties = d

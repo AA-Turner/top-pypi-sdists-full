@@ -56,9 +56,9 @@ class RemoveKnowledgeTagsResponseBodyData(DaraModel):
         self.file_location = file_location
         # The message returned by the API.
         self.message = message
-        # The number of successfully deleted tags.
+        # The number of tags that were successfully deleted.
         self.removed = removed
-        # Indicates whether the request is successful. Valid values:
+        # Indicates whether the request was successful. Valid values:
         # - **true**: Successful.
         # - **false**: Failed.
         self.success = success

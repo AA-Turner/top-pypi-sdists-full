@@ -1,6 +1,6 @@
 //! bc builtin - arbitrary-precision calculator
 //!
-//! Supports scale, basic arithmetic (+, -, *, /, %, ^), comparisons,
+//! Supports ibase and obase (2 through 16), scale, basic arithmetic (+, -, *, /, %, ^), comparisons,
 //! `sqrt`, `length`, `scale` and the -l math library functions (s, c, a, l, e).
 //!
 //! Decision (#3190): numbers are exact decimals that carry their own scale,
@@ -46,24 +46,56 @@ impl Builtin for Bc {
             return Ok(r);
         }
         let mut math_lib = false;
-        let mut expr_args: Vec<&str> = Vec::new();
-
+        let mut operands: Vec<&str> = Vec::new();
+        let mut options = true;
         for arg in ctx.args {
             match arg.as_str() {
-                "-l" => math_lib = true,
-                _ => expr_args.push(arg),
+                "--" if options => options = false,
+                "-l" | "--mathlib" if options => math_lib = true,
+                // Nothing to silence, warn about or prompt for here.
+                "-q" | "--quiet" | "-s" | "--standard" | "-w" | "--warn" | "-i"
+                | "--interactive"
+                    if options => {}
+                _ => operands.push(arg),
             }
         }
 
-        // bc reads from stdin primarily
-        let input = if let Some(stdin) = ctx.stdin {
-            stdin.to_string()
-        } else if !expr_args.is_empty() {
-            // Some agents pass expression as argument
-            expr_args.join(" ")
-        } else {
-            return Ok(ExecResult::ok(String::new()));
-        };
+        // GNU runs each FILE in order, then standard input.
+        let mut sources: Vec<(&str, String)> = Vec::new();
+        let mut unavailable = None;
+        for &name in &operands {
+            match ctx.fs.read_file(&super::resolve_path(ctx.cwd, name)).await {
+                Ok(bytes) => {
+                    ctx.consume_budget_input(bytes.len())?;
+                    sources.push((name, String::from_utf8_lossy(&bytes).into_owned()));
+                }
+                // Some agents pass the expression itself (`bc "1+2"`).
+                Err(_)
+                    if sources.is_empty()
+                        && ctx.stdin.is_none()
+                        && ctx.stdin_stream().is_none()
+                        && is_expression(name) =>
+                {
+                    sources.push((STDIN_NAME, operands.join(" ")));
+                    break;
+                }
+                Err(e) => {
+                    let reason = crate::error::io_error_reason(&e);
+                    unavailable = Some(if reason == "Is a directory" {
+                        format!("bc: {name}: {reason}\n")
+                    } else {
+                        format!("File {name} is unavailable.\n")
+                    });
+                    break;
+                }
+            }
+        }
+        if unavailable.is_none()
+            && ctx.stdin_stream().is_none()
+            && let Some(stdin) = ctx.stdin
+        {
+            sources.push((STDIN_NAME, stdin.to_string()));
+        }
 
         let default_scale = if math_lib { 20 } else { 0 };
         let budget = ctx
@@ -74,47 +106,72 @@ impl Builtin for Bc {
                     .map_err(|_| crate::Error::Cancelled)
             })
             .transpose()?;
-        let mut state = BcState::new(default_scale, budget);
-        let line_length = output_line_length(ctx.env.get("BC_LINE_LENGTH"));
-        let mut output = String::new();
-
-        // Split input into statements by newlines and semicolons
-        for line in input.lines() {
-            let line = line.trim();
-            if line.is_empty() || line.starts_with('#') {
-                continue;
-            }
-
-            for stmt in line.split(';') {
-                let stmt = stmt.trim();
-                if stmt.is_empty() {
-                    continue;
+        let mut run = Run {
+            state: BcState::new(default_scale, budget),
+            line_length: output_line_length(ctx.env.get("BC_LINE_LENGTH")),
+            output: String::new(),
+            printed: 0,
+            stderr: String::new(),
+            exit_code: 0,
+        };
+        let mut flow = Flow::Next;
+        for (name, input) in &sources {
+            for (index, line) in input.lines().enumerate() {
+                flow = run.line(name, index + 1, line)?;
+                if !matches!(flow, Flow::Next) {
+                    break;
                 }
-
-                match state.execute_statement(stmt) {
-                    Ok(Some(val)) => {
-                        push_wrapped(&mut output, &val, line_length);
-                        // THREAT[TM-DOS-162]: one short name can print a
-                        // huge number again and again.
-                        if output.len() > BC_MAX_OUTPUT_BYTES {
-                            return Ok(cap_exceeded(
-                                "bc",
-                                output,
-                                "output byte",
-                                BC_MAX_OUTPUT_BYTES,
-                            ));
-                        }
+            }
+            if !matches!(flow, Flow::Next) {
+                break;
+            }
+        }
+        // A stdin that is still arriving: each line is answered at once.
+        if matches!(flow, Flow::Next)
+            && unavailable.is_none()
+            && let Some(mut lines) = super::byte_text::LiveLines::new(&ctx, b'\n')?
+        {
+            let out = ctx.stdout_stream();
+            let mut number = 0;
+            loop {
+                if let Some(out) = &out
+                    && !run.output.is_empty()
+                {
+                    run.printed += run.output.len();
+                    if !out.write(run.output.as_bytes()).await? {
+                        return Ok(super::broken_pipe());
                     }
-                    Ok(None) => {} // assignment, no output
-                    Err(BcError::Limit(e)) => return Err(e),
-                    Err(BcError::Message(e)) => {
-                        return Ok(ExecResult::err(format!("(standard_in) 1: {}\n", e), 1));
-                    }
+                    run.output.clear();
+                }
+                let Some(line) = lines.next().await? else {
+                    break;
+                };
+                number += 1;
+                flow = run.line(STDIN_NAME, number, &String::from_utf8_lossy(&line))?;
+                if !matches!(flow, Flow::Next) {
+                    break;
                 }
             }
         }
+        if let Flow::TooMuch = flow {
+            let mut result = cap_exceeded("bc", run.output, "output byte", BC_MAX_OUTPUT_BYTES);
+            run.stderr.push_str(&result.stderr.text_lossy());
+            result.stderr = run.stderr.into();
+            return Ok(result);
+        }
+        if let Some(message) = unavailable
+            && matches!(flow, Flow::Next)
+        {
+            run.stderr.push_str(&message);
+            run.exit_code = 1;
+        }
 
-        Ok(ExecResult::ok(output))
+        Ok(ExecResult {
+            stdout: run.output.into(),
+            stderr: run.stderr.into(),
+            exit_code: run.exit_code,
+            ..Default::default()
+        })
     }
 
     fn llm_hint(&self) -> Option<&'static str> {
@@ -122,9 +179,97 @@ impl Builtin for Bc {
     }
 }
 
-/// Why a statement failed: a bc diagnostic, or the request budget ran out.
+/// What comes after a line.
+enum Flow {
+    Next,
+    /// `quit`, `halt`, or one of our own caps.
+    Stop,
+    /// More output than bashkit allows.
+    TooMuch,
+}
+
+/// One run of bc over all its inputs.
+///
+/// Like GNU, a statement that fails is reported and the next line runs; only
+/// a missing file or one of our own caps fails the command.
+struct Run {
+    state: BcState,
+    line_length: usize,
+    /// Not printed yet.
+    output: String,
+    /// Bytes printed before `output`.
+    printed: usize,
+    stderr: String,
+    exit_code: i32,
+}
+
+impl Run {
+    fn line(&mut self, name: &str, number: usize, line: &str) -> Result<Flow> {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            return Ok(Flow::Next);
+        }
+        // bc quits when it reads `quit`, before it runs that line.
+        if line.split(';').any(|stmt| stmt.trim() == "quit") {
+            return Ok(Flow::Stop);
+        }
+        for stmt in line.split(';') {
+            let stmt = stmt.trim();
+            if stmt.is_empty() {
+                continue;
+            }
+            if stmt == "halt" {
+                return Ok(Flow::Stop);
+            }
+            match self.state.execute_statement(stmt) {
+                Ok(Some(val)) => {
+                    push_wrapped(&mut self.output, &val, self.line_length);
+                    // THREAT[TM-DOS-162]: one short name can print a
+                    // huge number again and again.
+                    if self.printed + self.output.len() > BC_MAX_OUTPUT_BYTES {
+                        return Ok(Flow::TooMuch);
+                    }
+                }
+                Ok(None) => {} // assignment, no output
+                Err(BcError::Limit(e)) => return Err(e),
+                Err(BcError::Message(e)) => {
+                    if self.stderr.len() < MAX_DIAGNOSTIC_BYTES {
+                        self.stderr.push_str(&format!("{name} {number}: {e}\n"));
+                    }
+                    break;
+                }
+                Err(BcError::Cap(e)) => {
+                    self.stderr.push_str(&format!("{name} {number}: {e}\n"));
+                    self.exit_code = 1;
+                    return Ok(Flow::Stop);
+                }
+            }
+        }
+        Ok(Flow::Next)
+    }
+}
+
+/// What GNU calls standard input in diagnostics.
+const STDIN_NAME: &str = "(standard_in)";
+
+/// Error text kept per run; a script of bad lines is one message per line.
+const MAX_DIAGNOSTIC_BYTES: usize = 4096;
+
+/// Does an operand that names no file read as an expression (`1+2`,
+/// `scale=2;...`, `sqrt(2)`) rather than as a mistyped file name?
+fn is_expression(operand: &str) -> bool {
+    let text = operand.trim_start();
+    text.starts_with(|c: char| c.is_ascii_digit() || "(.-+".contains(c))
+        && !text.starts_with("./")
+        && !text.starts_with("..")
+        || text.contains(['=', '('])
+}
+
+/// Why a statement failed: a bc diagnostic, one of bashkit's own caps, or the
+/// request budget ran out.
 enum BcError {
     Message(String),
+    Cap(String),
     Limit(crate::Error),
 }
 
@@ -208,20 +353,34 @@ impl Num {
         Self::integer(u8::from(b))
     }
 
-    fn parse(text: &str) -> BcResult<Self> {
+    fn parse(text: &str, state: &BcState) -> BcResult<Self> {
         let bad = || BcError::from(format!("parse error: {text}"));
         let (int, frac) = text.split_once('.').unwrap_or((text, ""));
         if int.len() + frac.len() > BC_MAX_DIGITS {
             return Err(too_large());
         }
-        let all = format!("{int}{frac}");
-        if all.is_empty() || !all.bytes().all(|b| b.is_ascii_digit()) {
+        let scale = frac.len();
+        let len = int.len() + scale;
+        state.charge(len, len)?;
+        // A lone digit always has its face value (ibase=A resets to ten).
+        // In longer numbers bc clamps each digit to the current base.
+        let base = state.ibase;
+        let mut digits = Vec::with_capacity(len);
+        for c in int.chars().chain(frac.chars()) {
+            let d = c.to_digit(36).ok_or_else(bad)?;
+            if text.len() == 1 {
+                return Ok(Self::integer(d));
+            }
+            digits.push(d.min(base - 1) as u8);
+        }
+        if digits.is_empty() {
             return Err(bad());
         }
-        Ok(Self {
-            int: all.parse().map_err(|_| bad())?,
-            scale: frac.len(),
-        })
+        let mut int = BigInt::from_radix_be(Sign::Plus, &digits, base).ok_or_else(bad)?;
+        if base != 10 && scale != 0 {
+            int = int * pow10(scale) / BigInt::from(base).pow(scale as u32);
+        }
+        Ok(Self { int, scale })
     }
 
     fn is_zero(&self) -> bool {
@@ -255,16 +414,30 @@ impl Num {
     }
 
     /// bc prints no zero before the point, and plain `0` for any zero.
-    fn format(&self) -> String {
+    fn format(&self, base: u32) -> String {
         if self.is_zero() {
             return "0".to_string();
         }
-        let mut text = self.int.magnitude().to_string();
-        if self.scale > 0 {
-            if text.len() < self.scale {
-                text.insert_str(0, &"0".repeat(self.scale - text.len()));
+        let mut scale = self.scale;
+        let mut n = self.int.magnitude().clone();
+        if base != 10 && scale != 0 {
+            // Use the fewest fractional digits that preserve decimal precision.
+            let denominator = pow10(scale).into_parts().1;
+            scale = (scale as f64 / f64::from(base).log10()).ceil() as usize;
+            let mut factor = bigdecimal::num_bigint::BigUint::from(base).pow(scale as u32);
+            if factor < denominator {
+                factor *= base;
+                scale += 1;
             }
-            text.insert(text.len() - self.scale, '.');
+            n = n * factor / denominator;
+        }
+        let mut text = n.to_str_radix(base);
+        text.make_ascii_uppercase();
+        if scale > 0 {
+            if text.len() < scale {
+                text.insert_str(0, &"0".repeat(scale - text.len()));
+            }
+            text.insert(text.len() - scale, '.');
         }
         if self.int.sign() == Sign::Minus {
             text.insert(0, '-');
@@ -274,10 +447,14 @@ impl Num {
 }
 
 fn too_large() -> BcError {
-    format!("number too large: maximum is {BC_MAX_DIGITS} digits").into()
+    BcError::Cap(format!(
+        "number too large: maximum is {BC_MAX_DIGITS} digits"
+    ))
 }
 
 struct BcState {
+    ibase: u32,
+    obase: u32,
     scale: usize,
     variables: std::collections::HashMap<String, Num>,
     variable_bytes: usize,
@@ -287,6 +464,8 @@ struct BcState {
 impl BcState {
     fn new(default_scale: usize, budget: Option<ExecutionBudget>) -> Self {
         Self {
+            ibase: 10,
+            obase: 10,
             scale: default_scale,
             variables: std::collections::HashMap::new(),
             variable_bytes: 0,
@@ -324,12 +503,24 @@ impl BcState {
 
         // Expression - evaluate and return result
         let val = self.evaluate_expr(stmt)?;
-        let size = digits(&val.int);
+        let size = digits(&val.int).max(val.scale);
         self.charge(size, size)?;
-        Ok(Some(val.format()))
+        Ok(Some(val.format(self.obase)))
     }
 
     fn assign(&mut self, name: &str, val: Num) -> BcResult<()> {
+        if matches!(name, "ibase" | "obase") {
+            let base = u32::try_from(val.at_scale(0))
+                .ok()
+                .filter(|n| (2..=16).contains(n))
+                .ok_or_else(|| BcError::Cap(format!("{name} must be between 2 and 16")))?;
+            if name == "ibase" {
+                self.ibase = base;
+            } else {
+                self.obase = base;
+            }
+            return Ok(());
+        }
         if name == "scale" {
             let val = val.at_scale(0);
             if val.sign() == Sign::Minus {
@@ -339,7 +530,7 @@ impl BcState {
                 .ok()
                 .filter(|v| *v <= BC_MAX_SCALE)
                 .ok_or_else(|| {
-                    BcError::from(format!("scale too large: maximum is {BC_MAX_SCALE}"))
+                    BcError::Cap(format!("scale too large: maximum is {BC_MAX_SCALE}"))
                 })?;
             return Ok(());
         }
@@ -348,7 +539,7 @@ impl BcState {
         let old = self.variables.get(name).map_or(0, |n| size(name, n));
         let total = self.variable_bytes - old + size(name, &val);
         if total > BC_MAX_VARIABLE_BYTES {
-            return Err("variables use too much memory".into());
+            return Err(BcError::Cap("variables use too much memory".to_string()));
         }
         self.variable_bytes = total;
         self.variables.insert(name.to_string(), val);
@@ -356,7 +547,7 @@ impl BcState {
     }
 
     fn evaluate_expr(&self, expr: &str) -> BcResult<Num> {
-        let tokens = tokenize(expr)?;
+        let tokens = tokenize(expr, self)?;
         let mut parser = ExprParser::new(&tokens, self);
         let val = parser.parse_comparison()?;
         if parser.pos < tokens.len() {
@@ -657,7 +848,7 @@ enum Token {
     Ge,
 }
 
-fn tokenize(expr: &str) -> BcResult<Vec<Token>> {
+fn tokenize(expr: &str, state: &BcState) -> BcResult<Vec<Token>> {
     let mut tokens = Vec::new();
     let chars: Vec<char> = expr.chars().collect();
     let mut i = 0;
@@ -665,15 +856,19 @@ fn tokenize(expr: &str) -> BcResult<Vec<Token>> {
     while i < chars.len() {
         match chars[i] {
             ' ' | '\t' | '\r' => i += 1,
-            '0'..='9' | '.' => {
+            '0'..='9' | 'A'..='Z' | '.' => {
                 let start = i;
-                while i < chars.len() && (chars[i].is_ascii_digit() || chars[i] == '.') {
+                while i < chars.len()
+                    && (chars[i].is_ascii_digit()
+                        || chars[i].is_ascii_uppercase()
+                        || chars[i] == '.')
+                {
                     i += 1;
                 }
                 let num_str: String = chars[start..i].iter().collect();
-                tokens.push(Token::Number(Num::parse(&num_str)?));
+                tokens.push(Token::Number(Num::parse(&num_str, state)?));
             }
-            'a'..='z' | 'A'..='Z' | '_' => {
+            'a'..='z' | '_' => {
                 let start = i;
                 while i < chars.len() && (chars[i].is_ascii_alphanumeric() || chars[i] == '_') {
                     i += 1;
@@ -775,7 +970,7 @@ impl<'a> ExprParser<'a> {
     // THREAT[TM-DOS-162]: `((((...` and `----...` recurse on the native stack.
     fn nested<T>(&mut self, f: impl FnOnce(&mut Self) -> BcResult<T>) -> BcResult<T> {
         if self.depth >= BC_MAX_NESTING {
-            return Err("expression nested too deeply".into());
+            return Err(BcError::Cap("expression nested too deeply".to_string()));
         }
         self.depth += 1;
         let result = f(self);
@@ -880,6 +1075,12 @@ impl<'a> ExprParser<'a> {
                         _ => return Err("missing )".into()),
                     }
                     return self.call_function(&name, arg);
+                }
+                if name == "ibase" {
+                    return Ok(Num::integer(self.state.ibase));
+                }
+                if name == "obase" {
+                    return Ok(Num::integer(self.state.obase));
                 }
                 // Variable lookup
                 if name == "scale" {
@@ -1085,10 +1286,45 @@ mod tests {
     // ==================== errors ====================
 
     #[tokio::test]
-    async fn bc_divide_by_zero() {
-        let result = run_bc("1/0\n", &[]).await;
+    async fn bc_errors_keep_the_other_results() {
+        // GNU reports the statement, runs the next line and exits 0; the
+        // results before the error used to be dropped.
+        let result = run_bc("1+1\n1/0\n2+\n4\n", &[]).await;
+        assert_eq!(result.stdout, "2\n4\n");
+        assert_eq!(
+            result.stderr,
+            "(standard_in) 2: divide by zero\n(standard_in) 3: parse error\n"
+        );
+        assert_eq!(result.exit_code, 0);
+        // One of our own caps ends the run and fails it.
+        let result = run_bc("1\n9^999999999\n2\n", &[]).await;
+        assert_eq!(result.stdout, "1\n");
         assert_eq!(result.exit_code, 1);
-        assert!(result.stderr.contains("divide by zero"));
+    }
+
+    #[tokio::test]
+    async fn bc_quit_and_halt_end_the_run() {
+        assert_eq!(run_bc("1\nquit\n2\n", &[]).await.stdout, "1\n");
+        assert_eq!(run_bc("1;halt;2\n3\n", &[]).await.stdout, "1\n");
+    }
+
+    #[tokio::test]
+    async fn bc_reads_files_then_stdin() {
+        let mut bash = crate::Bash::new();
+        let r = bash
+            .exec("echo '1+1' > a; echo 'x=5' > b; echo 'x*2' | bc a b; bc a </dev/null")
+            .await
+            .unwrap();
+        assert_eq!(r.stdout, "2\n10\n2\n");
+        // A missing file printed nothing and exited 0.
+        let r = bash.exec("bc a nope b </dev/null").await.unwrap();
+        assert_eq!(r.stdout, "2\n");
+        assert_eq!(r.stderr, "File nope is unavailable.\n");
+        assert_eq!(r.exit_code, 1);
+        let r = bash.exec("bc nope").await.unwrap();
+        assert_eq!(r.exit_code, 1);
+        let r = bash.exec("bc '1+2'; bc 'scale=1; 1/2'").await.unwrap();
+        assert_eq!(r.stdout, "3\n.5\n");
     }
 
     #[tokio::test]

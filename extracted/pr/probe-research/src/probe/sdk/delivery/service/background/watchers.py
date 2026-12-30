@@ -10,6 +10,7 @@ import time
 from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING
 
+from probe.foundation.service_api.env import CA_BUNDLE_ENV
 from probe.foundation.service_api.vocabularies import BackgroundRefusal, BackgroundState
 
 if TYPE_CHECKING:  # the watcher loads on the first `box.watch`: the start path stays stdlib-only
@@ -24,7 +25,7 @@ REPORT_ENV = (
     # from the queue the run writes to (`outbox/kept_key`, "While a run's process is watched").
     "PROBE_CONFIG_PATH", "XDG_CONFIG_HOME",
     "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy",
-    "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE",
+    "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", CA_BUNDLE_ENV,
 )
 #: A watcher thread asked to stop waits this long for a sweep in flight.
 STOP_WAIT_S = 1.0

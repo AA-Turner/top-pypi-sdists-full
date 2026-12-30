@@ -1,8 +1,10 @@
+# Python internals
 from http import HTTPStatus
 from typing import Any
 from urllib.parse import quote
 from uuid import UUID
 
+# Other libraries
 import httpx
 
 from ... import errors
@@ -98,16 +100,18 @@ def sync_detailed(
 ) -> Response[ErrorResponse | TriggerJobsResponse]:
     """TriggerJobs
 
-    Triggers jobs by `job_ids` and/or by `selectors`. A job named in `job_ids` fires its
-    `default_trigger`, or `manual:<job_ref>` if it has none. A selector is matched against each
-    job's triggers with shell-style wildcards, e.g. `tag:backfill`, `schedule:*`,
-    `manual:jobs.my_module.*`; a bare trigger type like `schedule` means `schedule:*`, and `batch`
-    (or `job`), `interactive` and `stream` select every trigger of jobs of that type. A job
-    matched by a selector fires the trigger it matched. When a job is matched both by id and by
-    selector, it fires its `default_trigger` if that is among the matched triggers, otherwise
-    one of the matched triggers. Archived jobs are never matched, and neither are externally
-    controlled ones: their external runner starts them, and one named in `job_ids` is listed in
-    `failed`.
+    Triggers jobs by `job_ids` and/or by `selectors`. A job named in `job_ids` fires
+    `manual:<job_ref>`. A selector is matched against each job's triggers with shell-style
+    wildcards, e.g. `tag:backfill`, `schedule:*`, `manual:jobs.my_module.*`; a bare trigger type
+    like `schedule` means `schedule:*`, and `batch` (or `job`), `interactive` and `stream` select
+    every trigger of jobs of that type. A job matched by a selector fires the trigger it matched.
+    When several matched, `manual:<job_ref>` wins, then the job's `default_trigger`. Archived jobs
+    are never matched, and neither are externally controlled ones: their external runner starts
+    them, and one named in `job_ids` is listed in `failed`.
+
+    A job that fires its `schedule:` trigger is treated as by the scheduler: when its last completed
+    run already covers the schedule's current period, it is skipped with `skipped_already_covered`.
+    `refresh` starts it anyway.
 
     Jobs start upstream first, and each must pass the freshness check: a job whose upstream is
     also triggered in this request is skipped with `skipped_upstream_pending`, and a job whose
@@ -122,10 +126,9 @@ def sync_detailed(
     one.
     `dry_run` previews which jobs match and pass the freshness check, without creating runs.
 
-    Requires the viewer role (or higher) in the workspace. Viewers may run only jobs that declare
-    read or no data access; a job that declares write access needs the developer role, and a single
-    such job rejects the whole request with 403. A job definition that declares no access is judged
-    by its profile: `access` reads, any other profile writes.
+    A single job that declares write access rejects the whole request with 403 when the caller may
+    only read data. A job definition that declares no access is judged by its profile: `access`
+    reads, any other profile writes.
 
     Each job runs under its own profile. The deprecated `profile` is accepted only when it names the
     profile of every matched job; otherwise the whole request is refused with 400.
@@ -161,16 +164,18 @@ def sync(
 ) -> ErrorResponse | TriggerJobsResponse | None:
     """TriggerJobs
 
-    Triggers jobs by `job_ids` and/or by `selectors`. A job named in `job_ids` fires its
-    `default_trigger`, or `manual:<job_ref>` if it has none. A selector is matched against each
-    job's triggers with shell-style wildcards, e.g. `tag:backfill`, `schedule:*`,
-    `manual:jobs.my_module.*`; a bare trigger type like `schedule` means `schedule:*`, and `batch`
-    (or `job`), `interactive` and `stream` select every trigger of jobs of that type. A job
-    matched by a selector fires the trigger it matched. When a job is matched both by id and by
-    selector, it fires its `default_trigger` if that is among the matched triggers, otherwise
-    one of the matched triggers. Archived jobs are never matched, and neither are externally
-    controlled ones: their external runner starts them, and one named in `job_ids` is listed in
-    `failed`.
+    Triggers jobs by `job_ids` and/or by `selectors`. A job named in `job_ids` fires
+    `manual:<job_ref>`. A selector is matched against each job's triggers with shell-style
+    wildcards, e.g. `tag:backfill`, `schedule:*`, `manual:jobs.my_module.*`; a bare trigger type
+    like `schedule` means `schedule:*`, and `batch` (or `job`), `interactive` and `stream` select
+    every trigger of jobs of that type. A job matched by a selector fires the trigger it matched.
+    When several matched, `manual:<job_ref>` wins, then the job's `default_trigger`. Archived jobs
+    are never matched, and neither are externally controlled ones: their external runner starts
+    them, and one named in `job_ids` is listed in `failed`.
+
+    A job that fires its `schedule:` trigger is treated as by the scheduler: when its last completed
+    run already covers the schedule's current period, it is skipped with `skipped_already_covered`.
+    `refresh` starts it anyway.
 
     Jobs start upstream first, and each must pass the freshness check: a job whose upstream is
     also triggered in this request is skipped with `skipped_upstream_pending`, and a job whose
@@ -185,10 +190,9 @@ def sync(
     one.
     `dry_run` previews which jobs match and pass the freshness check, without creating runs.
 
-    Requires the viewer role (or higher) in the workspace. Viewers may run only jobs that declare
-    read or no data access; a job that declares write access needs the developer role, and a single
-    such job rejects the whole request with 403. A job definition that declares no access is judged
-    by its profile: `access` reads, any other profile writes.
+    A single job that declares write access rejects the whole request with 403 when the caller may
+    only read data. A job definition that declares no access is judged by its profile: `access`
+    reads, any other profile writes.
 
     Each job runs under its own profile. The deprecated `profile` is accepted only when it names the
     profile of every matched job; otherwise the whole request is refused with 400.
@@ -219,16 +223,18 @@ async def asyncio_detailed(
 ) -> Response[ErrorResponse | TriggerJobsResponse]:
     """TriggerJobs
 
-    Triggers jobs by `job_ids` and/or by `selectors`. A job named in `job_ids` fires its
-    `default_trigger`, or `manual:<job_ref>` if it has none. A selector is matched against each
-    job's triggers with shell-style wildcards, e.g. `tag:backfill`, `schedule:*`,
-    `manual:jobs.my_module.*`; a bare trigger type like `schedule` means `schedule:*`, and `batch`
-    (or `job`), `interactive` and `stream` select every trigger of jobs of that type. A job
-    matched by a selector fires the trigger it matched. When a job is matched both by id and by
-    selector, it fires its `default_trigger` if that is among the matched triggers, otherwise
-    one of the matched triggers. Archived jobs are never matched, and neither are externally
-    controlled ones: their external runner starts them, and one named in `job_ids` is listed in
-    `failed`.
+    Triggers jobs by `job_ids` and/or by `selectors`. A job named in `job_ids` fires
+    `manual:<job_ref>`. A selector is matched against each job's triggers with shell-style
+    wildcards, e.g. `tag:backfill`, `schedule:*`, `manual:jobs.my_module.*`; a bare trigger type
+    like `schedule` means `schedule:*`, and `batch` (or `job`), `interactive` and `stream` select
+    every trigger of jobs of that type. A job matched by a selector fires the trigger it matched.
+    When several matched, `manual:<job_ref>` wins, then the job's `default_trigger`. Archived jobs
+    are never matched, and neither are externally controlled ones: their external runner starts
+    them, and one named in `job_ids` is listed in `failed`.
+
+    A job that fires its `schedule:` trigger is treated as by the scheduler: when its last completed
+    run already covers the schedule's current period, it is skipped with `skipped_already_covered`.
+    `refresh` starts it anyway.
 
     Jobs start upstream first, and each must pass the freshness check: a job whose upstream is
     also triggered in this request is skipped with `skipped_upstream_pending`, and a job whose
@@ -243,10 +249,9 @@ async def asyncio_detailed(
     one.
     `dry_run` previews which jobs match and pass the freshness check, without creating runs.
 
-    Requires the viewer role (or higher) in the workspace. Viewers may run only jobs that declare
-    read or no data access; a job that declares write access needs the developer role, and a single
-    such job rejects the whole request with 403. A job definition that declares no access is judged
-    by its profile: `access` reads, any other profile writes.
+    A single job that declares write access rejects the whole request with 403 when the caller may
+    only read data. A job definition that declares no access is judged by its profile: `access`
+    reads, any other profile writes.
 
     Each job runs under its own profile. The deprecated `profile` is accepted only when it names the
     profile of every matched job; otherwise the whole request is refused with 400.
@@ -280,16 +285,18 @@ async def asyncio(
 ) -> ErrorResponse | TriggerJobsResponse | None:
     """TriggerJobs
 
-    Triggers jobs by `job_ids` and/or by `selectors`. A job named in `job_ids` fires its
-    `default_trigger`, or `manual:<job_ref>` if it has none. A selector is matched against each
-    job's triggers with shell-style wildcards, e.g. `tag:backfill`, `schedule:*`,
-    `manual:jobs.my_module.*`; a bare trigger type like `schedule` means `schedule:*`, and `batch`
-    (or `job`), `interactive` and `stream` select every trigger of jobs of that type. A job
-    matched by a selector fires the trigger it matched. When a job is matched both by id and by
-    selector, it fires its `default_trigger` if that is among the matched triggers, otherwise
-    one of the matched triggers. Archived jobs are never matched, and neither are externally
-    controlled ones: their external runner starts them, and one named in `job_ids` is listed in
-    `failed`.
+    Triggers jobs by `job_ids` and/or by `selectors`. A job named in `job_ids` fires
+    `manual:<job_ref>`. A selector is matched against each job's triggers with shell-style
+    wildcards, e.g. `tag:backfill`, `schedule:*`, `manual:jobs.my_module.*`; a bare trigger type
+    like `schedule` means `schedule:*`, and `batch` (or `job`), `interactive` and `stream` select
+    every trigger of jobs of that type. A job matched by a selector fires the trigger it matched.
+    When several matched, `manual:<job_ref>` wins, then the job's `default_trigger`. Archived jobs
+    are never matched, and neither are externally controlled ones: their external runner starts
+    them, and one named in `job_ids` is listed in `failed`.
+
+    A job that fires its `schedule:` trigger is treated as by the scheduler: when its last completed
+    run already covers the schedule's current period, it is skipped with `skipped_already_covered`.
+    `refresh` starts it anyway.
 
     Jobs start upstream first, and each must pass the freshness check: a job whose upstream is
     also triggered in this request is skipped with `skipped_upstream_pending`, and a job whose
@@ -304,10 +311,9 @@ async def asyncio(
     one.
     `dry_run` previews which jobs match and pass the freshness check, without creating runs.
 
-    Requires the viewer role (or higher) in the workspace. Viewers may run only jobs that declare
-    read or no data access; a job that declares write access needs the developer role, and a single
-    such job rejects the whole request with 403. A job definition that declares no access is judged
-    by its profile: `access` reads, any other profile writes.
+    A single job that declares write access rejects the whole request with 403 when the caller may
+    only read data. A job definition that declares no access is judged by its profile: `access`
+    reads, any other profile writes.
 
     Each job runs under its own profile. The deprecated `profile` is accepted only when it names the
     profile of every matched job; otherwise the whole request is refused with 400.

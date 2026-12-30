@@ -266,6 +266,12 @@ JOB_SELECTOR_NOT_FOUND: Final[str] = (
     " a full job ref `jobs.<section>.<name>` or a job ID."
 )
 
+# The runtime would archive every job of the module instead.
+NO_JOBS_TO_DEPLOY: Final[str] = (
+    "dlt found no jobs to deploy. Add a job to your deployment module, or pass the"
+    " module that has them with `--deployment`."
+)
+
 # A secret with no value is unreadable afterwards, so it can never be diagnosed.
 VARIABLE_SECRET_NEEDS_VALUE: Final[str] = (
     "A secret needs a value. Pass --value, or type one when prompted."

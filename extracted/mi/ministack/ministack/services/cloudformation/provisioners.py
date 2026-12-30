@@ -2599,116 +2599,52 @@ def _zip_inline(source: str | None, handler: str, runtime: str = "python3.12") -
 
 
 def _lambda_create(logical_id, props, stack_name):
+    """Create the function through CreateFunction."""
     name = props.get("FunctionName") or _physical_name(stack_name, logical_id, max_len=64)
-    arn = f"arn:aws:lambda:{get_region()}:{get_account_id()}:function:{name}"
     code = props.get("Code", {})
-    image_uri = code.get("ImageUri")
-    # An Image-package function carries no Runtime/Handler on AWS — both are
-    # empty, exactly as the Lambda API's _build_config sets them. Only a Zip
-    # package gets the python3.12/index.handler defaults.
-    is_image = props.get("PackageType") == "Image" or bool(image_uri)
+    is_image = props.get("PackageType") == "Image" or bool(code.get("ImageUri"))
     runtime = props.get("Runtime", "" if is_image else "python3.12")
     handler = props.get("Handler", "" if is_image else "index.handler")
-    role = props.get("Role", f"arn:aws:iam::{get_account_id()}:role/dummy-role")
-    timeout = int(props.get("Timeout", 3))
-    memory = int(props.get("MemorySize", 128))
-    err = _lambda_svc._memory_size_error({"MemorySize": memory})
-    if err:
-        raise ValueError(f"AWS::Lambda::Function create failed: {err[2]!r}")
-    env_vars = props.get("Environment", {}).get("Variables", {})
-    description = props.get("Description", "")
-    # The Lambda API's own resolution, so a template cannot attach a foreign
-    # layer the API would refuse.
-    layers, err = _lambda_svc._normalize_layer_attachments(props.get("Layers"))
-    if err:
-        raise ValueError(f"AWS::Lambda::Function layer attachment failed: {err[2]!r}")
-
-    # Resolve the actual code bytes:
-    #  - inline ZipFile is wrapped to a real zip archive
-    #  - S3{Bucket,Key,ObjectVersion} fetches from the in-memory S3
-    #    service so AWS::Lambda::Function deployments backed by S3 work
-    #    end-to-end (matching real CFN). Falls back to inline if S3
-    #    fetch fails.
-    code_zip = _zip_inline(code.get("ZipFile"), handler, runtime)
-    if code_zip is None and code.get("S3Bucket") and code.get("S3Key"):
-        region_error = _lambda_svc.s3_code_region_message(code["S3Bucket"])
-        if region_error:
-            raise ValueError(region_error)
-        code_zip = _lambda_svc._fetch_code_from_s3(
-            code["S3Bucket"],
-            code["S3Key"],
-            version_id=code.get("S3ObjectVersion"),
-        )
-
-    code_size = len(code_zip) if code_zip else 0
-    code_sha = (
-        base64.b64encode(hashlib.sha256(code_zip).digest()).decode()
-        if code_zip else "cfn-deployed"
-    )
-
-    func = {
-        "config": {
-            "FunctionName": name,
-            "FunctionArn": arn,
-            "Runtime": runtime,
-            "Role": role,
-            "Handler": handler,
-            "CodeSize": code_size,
-            "Description": description,
-            "Timeout": timeout,
-            "MemorySize": memory,
-            "LastModified": now_iso(),
-            "CodeSha256": code_sha,
-            "Version": "$LATEST",
-            "Environment": {"Variables": env_vars},
-            "Layers": layers,
-            "State": "Active",
-            "LastUpdateStatus": "Successful",
-            "PackageType": "Image" if is_image else "Zip",
-            "Architectures": props.get("Architectures", ["x86_64"]),
-            "EphemeralStorage": {"Size": props.get("EphemeralStorage", {}).get("Size", 512)},
-            "TracingConfig": props.get("TracingConfig", {"Mode": "PassThrough"}),
-            "LoggingConfig": props.get("LoggingConfig", {"LogFormat": "Text", "LogGroup": f"/aws/lambda/{name}"}),
-            "SnapStart": _lambda_svc._snapstart_response(props.get("SnapStart")),
-            "RevisionId": new_uuid(),
-        },
-        "code_zip": code_zip,
-        "code_s3_bucket": code.get("S3Bucket"),
-        "code_s3_key": code.get("S3Key"),
-        "code_s3_object_version": code.get("S3ObjectVersion"),
-        "versions": {},
-        "next_version": 1,
-        "tags": _tag_map(props.get("Tags")),
-        "policy": {"Version": "2012-10-17", "Id": "default", "Statement": []},
-        "event_invoke_config": None,
-        "event_invoke_configs": {},
-        "aliases": {},
-        "concurrency": None,
-        "provisioned_concurrency": {},
-        # As CreateFunction: only a template naming an architecture pins the container platform.
-        "architectures_declared": "Architectures" in props,
+    data = {
+        "FunctionName": name,
+        "Role": props.get("Role", f"arn:aws:iam::{get_account_id()}:role/dummy-role"),
+        "Timeout": int(props.get("Timeout", 3)),
+        "MemorySize": int(props.get("MemorySize", 128)),
+        "Description": props.get("Description", ""),
+        "Environment": {"Variables": props.get("Environment", {}).get("Variables", {})},
+        "EphemeralStorage": {"Size": props.get("EphemeralStorage", {}).get("Size", 512)},
+        "TracingConfig": props.get("TracingConfig", {"Mode": "PassThrough"}),
+        "Tags": _tag_map(props.get("Tags")),
     }
     if is_image:
-        # Mirror the Lambda API's image response: ImageUri echoed on the config,
-        # plus ImageConfigResponse when an ImageConfig (Command/EntryPoint/
-        # WorkingDirectory) is supplied. GetFunction reads these back.
-        func["config"]["ImageUri"] = image_uri
-        if props.get("ImageConfig"):
-            func["config"]["ImageConfigResponse"] = {"ImageConfig": props["ImageConfig"]}
-    if props.get("CapacityProviderConfig"):
-        func["config"]["CapacityProviderConfig"] = props["CapacityProviderConfig"]
-    if "DurableConfig" in props:
-        func["config"]["DurableConfig"] = _lambda_svc.durable_config(props["DurableConfig"])
-    replaced = name in _lambda_svc._functions
-    _lambda_svc._functions[name] = func
-    # On a stack UPDATE this re-provisions over an existing function; recycle the
-    # warm worker + docker pool so the new code/config load on the next invoke
-    # (#897). No-op on first create (no worker spawned yet).
-    _lambda_svc.invalidate_worker(name)
-    _lambda_svc._pool_kill_function(get_account_id(), name)
-    if replaced:
-        _lambda_svc._sweep_extract_cache()
-    return name, {"Arn": arn}
+        data.update(PackageType="Image", Code={"ImageUri": code.get("ImageUri")})
+    else:
+        data.update(Runtime=runtime, Handler=handler)
+        zipped = _zip_inline(code.get("ZipFile"), handler, runtime)
+        if zipped is not None:
+            data["Code"] = {"ZipFile": base64.b64encode(zipped).decode()}
+        elif code.get("S3Bucket") and code.get("S3Key"):
+            data["Code"] = {k: code[k] for k in ("S3Bucket", "S3Key", "S3ObjectVersion") if code.get(k)}
+    for key in ("Architectures", "Layers", "LoggingConfig", "SnapStart", "VpcConfig", "ImageConfig",
+                "CapacityProviderConfig", "DurableConfig"):
+        if key in props:
+            data[key] = props[key]
+    status, _headers, body = _lambda_svc._create_function(data)
+    if status >= 400:
+        raise ValueError(f"AWS::Lambda::Function create failed: {body!r}")
+    _wait_lambda_ready(name)
+    return name, {"Arn": _lambda_svc._functions[name]["config"]["FunctionArn"]}
+
+
+def _wait_lambda_ready(name, timeout=30):
+    """CloudFormation completes a function once it is Active and its last update has finished."""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        config = (_lambda_svc._functions.get(name) or {}).get("config", {})
+        if config.get("State") != "Pending" and config.get("LastUpdateStatus") != "InProgress":
+            return
+        time.sleep(0.1)
+    raise ValueError(f"AWS::Lambda::Function {name} did not become Active")
 
 
 def _lambda_update(physical_id, old_props, new_props, stack_name, logical_id=None):
@@ -2743,13 +2679,7 @@ def _lambda_update(physical_id, old_props, new_props, stack_name, logical_id=Non
     is_image = new_props.get("PackageType") == "Image" or bool(image_uri)
     replacing = is_image != (func["config"].get("PackageType") == "Image")
     if replacing:
-        # The re-provision replaces the whole function record under the same
-        # name — a stale warm worker or pooled container would keep serving
-        # the old package. Invalidate both, the way _update_code does.
-        _lambda_svc.invalidate_worker(
-            name, account=get_account_id(), region=get_region()
-        )
-        _lambda_svc._pool_kill_function(get_account_id(), name)
+        _lambda_delete(name, old_props)
         return _lambda_create(logical_id or physical_id, new_props, stack_name)
 
     runtime = new_props.get("Runtime", "" if is_image else "python3.12")
@@ -2793,6 +2723,7 @@ def _lambda_update(physical_id, old_props, new_props, stack_name, logical_id=Non
         ),
         "Architectures": new_props.get("Architectures", ["x86_64"]),
         "SnapStart": new_props.get("SnapStart", {"ApplyOn": "None"}),
+        "VpcConfig": new_props.get("VpcConfig"),
     }
     if new_props.get("ImageConfig"):
         config_data["ImageConfig"] = new_props["ImageConfig"]
@@ -2808,6 +2739,7 @@ def _lambda_update(physical_id, old_props, new_props, stack_name, logical_id=Non
         _lambda_svc.invalidate_worker(name, qualifier="$LATEST")
         _lambda_svc._pool_kill_function(get_account_id(), name)
     _reconcile_tag_map(func.setdefault("tags", {}), old_props, new_props)
+    _wait_lambda_ready(name)
     return name, {"Arn": func["config"]["FunctionArn"]}
 
 
@@ -2817,9 +2749,7 @@ def _lambda_import(identifier):
 
 
 def _lambda_delete(physical_id, props):
-    _lambda_svc._functions.pop(physical_id, None)
-    # The function may have held the last reference to a deleted layer version.
-    _lambda_svc._sweep_extract_cache()
+    _lambda_svc._delete_function(physical_id, {})
 
 
 def _lambda_url_target(props):
@@ -2925,6 +2855,14 @@ def _iam_role_create(logical_id, props, stack_name):
         "Tags": [],
     }
 
+    _iam._roles[name] = role
+    if props.get("PermissionsBoundary"):
+        try:
+            _iam_role_set_boundary(name, None, props["PermissionsBoundary"], "create")
+        except ValueError:
+            _iam._roles.pop(name, None)
+            raise
+
     # ManagedPolicyArns. Attach through the IAM module so the record carries the
     # bare ARN every reader expects and AttachmentCount tracks, exactly as
     # AttachRolePolicy would: a dict here made GetAccountAuthorizationDetails
@@ -2947,8 +2885,16 @@ def _iam_role_create(logical_id, props, stack_name):
     for t in tags:
         role["Tags"].append({"Key": t.get("Key", ""), "Value": t.get("Value", "")})
 
-    _iam._roles[name] = role
     return name, {"Arn": arn, "RoleId": role_id}
+
+
+def _iam_role_set_boundary(name, old, new, action):
+    """Set or remove the boundary as PutRolePermissionsBoundary and DeleteRolePermissionsBoundary do."""
+    if new and new != old:
+        _rds_call(_iam._put_role_permissions_boundary,
+                  {"RoleName": name, "PermissionsBoundary": new}, "AWS::IAM::Role", action)
+    elif old and not new:
+        _rds_call(_iam._delete_role_permissions_boundary, {"RoleName": name}, "AWS::IAM::Role", action)
 
 
 def _iam_role_update(physical_id, old_props, new_props, stack_name, logical_id=None):
@@ -2971,6 +2917,7 @@ def _iam_role_update(physical_id, old_props, new_props, stack_name, logical_id=N
     if replaced is not None:
         return replaced
 
+    _iam_role_set_boundary(name, old_props.get("PermissionsBoundary"), new_props.get("PermissionsBoundary"), "update")
     assume_doc = new_props.get("AssumeRolePolicyDocument", {})
     if isinstance(assume_doc, dict):
         assume_doc = json.dumps(assume_doc)
@@ -4395,12 +4342,45 @@ def _iot_topic_rule_delete(physical_id, props):
 # --- EventBridge Scheduler (AWS::Scheduler::Schedule) ---
 
 
-def _scheduler_check(props):
-    """Fail the resource for a time zone, expression, enum value or dead-letter queue ARN that AWS refuses."""
+# The resource's properties. AWS's schema has no ActionAfterCompletion.
+_SCHEDULE_PROPERTIES = frozenset({
+    "Description", "EndDate", "FlexibleTimeWindow", "GroupName", "KmsKeyArn", "Name", "ScheduleExpression",
+    "ScheduleExpressionTimezone", "StartDate", "State", "Target",
+})
+
+
+def scheduler_schedule_schema_errors(props, creating):
+    """(path, reason) for each unsupported or missing AWS::Scheduler::Schedule property. In an update,
+    AWS leaves an unsupported one to the resource itself, see ``_scheduler_schedule_update``."""
+    errors = [(key, f"Unsupported property [{key}]") for key in props if creating and key not in _SCHEDULE_PROPERTIES]
+    errors += [("", f"Required property [{key}] not found")
+               for key in ("FlexibleTimeWindow", "ScheduleExpression", "Target") if key not in props]
+    if isinstance(props.get("Target"), dict):
+        errors += [("Target", f"Required property [{key}] not found")
+                   for key in ("Arn", "RoleArn") if key not in props["Target"]]
+    return errors
+
+
+def scheduler_schedule_name_conflict(name, group):
+    """The NAME_CONFLICT_VALIDATION message for a schedule that already exists, or None."""
     import ministack.services.scheduler as _sched
-    invalid = _sched._constraint_error(props) or _sched._expression_error(props)
-    if invalid:
-        raise ValueError(json.loads(invalid[2])["Message"])
+    if f"{group}/{name}" not in _sched._schedules:
+        return None
+    return f"Resource of type 'AWS::Scheduler::Schedule' with identifier '{name}' already exists."
+
+
+def _scheduler_raise_for(resp, resource_type, name):
+    """Fail the resource with the handler's message for a Scheduler error (AWS capture)."""
+    if resp is None or resp[0] < 400:
+        return
+    body = json.loads(resp[2])
+    identifier = f"Resource of type '{resource_type}' with identifier '{name}'"
+    if body["__type"] == "ConflictException":
+        raise _eb_archive_handler_error(f"{identifier} already exists.", "AlreadyExists")
+    if body["__type"] == "ResourceNotFoundException":
+        raise _eb_archive_handler_error(f"{identifier} was not found.", "NotFound")
+    raise _eb_archive_handler_error(
+        _sdk_error(f"Invalid request provided: {body['Message']}", "Scheduler", resp[0]))
 
 
 def _scheduler_dates(props):
@@ -4420,25 +4400,19 @@ def _scheduler_dates(props):
     return dates
 
 
+def _scheduler_schedule_apply(operation, name, props):
+    """Send a template's properties to CreateSchedule or UpdateSchedule."""
+    import ministack.services.scheduler as _sched
+    body = {k: v for k, v in props.items() if k != "Name"}
+    body.update(_scheduler_dates(props))
+    _scheduler_raise_for(_sched._constraint_error(body) or operation(name, body), "AWS::Scheduler::Schedule", name)
+    return name, {"Arn": _sched._schedule_arn(props.get("GroupName", "default"), name)}
+
+
 def _scheduler_schedule_create(logical_id, props, stack_name):
     import ministack.services.scheduler as _sched
     name = props.get("Name") or _physical_name(stack_name, logical_id, max_len=64)
-    group = props.get("GroupName", "default")
-    _scheduler_check(props)
-    _sched._ensure_default_group()
-    body = {
-        "ScheduleExpression": props.get("ScheduleExpression", "rate(1 hour)"),
-        "ScheduleExpressionTimezone": props.get("ScheduleExpressionTimezone"),
-        "FlexibleTimeWindow": props.get("FlexibleTimeWindow", {"Mode": "OFF"}),
-        "Target": props.get("Target", {"Arn": "arn:aws:lambda:us-east-1:000000000000:function:noop", "RoleArn": "arn:aws:iam::000000000000:role/noop"}),
-        "GroupName": group,
-        "State": props.get("State", "ENABLED"),
-        "Description": props.get("Description", ""),
-        **_scheduler_dates(props),
-    }
-    _sched._create_schedule(name, body)
-    arn = _sched._schedule_arn(group, name)
-    return name, {"Arn": arn}
+    return _scheduler_schedule_apply(_sched._create_schedule, name, props)
 
 
 def _scheduler_schedule_delete(physical_id, props):
@@ -4453,7 +4427,8 @@ def _scheduler_schedule_delete(physical_id, props):
 def _scheduler_group_create(logical_id, props, stack_name):
     import ministack.services.scheduler as _sched
     name = props.get("Name") or _physical_name(stack_name, logical_id, max_len=64)
-    _sched._create_schedule_group(name, {"Tags": props.get("Tags", [])})
+    _scheduler_raise_for(_sched._create_schedule_group(name, {"Tags": props.get("Tags", [])}),
+                         "AWS::Scheduler::ScheduleGroup", name)
     arn = _sched._group_arn(name)
     return name, {"Arn": arn}
 
@@ -7636,7 +7611,8 @@ _COGNITO_USER_POOL_UPDATABLE = {
             "RequireNumbers": True,
             "RequireSymbols": True,
             "TemporaryPasswordValidityDays": 7,
-        }
+        },
+        "SignInPolicy": {"AllowedFirstAuthFactors": ["PASSWORD"]},
     },
     "DeletionProtection": "INACTIVE",
     "AutoVerifiedAttributes": [],
@@ -7700,7 +7676,7 @@ def _cognito_user_pool_create(logical_id, props, stack_name):
 
 
 def _cognito_user_pool_software_token_mfa(pid, old_props, new_props):
-    """Apply an EnabledMfas change through SetUserPoolMfaConfig. EnabledMfas
+    """Apply an EnabledMfas change. EnabledMfas
     (what CDK emits for mfaSecondFactor) maps onto the per method config
     blocks GetUserPoolMfaConfig reports. Only the software token block
     carries an Enabled flag in the API model; SMS and email configs are
@@ -7715,11 +7691,9 @@ def _cognito_user_pool_software_token_mfa(pid, old_props, new_props):
     now = "SOFTWARE_TOKEN_MFA" in (new_props.get("EnabledMfas") or [])
     if was == now:
         return
-    status, _, body = _cognito._set_user_pool_mfa_config({
-        "UserPoolId": pid, "SoftwareTokenMfaConfiguration": {"Enabled": now},
-    })
-    if status >= 400:
-        raise ValueError(f"AWS::Cognito::UserPool EnabledMfas update failed: {body!r}")
+    # Not through SetUserPoolMfaConfig: it replaces the whole MFA configuration.
+    pool = _cognito._user_pools[pid]
+    pool["SoftwareTokenMfaConfiguration"] = {"Enabled": now}
 
 
 def _declared_or_default(old_props, new_props, defaults):
@@ -7788,9 +7762,16 @@ def _cognito_user_pool_update(physical_id, old_props, new_props, stack_name,
     # A dropped UserPoolTier keeps the pool's plan, as an UpdateUserPool without it does.
     if "UserPoolTier" in new_props:
         payload["UserPoolTier"] = new_props["UserPoolTier"]
+    policies = payload.get("Policies")
+    if policies is not None and not policies.get("SignInPolicy") and (old_props.get("Policies") or {}).get("SignInPolicy"):
+        # UpdateUserPool keeps a sign-in policy the request leaves out.
+        default = _COGNITO_USER_POOL_UPDATABLE["Policies"]["SignInPolicy"]
+        payload["Policies"] = {**policies, "SignInPolicy": copy.deepcopy(default)}
     if payload:
         payload["UserPoolId"] = physical_id
-        status, _, body = _cognito._update_user_pool(payload)
+        # A template can require MFA on an existing pool, and its passkey
+        # settings are not modelled, so the API's MFA checks do not apply.
+        status, _, body = _cognito._update_user_pool(payload, check_mfa=False)
         if status >= 400:
             raise ValueError(f"AWS::Cognito::UserPool update failed: {body!r}")
 
@@ -8266,6 +8247,50 @@ def _cognito_managed_login_branding_update(physical_id, old_props, new_props, st
 def _cognito_managed_login_branding_delete(physical_id, props):
     pid, _, bid = physical_id.partition("|")
     _cognito._delete_managed_login_branding({"UserPoolId": pid, "ManagedLoginBrandingId": bid})
+
+
+def _cognito_cimd_policy_request(props):
+    """The template's properties as the API takes them. A CacheDuration left out goes back to the default on an
+    update, where UpdateCIMDPolicy would keep it."""
+    try:
+        duration = int(props.get("CacheDuration", _cognito._CIMD_CACHE_SECONDS[0]))
+    except (TypeError, ValueError):
+        raise ValueError(f"AWS::Cognito::CIMDPolicy CacheDuration is not an integer: {props['CacheDuration']!r}") from None
+    return {
+        **{k: props[k] for k in ("UserPoolId", "ClientId", "PolicyName", "URLPatterns") if k in props},
+        "CacheDuration": duration,
+    }
+
+
+def _cognito_cimd_policy_checked(action, response):
+    status, _, body = response
+    if status >= 400:
+        raise ValueError(f"AWS::Cognito::CIMDPolicy {action} failed: {body!r}")
+    return json.loads(body)["CIMDPolicy"]["CIMDPolicyId"]
+
+
+def _cognito_cimd_policy_create(logical_id, props, stack_name):
+    """Ref is "{UserPoolId}|{CIMDPolicyId}" and GetAtt CIMDPolicyId the id alone, as on AWS."""
+    request = _cognito_cimd_policy_request(props)
+    pool = _cognito._user_pools.get(request.get("UserPoolId"))
+    owner = _cognito._cimd_pattern_owner(pool, request.get("URLPatterns") or []) if pool else None
+    if owner:
+        raise ValueError(f"CIMD policy {owner} already uses one or more of these URL patterns")
+    policy_id = _cognito_cimd_policy_checked("create", _cognito._create_cimd_policy(request))
+    return f"{request['UserPoolId']}|{policy_id}", {"CIMDPolicyId": policy_id}
+
+
+def _cognito_cimd_policy_update(physical_id, old_props, new_props, stack_name):
+    """Update in place; the engine replaces the policy for a new UserPoolId."""
+    pid, _, policy_id = physical_id.partition("|")
+    _cognito_cimd_policy_checked("update", _cognito._update_cimd_policy({
+        **_cognito_cimd_policy_request(new_props), "UserPoolId": pid, "CIMDPolicyId": policy_id}))
+    return physical_id, {"CIMDPolicyId": policy_id}
+
+
+def _cognito_cimd_policy_delete(physical_id, props):
+    pid, _, policy_id = physical_id.partition("|")
+    _cognito._delete_cimd_policy({"UserPoolId": pid, "CIMDPolicyId": policy_id})
 
 
 # ===========================================================================
@@ -12911,15 +12936,24 @@ def _rds_cluster_resource_id():
     return f"cluster-{new_uuid().replace('-', '')[:20].upper()}"
 
 
+def _rds_cluster_dns_name(cluster_id, kind, suffix):
+    return f"{cluster_id}.{kind}-{suffix}.{get_region()}.rds.amazonaws.com"
+
+
+def _rds_cluster_endpoint_attr(cluster, kind, field):
+    suffix = cluster.get("_EndpointSuffix")
+    return _rds_cluster_dns_name(cluster["DBClusterIdentifier"], kind, suffix) if suffix else cluster[field]
+
+
 def _rds_db_cluster_attrs(cluster):
     """The Fn::GetAtt attributes of a DB cluster record."""
     return {
         "Arn": cluster["DBClusterArn"],
         "DBClusterArn": cluster["DBClusterArn"],
         "DBClusterResourceId": cluster["DbClusterResourceId"],
-        "Endpoint.Address": cluster["Endpoint"],
+        "Endpoint.Address": _rds_cluster_endpoint_attr(cluster, "cluster", "Endpoint"),
         "Endpoint.Port": str(cluster["Port"]),
-        "ReadEndpoint.Address": cluster["ReaderEndpoint"],
+        "ReadEndpoint.Address": _rds_cluster_endpoint_attr(cluster, "cluster-ro", "ReaderEndpoint"),
     }
 
 
@@ -12938,8 +12972,9 @@ def _rds_db_cluster_create(logical_id, props, stack_name):
         "Status": "available",
         "MasterUsername": props.get("MasterUsername", "admin"),
         "DatabaseName": props.get("DatabaseName", ""),
-        "Endpoint": f"{cluster_id}.cluster-{suffix}.{get_region()}.rds.amazonaws.com",
-        "ReaderEndpoint": f"{cluster_id}.cluster-ro-{suffix}.{get_region()}.rds.amazonaws.com",
+        "Endpoint": _rds_cluster_dns_name(cluster_id, "cluster", suffix),
+        "ReaderEndpoint": _rds_cluster_dns_name(cluster_id, "cluster-ro", suffix),
+        "_EndpointSuffix": suffix,
         "MultiAZ": props.get("MultiAZ", False),
         "AvailabilityZones": [f"{get_region()}a", f"{get_region()}b", f"{get_region()}c"],
         "DBClusterMembers": [],
@@ -12979,7 +13014,10 @@ def _rds_db_cluster_update(physical_id, old_props, new_props, stack_name, logica
 
 
 def _rds_db_cluster_delete(physical_id, props):
-    _rds._clusters.pop(physical_id, None)
+    cluster = _rds._clusters.pop(physical_id, None)
+    if cluster and any(cluster.get(f) for f in ("_shared_container_id", "_shared_endpoint", "_shared_volume_name")):
+        # The database a member started belongs to the cluster.
+        _rds._remove_cluster_shared_resources(physical_id, cluster)
 
 
 def _rds_db_cluster_snapshot(physical_id, props):
@@ -13065,17 +13103,86 @@ def _rds_db_instance_attrs(instance):
     }
 
 
+# Template properties CreateDBInstance takes under the same name.
+_RDS_CREATE_DB_INSTANCE_SCALARS = (
+    "DBClusterIdentifier", "DBInstanceClass", "EngineVersion", "MasterUsername", "MasterUserPassword", "DBName",
+    "Port", "AllocatedStorage", "MaxAllocatedStorage", "StorageType", "Iops", "StorageThroughput",
+    "StorageEncrypted", "KmsKeyId", "DBParameterGroupName", "OptionGroupName", "DBSubnetGroupName",
+    "AvailabilityZone", "MultiAZ", "PubliclyAccessible", "BackupRetentionPeriod", "PreferredBackupWindow",
+    "PreferredMaintenanceWindow", "AutoMinorVersionUpgrade", "CopyTagsToSnapshot", "MonitoringInterval",
+    "MonitoringRoleArn", "PromotionTier", "EnableIAMDatabaseAuthentication", "EnablePerformanceInsights",
+    "PerformanceInsightsKMSKeyId", "PerformanceInsightsRetentionPeriod", "DeletionProtection",
+    "CACertificateIdentifier", "NetworkType", "EngineLifecycleSupport", "DedicatedLogVolume", "LicenseModel",
+)
+
+
+def _rds_create_db_instance_params(db_id, props, engine):
+    """The CreateDBInstance request for a template's DB instance."""
+    params = {"DBInstanceIdentifier": db_id, "Engine": engine}
+    for key in _RDS_CREATE_DB_INSTANCE_SCALARS:
+        value = props.get(key)
+        if value is not None and value != "":
+            params[key] = str(value).lower() if str(value).lower() in ("true", "false") else str(value)
+    params.setdefault("DBInstanceClass", "db.t3.micro")
+    vpc_sgs = props.get("VPCSecurityGroups") or props.get("VpcSecurityGroupIds") or []
+    for i, sg in enumerate([vpc_sgs] if isinstance(vpc_sgs, str) else vpc_sgs, 1):
+        params[f"VpcSecurityGroupIds.member.{i}"] = sg
+    for i, log in enumerate(props.get("EnableCloudwatchLogsExports") or [], 1):
+        params[f"EnableCloudwatchLogsExports.member.{i}"] = log
+    return params
+
+
+def _rds_db_instance_create_via_api(db_id, params):
+    """Create the instance through CreateDBInstance and wait until it is available.
+
+    CloudFormation completes a DBInstance once it is available, with its
+    database running behind it, and CreateDBInstance owns starting that database.
+    """
+    _rds_call(_rds._create_db_instance, params, "AWS::RDS::DBInstance", "create")
+    # A cold image cache makes the first instance wait for the database image to pull.
+    deadline = time.time() + _RDS_MEMBER_AVAILABLE_TIMEOUT
+    while True:
+        status = (_rds._instances.get(db_id) or {}).get("DBInstanceStatus")
+        if status == "available":
+            return _rds._instances[db_id]
+        if status in (None, "failed") or time.time() > deadline:
+            _rds._instances.get(db_id, {}).pop("DeletionProtection", None)
+            _rds._delete_db_instance({"DBInstanceIdentifier": db_id, "SkipFinalSnapshot": "true"})
+            raise ValueError(
+                f"AWS::RDS::DBInstance {db_id} did not become available (status {status or 'missing'})")
+        time.sleep(0.2)
+
+
+# Aurora engines whose members run a database CreateDBInstance can start.
+_RDS_AURORA_ENGINES = ("aurora-postgresql", "aurora-mysql")
+_RDS_MEMBER_AVAILABLE_TIMEOUT = 900
+
+
 def _rds_db_instance_create(logical_id, props, stack_name):
     """Provision an AWS::RDS::DBInstance.
 
-    Writes the instance record directly into rds._instances with the same
-    shape `CreateDBInstance` produces, but does NOT spawn the Docker DB
-    container (CFN provisioning is metadata-only; real DB connectivity
-    happens via the CLI / SDK path which already handles container spawn).
+    A standalone instance or an Aurora cluster member is created by
+    CreateDBInstance, which starts its database. A member of another kind of
+    cluster gets its record written directly.
     """
     db_id = props.get("DBInstanceIdentifier") or _physical_name(
         stack_name, logical_id, lowercase=True, max_len=63
     )
+    parent = _rds._clusters.get(props.get("DBClusterIdentifier") or "")
+    if parent and parent.get("Engine") in _RDS_AURORA_ENGINES:
+        params = {k: v for k, v in _rds_create_db_instance_params(
+            db_id, props, props.get("Engine") or parent["Engine"]).items()
+            if k in ("DBInstanceIdentifier", "DBClusterIdentifier", "DBInstanceClass", "Engine",
+                     "EngineVersion", "PromotionTier")}
+        instance = _rds_db_instance_create_via_api(db_id, params)
+        instance.update(_rds_db_instance_fields(props))
+        instance["TagList"] = props.get("Tags", [])
+        return db_id, _rds_db_instance_attrs(instance)
+    if not props.get("DBClusterIdentifier"):
+        instance = _rds_db_instance_create_via_api(
+            db_id, _rds_create_db_instance_params(db_id, props, props.get("Engine", "postgres")))
+        instance["TagList"] = props.get("Tags", [])
+        return db_id, _rds_db_instance_attrs(instance)
     master_user = props.get("MasterUsername", "admin")
     master_pass = props.get("MasterUserPassword", "password")
     db_name = props.get("DBName", "")
@@ -13180,6 +13287,13 @@ def _rds_db_instance_snapshot(physical_id, props):
 
 
 def _rds_db_instance_delete(physical_id, props):
+    instance = _rds._instances.get(physical_id)
+    if instance and (instance.get("_docker_container_id") or not instance.get("DBClusterIdentifier")):
+        # DeleteDBInstance stops the database, a cluster's with its last member.
+        _rds_call(_rds._delete_db_instance,
+                  {"DBInstanceIdentifier": physical_id, "SkipFinalSnapshot": "true"},
+                  "AWS::RDS::DBInstance", "delete")
+        return
     instance = _rds._instances.pop(physical_id, None)
     if instance:
         cluster_id = instance.get("DBClusterIdentifier")
@@ -16156,24 +16270,18 @@ def _r53_record_set_update(physical_id, old_props, new_props, stack_name):
     return new_rs["Name"], {"Name": new_rs["Name"]}
 
 
-def _scheduler_schedule_update(physical_id, old_props, new_props, stack_name):
+def _scheduler_schedule_update(physical_id, old_props, new_props, stack_name, logical_id=None):
+    """Name replaces. Anything else is an UpdateSchedule, which resets what the template leaves out and
+    doesn't find the schedule under another GroupName (AWS capture)."""
     import ministack.services.scheduler as _sched
+    extra = [key for key in new_props if key not in _SCHEDULE_PROPERTIES]
+    if extra:
+        raise ValueError(f"Properties validation failed for resource {logical_id or physical_id} with message:\n"
+                         + "\n".join(f"#: extraneous key [{key}] is not permitted" for key in extra))
     new_name = new_props.get("Name")
     if new_name and new_name != physical_id:
-        return _scheduler_schedule_create(physical_id, new_props, stack_name)
-    group = new_props.get("GroupName", old_props.get("GroupName", "default"))
-    key = f"{group}/{physical_id}"
-    schedule = _sched._schedules.get(key)
-    if schedule is None:
-        return _scheduler_schedule_create(physical_id, new_props, stack_name)
-    _scheduler_check(new_props)
-    changes = {prop: new_props[prop] for prop in ("ScheduleExpression", "FlexibleTimeWindow", "Target",
-                                                  "State", "Description") if prop in new_props}
-    changes["ScheduleExpressionTimezone"] = new_props.get("ScheduleExpressionTimezone") or "UTC"
-    changes.update(_scheduler_dates(new_props))
-    _sched._forget_last_run_if_moved(key, schedule, {**schedule, **changes})
-    schedule.update(changes)
-    return physical_id, {"Arn": _sched._schedule_arn(group, physical_id)}
+        return _scheduler_schedule_create(logical_id or physical_id, new_props, stack_name)
+    return _scheduler_schedule_apply(_sched._update_schedule, physical_id, new_props)
 
 
 # --- Amazon Location (AWS::Location::Tracker) ---
@@ -16266,7 +16374,7 @@ def _location_tracker_delete(physical_id, props):
     _location._delete_tracker(physical_id)
 
 
-# --- Amazon Bedrock AgentCore (AWS::BedrockAgentCore::Runtime) ---
+# --- Amazon Bedrock AgentCore (AWS::BedrockAgentCore::Runtime / CodeInterpreterCustom) ---
 
 # Maps keyed by user-chosen names keep their keys' case.
 _AGENTCORE_VERBATIM_MAPS = ("EnvironmentVariables", "AdvertisedScopeMapping")
@@ -16354,6 +16462,42 @@ def _agentcore_runtime_delete(physical_id, props):
     _agentcore._delete_agent_runtime(physical_id)
 
 
+def _agentcore_code_interpreter_attrs(code_interpreter_id):
+    import ministack.services.bedrock_agentcore as _agentcore
+    rec = _agentcore._code_interpreters[code_interpreter_id]
+    return {
+        "CodeInterpreterArn": rec["codeInterpreterArn"],
+        "CodeInterpreterId": rec["codeInterpreterId"],
+        "Status": rec["status"],
+        "CreatedAt": rec["createdAt"],
+        "LastUpdatedAt": rec["lastUpdatedAt"],
+        "FailureReason": "",
+    }
+
+
+def _agentcore_code_interpreter_create(logical_id, props, stack_name):
+    import ministack.services.bedrock_agentcore as _agentcore
+    resp = _agentcore._create_code_interpreter(json.dumps(_agentcore_api_value(props)))
+    if resp[0] == 409:
+        raise ValueError("Resource handler returned message: \"Resource of type "
+                         "'AWS::BedrockAgentCore::CodeInterpreterCustom' with identifier "
+                         f"'{props['Name']}' already exists.\" "
+                         f"(RequestToken: {new_uuid()}, HandlerErrorCode: AlreadyExists)")
+    created = _agentcore_call("AWS::BedrockAgentCore::CodeInterpreterCustom", "create", resp)
+    # Ref is the code interpreter's id (AWS capture), as for a runtime.
+    return created["codeInterpreterId"], _agentcore_code_interpreter_attrs(created["codeInterpreterId"])
+
+
+def _agentcore_code_interpreter_update(physical_id, old_props, new_props, stack_name):
+    """Only a Tags change gets here, and MiniStack has no AgentCore tag operations yet."""
+    return physical_id, _agentcore_code_interpreter_attrs(physical_id)
+
+
+def _agentcore_code_interpreter_delete(physical_id, props):
+    import ministack.services.bedrock_agentcore as _agentcore
+    _agentcore._delete_code_interpreter(physical_id)
+
+
 # Per type, the create-only properties (Always): a change replaces the resource.
 _REPLACING_PROPERTIES: dict[str, tuple[str, ...]] = {
     "AWS::ApplicationAutoScaling::ScalableTarget": ("ResourceId", "ScalableDimension", "ServiceNamespace"),
@@ -16384,6 +16528,7 @@ _REPLACING_PROPERTIES: dict[str, tuple[str, ...]] = {
     "AWS::Cognito::UserPoolResourceServer": ("Identifier", "UserPoolId"),
     "AWS::Cognito::UserPoolDomain": ("Domain", "UserPoolId"),
     "AWS::Cognito::ManagedLoginBranding": ("ClientId", "UserPoolId"),
+    "AWS::Cognito::CIMDPolicy": ("UserPoolId",),
     "AWS::Scheduler::ScheduleGroup": ("Name",),
     "AWS::IoT::Thing": ("ThingName",),
     "AWS::IoT::Certificate": (
@@ -16400,6 +16545,9 @@ _REPLACING_PROPERTIES: dict[str, tuple[str, ...]] = {
     "AWS::Backup::BackupVault": ("BackupVaultName", "EncryptionKeyArn"),
     "AWS::Location::Tracker": ("TrackerName", "KmsKeyId"),
     "AWS::BedrockAgentCore::Runtime": ("AgentRuntimeName",),
+    "AWS::BedrockAgentCore::CodeInterpreterCustom": (
+        "Certificates", "Description", "ExecutionRoleArn", "Name", "NetworkConfiguration",
+    ),
     "AWS::S3::MultiRegionAccessPoint": ("Name", "PublicAccessBlockConfiguration", "Regions"),
     "AWS::S3::AccessPoint": ("Bucket", "BucketAccountId", "Name", "VpcConfiguration"),
     "AWS::S3ObjectLambda::AccessPoint": ("Name",),
@@ -17135,6 +17283,11 @@ _RESOURCE_HANDLERS = {
         "update": _cognito_managed_login_branding_update,
         "delete": _cognito_managed_login_branding_delete,
     },
+    "AWS::Cognito::CIMDPolicy": {
+        "create": _cognito_cimd_policy_create,
+        "update": _cognito_cimd_policy_update,
+        "delete": _cognito_cimd_policy_delete,
+    },
     "AWS::ECR::Repository": {
         "create": _ecr_repo_create,
         "update": _ecr_repo_update,
@@ -17612,7 +17765,12 @@ _RESOURCE_HANDLERS = {
         "delete": _cognito_identity_pool_principal_tag_delete,
     },
     # EventBridge Scheduler
-    "AWS::Scheduler::Schedule": {"create": _scheduler_schedule_create, "update": _scheduler_schedule_update, "delete": _scheduler_schedule_delete},
+    "AWS::Scheduler::Schedule": {
+        "create": _scheduler_schedule_create,
+        "update": _scheduler_schedule_update,
+        "update_with_logical_id": True,
+        "delete": _scheduler_schedule_delete,
+    },
     "AWS::Scheduler::ScheduleGroup": {
         "create": _scheduler_group_create,
         "update": _scheduler_group_update,
@@ -17631,6 +17789,11 @@ _RESOURCE_HANDLERS = {
         "create": _agentcore_runtime_create,
         "update": _agentcore_runtime_update,
         "delete": _agentcore_runtime_delete,
+    },
+    "AWS::BedrockAgentCore::CodeInterpreterCustom": {
+        "create": _agentcore_code_interpreter_create,
+        "update": _agentcore_code_interpreter_update,
+        "delete": _agentcore_code_interpreter_delete,
     },
     # EKS
     "AWS::EKS::Cluster": {

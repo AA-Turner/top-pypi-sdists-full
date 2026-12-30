@@ -3,18 +3,30 @@
 
 import ast
 import copy
+import importlib.util
 import re
 from functools import reduce
-from typing import Any, Callable
+from typing import Any, Callable, Literal
 
 from .util import color_print
 
+InstType = Literal[
+    "log_var",
+    "log_number",
+    "log_attr",
+    "log_func_exec",
+    "log_func_entry",
+    "log_exception",
+]
+# {"varnames": [regex, ...]} or {"funcnames": [regex, ...]}, depending on InstType
+InstArgs = dict[str, list[str]]
+
 
 class AstTransformer(ast.NodeTransformer):
-    def __init__(self, inst_type: str, inst_args: dict[str, dict]) -> None:
+    def __init__(self, inst_type: InstType, inst_args: InstArgs) -> None:
         super().__init__()
-        self.inst_type: str = inst_type
-        self.inst_args: dict[str, dict] = inst_args
+        self.inst_type: InstType = inst_type
+        self.inst_args: InstArgs = inst_args
         self.curr_lineno: int = 0
         self.log_func_exec_enable: bool = False
 
@@ -35,11 +47,15 @@ class AstTransformer(ast.NodeTransformer):
         elif self.inst_type == "log_func_entry":
             for funcname in self.inst_args["funcnames"]:
                 if re.fullmatch(funcname, node.name):
-                    node.body.insert(0, self.get_instrument_node("Function Entry", node.name))
+                    self.insert_at_body_start(
+                        node, [self.get_instrument_node("Function Entry", node.name)]
+                    )
         elif self.inst_type in ("log_var", "log_number"):
             instrumented_nodes: list[ast.stmt] = []
             args = node.args
-            func_args_name = [a.arg for a in args.posonlyargs + args.args + args.kwonlyargs]
+            func_args_name = [
+                a.arg for a in args.posonlyargs + args.args + args.kwonlyargs
+            ]
             if "vararg" in args._fields and args.vararg:
                 func_args_name.append(args.vararg.arg)
             if "kwarg" in args._fields and args.kwarg:
@@ -47,7 +63,9 @@ class AstTransformer(ast.NodeTransformer):
             for name in func_args_name:
                 for pattern in self.inst_args["varnames"]:
                     if re.fullmatch(pattern, name):
-                        instrumented_nodes.append(self.get_instrument_node("Variable Assign", name))
+                        instrumented_nodes.append(
+                            self.get_instrument_node("Variable Assign", name)
+                        )
                         break
 
         self.generic_visit(node)
@@ -55,8 +73,14 @@ class AstTransformer(ast.NodeTransformer):
         if self.inst_type == "log_func_exec":
             self.log_func_exec_enable = False
         elif self.inst_type in ("log_var", "log_number") and instrumented_nodes:
-            node.body = instrumented_nodes + node.body
+            self.insert_at_body_start(node, instrumented_nodes)
         return node
+
+    @staticmethod
+    def insert_at_body_start(node: ast.FunctionDef, stmts: list[ast.stmt]) -> None:
+        # The docstring has to stay the first statement
+        start = 0 if ast.get_docstring(node, clean=False) is None else 1
+        node.body[start:start] = stmts
 
     def visit_For(self, node: ast.For) -> ast.For:
         if self.inst_type in ("log_var", "log_number"):
@@ -69,13 +93,27 @@ class AstTransformer(ast.NodeTransformer):
                 node.body = instrumented_nodes + node.body
         return node
 
-    def visit_Raise(self, node: ast.Raise) -> ast.AST | list[ast.AST]:
-        if self.inst_type == "log_exception":
-            instrument_node = self.get_instrument_node_by_node("Exception", node.exc)
-            return [instrument_node, node]
+    def visit_Raise(self, node: ast.Raise) -> ast.stmt | list[ast.stmt]:
+        if self.inst_type != "log_exception":
+            return node
+        if node.exc is None:
+            return [
+                self.get_add_variable_node("Exception", ast.Constant(None), "instant"),
+                node,
+            ]
+        # Wrap the exception so it's still evaluated only once
+        name = f"Exception - {self.get_string_of_expr(node.exc)}"
+        node.exc = self.get_tracer_call(
+            "add_exception", [ast.Constant(value=name), node.exc]
+        )
         return node
 
-    def _visit_generic_assign(self, node: ast.Assign | ast.AugAssign | ast.AnnAssign) -> list[ast.stmt]:
+    def _visit_generic_assign(
+        self, node: ast.Assign | ast.AugAssign | ast.AnnAssign
+    ) -> ast.stmt | list[ast.stmt]:
+        if isinstance(node, ast.AnnAssign) and node.value is None:
+            # `x: int` assigns nothing
+            return node
         self.generic_visit(node)
         ret: list[ast.stmt] = [node]
         self.curr_lineno = node.lineno
@@ -100,9 +138,16 @@ class AstTransformer(ast.NodeTransformer):
         elif isinstance(node, (ast.Attribute, ast.Subscript, ast.Starred)):
             return self.get_assign_targets(node.value)
         elif isinstance(node, ast.Tuple) or isinstance(node, ast.List):
-            return reduce(lambda a, b: a + b, [self.get_assign_targets(elt) for elt in node.elts])
-        color_print("WARNING", "Unexpected node type {} for ast.Assign. \
-            Please report to the author github.com/gaogaotiantian/viztracer".format(type(node)))
+            return reduce(
+                lambda a, b: a + b, [self.get_assign_targets(elt) for elt in node.elts]
+            )
+        color_print(
+            "WARNING",
+            "Unexpected node type {} for ast.Assign. \
+            Please report to the author github.com/gaogaotiantian/viztracer".format(
+                type(node)
+            ),
+        )
         return []
 
     def get_assign_targets_with_attr(self, node: ast.AST) -> list[ast.Attribute]:
@@ -114,9 +159,17 @@ class AstTransformer(ast.NodeTransformer):
         elif isinstance(node, (ast.Name, ast.Subscript, ast.Starred)):
             return []
         elif isinstance(node, (ast.Tuple, ast.List)):
-            return reduce(lambda a, b: a + b, [self.get_assign_targets_with_attr(elt) for elt in node.elts])
-        color_print("WARNING", "Unexpected node type {} for ast.Assign. \
-            Please report to the author github.com/gaogaotiantian/viztracer".format(type(node)))
+            return reduce(
+                lambda a, b: a + b,
+                [self.get_assign_targets_with_attr(elt) for elt in node.elts],
+            )
+        color_print(
+            "WARNING",
+            "Unexpected node type {} for ast.Assign. \
+            Please report to the author github.com/gaogaotiantian/viztracer".format(
+                type(node)
+            ),
+        )
         return []
 
     def get_assign_log_nodes(self, target: ast.expr) -> list[ast.stmt]:
@@ -131,14 +184,20 @@ class AstTransformer(ast.NodeTransformer):
             for target_id in target_ids:
                 for varname in self.inst_args["varnames"]:
                     if re.fullmatch(varname, target_id):
-                        ret.append(self.get_instrument_node("Variable Assign", target_id))
+                        ret.append(
+                            self.get_instrument_node("Variable Assign", target_id)
+                        )
                         break
         elif self.inst_type == "log_attr":
             target_nodes = self.get_assign_targets_with_attr(target)
             for target_node in target_nodes:
                 for varname in self.inst_args["varnames"]:
                     if re.fullmatch(varname, target_node.attr):
-                        ret.append(self.get_instrument_node_by_node("Attribute Assign", target_node))
+                        ret.append(
+                            self.get_instrument_node_by_node(
+                                "Attribute Assign", target_node
+                            )
+                        )
                         break
         elif self.inst_type == "log_func_exec":
             if self.log_func_exec_enable:
@@ -174,55 +233,45 @@ class AstTransformer(ast.NodeTransformer):
         else:
             raise ValueError(f"{name} is not supported")
 
-    def get_instrument_node_by_node(self, trigger: str, node: ast.expr | None) -> ast.Expr:
-        var_node: ast.expr
-        if node is None:
-            name = f"{trigger}"
-            var_node = ast.Constant(value=None)
-        else:
-            name = f"{trigger} - {self.get_string_of_expr(node)}"
-            var_node = self.copy_node_with_load(node)
+    def get_instrument_node_by_node(self, trigger: str, node: ast.expr) -> ast.Expr:
         return self.get_add_variable_node(
-            name=name,
-            var_node=var_node,
+            name=f"{trigger} - {self.get_string_of_expr(node)}",
+            var_node=self.copy_node_with_load(node),
             event="instant",
         )
 
-    def get_add_variable_node(self, name: str, var_node: ast.expr, event: str) -> ast.Expr:
-        node_instrument = ast.Expr(
-            value=ast.Call(
-                func=ast.Attribute(
-                    value=ast.Name(id="__viz_tracer__", ctx=ast.Load()),
-                    attr="add_variable",
-                    ctx=ast.Load(),
-                ),
-                args=[
-                    ast.Constant(value=name),
-                    var_node,
-                    ast.Constant(value=event),
-                ],
-                keywords=[],
+    def get_tracer_call(self, attr: str, args: list[ast.expr]) -> ast.Call:
+        return ast.Call(
+            func=ast.Attribute(
+                value=ast.Name(id="__viz_tracer__", ctx=ast.Load()),
+                attr=attr,
+                ctx=ast.Load(),
             ),
+            args=args,
+            keywords=[],
         )
-        return node_instrument
+
+    def get_add_variable_node(
+        self, name: str, var_node: ast.expr, event: str
+    ) -> ast.Expr:
+        return ast.Expr(
+            value=self.get_tracer_call(
+                "add_variable",
+                [ast.Constant(value=name), var_node, ast.Constant(value=event)],
+            )
+        )
 
     def get_add_func_exec_node(self, name: str, val: ast.AST, lineno: int) -> ast.Expr:
-        node_instrument = ast.Expr(
-            value=ast.Call(
-                func=ast.Attribute(
-                    value=ast.Name(id="__viz_tracer__", ctx=ast.Load()),
-                    attr="add_func_exec",
-                    ctx=ast.Load(),
-                ),
-                args=[
+        return ast.Expr(
+            value=self.get_tracer_call(
+                "add_func_exec",
+                [
                     ast.Constant(value=name),
                     ast.Name(id=name, ctx=ast.Load()),
                     ast.Constant(value=lineno),
                 ],
-                keywords=[],
-            ),
+            )
         )
-        return node_instrument
 
     def copy_node_with_load(self, node: ast.expr) -> ast.expr:
         """
@@ -256,17 +305,34 @@ class AstTransformer(ast.NodeTransformer):
         elif isinstance(node, ast.List):
             return f"[{','.join([self.get_string_of_expr(elt) for elt in node.elts])}]"
         elif isinstance(node, ast.Slice):
-            lower = self.get_string_of_expr(node.lower) if "lower" in node._fields and node.lower else ""
-            upper = self.get_string_of_expr(node.upper) if "upper" in node._fields and node.upper else ""
-            step = self.get_string_of_expr(node.step) if "step" in node._fields and node.step else ""
+            lower = (
+                self.get_string_of_expr(node.lower)
+                if "lower" in node._fields and node.lower
+                else ""
+            )
+            upper = (
+                self.get_string_of_expr(node.upper)
+                if "upper" in node._fields and node.upper
+                else ""
+            )
+            step = (
+                self.get_string_of_expr(node.step)
+                if "step" in node._fields and node.step
+                else ""
+            )
             if step:
                 return f"{lower}:{upper}:{step}"
             elif upper:
                 return f"{lower}:{upper}"
             else:
                 return f"{lower}:"
-        color_print("WARNING", "Unexpected node type {} for ast.Assign. \
-            Please report to the author github.com/gaogaotiantian/viztracer".format(type(node)))
+        color_print(
+            "WARNING",
+            "Unexpected node type {} for ast.Assign. \
+            Please report to the author github.com/gaogaotiantian/viztracer".format(
+                type(node)
+            ),
+        )
         return ""
 
 
@@ -275,9 +341,11 @@ class SourceProcessor:
     Pre-process comments like #!viztracer: log_instant("event")
     """
 
-    def process(self, source: Any):
+    def process(self, source: Any) -> Any:
+        # Only str and bytes are processed, e.g. an ast.AST is returned as is
         if isinstance(source, bytes):
-            source = source.decode("utf-8")
+            # Honor the coding cookie and BOM
+            source = importlib.util.decode_source(source)
         elif not isinstance(source, str):
             return source
 
@@ -294,23 +362,23 @@ class SourceProcessor:
 
         return "\n".join(new_lines)
 
-    def line_transform(self, re_match: re.Match) -> str:
+    def line_transform(self, re_match: re.Match[str]) -> str:
         return f"{re_match.group(1)}__viz_tracer__.{re_match.group(2)}"
 
-    def line_transform_condition(self, re_match: re.Match) -> str:
+    def line_transform_condition(self, re_match: re.Match[str]) -> str:
         return f"{re_match.group(1)}if {re_match.group(3)}: __viz_tracer__.{re_match.group(2)};"
 
-    def inline_transform(self, re_match: re.Match) -> str:
+    def inline_transform(self, re_match: re.Match[str]) -> str:
         stmt = re_match.group(1)
         if "=" in stmt:
-            val_assigned = stmt[:stmt.index("=")].strip()
+            val_assigned = stmt[: stmt.index("=")].strip()
             return f"{stmt}; __viz_tracer__.log_var('{val_assigned}', ({val_assigned}))"
         return f"{stmt}; __viz_tracer__.log_instant('{stmt.strip()}')"
 
-    def inline_transform_condition(self, re_match: re.Match) -> str:
+    def inline_transform_condition(self, re_match: re.Match[str]) -> str:
         stmt = re_match.group(1)
         if "=" in stmt:
-            val_assigned = stmt[:stmt.index("=")].strip()
+            val_assigned = stmt[: stmt.index("=")].strip()
             return f"{stmt}; __viz_tracer__.log_var('{val_assigned}', ({val_assigned}), cond={re_match.group(2)})"
         return f"{stmt}; __viz_tracer__.log_instant('{stmt.strip()}', cond={re_match.group(2)});"
 
@@ -320,34 +388,73 @@ class SourceProcessor:
         # a = 3  # !viztracer: log
         (re.compile(r"(.*\S.*)#\s*!viztracer:\s*log\s*$"), inline_transform),
         # !viztracer: log_var("var", var) if var > 3
-        (re.compile(r"(\s*)#\s*!viztracer:\s*(log_.*?\(.*\))\s*if\s+(.*?)\s*$"), line_transform_condition),
+        (
+            re.compile(r"(\s*)#\s*!viztracer:\s*(log_.*?\(.*\))\s*if\s+(.*?)\s*$"),
+            line_transform_condition,
+        ),
         # a = 3  # !viztracer: log if a != 3
-        (re.compile(r"(.*\S.*)#\s*!viztracer:\s*log\s*if\s+(.*?)\s*$"), inline_transform_condition),
+        (
+            re.compile(r"(.*\S.*)#\s*!viztracer:\s*log\s*if\s+(.*?)\s*$"),
+            inline_transform_condition,
+        ),
     ]
 
 
 class CodeMonkey:
     def __init__(self, file_name: str) -> None:
         self.file_name: str = file_name
-        self._compile: Callable = compile
+        self._compile: Callable[..., Any] = compile
         self.source_processor: SourceProcessor | None = None
         self.ast_transformers: list[AstTransformer] = []
 
-    def add_instrument(self, inst_type: str, inst_args: dict[str, dict]) -> None:
+    def add_instrument(self, inst_type: InstType, inst_args: InstArgs) -> None:
         self.ast_transformers.append(AstTransformer(inst_type, inst_args))
 
     def add_source_processor(self) -> None:
         self.source_processor = SourceProcessor()
 
-    def compile(self, source, filename, mode, flags=0, dont_inherit=False, optimize=-1, *, _feature_version=-1):
+    def compile(
+        self,
+        source: Any,
+        filename: Any,
+        mode: str,
+        flags: int = 0,
+        dont_inherit: bool = False,
+        optimize: int = -1,
+        **kwargs: Any,
+    ) -> Any:
+        # Replaces builtins.compile(), returns a code object or an ast.AST
         if self.source_processor is not None:
             source = self.source_processor.process(source)
         if self.ast_transformers:
-            tree = self._compile(source, filename, mode, flags | ast.PyCF_ONLY_AST,
-                                 dont_inherit, optimize, _feature_version=_feature_version)
+            tree = self._compile(
+                source,
+                filename,
+                mode,
+                flags | ast.PyCF_ONLY_AST,
+                dont_inherit,
+                optimize,
+                **kwargs,
+            )
             for trans in self.ast_transformers:
                 trans.visit(tree)
                 ast.fix_missing_locations(tree)
-            return self._compile(tree, filename, mode, flags, dont_inherit, optimize, _feature_version=_feature_version)
+            return self._compile(
+                tree,
+                filename,
+                mode,
+                flags,
+                dont_inherit,
+                optimize,
+                **kwargs,
+            )
 
-        return self._compile(source, filename, mode, flags, dont_inherit, optimize, _feature_version=_feature_version)
+        return self._compile(
+            source,
+            filename,
+            mode,
+            flags,
+            dont_inherit,
+            optimize,
+            **kwargs,
+        )

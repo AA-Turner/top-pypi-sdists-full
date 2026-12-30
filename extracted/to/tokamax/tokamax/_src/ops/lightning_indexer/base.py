@@ -15,10 +15,10 @@
 """Base class for Lightning Indexer operator."""
 
 import dataclasses
-from typing import Any, ClassVar, override
+from typing import Any, override
 
 import jax
-from jaxtyping import Array, Float, Int, UInt8  # pylint: disable=g-multiple-import,g-importing-member
+from jaxtyping import Array, BFloat16, Float, Int, UInt8  # pylint: disable=g-multiple-import,g-importing-member
 import numpy as np
 from tokamax._src import jaxtyping
 from tokamax._src.ops import op
@@ -27,23 +27,40 @@ from tokamax._src.ops.lightning_indexer.kernel import config as kernel_config
 
 KVLayout = kernel_config.KVLayout
 AbstractArray = jax.ShapeDtypeStruct | jax.core.ShapedArray
+# `uint8`: FP8 keys + per-token UE8M0 scales, 4 per 32-bit word.
+# `bfloat16`: unscaled keys, 2 per 32-bit word.
+CacheKV = UInt8[Array, "P _ 4 _"] | BFloat16[Array, "P _ 2 _"]
+AbstractCacheKV = (
+    UInt8[Array | AbstractArray, "P _ 4 _"]
+    | BFloat16[Array | AbstractArray, "P _ 2 _"]
+)
 
 
 @dataclasses.dataclass(frozen=True)
 class LightningIndexer[C](
     op.Op[Any, jax.Array | tuple[jax.Array, jax.Array], None, C, Any]
 ):
-  """Tokamax base operator for Lightning Indexer retrieval."""
+  """Tokamax base operator for Lightning Indexer retrieval.
 
-  supports_batched_args_capture: ClassVar[bool] = False
+  The score of compressed KV position `j` for query token `t` is
+  `s_j * sum_h w[t, h] * relu(q[t, h] . key_j)`, where `s_j` is the per-token
+  UE8M0 scale of `uint8` caches (1 for `bfloat16` caches) and `w` is
+  `indexer_weights` (1 for every head when None).
+
+  A query token at position `pos` sees compressed positions
+  `[0, pos // compression_ratio]`, or only the completed blocks
+  `[0, (pos + 1) // compression_ratio)` with `complete_blocks_only=True`.
+  With `sorted=False` each row holds the same indices in an unspecified order
+  (still followed by the `-1` padding).
+  """
 
   @override
   @jaxtyping.jaxtyped
   def bind(
       self,
       q: Float[Array | AbstractArray, "T H D"],
-      indexer_weights: Float[Array | AbstractArray, "T H"],
-      cache_kv: UInt8[Array | AbstractArray, "P _ 4 _"],
+      indexer_weights: Float[Array | AbstractArray, "T H"] | None,
+      cache_kv: AbstractCacheKV,
       seq_lens: Int[Array | np.ndarray | AbstractArray, "B"],
       page_indices: Int[Array | np.ndarray | AbstractArray, "_"],
       cu_q_lens: Int[Array | np.ndarray | AbstractArray, "_"],
@@ -57,6 +74,8 @@ class LightningIndexer[C](
       interleave_size: int = 1,
       return_scores: bool = False,
       uniform_q_len: int | None = None,
+      complete_blocks_only: bool = False,
+      sorted: bool = True,  # pylint: disable=redefined-builtin
       return_residuals: bool = False,
   ) -> op.BoundArguments:
     """Validates input shapes and binds arguments for Lightning Indexer."""
@@ -102,6 +121,8 @@ class LightningIndexer[C](
         interleave_size=interleave_size,
         return_scores=return_scores,
         uniform_q_len=uniform_q_len,
+        complete_blocks_only=complete_blocks_only,
+        sorted=sorted,
         return_residuals=return_residuals,
     )
 
@@ -110,8 +131,8 @@ class LightningIndexer[C](
   def _fwd(
       self,
       q: Float[Array, "T H D"],
-      indexer_weights: Float[Array, "T H"],
-      cache_kv: UInt8[Array, "P _ 4 _"],
+      indexer_weights: Float[Array, "T H"] | None,
+      cache_kv: CacheKV,
       seq_lens: Int[Array, "B"],
       page_indices: Int[Array, "_"],
       cu_q_lens: Int[Array, "_"],
@@ -125,6 +146,8 @@ class LightningIndexer[C](
       interleave_size: int = 1,
       return_scores: bool = False,
       uniform_q_len: int | None = None,
+      complete_blocks_only: bool = False,
+      sorted: bool = True,  # pylint: disable=redefined-builtin
       return_residuals: bool = False,
       config: C,
   ) -> tuple[jax.Array | tuple[jax.Array, jax.Array], None]:
@@ -145,5 +168,7 @@ class LightningIndexer[C](
         interleave_size=interleave_size,
         return_scores=return_scores,
         uniform_q_len=uniform_q_len,
+        complete_blocks_only=complete_blocks_only,
+        sorted=sorted,
     )
     return out, None

@@ -14,6 +14,8 @@ if TYPE_CHECKING:
     from letschatty.models.analytics.sources.utms.referer_info import RefererInfo
 
 logger = logging.getLogger("ContactPointService")
+from letschatty.models.messages.chatty_messages.schema import ChattyContext
+
 
 class ContactPointService:
 
@@ -24,7 +26,11 @@ class ContactPointService:
         For sources with source_checker_method: Literal, referral, similarity.
         """
         topic_id = getattr(source, "topic_id", None)
+        context = getattr(message, "context", None)
+        comment = context.instagram_comment if isinstance(context, ChattyContext) else None
         return ContactPoint(
+            instagram_publication_id=comment.publication_id if comment else None,
+            instagram_comment_id=comment.comment_id if comment else None,
             source_id=source.id,
             source_checker_method=source.source_checker,
             topic_id=topic_id,

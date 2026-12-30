@@ -1,11 +1,20 @@
 """Package export patterns require exact published-source mapping."""
 
 import json
+import os
 
 import pytest
 
 from skylos.analyzer import analyze
 from skylos.visitors.languages.typescript.analysis import _discover_package_entry_files
+from skylos.visitors.languages.typescript.package_export_config import _config
+from skylos.visitors.languages.typescript.package_exports import (
+    package_export_pattern_files_with_status,
+)
+from skylos.visitors.languages.typescript.package_types_exports import (
+    MAX_EXPORT_PATTERNS,
+    _DeclSourceSelection,
+)
 from test.fixture_paths import make_fixture_directory, write_fixture
 
 
@@ -230,10 +239,63 @@ def test_url_encoded_capture_does_not_publish_literal_percent_filename(tmp_path)
     assert str(encoded.resolve()) not in _discover_package_entry_files(str(root))
 
 
-def test_oversized_export_map_supplies_no_new_pattern_proof(tmp_path, monkeypatch):
+def test_large_export_map_still_resolves_valid_wildcard_patterns(tmp_path, monkeypatch):
     exports = {
         "./utils/*": "./src/utils/*.ts",
         **{f"./blocked-{index}": None for index in range(128)},
     }
     root = _project(tmp_path, exports)
-    assert "decodeURIComponent_" in _names(root, monkeypatch)
+    assert _names(root, monkeypatch) == {"internalOnly"}
+
+
+def test_excessive_wildcard_patterns_stop_at_bounded_cap(tmp_path):
+    exports = {
+        **{
+            f"./dummy-{index}/*": f"./src/dummy-{index}/*.ts"
+            for index in range(MAX_EXPORT_PATTERNS)
+        },
+        "./utils/*": "./src/utils/*.ts",
+    }
+    root = _project(tmp_path, exports)
+    files, truncated = package_export_pattern_files_with_status(root, exports)
+    assert truncated is True
+    assert str((root / "src/utils/url.ts").resolve()) not in files
+
+
+def test_build_tsconfig_selection_matches_sources_with_native_path_separators(
+    tmp_path,
+):
+    # tsconfig include/exclude are absolute globs. On Windows they used to
+    # keep backslashes, so no source file matched and the types-only
+    # wildcard export proof silently stopped excluding them.
+    root = make_fixture_directory(tmp_path, "project")
+    source = write_fixture(root, "src/utils/url.ts", "export const url = 1;\n")
+    excluded = write_fixture(
+        root, "src/utils/url.test.ts", "export type Test = string;\n"
+    )
+    pinned = write_fixture(
+        root, "src/utils/pinned.test.ts", "export type Pinned = string;\n"
+    )
+    write_fixture(
+        root,
+        "tsconfig.build.json",
+        json.dumps(
+            {
+                "compilerOptions": {"rootDir": "./src", "outDir": "./dist/types"},
+                "files": ["src/utils/pinned.test.ts"],
+                "include": ["src/**/*.ts"],
+                "exclude": ["src/**/*.test.ts"],
+            }
+        ),
+    )
+    resolved_root = root.resolve()
+    config = _config(resolved_root / "tsconfig.build.json", resolved_root)
+    selection = _DeclSourceSelection(config[1])
+    assert selection.matches_root(str(source.resolve()))
+    assert not selection.matches_root(str(excluded.resolve()))
+    assert selection.matches_root(str(pinned.resolve()))
+    if os.name == "nt":
+        mixed = write_fixture(
+            root, "src/utils/mixed.TEST.ts", "export type Mixed = string;\n"
+        )
+        assert not selection.matches_root(str(mixed.resolve()))

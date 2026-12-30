@@ -14,6 +14,14 @@ from .. import gates
 from ..utils import is_sequence
 
 
+def _check_noiseless(circuit: AbstractCircuit) -> None:
+    if circuit._leakage or any(d.get("is_channel", False) for d in circuit.to_qir()):
+        raise ValueError(
+            "Noise channels and `leakage=True` are only for simulation and cannot be "
+            "compiled or mitigated, add the noise to the resulting circuits instead."
+        )
+
+
 def replace_r(circuit: AbstractCircuit, **kws: Any) -> AbstractCircuit:
     qir = circuit.to_qir()
     c: Any = type(circuit)(**circuit.circuit_param)
@@ -296,7 +304,8 @@ def simple_compile(
     caller-supplied dict passed through unchanged. Unpack: ``c, info = simple_compile(c)``.
 
     Measurement/reset instructions are supported only after all gates. Compilation
-    leaves the input circuit's instruction positions unchanged.
+    leaves the input circuit's instruction positions unchanged. Noise channels and
+    ``leakage=True`` are only for simulation and raise an error.
 
     :param circuit: circuit to compile
     :param info: optional dict, returned unchanged
@@ -306,6 +315,7 @@ def simple_compile(
     """
     if compiled_options is None:
         compiled_options = {}
+    _check_noiseless(circuit)
     len0 = len(circuit.to_qir())
     for d in circuit._extra_qir:
         if d["pos"] < len0:

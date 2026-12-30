@@ -73,6 +73,7 @@ class SkyrlHooks:
             call_id = self.recorder.take_call()
             keys = self.guard.call("a live sample", self._start_live, input_batch, call_id, first, scheduled) or []
             token = self.live.enter_call(call_id) if self.live is not None else None
+            names = self.guard.call("the rows' dataset names", self.harbor.enter_call, input_batch) if self.harbor else None
             try:
                 output = await original(input_batch, *args, **kwargs)
             except BaseException as exc:
@@ -84,6 +85,8 @@ class SkyrlHooks:
             finally:
                 if token is not None:
                     self.live.exit_call(token)
+                if names is not None:
+                    self.harbor.exit_call(names)
             parts = self.guard.call("a generate call", self._record_generation, input_batch, output, first, scheduled,
                                     call_id, epoch, eval_epoch)
             if parts:

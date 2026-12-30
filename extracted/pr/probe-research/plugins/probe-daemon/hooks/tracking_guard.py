@@ -1467,6 +1467,13 @@ def _is_start_told(session_id: str, daemon: tuple, state: str) -> bool:
     return told is not None and told(session_id, daemon, state)
 
 
+def _is_read_only_seat() -> bool:
+    """Is this computer's login a read-only person's? No daemon runs then, and the CLI answers each write itself, after
+    it asked the server again (`write_gate`). A warm host may hold an older marker without the question."""
+    read = getattr(_session_marker, "is_read_only_seat", None)
+    return bool(read is not None and read())
+
+
 def _daemon_notice(session_id: str, cwd: "str | None") -> "str | None":
     """The notice for a CHANGE in who is recording, once per change, or None.
 
@@ -1487,7 +1494,7 @@ def _daemon_notice(session_id: str, cwd: "str | None") -> "str | None":
     except (OSError, ValueError):
         last = {}
     state = _state(session_id, cwd)
-    if state != _session_marker.STATE_DAEMON:
+    if state != _session_marker.STATE_DAEMON or _is_read_only_seat():
         if last:
             try:
                 path.unlink()
@@ -1681,7 +1688,10 @@ def _inline_reaches_model(hook_event: str) -> bool:
     if os.environ.get(QUIET_ENV) == "1":
         return False
     try:
-        prompt = _hook_harness().current().can("prompt_context")
+        harness = _hook_harness()
+        # The service forwards a verified extension's non-quiet prompt reply as
+        # a model message, even when the native harness cannot inject a line.
+        prompt = bool(os.environ.get(harness.VERIFIED_ENV)) or harness.current().can("prompt_context")
     except Exception:  # noqa: BLE001 -- unknown harness: the prompt, as on Claude Code
         prompt = True
     return prompt if hook_event == "UserPromptSubmit" else not prompt
@@ -1730,6 +1740,14 @@ def _announce_inline_once(hook_event: str, session_id: str, lead: "str | None" =
         _emit_context(hook_event, "\n\n".join(parts), system=system)
     if told:
         _session_marker.mark_inline_shown(session_id, since)
+
+
+def _take_recording_parts(hook_event: str, session_id: str) -> list:
+    """In the agent profile, on already means the main agent records."""
+    if not _skills_reach_model(hook_event):
+        return []
+    part = _session_marker.next_inline_skills_part(session_id, _inline_root(), is_agent_profile=True)
+    return [part] if part else []
 
 
 def _rules_parts(hook_event: str, session_id: str, said: list, cwd: "str | None" = None) -> list:
@@ -1861,6 +1879,8 @@ def _announce(hook_event: str, landed: "str | None", *, daemon: bool = False, se
         parts.append(told)
     if daemon and landed and landed != REFUSED_DAEMON:
         parts += _rules_parts(hook_event, session_id, parts)
+    elif not daemon and landed == _session_marker.STATE_FULL:
+        parts += _take_recording_parts(hook_event, session_id)
     if parts:
         _emit_context(hook_event, "\n\n".join(parts), system=told)
 
@@ -2635,6 +2655,8 @@ def _deny(payload: dict, session_id: str, *, is_agent_checked: bool = False) -> 
 
     tool_name = payload.get("tool_name")
     off = state == _session_marker.STATE_OFF
+    if not off and _is_read_only_seat():
+        return
 
     # The off and read-only refusals, in auto mode words in an auto chat.
     deny = _session_marker.get_deny_reason(state, session_id)
@@ -2977,6 +2999,10 @@ def main() -> None:
                 _announce_inline_once("PostToolUse", session_id, lead=_daemon_down_notice(session_id),
                                       cwd=_payload_cwd(payload), rules=True)
         return
+    _handle_agent_event(payload, hook_event, session_id)
+
+
+def _handle_agent_event(payload: dict, hook_event: str, session_id: str) -> None:
     if hook_event == "UserPromptSubmit":
         if _from_helper_agent(payload):
             return  # a helper agent's prompt: the main agent's words, never the researcher's
@@ -2993,6 +3019,7 @@ def main() -> None:
             is_hand_back = _is_hand_back_block(payload.get("prompt"), shape, slug)
             said = [None if is_hand_back else _make_auto_line(payload, session_id),
                     _daemon_notice(session_id, _payload_cwd(payload))]
+            said += _take_recording_parts(hook_event, session_id)
             said += _rules_parts("UserPromptSubmit", session_id, [text for text in said if text], _payload_cwd(payload))
             if any(said):
                 _emit_context("UserPromptSubmit", "\n\n".join(text for text in said if text))
@@ -3020,8 +3047,13 @@ def main() -> None:
         landed, told = _apply_direction(
             direction, session_id, SHAPE_TOOL, slug, _payload_cwd(payload)
         )
-        _announce("PostToolUse", landed, told=told)
+        _announce("PostToolUse", landed, session_id=session_id, told=told)
         return
+    if hook_event == "PostToolUse" and not _from_helper_agent(payload):
+        parts = _take_recording_parts(hook_event, session_id)
+        if parts:
+            _emit_context(hook_event, parts[0])
+            return
     if tool_name != "Bash":
         # A part of the rules the prompt had no room for (`take_owed_rules`).
         if _inline_reaches_model("PostToolUse") and not _from_helper_agent(payload):
@@ -3030,8 +3062,8 @@ def main() -> None:
                 _emit_context("PostToolUse", owed[0])
         return
     state = _state(session_id, _payload_cwd(payload))
-    if state == _session_marker.STATE_FULL:
-        return  # the common case: one state read, nothing parsed
+    if state == _session_marker.STATE_FULL or (state != _session_marker.STATE_OFF and _is_read_only_seat()):
+        return  # the common case: one state read, nothing parsed (a read-only seat's writes: the CLI answered)
     if state == _session_marker.STATE_DAEMON:
         matched = _daemon_bypass(payload, session_id)
         if matched and not _gate_refused(payload, matched):

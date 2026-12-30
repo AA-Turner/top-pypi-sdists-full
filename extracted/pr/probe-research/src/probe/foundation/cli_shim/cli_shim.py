@@ -29,6 +29,7 @@ from __future__ import annotations
 import contextlib
 import errno
 import hashlib
+import importlib
 import json
 import os
 import select
@@ -69,7 +70,10 @@ REPEATED_DEATHS = ("SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT", "SIGPIPE")
 COPY_KEY_LEN = 12
 #: What a person reads when no service can be reached (D4, T39).
 REINSTALL_HINT = "reinstall: https://platform.prbe.ai/install"
-LIFEBOAT_HINT = "repair it with:  /bin/sh {lifeboat} cli    (or " + REINSTALL_HINT + ")"
+#: The same for a computer on a server of the team's own: its dashboard's page, or who to ask when that is not known.
+OWN_REINSTALL_HINT = "reinstall: {site}/install"
+OWN_REINSTALL_ASK = "reinstall: ask whoever runs your Probe server"
+LIFEBOAT_HINT = "repair it with:  /bin/sh {lifeboat} cli    (or {reinstall})"
 #: An uninstall that stopped halfway keeps every other `probe` off: these two finish it.
 HALFWAY_UNINSTALL = ("an uninstall of Probe stopped halfway; run `probe repair` to finish it and set Probe up "
                      "again, or `probe uninstall` to finish removing it")
@@ -534,8 +538,21 @@ def _get_hints() -> str:
         has_lifeboat = lifeboat.is_file()
     except OSError:  # a home this process may not read (EACCES): the hints still print
         has_lifeboat = False
-    fix = LIFEBOAT_HINT.format(lifeboat=lifeboat) if has_lifeboat else REINSTALL_HINT
+    reinstall = _get_reinstall_hint()
+    fix = LIFEBOAT_HINT.format(lifeboat=lifeboat, reinstall=reinstall) if has_lifeboat else reinstall
     return f"  log: {log}\n  {fix}"
+
+
+def _get_reinstall_hint() -> str:
+    """Where to install Probe again: our page, or the one on this computer's own server. Reads files, asks nobody."""
+    try:  # the SDK holds the config rules; loaded only here, once the command has already failed
+        base_url = importlib.import_module("probe.sdk.settings.settings").resolve().base_url
+        if importlib.import_module("probe.foundation.machine_slot").is_our_address(base_url):
+            return REINSTALL_HINT
+        site = importlib.import_module("probe.sdk.reads.links").dashboard_base_url(base_url)
+    except Exception:  # noqa: BLE001 -- a broken install or config must not hide the message this ends
+        return REINSTALL_HINT
+    return OWN_REINSTALL_HINT.format(site=site) if site else OWN_REINSTALL_ASK
 
 
 def _replace_older_service(version: str, hello: dict | None) -> None:

@@ -24,7 +24,8 @@ use crate::{
     error::{LockError, MarsError},
     hash,
     lock::{
-        self, CANONICAL_TARGET_ROOT, LockFile, LockIndex, LockedItemV2, OutputRecord, OutputState,
+        self, CANONICAL_TARGET_ROOT, InstalledRecords, LockFile, LockIndex, LockedItemV2,
+        OutputRecord, OutputState, SharedLock,
     },
     resolve::ResolvedGraph,
     types::{ContentHash, DestPath, SourceName},
@@ -267,12 +268,23 @@ fn output_exists(layout: &Layout, path: &Path) -> Result<bool, MarsError> {
     Ok(true)
 }
 
-/// The open step for commands that write `mars.lock` without a sync: the lock with
-/// any interrupted write's ownership folded in. Publish the result with [`publish`].
-pub(crate) fn load_lock(layout: &Layout) -> Result<LockFile, MarsError> {
-    let mut lock = lock::load(layout)?;
-    recover(layout, &mut lock)?;
-    Ok(lock)
+/// The open step for commands that write the lock without a sync: the lock with any interrupted
+/// write's ownership folded in, and what to do with `mars.lock`. They change what is installed here
+/// and no version, so a `mars.lock` that holds only versions, or is about to, is left alone.
+/// Publish the result with [`publish`].
+pub(crate) fn load_lock(
+    layout: &Layout,
+    config: &crate::config::Config,
+) -> Result<(LockFile, SharedLock), MarsError> {
+    let mut read = lock::load_shared(layout, lock::OnCorrupt::Fail)?;
+    let portable = super::shared::check(layout, config, &read, false)?;
+    recover(layout, &mut read.lock.installed)?;
+    let shared = if portable {
+        SharedLock::Keep
+    } else {
+        SharedLock::Records(Box::new(read.shared))
+    };
+    Ok((read.lock, shared))
 }
 
 /// What [`publish`] did: the files it changed, and a diagnostic for each step that failed or left
@@ -283,8 +295,8 @@ pub(crate) struct Published {
     pub diagnostics: Vec<Diagnostic>,
 }
 
-/// The publish step for every writer of `mars.lock`, given the targets `mars.toml` names (they
-/// decide which lock file a record goes to). The project's lines in the work tree's exclude block
+/// The publish step for every writer of the lock, given what becomes of `mars.lock` and the targets
+/// `mars.toml` names (they decide which records are this machine's own). The project's lines in the work tree's exclude block
 /// come first (`sync::exclude`): the lock being replaced is what says a dropped path's line was the
 /// project's, so a run killed between the two must leave that lock for the next. Then the lock, then
 /// the journal goes, then the target-write record drops what the lock no longer backs and the target
@@ -295,6 +307,7 @@ pub(crate) struct Published {
 pub(crate) fn publish(
     layout: &Layout,
     lock: &LockFile,
+    shared: &SharedLock,
     project_targets: &std::collections::BTreeSet<String>,
     completed: &[(String, String)],
     dry_run: bool,
@@ -304,13 +317,13 @@ pub(crate) fn publish(
     let failed =
         |message: String| Diagnostic::new(DiagnosticLevel::Error, "recovery-publish", message);
     // A lock that can't be read records nothing: `repair` replaces it.
-    let mut recorded = super::machine_local::recorded(layout, lock);
+    let mut recorded = super::machine_local::recorded(layout, &lock.installed);
     if let Ok(previous) = lock::load(layout) {
-        recorded.extend(super::machine_local::recorded(layout, &previous));
+        recorded.extend(super::machine_local::recorded(layout, &previous.installed));
     }
     match super::exclude::settle(
         layout,
-        super::machine_local::settled(layout, lock, project_targets),
+        super::machine_local::settled(layout, &lock.installed, project_targets),
         &recorded,
         dry_run,
     ) {
@@ -330,18 +343,20 @@ pub(crate) fn publish(
             "could not list machine-local items in git's info/exclude, so `git status` may show them: {error}"
         ))),
     }
-    changed.extend(lock::changed_files(layout, lock, project_targets)?);
+    changed.extend(lock::changed_files(layout, lock, shared)?);
     if !dry_run {
-        lock::write(layout, lock, project_targets)?;
+        lock::write(layout, lock, shared)?;
     }
-    match crate::compiler::write_native_agent_manifest_from_lock(layout, lock, dry_run) {
+    match crate::compiler::write_native_agent_manifest_from_lock(layout, &lock.installed, dry_run) {
         Ok(true) => changed.push(layout.store().join(crate::compiler::NATIVE_AGENT_MANIFEST)),
         Ok(false) => {}
         Err(error) => diagnostics.push(failed(error.to_string())),
     }
     if !dry_run {
         complete(layout)?;
-        if let Err(error) = crate::target_sync::pending_targets::prune(layout, lock, completed) {
+        if let Err(error) =
+            crate::target_sync::pending_targets::prune(layout, &lock.installed, completed)
+        {
             diagnostics.push(failed(format!(
                 "could not clear the record of finished target writes: {error}"
             )));
@@ -357,7 +372,10 @@ pub(crate) fn publish(
 /// is not compared: matching bytes are exactly what Mars recorded writing, so a changed or
 /// corrupt `mars.lock` doesn't change who wrote them. The caller keeps all changes in memory
 /// until preflight.
-pub(super) fn recover(layout: &Layout, old_lock: &mut LockFile) -> Result<usize, MarsError> {
+pub(super) fn recover(
+    layout: &Layout,
+    old_lock: &mut InstalledRecords,
+) -> Result<usize, MarsError> {
     let Some(intent) = read(layout)? else {
         return Ok(0);
     };
@@ -424,7 +442,7 @@ pub(super) fn prepare(
     layout: &Layout,
     plan: &SyncPlan,
     graph: &ResolvedGraph,
-    old_lock: &LockFile,
+    old_lock: &InstalledRecords,
 ) -> Result<(), MarsError> {
     let previous = read(layout)?;
     let checksum = lock_checksum(layout)?;

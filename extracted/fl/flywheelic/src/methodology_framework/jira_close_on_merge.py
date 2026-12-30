@@ -10,7 +10,11 @@ The single closer for Flywheel-managed projects (decision record:
 - its head ref is a router branch: ``<PROJECT_KEY>-<n>/<slug>`` closes that story,
   ``fb/<epic-slug>`` closes the Epic keyed by the ``<KEY>.md`` marker in
   ``<stories-dir>/<epic-slug>/``;
-- the ticket is ``In Review`` (an Epic: not terminal).
+- the story ticket is ``In Review``, ``In Progress``, or ``Blocked`` (an Epic:
+  any non-terminal status).
+
+A story already ``Done`` is a no-op; any other story status fails with the key
+and status. Epics skip both ``Done`` and ``Won't do``.
 
 The PR title and body are never read to decide what closes, so a key anywhere
 else closes nothing. The title is read once, after the decision is "nothing", to
@@ -40,7 +44,9 @@ import requests
 import yaml
 
 from methodology_framework.jira_discovery import (
+    STATUS_NAME_BLOCKED,
     STATUS_NAME_DONE,
+    STATUS_NAME_IN_PROGRESS,
     STATUS_NAME_IN_REVIEW,
     STATUS_NAME_WONT_DO,
 )
@@ -50,6 +56,9 @@ logger = logging.getLogger(__name__)
 
 AGENT_IDENTITIES_KEY = "AGENT_COMMIT_IDENTITIES"
 PROJECT_KEY_BINDING = "PROJECT_KEY"
+STORY_CLOSABLE_STATUSES = frozenset(
+    {STATUS_NAME_IN_REVIEW, STATUS_NAME_IN_PROGRESS, STATUS_NAME_BLOCKED}
+)
 EPIC_TERMINAL_STATUSES = frozenset({STATUS_NAME_DONE, STATUS_NAME_WONT_DO})
 
 _FB_HEAD_RE = re.compile(r"^fb/(?P<slug>[^/]+)$")
@@ -187,10 +196,12 @@ def close(client: TransitionClient, decision: CloseDecision, head_ref: str) -> i
     key = decision.key
     status = _jira_call(key, "get_issue_status_name", lambda: client.get_issue_status_name(key))
     if decision.kind == "story":
-        proceed = status == STATUS_NAME_IN_REVIEW
+        if status != STATUS_NAME_DONE and status not in STORY_CLOSABLE_STATUSES:
+            raise RuntimeError(f"{key} cannot close from {status}")
+        skip = status == STATUS_NAME_DONE
     else:
-        proceed = status not in EPIC_TERMINAL_STATUSES
-    if not proceed:
+        skip = status in EPIC_TERMINAL_STATUSES
+    if skip:
         print(f"skipped: {key} is {status}")
         return 0
 

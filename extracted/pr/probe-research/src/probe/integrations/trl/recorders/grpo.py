@@ -11,7 +11,7 @@ from typing import Any
 from probe.generated.samples import MESSAGE_FIELDS, CaptureField
 from probe.sdk.run.samples import to_sampling_settings
 from probe.sdk.run.samples.rollout import RolloutCapture
-from probe.sdk.run.samples.tokens import summarize_tokens
+from probe.sdk.run.samples.tokens import count_tokens, summarize_tokens
 
 from ..harbor import is_harbor_env, make_harbor_scorer, read_harbor_task
 from ..live import LiveBatch
@@ -158,7 +158,8 @@ class GrpoRecorder(Recorder):
         to TRL's extra-column gather: the main process then has them for every process's rows."""
         prompt_ids, completion_ids = result[0], result[1]
         is_grpo = len(result) >= 9
-        self._generated = (completion_ids, result[2] if is_grpo else None, result[4] if is_grpo else None)
+        tool_masks = result[2] if is_grpo else None
+        self._generated = (completion_ids, tool_masks, result[4] if is_grpo else None)
         rollout_fields = result[6] if is_grpo and isinstance(result[6], Mapping) else {}
         trainer = self.trainer
         environments = getattr(trainer, "environments", None) or []
@@ -172,8 +173,8 @@ class GrpoRecorder(Recorder):
             row_prompt = row.get("prompt") if isinstance(row, Mapping) else None
             prompt = row_prompt if render_prompt(row_prompt).strip() else prompts[index]
             fact = self._read_facts(index, row, prompt, environments)
-            fact["prompt_tokens"] = len(prompt_ids[index])
-            fact["response_tokens"] = len(ids)
+            fact.update(count_tokens(len(ids), tool_masks[index] if tool_masks is not None else None,
+                                     prompt_length=len(prompt_ids[index])))
             fields = _pick_rollout_fields(rollout_fields, index)
             if fields:
                 fact[ROLLOUT_FIELDS] = fields

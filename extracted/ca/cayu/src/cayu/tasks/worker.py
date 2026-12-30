@@ -37,7 +37,7 @@ from enum import StrEnum
 from functools import partial
 from hashlib import sha256
 from time import monotonic
-from typing import TYPE_CHECKING, Any, Literal, TypeVar
+from typing import TYPE_CHECKING, Any, Literal, NoReturn, TypeVar
 
 from cayu._exception_groups import (
     every_failure_is,
@@ -49,6 +49,7 @@ from cayu._exception_groups import (
 from cayu._owner_cancellation import cancel_owned_task
 from cayu._task_wait import (
     await_shielded_task_outcome,
+    await_task_resisting_cancellation,
     capture_awaitable_outcome,
     redeliver_task_cancellation,
     restore_task_cancellation_requests,
@@ -86,6 +87,7 @@ from cayu.runtime._durable_worker_loop import (
     DurableWorkerMetrics,
     DurableWorkerPollerGroup,
     DurableWorkerStep,
+    lease_heartbeat_interval,
     record_task_admission_to_claim_latency,
     run_durable_lease_heartbeat,
     run_durable_worker_loop,
@@ -101,6 +103,7 @@ from cayu.runtime._task_lease_authority import (
     TaskLeaseAuthority as _TaskLeaseAuthority,
 )
 from cayu.runtime._task_lease_authority import (
+    active_task_lease_authority,
     bind_task_lease_authority,
 )
 from cayu.runtime._task_store_operation_boundary import (
@@ -114,6 +117,7 @@ from cayu.runtime._task_store_operation_boundary import (
 from cayu.runtime.application_lifecycle import (
     ApplicationAdmission,
     ApplicationAdmissionsSealed,
+    ReleaseDraining,
     _current_operation_admission,
 )
 from cayu.sessions._execution_profile_checkpoint import (
@@ -149,7 +153,7 @@ from cayu.tasks._execution_settlement import (
 )
 from cayu.tasks._group_maintenance import TaskGroupMaintenance
 from cayu.tasks._own_tasks import is_own_task, note_running_worker, probe_as_worker, run_own_task
-from cayu.tasks._process_stop import process_stop_event, process_stopping
+from cayu.tasks._process_stop import HandlerCut, process_stop_event, process_stopping
 from cayu.tasks._schedule_wakeup import next_schedule_wake_at, observe_schedule_wakeup
 from cayu.tasks._task_run_settlement import (
     _DRAINED_RELEASE_ATTEMPTS,
@@ -168,15 +172,19 @@ from cayu.tasks._terminalization import (
     _terminalize_claimed_task_or_detect_peer_winner,
     settle_task_retry_attempt_with_retry,
 )
+from cayu.tasks._worker_store_calls import _store_failure, mark_store_failure, worker_store_call
 from cayu.tasks.abandoned import (
     AbandonedTaskSettlement,
     FencedTaskMonitor,
     RestartLimitHandler,
     _declaring_worker_actor,
+    _notify_restart_limit,
+    cancelled_at_restart_limit,
     cloud_exit_settlement_enabled,
     reconcile_abandoned_after_from_environment,
     restart_abandoned_from_environment,
 )
+from cayu.tasks.admission import WorkAttemptExecutionClaimLost
 from cayu.tasks.cancellation import (
     TaskCancellationReconciliationEvent,
     TaskCancellationReconciliationEvidence,
@@ -217,7 +225,14 @@ from cayu.tasks.records import (
     TaskStatus,
     copy_task,
 )
-from cayu.tasks.restart import fenced_by_worker_loss, require_application_evidence_id
+from cayu.tasks.restart import (
+    DEFAULT_MAX_ABANDONED_RESTARTS,
+    RESTART_LIMIT_EVIDENCE_PREFIX,
+    AbandonedTaskRestartRequest,
+    TaskRestartLimitReached,
+    fenced_by_worker_loss,
+    require_application_evidence_id,
+)
 from cayu.tasks.retry import (
     TaskRetryAttemptDisposition,
     TaskRetryAttemptReport,
@@ -238,6 +253,7 @@ from cayu.tasks.terminalization import (
     TaskTerminalizationConflict,
     TaskTerminalizationRequest,
     TaskTerminalKind,
+    _LocalExecutionAttemptBlocked,
 )
 from cayu.tasks.until_idle import _take_until_idle_state
 from cayu.tasks.worker_stops import (
@@ -375,6 +391,55 @@ _RECOVERY_TASK_STORE_OUTAGE: ContextVar[_TaskStoreOutage | None] = ContextVar(
 )
 
 
+async def _managed_write(
+    store: TaskStore, task: Task, worker_id: str, write: Callable[[], Awaitable[Task]]
+) -> Task:
+    """Retry only a positively observed live generation, never its callback."""
+    scope = _store_failure.get()
+    if scope is None or scope[0] is not store:
+        return await write()
+    authority = active_task_lease_authority(
+        task_id=task.id,
+        worker_id=worker_id,
+        handoff_id=task.interrupted_handoff_id,
+        presented_claim_generation=task.claim_generation,
+    )
+    if authority is None or authority.deadline_monotonic is None:
+        return await write()
+    deadline = authority.deadline_monotonic
+    while True:
+        try:
+            return await write()
+        except Exception as error:
+            if not _task_store_unavailable(error):
+                raise
+            # Keep the result and heartbeat alive through a read outage.
+            # Never repeat an ambiguous write without checking its exact claim.
+            while True:
+                remaining = deadline - monotonic()
+                if remaining <= 0 or authority.authority_lost is not None:
+                    raise
+                await asyncio.sleep(min(0.05, remaining))
+                if monotonic() >= deadline:
+                    raise
+                try:
+                    current = await store.load_task(task.id)
+                except Exception as read_error:
+                    if not _task_store_unavailable(read_error):
+                        raise
+                    continue
+                break
+            if (
+                current is None
+                or current.status not in {TaskStatus.CLAIMED, TaskStatus.RUNNING}
+                or current.worker_id != worker_id
+                or current.claim_generation != task.claim_generation
+                or current.interrupted_handoff_id != task.interrupted_handoff_id
+                or monotonic() >= deadline
+            ):
+                raise
+
+
 async def complete_managed_task(
     task_store: TaskStore,
     task: Task,
@@ -384,12 +449,17 @@ async def complete_managed_task(
     """Complete a managed worker task under the claim generation its handler received."""
 
     task = copy_task(task)
-    return await task_store.complete_task(
-        task.id,
-        result,
-        worker_id=worker_id,
-        handoff_id=task.interrupted_handoff_id,
-        claim_generation=task.claim_generation,
+    return await _managed_write(
+        task_store,
+        task,
+        worker_id,
+        lambda: task_store.complete_task(
+            task.id,
+            result,
+            worker_id=worker_id,
+            handoff_id=task.interrupted_handoff_id,
+            claim_generation=task.claim_generation,
+        ),
     )
 
 
@@ -402,12 +472,17 @@ async def fail_managed_task(
     """Fail a managed worker task under the claim generation its handler received."""
 
     task = copy_task(task)
-    return await task_store.fail_task(
-        task.id,
-        error,
-        worker_id=worker_id,
-        handoff_id=task.interrupted_handoff_id,
-        claim_generation=task.claim_generation,
+    return await _managed_write(
+        task_store,
+        task,
+        worker_id,
+        lambda: task_store.fail_task(
+            task.id,
+            error,
+            worker_id=worker_id,
+            handoff_id=task.interrupted_handoff_id,
+            claim_generation=task.claim_generation,
+        ),
     )
 
 
@@ -598,7 +673,7 @@ class _TaskRetryQuiescence:
     report: TaskRetryAttemptReport | None
 
 
-@dataclass(frozen=True)
+@dataclass
 class _TaskCancellationDelivery:
     """How a running handler hears that its task was asked to stop."""
 
@@ -610,6 +685,7 @@ class _TaskCancellationDelivery:
     stopped_before_interrupt: Callable[[], bool]
     app: CayuApp
     time_limit: HandlerTimeLimit | None
+    interrupted: bool = False
 
 
 def _cancellation_grace_seconds(
@@ -725,8 +801,18 @@ async def run_task_worker(
       wait. Once a renewal fails otherwise or time runs out, it logs it, fences the
       task with a cancellation request (code ``task_worker_lease_authority_lost``)
       and cancels the handler at once, without the grace period (with
-      ``interrupt_on_cancel=False`` it only signals it), then settles the task
-      once the handler has stopped.
+      ``interrupt_on_cancel=False`` it only signals it). Once the handler has
+      stopped, a restartable task returns to ``pending`` through
+      ``TaskStore.restart_abandoned_task`` (counted toward the task's
+      ``max_restarts`` or the worker's ``max_abandoned_restarts`` when
+      configured, 2 by default, with validator ``cayu.task-worker``; this needs
+      no single-worker declaration or ``restart_abandoned=True``). Other tasks,
+      including those explicitly cancelled, at their cap (which record
+      ``restart-limit-reached:`` evidence and call ``on_restart_limit_reached``),
+      or attached to a session, follow cancellation settlement. If a local
+      execution attempt with an unknown effect blocks automatic settlement, the
+      task stays fenced until independent reconciliation. The worker then stops
+      with ``TaskClaimLost``.
     - ``poll_interval_s`` is the bounded dispatch-latency objective when idle.
     - ``minimum_idle_delay_s`` / ``maximum_idle_delay_s`` bound adaptive polling.
     - ``idle_backoff_multiplier`` and ``idle_jitter_ratio`` control empty-claim
@@ -773,9 +859,9 @@ async def run_task_worker(
       is cancelled as before, with evidence that says so. ``None`` for either
       reads ``cayu worker --restart-abandoned`` and
       ``--max-abandoned-restarts`` through their environment variables.
-    - ``on_restart_limit_reached`` is called with each task that declared single
-      worker cancels at its restart cap, once the cancellation is stored; see
-      :func:`cayu.tasks.reconcile_abandoned_tasks`.
+    - ``on_restart_limit_reached`` is called with each task that this worker or
+      a declared single worker cancels at its restart cap, once the cancellation
+      is stored; see :func:`cayu.tasks.reconcile_abandoned_tasks`.
     - ``settle_cloud_worker_exits``: on Cayu Cloud (``CAYU_WORKER_EXITS_URL`` bound) the
       worker also reads Cloud's worker exit record on the fenced-task cadence and
       settles fenced tasks whose worker run Cloud recorded as stopped, restarting
@@ -819,18 +905,21 @@ async def run_task_worker(
       slots; it defaults to one. Handler failures are isolated. Setting ``stop``
       stops new claims and drains active handlers; cancelling this coroutine
       applies the existing cancellation/settlement rules to every active slot.
-      Infrastructure errors stop and drain the group before propagating.
+      Infrastructure errors stop and drain the group before propagating. When
+      several slots fail, ``run_task_worker`` raises an ``ExceptionGroup`` unless
+      every slot failure is a ``TaskClaimLost``, in which case it raises
+      ``TaskClaimLost`` with that group as its cause so ``except TaskClaimLost``
+      catches lease loss regardless of ``concurrency``.
       Losing the task store, once it has answered a claim in this run, is not
-      one of them when it fails the worker's own claim-path calls (claim
-      preparation, the claim, expired-claim reclamation, the interrupted-
-      handoff recovery page's task reads): a lost connection or a timeout
+      one of them when it fails the worker's own store calls during claims,
+      dispatch, recovery or settlement: a lost connection or a timeout
       (``ConnectionError``, ``TimeoutError``, a PostgreSQL connection failure
       or server shutdown, a SQLite I/O error, or SQLite writer contention
       entering a claim or reclamation transaction) is logged once, the slot waits
       ``poll_interval_s`` and tries again, and the worker logs once more when
-      a claim returns. Anything else, another store's failure, a task store
-      never reached, failures in handler work, and an until-idle run still
-      stop and propagate.
+      a claim returns. Recovery session reads must have answered
+      independently before the worker will wait for them. A pending execution
+      settlement or an until-idle run still propagates the failure.
     - ``execution_timeout_s`` is the longest one handler call may take, grace
       period included, counted from handler start, whether or not its runs are
       attached to the task. ``None`` (the default) sets no limit. The last
@@ -955,8 +1044,20 @@ async def run_task_worker(
             "The generic task worker requires complete idempotent ordinary-task "
             "cancellation reconciliation before it can claim work."
         )
-    handler = await _with_session_wakes(app, task_store, handler)
-    await probe_as_worker(app, task_store, query)
+
+    async def prepare_handler() -> TaskHandler:
+        prepared = await _with_session_wakes(app, task_store, handler)
+        await probe_as_worker(app, task_store, query)
+        return prepared
+
+    try:
+        handler = (
+            await app._run_worker_step(prepare_handler)
+            if app._admission.release_admission is not None
+            else await prepare_handler()
+        )
+    except ReleaseDraining:
+        return 0
     materialized_work_contract_queue_supported = (
         task_store.supports_verified_work_contracts
         or type(task_store).hold_claimed_work_contract_task
@@ -1277,7 +1378,13 @@ async def run_task_worker(
                 if await wait_or_stop(due_in, idle) or slot_should_stop():
                     return
                 try:
-                    await maintain_expired_claims()
+                    if app._admission.release_admission is not None:
+                        await app._run_worker_step(maintain_expired_claims)
+                    else:
+                        await maintain_expired_claims()
+                except ReleaseDraining:
+                    infrastructure_stop.set()
+                    return
                 except Exception:
                     if until_idle is not None and reclaim:
                         reclaim_backlog = True
@@ -1436,8 +1543,12 @@ async def run_task_worker(
                     should_stop = (
                         max_tasks is not None and handled + handled_this_step >= max_tasks
                     ) or slot_should_stop()
-                    if should_stop or budget is not None:
-                        # A shared reservation authorizes only one handled task.
+                    if (
+                        should_stop
+                        or budget is not None
+                        or app._admission.release_admission is not None
+                    ):
+                        # Each reservation and each release ticket authorizes one task.
                         return DurableWorkerStep(
                             handled=handled_this_step,
                             stop=should_stop,
@@ -1506,7 +1617,7 @@ async def run_task_worker(
                         mutation_method_name="claim_task",
                     )
                     if claim_outcome.failure is not None:
-                        failure = claim_outcome.failure
+                        failure = mark_store_failure(task_store, claim_outcome.failure)
                         del claim_outcome
                         raise_task_store_operation_failure(failure)
                     task = claim_outcome.result
@@ -1648,11 +1759,13 @@ async def run_task_worker(
                         raise TaskClaimLost("Contracted task claim has no worker lease.")
                     parking_outcome = await capture_task_store_operation(
                         lambda task_id=task_id, contract=contract, generation=task.claim_generation: (
-                            task_store.hold_claimed_work_contract_task(
-                                task_id,
-                                worker_id=worker_id,
-                                claim_generation=generation,
-                                contract=contract,
+                            _keep_store_loss_recognizable(
+                                lambda: task_store.hold_claimed_work_contract_task(
+                                    task_id,
+                                    worker_id=worker_id,
+                                    claim_generation=generation,
+                                    contract=contract,
+                                )
                             )
                         ),
                         operation_name="Contracted task parking",
@@ -1661,7 +1774,7 @@ async def run_task_worker(
                         mutation_method_name="hold_claimed_work_contract_task",
                     )
                     if parking_outcome.failure is not None:
-                        failure = parking_outcome.failure
+                        failure = store_outage.marked(parking_outcome.failure)
                         del contract, lease_expires_at, parking_outcome, task, task_id
                         raise_task_store_operation_failure(failure)
                     del contract, parking_outcome, task_id
@@ -1684,6 +1797,8 @@ async def run_task_worker(
                             execution_grace_s=execution_grace_s,
                             interrupt_on_cancel=interrupt_on_cancel,
                             event_budget_check=event_budget_check,
+                            max_abandoned_restarts=max_abandoned_restarts,
+                            on_restart_limit_reached=on_restart_limit_reached,
                         )
                 finally:
                     poller.metrics.handler_finished()
@@ -1721,21 +1836,27 @@ async def run_task_worker(
             async def counted_step(now: float, handled: int) -> DurableWorkerStep:
                 nonlocal handled_this_step
                 handled_this_step = 0
+                scope = _store_failure.set(
+                    (task_store, store_outage) if until_idle is None else None
+                )
                 try:
                     return await budgeted_step(now, handled)
                 except Exception as exc:
-                    # Losing the task store on this worker's own claim-path calls,
+                    # Losing the task store on this worker's own store calls,
                     # once it has answered, is not a fault of this worker: it
                     # waits one poll interval and tries again, as a restarted
-                    # worker would. Any other store's failure, a task store that
+                    # worker would. A task store that
                     # never answered, and an until-idle run still propagate.
                     if (
                         until_idle is not None
                         or not store_outage.answered_once
                         or not store_outage.raised(exc)
+                        or has_task_execution_settlement_pending(exc)
                     ):
                         raise
                     store_outage.lost(exc)
+                finally:
+                    _store_failure.reset(scope)
                 return DurableWorkerStep(
                     handled=handled_this_step,
                     stop=await _wait_or_stop(poll_interval_s, slot_stop),
@@ -1753,14 +1874,22 @@ async def run_task_worker(
                         # Another slot's handler still runs on the last reservation.
                         # This slot owns the pool's maintenance, so it keeps
                         # reclaiming and settling lost work until the pool drains.
-                        await app._run_worker_step(maintain_expired_claims)
+                        try:
+                            await app._run_worker_step(maintain_expired_claims)
+                        except ReleaseDraining:
+                            infrastructure_stop.set()
+                            return DurableWorkerStep(stop=True)
                         return DurableWorkerStep(idle=True, next_wake_at=maintenance_wake_at())
                     return DurableWorkerStep(stop=budget.exhausted, idle=not budget.exhausted)
                 completed = 0
                 if until_idle is not None:
                     until_idle.steps_running += 1
                 try:
-                    result = await app._run_worker_step(lambda: run_step(now, handled))
+                    try:
+                        result = await app._run_worker_step(lambda: run_step(now, handled))
+                    except ReleaseDraining:
+                        infrastructure_stop.set()
+                        return DurableWorkerStep(stop=True)
                     completed = result.handled
                     return result
                 finally:
@@ -1844,7 +1973,12 @@ async def run_task_worker(
         if len(failures) == 1:
             raise failures[0]
         if failures:
-            raise ExceptionGroup("Task-worker slot failures", failures)
+            slot_failures = ExceptionGroup("Task-worker slot failures", failures)
+            if every_failure_is(slot_failures, (TaskClaimLost,)):
+                raise TaskClaimLost(
+                    f"{len(failures)} task-worker slots lost their task claims."
+                ) from slot_failures
+            raise slot_failures
         return sum(slot.result() for slot in slots)
     finally:
         worker_ended()
@@ -1960,6 +2094,9 @@ async def _handle_with_heartbeat(
     execution_grace_s: float | None = None,
     interrupt_on_cancel: bool = True,
     event_budget_check: EventBudgetCheck | None = None,
+    kept_run: TaskParkedWait | None = None,
+    max_abandoned_restarts: int = DEFAULT_MAX_ABANDONED_RESTARTS,
+    on_restart_limit_reached: RestartLimitHandler | None = None,
 ) -> None:
     settlement = TaskExecutionSettlement(task_store, app._secret_redactor)
     primary: BaseException | None = None
@@ -1977,6 +2114,9 @@ async def _handle_with_heartbeat(
             execution_grace_s=execution_grace_s,
             interrupt_on_cancel=interrupt_on_cancel,
             event_budget_check=event_budget_check,
+            kept_run=kept_run,
+            max_abandoned_restarts=max_abandoned_restarts,
+            on_restart_limit_reached=on_restart_limit_reached,
         )
         await acknowledge_undispatched_continuation(settlement, task, None)
         # This worker owns the settlement it created, so a slow write must not
@@ -2010,6 +2150,9 @@ async def _handle_with_heartbeat_owned(
     execution_grace_s: float | None,
     interrupt_on_cancel: bool = True,
     event_budget_check: EventBudgetCheck | None = None,
+    kept_run: TaskParkedWait | None = None,
+    max_abandoned_restarts: int = DEFAULT_MAX_ABANDONED_RESTARTS,
+    on_restart_limit_reached: RestartLimitHandler | None = None,
 ) -> None:
     # Cancellation keeps the worker's grace even when the event budget below
     # leaves the time limit none.
@@ -2026,7 +2169,7 @@ async def _handle_with_heartbeat_owned(
     event_state = None
     if event_key is not None and task_store.supports_task_event_execution:
         observed_at = monotonic()
-        event_state = await task_store.load_task_retry_key(event_key)
+        event_state = await worker_store_call(task_store, task_store.load_task_retry_key(event_key))
         if event_state is None:
             raise RuntimeError("Task event association has no durable budget record.")
         if event_budget_check is not None:
@@ -2034,7 +2177,9 @@ async def _handle_with_heartbeat_owned(
         event_deadline = ExecutionDeadline(
             expires_at=event_state.elapsed_deadline, source="task_event"
         )
-        remaining = await task_store.task_event_remaining_seconds(event_key)
+        remaining = await worker_store_call(
+            task_store, task_store.task_event_remaining_seconds(event_key)
+        )
         if remaining is not None:
             remaining = max(remaining - (monotonic() - observed_at), 0.0)
             event_dispatch_deadline = monotonic() + remaining
@@ -2061,12 +2206,15 @@ async def _handle_with_heartbeat_owned(
         claim_deadline_monotonic,
         retry_deadline_elapsed,
         cancellation_requested,
-    ) = await _renew_task_claim_before_dispatch(
+    ) = await worker_store_call(
         task_store,
-        task,
-        worker_id,
-        lease_seconds,
-        settlement=settlement,
+        _renew_task_claim_before_dispatch(
+            task_store,
+            task,
+            worker_id,
+            lease_seconds,
+            settlement=settlement,
+        ),
     )
     owner_task = asyncio.current_task()
     if owner_task is None:  # pragma: no cover - coroutine execution invariant
@@ -2161,6 +2309,8 @@ async def _handle_with_heartbeat_owned(
                     event_deadline=event_deadline,
                     event_dispatch_deadline=event_dispatch_deadline,
                     cancellation_grace_s=cancellation_grace_s,
+                    max_abandoned_restarts=max_abandoned_restarts,
+                    on_restart_limit_reached=on_restart_limit_reached,
                 )
             except _TaskHandedBack:
                 ownership_settled = True
@@ -2174,17 +2324,24 @@ async def _handle_with_heartbeat_owned(
                 retry_elapsed_cancellation = exc.owner_cancellation
                 retry_terminal_report = exc.report
             except Exception as exc:  # a single bad task must not stop the worker
+                authority_failure: Exception | None = None
                 if heartbeat_task.done() and not heartbeat_task.cancelled():
                     try:
                         heartbeat_task.result()
                     except Exception as heartbeat_failure:
-                        heartbeat_authority_failure = heartbeat_failure
-                        if exc is heartbeat_failure:
-                            raise
-                        raise BaseExceptionGroup(
-                            "Task handler shutdown failed after heartbeat authority loss.",
-                            [heartbeat_failure, exc],
-                        ) from None
+                        authority_failure = heartbeat_failure
+                if authority_failure is None and isinstance(
+                    lease_authority.authority_lost, Exception
+                ):
+                    authority_failure = lease_authority.authority_lost
+                if authority_failure is not None:
+                    heartbeat_authority_failure = authority_failure
+                    if exc is authority_failure:
+                        raise
+                    raise BaseExceptionGroup(
+                        "Task handler shutdown failed after heartbeat authority loss.",
+                        [authority_failure, exc],
+                    ) from None
                 if recover_interrupted_authority_loss and _is_authority_loss(exc):
                     interrupted_authority_loss = True
                 else:
@@ -2226,17 +2383,17 @@ async def _handle_with_heartbeat_owned(
                                 original=task,
                             )
                             return
-                        current = await task_store.load_task(task.id)
+                        current = await worker_store_call(task_store, task_store.load_task(task.id))
                     if current is None:
                         raise RuntimeError(
                             "Task cancellation lost its store-authoritative task after handler "
                             "quiescence."
                         )
                     if (
-                        current.status is TaskStatus.CANCELLED
+                        current.status in (_TERMINAL_TASK_STATUSES | _HELD_TASK_STATUSES)
                         and current.claim_generation == lease_authority.claim_generation
                     ):
-                        # An attached session can settle the request as its handler exits.
+                        # The handler or an attached session settled or held the claim as it exited.
                         return
                     request = _task_cancellation_terminalization_request(
                         current,
@@ -2252,9 +2409,12 @@ async def _handle_with_heartbeat_owned(
                         async with asyncio.timeout(deadline_s):
                             await settle_delay_or_timeout(delay, owner_shielded=True)
                         return
-                    await _terminalize_claimed_task_or_detect_peer_winner(
+                    await worker_store_call(
                         task_store,
-                        request,
+                        _terminalize_claimed_task_or_detect_peer_winner(
+                            task_store,
+                            request,
+                        ),
                     )
 
                 (
@@ -2391,7 +2551,9 @@ async def _handle_with_heartbeat_owned(
                 # The session still waits for a person to settle the call, and so does
                 # its task: the same handoff as a handler that reports the interruption.
                 handler_error = None
-                await _handoff_interrupted_session(app, task_store, lease_authority)
+                await _handoff_interrupted_session(
+                    app, task_store, lease_authority, kept_run=kept_run
+                )
             elif handler_error is not None:
                 failure_payload = _task_failure_payload(app, handler_error)
                 handler_error = None
@@ -2429,7 +2591,9 @@ async def _handle_with_heartbeat_owned(
                         lease_authority=lease_authority,
                     )
             elif handler_outcome is TaskHandlerOutcome.SESSION_INTERRUPTED:
-                await _handoff_interrupted_session(app, task_store, lease_authority)
+                await _handoff_interrupted_session(
+                    app, task_store, lease_authority, kept_run=kept_run
+                )
             elif handler_outcome is not None:
                 await _safe_fail(
                     app,
@@ -2534,11 +2698,14 @@ async def _renew_task_claim_before_dispatch(
     """Prove that an acknowledged lease can still authorize handler dispatch."""
 
     renewal_started = monotonic()
-    renewed = await task_store.heartbeat(
-        task.id,
-        worker_id,
-        claim_generation=task.claim_generation,
-        extend_seconds=lease_seconds,
+    renewed = await worker_store_call(
+        task_store,
+        task_store.heartbeat(
+            task.id,
+            worker_id,
+            claim_generation=task.claim_generation,
+            extend_seconds=lease_seconds,
+        ),
     )
     claim_deadline_monotonic = _conservative_task_lease_deadline(
         renewal_started,
@@ -2550,10 +2717,13 @@ async def _renew_task_claim_before_dispatch(
         )
     retry_deadline_elapsed = False
     if renewed.retry_series is not None and renewed.retry_series.elapsed_deadline is not None:
-        retry_deadline_elapsed = await task_store.task_retry_deadline_elapsed(
-            renewed.id,
-            worker_id,
-            claim_generation=task.claim_generation,
+        retry_deadline_elapsed = await worker_store_call(
+            task_store,
+            task_store.task_retry_deadline_elapsed(
+                renewed.id,
+                worker_id,
+                claim_generation=task.claim_generation,
+            ),
         )
         if monotonic() >= claim_deadline_monotonic:
             raise TaskClaimLost(
@@ -2565,11 +2735,14 @@ async def _renew_task_claim_before_dispatch(
             # longer sufficient admission evidence. Linearize dispatch through a
             # final renewal and inspect the returned authoritative task snapshot.
             renewal_started = monotonic()
-            renewed = await task_store.heartbeat(
-                renewed.id,
-                worker_id,
-                claim_generation=task.claim_generation,
-                extend_seconds=lease_seconds,
+            renewed = await worker_store_call(
+                task_store,
+                task_store.heartbeat(
+                    renewed.id,
+                    worker_id,
+                    claim_generation=task.claim_generation,
+                    extend_seconds=lease_seconds,
+                ),
             )
             claim_deadline_monotonic = _conservative_task_lease_deadline(
                 renewal_started,
@@ -2593,6 +2766,29 @@ async def _renew_task_claim_before_dispatch(
     if (
         not retry_deadline_elapsed
         and not cancellation_requested
+        and renewed.retry_series is not None
+        and renewed.retry_series.elapsed_deadline is not None
+    ):
+        # The final renewal proves ownership, but the series uses a separate
+        # store clock. Either renewal or event inspection may have outlasted it.
+        renewed, retry_deadline_elapsed = await worker_store_call(
+            task_store,
+            task_store.inspect_task_retry_dispatch(
+                renewed.id,
+                worker_id,
+                claim_generation=task.claim_generation,
+            ),
+        )
+        cancellation_requested = _task_retry_cancellation_requested(
+            renewed
+        ) or _task_cancellation_requested(renewed)
+        if monotonic() >= claim_deadline_monotonic:
+            raise TaskClaimLost(
+                "Final retry-deadline inspection consumed the renewed lease before dispatch."
+            )
+    if (
+        not retry_deadline_elapsed
+        and not cancellation_requested
         and renewed.interrupted_handoff_id is None
     ):
         if renewed.lease_expires_at is None:  # pragma: no cover - heartbeat contract
@@ -2603,11 +2799,14 @@ async def _renew_task_claim_before_dispatch(
             # before cancellation mutates or clears its worker authority.
             settlement.observe(renewed)
             await settlement.attempt()
-            renewed = await task_store.request_claimed_task_cancellation(
-                renewed.id,
-                worker_id,
-                error={"code": "task_execution_start_acknowledgement_consumed_lease"},
-                claim_generation=task.claim_generation,
+            renewed = await worker_store_call(
+                task_store,
+                task_store.request_claimed_task_cancellation(
+                    renewed.id,
+                    worker_id,
+                    error={"code": "task_execution_start_acknowledgement_consumed_lease"},
+                    claim_generation=task.claim_generation,
+                ),
             )
             cancellation_requested = True
     return (
@@ -2644,7 +2843,9 @@ async def _check_deferrable_event_dispatch(
 
     async with _runtime_owned_store_access():
         # The locked pair decides dispatch. Changes after that decision are concurrent.
-        current, state = await task_store.check_claimed_task_event(copy_task(task))
+        current, state = await worker_store_call(
+            task_store, task_store.check_claimed_task_event(copy_task(task))
+        )
         require_dispatch_claim(task, current)
         if current.worker_id != worker_id:
             raise TaskClaimLost("Task execution changed workers before dispatch.")
@@ -2689,6 +2890,8 @@ async def _await_task_handler(
     event_deadline: ExecutionDeadline | None,
     event_dispatch_deadline: float | None,
     cancellation_grace_s: float | None = None,
+    max_abandoned_restarts: int = DEFAULT_MAX_ABANDONED_RESTARTS,
+    on_restart_limit_reached: RestartLimitHandler | None = None,
 ) -> _TaskHandlerResult:
     forwarded_handler_cancellation = False
     # The callback may mutate its view. Settlement must remain bound to the
@@ -2702,7 +2905,7 @@ async def _await_task_handler(
         from cayu.resource_access import _runtime_owned_store_access
 
         async with _runtime_owned_store_access():
-            return await task_store.load_task_stop_request(task.id)
+            return await worker_store_call(task_store, task_store.load_task_stop_request(task.id))
 
     callback_done: asyncio.Future[None] = asyncio.get_running_loop().create_future()
     # A cancellation request reaches the handler through this signal, then by
@@ -2750,7 +2953,7 @@ async def _await_task_handler(
             contextlib.nullcontext()
             if event_deadline is None
             else task_event_deadline_scope(
-                event_deadline, event_id=task.invocation.event_retry_key
+                event_deadline, event_id=task.invocation.event_retry_key, _worker_limit=time_limit
             ),
             execution_access(
                 task.invocation.resource_access,
@@ -2793,6 +2996,10 @@ async def _await_task_handler(
                     deadline = lease_authority.deadline_monotonic
                     if deadline is None or monotonic() >= deadline:
                         raise TaskClaimLost("Event inspection consumed the lease before dispatch.")
+                # Access admission can suspend while the worker delivers a stop.
+                # A continuation may still have cleanup to perform, but a fresh
+                # handler must never start with a stop already in hand.
+                if task.session_id is None and task.interrupted_handoff_id is None:
                     if cancellation.signal.reason not in {None, TaskStopRequest.TIME_LIMIT}:
                         raise _TaskRetryCancellationRequested()
                     if time_limit is not None and time_limit.expired:
@@ -2867,8 +3074,9 @@ async def _await_task_handler(
             owner_cancellation=owner_cancellation,
         )
 
-    with bind_task_lease_authority(lease_authority):
-        handler_task = asyncio.ensure_future(owned_handler())
+    cut = HandlerCut(task.id)
+    with bind_task_lease_authority(lease_authority), cut.bind():
+        cut.handler = handler_task = asyncio.create_task(owned_handler())
     if time_limit is not None:
         # A task cancelled before its coroutine starts never enters the finally block.
         handler_task.add_done_callback(
@@ -2877,7 +3085,74 @@ async def _await_task_handler(
         _retain_handler_time_limit_watcher(
             asyncio.create_task(_watch_handler_time_limit(app, task, callback_done, time_limit))
         )
+
+    async def settle_quiescence_lease_loss(
+        drain_failure: Exception,
+        *,
+        owner_cancellation: asyncio.CancelledError | None = None,
+    ) -> NoReturn:
+        nonlocal lease_loss_settled
+        restart_limit_cancelled: Task | None = None
+        lease_loss_settled = True
+        if task.retry_series is None:
+            restart_limit_cancelled = await _drain_ordinary_task_handler_under_cancellation_fence(
+                task_store,
+                task,
+                worker_id,
+                handler_task,
+                heartbeat_task,
+                stop_heartbeat,
+                lease_authority=lease_authority,
+                lease_seconds=lease_seconds,
+                settlement=settlement,
+                cancellation_error={"code": "task_worker_lease_authority_lost"},
+                primary_failure=drain_failure,
+                owner_cancellation=owner_cancellation,
+                cancellation=cancellation,
+                dispose_delay_or_timeout=dispose_delay_or_timeout,
+                restart_after_worker_loss=lease_authority.cancelled_by_worker_loss,
+                max_abandoned_restarts=max_abandoned_restarts,
+            )
+        else:
+            await _drain_retry_task_handler_under_cancellation_fence(
+                task_store,
+                task,
+                worker_id,
+                handler_task,
+                heartbeat_task,
+                stop_heartbeat,
+                lease_authority=lease_authority,
+                lease_seconds=lease_seconds,
+                cancellation_baseline=cancellation_baseline,
+                primary_failure=drain_failure,
+                owner_cancellation=owner_cancellation,
+                cancellation=cancellation,
+            )
+        if owner_cancellation is not None:
+            _attach_task_worker_secondary_failure(
+                owner_cancellation,
+                drain_failure,
+                label="Task lease loss during owner cancellation",
+            )
+            raise owner_cancellation from exception_cause(owner_cancellation)
+        if restart_limit_cancelled is not None:
+            await _notify_restart_limit(on_restart_limit_reached, restart_limit_cancelled)
+        if task.retry_series is None and await _own_claim_ended_task(
+            task_store, lease_authority, lease_seconds
+        ):
+            cleanup_failure = exception_cause(drain_failure)
+            if cleanup_failure is not None:
+                logger.warning(
+                    "Task %s had already ended under this worker's claim when its "
+                    "handler or its cleanup failed (%s).",
+                    app.redact_json(task.id),
+                    type(cleanup_failure).__name__,
+                )
+            raise _TaskHandedBack from None
+        raise drain_failure from exception_cause(drain_failure)
+
     process_handback = False
+    lease_loss_settled = False
     try:
         if (
             await _process_stop_came_first(task, handler_task, heartbeat_task)
@@ -2901,6 +3176,7 @@ async def _await_task_handler(
                 settlement=settlement,
                 dispose_delay_or_timeout=dispose_delay_or_timeout,
                 stopping=stopping,
+                cut=cut,
             )
             # A cancelled store response belongs to handback, never to a new
             # handler failure. Keep earlier cleanup evidence even if readback exits.
@@ -2954,22 +3230,27 @@ async def _await_task_handler(
                     if cancellation.interrupt_after_s is None
                     else "cancelling its handler",
                 )
+                restart_limit_cancelled: Task | None = None
                 try:
                     if task.retry_series is None:
-                        await _drain_ordinary_task_handler_under_cancellation_fence(
-                            task_store,
-                            task,
-                            worker_id,
-                            handler_task,
-                            heartbeat_task,
-                            stop_heartbeat,
-                            lease_authority=lease_authority,
-                            lease_seconds=lease_seconds,
-                            settlement=settlement,
-                            cancellation_error={"code": "task_worker_lease_authority_lost"},
-                            primary_failure=heartbeat_failure,
-                            cancellation=cancellation,
-                            dispose_delay_or_timeout=dispose_delay_or_timeout,
+                        restart_limit_cancelled = (
+                            await _drain_ordinary_task_handler_under_cancellation_fence(
+                                task_store,
+                                task,
+                                worker_id,
+                                handler_task,
+                                heartbeat_task,
+                                stop_heartbeat,
+                                lease_authority=lease_authority,
+                                lease_seconds=lease_seconds,
+                                settlement=settlement,
+                                cancellation_error={"code": "task_worker_lease_authority_lost"},
+                                primary_failure=heartbeat_failure,
+                                cancellation=cancellation,
+                                dispose_delay_or_timeout=dispose_delay_or_timeout,
+                                restart_after_worker_loss=True,
+                                max_abandoned_restarts=max_abandoned_restarts,
+                            )
                         )
                     else:
                         await _drain_retry_task_handler_under_cancellation_fence(
@@ -2988,6 +3269,12 @@ async def _await_task_handler(
                 finally:
                     if interrupt_handle is not None:
                         interrupt_handle.cancel()
+                if restart_limit_cancelled is not None:
+                    # The handler stopped and the cap cancellation committed; run the
+                    # application callback outside the cancellation shield so stopping the
+                    # worker still interrupts a stalled callback promptly.
+                    lease_loss_settled = True
+                    await _notify_restart_limit(on_restart_limit_reached, restart_limit_cancelled)
                 if task.retry_series is None and await _own_claim_ended_task(
                     task_store, lease_authority, lease_seconds
                 ):
@@ -3015,27 +3302,52 @@ async def _await_task_handler(
                 lease_authority.keep_renewing_on_cancellation = True
             return await handler_task
         if heartbeat_result is _TaskHeartbeatOutcome.ELAPSED:
-            quiescence = await _quiesce_task_retry_handler_before_terminalization(
-                task_store,
-                task.id,
-                worker_id,
-                lease_seconds,
-                handler_task,
-                cancellation_baseline,
-                lease_authority,
-            )
+            try:
+                quiescence = await _quiesce_task_retry_handler_before_terminalization(
+                    task_store,
+                    task.id,
+                    worker_id,
+                    lease_seconds,
+                    handler_task,
+                    cancellation_baseline,
+                    lease_authority,
+                    worker_loss_cancellation=cancellation,
+                )
+            except Exception as drain_failure:
+                if lease_authority.authority_lost is drain_failure:
+                    await settle_quiescence_lease_loss(drain_failure)
+                raise
+            if quiescence.owner_cancellation is not None and isinstance(
+                lease_authority.authority_lost, Exception
+            ):
+                await settle_quiescence_lease_loss(
+                    lease_authority.authority_lost,
+                    owner_cancellation=quiescence.owner_cancellation,
+                )
             raise _TaskRetryElapsed(quiescence.owner_cancellation, quiescence.report)
         if heartbeat_result is _TaskHeartbeatOutcome.CANCELLATION_REQUESTED:
-            quiescence = await _quiesce_task_retry_handler_before_terminalization(
-                task_store,
-                task.id,
-                worker_id,
-                lease_seconds,
-                handler_task,
-                cancellation_baseline,
-                lease_authority,
-                cancellation=cancellation,
-            )
+            try:
+                quiescence = await _quiesce_task_retry_handler_before_terminalization(
+                    task_store,
+                    task.id,
+                    worker_id,
+                    lease_seconds,
+                    handler_task,
+                    cancellation_baseline,
+                    lease_authority,
+                    cancellation=cancellation,
+                )
+            except Exception as drain_failure:
+                if lease_authority.authority_lost is drain_failure:
+                    await settle_quiescence_lease_loss(drain_failure)
+                raise
+            if quiescence.owner_cancellation is not None and isinstance(
+                lease_authority.authority_lost, Exception
+            ):
+                await settle_quiescence_lease_loss(
+                    lease_authority.authority_lost,
+                    owner_cancellation=quiescence.owner_cancellation,
+                )
             raise _TaskRetryCancellationRequested(
                 quiescence.owner_cancellation,
                 quiescence.report,
@@ -3047,34 +3359,59 @@ async def _await_task_handler(
             return await handler_task
         final_heartbeat_result = await heartbeat_task
         if final_heartbeat_result is _TaskHeartbeatOutcome.ELAPSED:
-            quiescence = await _quiesce_task_retry_handler_before_terminalization(
-                task_store,
-                task.id,
-                worker_id,
-                lease_seconds,
-                handler_task,
-                cancellation_baseline,
-                lease_authority,
-            )
+            try:
+                quiescence = await _quiesce_task_retry_handler_before_terminalization(
+                    task_store,
+                    task.id,
+                    worker_id,
+                    lease_seconds,
+                    handler_task,
+                    cancellation_baseline,
+                    lease_authority,
+                    worker_loss_cancellation=cancellation,
+                )
+            except Exception as drain_failure:
+                if lease_authority.authority_lost is drain_failure:
+                    await settle_quiescence_lease_loss(drain_failure)
+                raise
+            if quiescence.owner_cancellation is not None and isinstance(
+                lease_authority.authority_lost, Exception
+            ):
+                await settle_quiescence_lease_loss(
+                    lease_authority.authority_lost,
+                    owner_cancellation=quiescence.owner_cancellation,
+                )
             raise _TaskRetryElapsed(quiescence.owner_cancellation, quiescence.report)
         if final_heartbeat_result is _TaskHeartbeatOutcome.CANCELLATION_REQUESTED:
-            quiescence = await _quiesce_task_retry_handler_before_terminalization(
-                task_store,
-                task.id,
-                worker_id,
-                lease_seconds,
-                handler_task,
-                cancellation_baseline,
-                lease_authority,
-                cancellation=cancellation,
-            )
+            try:
+                quiescence = await _quiesce_task_retry_handler_before_terminalization(
+                    task_store,
+                    task.id,
+                    worker_id,
+                    lease_seconds,
+                    handler_task,
+                    cancellation_baseline,
+                    lease_authority,
+                    cancellation=cancellation,
+                )
+            except Exception as drain_failure:
+                if lease_authority.authority_lost is drain_failure:
+                    await settle_quiescence_lease_loss(drain_failure)
+                raise
+            if quiescence.owner_cancellation is not None and isinstance(
+                lease_authority.authority_lost, Exception
+            ):
+                await settle_quiescence_lease_loss(
+                    lease_authority.authority_lost,
+                    owner_cancellation=quiescence.owner_cancellation,
+                )
             raise _TaskRetryCancellationRequested(
                 quiescence.owner_cancellation,
                 quiescence.report,
             )
         return await handler_task
     except BaseExceptionGroup as grouped_failure:
-        if process_handback:
+        if process_handback or lease_loss_settled:
             raise
         if task.retry_series is None:
             grouped_cancellation = cancellation_carried_by(
@@ -3147,7 +3484,7 @@ async def _await_task_handler(
             ) from grouped_failure
         raise
     except asyncio.CancelledError as owner_cancellation:
-        if process_handback:
+        if process_handback or lease_loss_settled:
             raise
         # A nested continuation has its own supervisor task, but an enclosing
         # handler interrupt cancels only this owner task. Forward it before the
@@ -3348,6 +3685,8 @@ def _heartbeat_during_quiescence(
     lease_authority: _TaskLeaseAuthority,
 ) -> asyncio.Task[_TaskHeartbeatOutcome]:
     lease_authority.keep_renewing_on_cancellation = True
+    if lease_authority.authority_lost is not None:
+        return heartbeat_task
     if (
         heartbeat_task.done()
         and not heartbeat_task.cancelled()
@@ -3406,6 +3745,7 @@ async def _hand_back_at_process_stop(
     settlement: TaskExecutionSettlement,
     dispose_delay_or_timeout: _DisposeDelayOrTimeout,
     stopping: asyncio.CancelledError,
+    cut: HandlerCut,
 ) -> None:
     """Join process handback, retaining cleanup evidence on the process stop.
 
@@ -3436,11 +3776,12 @@ async def _hand_back_at_process_stop(
             cancellation=cancellation,
             settlement=settlement,
             dispose_delay_or_timeout=dispose_delay_or_timeout,
+            cut=cut,
         )
     finally:
         await recorded
     try:
-        current = await task_store.load_task(task.id)
+        current = await worker_store_call(task_store, task_store.load_task(task.id))
     except Exception as error:
         _attach_task_worker_secondary_failure(
             stopping, error, label="Process stop readback failures"
@@ -3477,6 +3818,69 @@ async def _hand_back_at_process_stop(
         )
 
 
+class _TaskClaimState(StrEnum):
+    """What a task's row says about one worker's claim on it."""
+
+    #: The claim still owns the task: its worker settles it.
+    OWNED = "owned"
+    #: The task ended or was held under this claim. Nobody else has it, so the handler may
+    #: finish its cleanup, and nothing is left to settle.
+    ENDED = "ended"
+    #: The task was given back or claimed again since. Nothing in it is this worker's.
+    HANDED_OVER = "handed_over"
+
+
+def _task_claim_state(
+    task: Task, worker_id: str, lease_authority: _TaskLeaseAuthority
+) -> _TaskClaimState:
+    """Whether this claim still owns ``task``. The lease's time isn't looked at: the store
+    checks that when the worker settles."""
+
+    if task.claim_generation != lease_authority.claim_generation:
+        return _TaskClaimState.HANDED_OVER
+    if task.status in _TERMINAL_TASK_STATUSES | _HELD_TASK_STATUSES:
+        return _TaskClaimState.ENDED
+    if task.worker_id != worker_id:
+        return _TaskClaimState.HANDED_OVER
+    return _TaskClaimState.OWNED
+
+
+async def _claim_ended_since_heartbeat(
+    task_store: TaskStore,
+    worker_id: str,
+    handler_task: asyncio.Future[Any],
+    lease_authority: _TaskLeaseAuthority,
+    lease_seconds: int,
+) -> bool:
+    """Whether a running handler's task has ended or was held under this claim.
+
+    The handler can settle its task and then clean up, and only the next heartbeat would
+    see that. A store that doesn't answer within one heartbeat proves nothing: the
+    handler is then stopped as one that is still at work.
+    """
+
+    assert lease_authority.task_id is not None
+    read = asyncio.create_task(task_store.load_task(lease_authority.task_id))
+    try:
+        await asyncio.wait(
+            {read, handler_task},
+            timeout=lease_heartbeat_interval(
+                lease_seconds, maximum_s=_MAX_TASK_HEARTBEAT_INTERVAL_S
+            ),
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+    finally:
+        if not read.done():
+            _retain_abandoned_task_lease_operation(read)
+    if not read.done() or read.cancelled() or read.exception() is not None:
+        return False
+    current = read.result()
+    return (
+        current is not None
+        and _task_claim_state(current, worker_id, lease_authority) is _TaskClaimState.ENDED
+    )
+
+
 async def _restart_task_handler_after_shutdown(
     task_store: TaskStore,
     task: Task,
@@ -3491,6 +3895,7 @@ async def _restart_task_handler_after_shutdown(
     cancellation: _TaskCancellationDelivery,
     settlement: TaskExecutionSettlement,
     dispose_delay_or_timeout: _DisposeDelayOrTimeout,
+    cut: HandlerCut | None = None,
 ) -> None:
     """Join a restartable root on shutdown, then settle its timeout, delay or restart.
 
@@ -3504,7 +3909,8 @@ async def _restart_task_handler_after_shutdown(
     ``restart_task``. That last write is not covered by renewal: if storage is
     slow enough for the lease to lapse, reclaim or owner-loss settlement can
     turn the intended restart into a cancellation, so ``restartable=True`` does
-    not guarantee a requeue after every shutdown.
+    not guarantee a requeue after every shutdown. A run that the handler left to the next
+    process (``cut``) keeps the task: it is parked on that run instead.
     """
     heartbeat_task = _heartbeat_during_quiescence(
         task_store,
@@ -3533,7 +3939,8 @@ async def _restart_task_handler_after_shutdown(
         if stopped and ordinary_exit and not timed_out and limit is not None and limit.expired:
             refusal, _, _, timeout = _classify_handler_exit(cancellation.app, limit, result, error)
             timed_out = timeout and not refusal
-        if delay is not None or timed_out:
+        left = None if cut is None else cut.left
+        if left is None and (delay is not None or timed_out):
             try:
                 await dispose_delay_or_timeout(delay, error)
             finally:
@@ -3548,19 +3955,30 @@ async def _restart_task_handler_after_shutdown(
         stop_heartbeat.set()
         await heartbeat_task
         async with lease_authority.lock:
-            current = await task_store.load_task(task.id)
+            current = await worker_store_call(task_store, task_store.load_task(task.id))
             if current is None:
                 raise TaskClaimLost("Restartable task disappeared during shutdown.")
-            if current.status in _TERMINAL_TASK_STATUSES:
+            claim = _task_claim_state(current, worker_id, lease_authority)
+            if claim is not _TaskClaimState.OWNED:
                 return
             if not _task_cancellation_requested(current):
                 try:
-                    await task_store.restart_task(
-                        task.id, worker_id, claim_generation=lease_authority.claim_generation
-                    )
+                    if left is None:
+                        await worker_store_call(
+                            task_store,
+                            task_store.restart_task(
+                                task.id,
+                                worker_id,
+                                claim_generation=lease_authority.claim_generation,
+                            ),
+                        )
+                    else:
+                        await _park_left_run(
+                            cancellation.app, task_store, current, lease_authority, left
+                        )
                     return
-                except TaskTerminalizationConflict:
-                    current = await task_store.load_task(task.id)
+                except (TaskTerminalizationConflict, TaskInterruptedHandoffConflict):
+                    current = await worker_store_call(task_store, task_store.load_task(task.id))
                     if (
                         current is None
                         or not _task_cancellation_requested(current)
@@ -3580,18 +3998,30 @@ async def _restart_task_handler_after_shutdown(
         # Lease renewal continues until cancellation cleanup has fully joined.
         # A handler suppressing cancellation retains ownership until it returns.
         # A terminal heartbeat rules out a restart, but cleanup may still be live.
-        terminal_heartbeat = (
-            heartbeat_task.done()
-            and not heartbeat_task.cancelled()
-            and heartbeat_task.exception() is None
-            and heartbeat_task.result() is _TaskHeartbeatOutcome.TERMINAL
+        def heartbeat_saw_the_end() -> bool:
+            return (
+                heartbeat_task.done()
+                and not heartbeat_task.cancelled()
+                and heartbeat_task.exception() is None
+                and heartbeat_task.result() is _TaskHeartbeatOutcome.TERMINAL
+            )
+
+        claim_ended = heartbeat_saw_the_end() or (
+            not handler_task.done()
+            and (
+                await _claim_ended_since_heartbeat(
+                    task_store, worker_id, handler_task, lease_authority, lease_seconds
+                )
+                # The heartbeat may have seen it while that read waited or failed.
+                or heartbeat_saw_the_end()
+            )
         )
         # The callback can finish or its timer can fire while cleanup is queued.
         # Only a shutdown interrupt replaces the timer. Post-terminal cleanup
         # still needs its deadline, and a finished callback may be acknowledging.
         stopped = _deferrable_root(task) and cancellation.stopped_before_interrupt()
-        if not terminal_heartbeat and not handler_task.done() and cancellation.may_interrupt():
-            interrupted = cancel_owned_task(handler_task)
+        if not claim_ended and not handler_task.done() and cancellation.may_interrupt():
+            interrupted = cancel_owned_task(handler_task) if cut is None else cut.cancel()
             if interrupted and cancellation.time_limit is not None:
                 cancellation.time_limit._disarm_cancellation()
         handler_failure: BaseException | None = None
@@ -3621,6 +4051,35 @@ async def _restart_task_handler_after_shutdown(
         )
     restore_task_cancellation_requests(
         outcome.cancellation_requests_consumed, cancellation=owner_cancellation
+    )
+
+
+async def _park_left_run(
+    app: CayuApp,
+    task_store: TaskStore,
+    task: Task,
+    lease_authority: _TaskLeaseAuthority,
+    left: tuple[TaskParkedWait, int],
+) -> None:
+    """Hand the task off to the run that a stopping worker's handler left behind."""
+
+    assert lease_authority.worker_id is not None and lease_authority.claim_generation is not None
+    assert task.session_id is not None and task.session_instance_id is not None
+    wait, session_run_epoch = left
+    await _settle_interrupted_task_handoff_with_retry(
+        app,
+        task_store,
+        claim_interrupted_task_handoff_request(
+            task_id=task.id,
+            worker_id=lease_authority.worker_id,
+            claim_generation=lease_authority.claim_generation,
+            prior_handoff_id=lease_authority.handoff_id,
+            session_id=task.session_id,
+            session_instance_id=task.session_instance_id,
+            session_run_epoch=session_run_epoch,
+            parked=wait,
+        ),
+        recover_expired=False,
     )
 
 
@@ -3660,15 +4119,40 @@ async def _raise_task_retry_owner_cancellation(
                 and heartbeat_outcome is _TaskHeartbeatOutcome.ELAPSED
                 and not handler_task.done()
             ):
-                quiescence = await _quiesce_task_retry_handler_before_terminalization(
-                    task_store,
-                    task.id,
-                    worker_id,
-                    lease_seconds,
-                    handler_task,
-                    cancellation_baseline=0,
-                    lease_authority=lease_authority,
-                )
+                try:
+                    quiescence = await _quiesce_task_retry_handler_before_terminalization(
+                        task_store,
+                        task.id,
+                        worker_id,
+                        lease_seconds,
+                        handler_task,
+                        cancellation_baseline=0,
+                        lease_authority=lease_authority,
+                        worker_loss_cancellation=cancellation,
+                    )
+                except Exception as quiescence_failure:
+                    if lease_authority.authority_lost is not quiescence_failure:
+                        raise
+                    _attach_task_worker_secondary_failure(
+                        owner_cancellation,
+                        quiescence_failure,
+                        label="Task retry owner-cancellation quiescence failures",
+                    )
+                    await _drain_retry_task_handler_under_cancellation_fence(
+                        task_store,
+                        task,
+                        worker_id,
+                        handler_task,
+                        heartbeat_task,
+                        stop_heartbeat,
+                        lease_authority=lease_authority,
+                        lease_seconds=lease_seconds,
+                        cancellation_baseline=cancellation_baseline,
+                        cancellation_error={"code": "task_worker_owner_cancelled"},
+                        primary_failure=owner_cancellation,
+                        cancellation=cancellation,
+                    )
+                    return
                 receipt = await _enforce_task_retry_deadline_with_retry(
                     task_store,
                     task,
@@ -3824,14 +4308,17 @@ async def _raise_task_retry_owner_cancellation(
             )
         else:
             try:
-                await task_store.release_task(
-                    task.id,
-                    worker_id,
-                    claim_generation=lease_authority.claim_generation,
+                await worker_store_call(
+                    task_store,
+                    task_store.release_task(
+                        task.id,
+                        worker_id,
+                        claim_generation=lease_authority.claim_generation,
+                    ),
                 )
             except TaskTerminalizationConflict:
                 # Cancellation may commit after the last heartbeat but before release.
-                current = await task_store.load_task(task.id)
+                current = await worker_store_call(task_store, task_store.load_task(task.id))
                 if current is None:
                     raise
                 requested_cancellation = _task_retry_requested_cancellation_settlement(
@@ -4116,8 +4603,14 @@ async def _drain_ordinary_task_handler_under_cancellation_fence(
     owner_cancellation: asyncio.CancelledError | None = None,
     cancellation: _TaskCancellationDelivery | None = None,
     dispose_delay_or_timeout: _DisposeDelayOrTimeout | None = None,
-) -> None:
-    """Fence an ordinary task durably until its handler is positively quiescent."""
+    restart_after_worker_loss: bool = False,
+    max_abandoned_restarts: int = DEFAULT_MAX_ABANDONED_RESTARTS,
+) -> Task | None:
+    """Fence an ordinary task durably until its handler is positively quiescent.
+
+    Returns the cancelled task when this worker settled it at its restart cap so the
+    caller can invoke ``on_restart_limit_reached`` outside the cancellation shield.
+    """
 
     heartbeat_task = _heartbeat_during_quiescence(
         task_store,
@@ -4128,8 +4621,10 @@ async def _drain_ordinary_task_handler_under_cancellation_fence(
         stop_heartbeat,
         lease_authority=lease_authority,
     )
+    restart_limit_cancelled: Task | None = None
 
     async def cleanup() -> None:
+        nonlocal restart_limit_cancelled
         failures: list[BaseException] = []
         requested: Task | None = None
         try:
@@ -4174,6 +4669,32 @@ async def _drain_ordinary_task_handler_under_cancellation_fence(
                     and (limit.cancelled or (delay is not None and limit.expired))
                 ):
                     await dispose_delay_or_timeout(delay, None)
+                elif (
+                    restart_after_worker_loss
+                    and task.restartable
+                    and task.interrupted_handoff_id is None
+                    and (limit is None or not limit.cancelled)
+                ):
+                    (
+                        handled,
+                        restart_limit_cancelled,
+                    ) = await _try_restart_ordinary_task_after_worker_loss(
+                        task_store,
+                        task.id,
+                        worker_id,
+                        claim_generation=lease_authority.claim_generation,
+                        max_restarts=max_abandoned_restarts,
+                        original=task if _deferrable_root(task) else None,
+                        redact=lease_authority.redact,
+                    )
+                    if not handled:
+                        await _settle_ordinary_task_cancellation_after_quiescence(
+                            task_store,
+                            task.id,
+                            worker_id,
+                            claim_generation=lease_authority.claim_generation,
+                            original=task if _deferrable_root(task) else None,
+                        )
                 else:
                     await _settle_ordinary_task_cancellation_after_quiescence(
                         task_store,
@@ -4239,7 +4760,7 @@ async def _drain_ordinary_task_handler_under_cancellation_fence(
         )
         if owner_cancellation is None:
             raise delivered_cancellation from exception_cause(delivered_cancellation)
-        return
+        return None
 
     if cleanup_failure is not None:
         _attach_task_worker_secondary_failure(
@@ -4247,6 +4768,7 @@ async def _drain_ordinary_task_handler_under_cancellation_fence(
             cleanup_failure,
             label="Task-worker cancellation-fence cleanup failures",
         )
+    return restart_limit_cancelled
 
 
 async def _request_task_cancellation_fence(
@@ -4264,7 +4786,7 @@ async def _request_task_cancellation_fence(
         raise TaskClaimLost("Task cancellation fence requires the claim's generation.")
     async with lease_authority.lock:
         while True:
-            current = await task_store.load_task(task.id)
+            current = await worker_store_call(task_store, task_store.load_task(task.id))
             if current is None:
                 raise TaskClaimLost("Task cancellation fence target no longer exists.")
             if current.status in _TERMINAL_TASK_STATUSES:
@@ -4278,11 +4800,14 @@ async def _request_task_cancellation_fence(
             if _task_cancellation_requested(current) or _task_retry_cancellation_requested(current):
                 return current
             try:
-                requested = await task_store.request_claimed_task_cancellation(
-                    task.id,
-                    worker_id,
-                    error=cancellation_error,
-                    claim_generation=claim_generation,
+                requested = await worker_store_call(
+                    task_store,
+                    task_store.request_claimed_task_cancellation(
+                        task.id,
+                        worker_id,
+                        error=cancellation_error,
+                        claim_generation=claim_generation,
+                    ),
                 )
             except (GeneratorExit, KeyboardInterrupt, SystemExit):
                 raise
@@ -4293,7 +4818,7 @@ async def _request_task_cancellation_fence(
                 ):
                     raise
                 try:
-                    current = await task_store.load_task(task.id)
+                    current = await worker_store_call(task_store, task_store.load_task(task.id))
                 except (GeneratorExit, KeyboardInterrupt, SystemExit):
                     raise
                 except BaseException as reconciliation_failure:
@@ -4336,6 +4861,198 @@ async def _request_task_cancellation_fence(
             await asyncio.sleep(0.05)
 
 
+async def _try_restart_ordinary_task_after_worker_loss(
+    task_store: TaskStore,
+    task_id: str,
+    worker_id: str,
+    *,
+    claim_generation: int,
+    max_restarts: int,
+    original: Task | None = None,
+    redact: Callable[[str], str] | None = None,
+) -> tuple[bool, Task | None]:
+    """Requeue a restartable task after this worker lost its lease and joined its handler.
+
+    Returns ``(handled, restart_limit_cancelled)``: ``handled`` is ``True`` when the task
+    was restarted, cancelled at its restart cap, or is no longer held by this claim's drain,
+    and ``False`` when the caller should fall back to ordinary cancellation settlement.
+    ``restart_limit_cancelled`` is the committed cancelled task when the restart cap was hit.
+    """
+    if type(task_store).restart_abandoned_task is TaskStore.restart_abandoned_task:
+        return False, None
+    for _attempt in range(2):
+        current = await _load_disposition_task(task_store, task_id, original)
+        if (
+            current is None
+            or current.status in _TERMINAL_TASK_STATUSES
+            or not _cancellation_drain_holds(
+                current, worker_id=worker_id, claim_generation=claim_generation
+            )
+        ):
+            return True, None
+        if (
+            (original is not None and not _root_drain_holds(current, original))
+            or current.lease_expires_at is None
+            or not fenced_by_worker_loss(current)
+            or not current.restartable
+            or current.session_id is not None
+            or current.interrupted_handoff_id is not None
+            or current.retry_series is not None
+        ):
+            return False, None
+        terminalization = _task_cancellation_terminalization_request(
+            current, worker_id=worker_id, claim_generation=current.claim_generation
+        )
+        if terminalization is None:
+            return False, None
+        evidence_identity = canonical_durable_json_bytes(
+            {
+                "schema": "cayu.task-worker-quiescence-restart.v1",
+                "task_id": current.id,
+                "worker_id": worker_id,
+                "claim_generation": current.claim_generation,
+                "lease_expires_at": current.lease_expires_at.isoformat(),
+                "cancellation_idempotency_key": terminalization.idempotency_key,
+            },
+            "task_worker_quiescence_restart",
+        )
+        evidence_sha256 = sha256(evidence_identity).hexdigest()
+        request = AbandonedTaskRestartRequest(
+            task_id=current.id,
+            original_worker_id=worker_id,
+            original_lease_expires_at=current.lease_expires_at,
+            claim_generation=(
+                claim_generation if current.claim_generation == claim_generation else None
+            ),
+            validator_id="cayu.task-worker",
+            validator_version="1",
+            evidence_id=f"task-worker-quiescence:{evidence_sha256}",
+            max_restarts=max_restarts,
+        )
+        try:
+            await _retry_ambiguous_recovery(partial(task_store.restart_abandoned_task, request))
+            return True, None
+        except TaskClaimLost:
+            if current.claim_generation != claim_generation:
+                return False, None
+            # Reclaim may have fenced our claim (advancing generation to G+1) while we read it.
+            continue
+        except TaskRestartLimitReached as exc:
+            logged_task_id = current.id if redact is None else redact(current.id)
+            logger.warning(
+                "Task %s was already restarted %d time(s) after worker loss, its limit, "
+                "so it is settled as cancelled.",
+                logged_task_id,
+                exc.restarts,
+            )
+            return await _settle_restart_limit_cancellation_after_quiescence(
+                task_store,
+                task_id,
+                worker_id,
+                claim_generation=claim_generation,
+                max_restarts=exc.max_restarts,
+                original=original,
+            )
+        except (TaskTerminalizationConflict, WorkAttemptExecutionClaimLost, NotImplementedError):
+            return False, None
+    return False, None
+
+
+async def _settle_restart_limit_cancellation_after_quiescence(
+    task_store: TaskStore,
+    task_id: str,
+    worker_id: str,
+    *,
+    claim_generation: int,
+    max_restarts: int,
+    original: Task | None = None,
+) -> tuple[bool, Task | None]:
+    """Cancel a fenced claim that reached its restart cap and return the settled task."""
+
+    for _attempt in range(2):
+        current = await _load_disposition_task(task_store, task_id, original)
+        if (
+            current is None
+            or current.status in _TERMINAL_TASK_STATUSES
+            or not _cancellation_drain_holds(
+                current, worker_id=worker_id, claim_generation=claim_generation
+            )
+        ):
+            return True, None
+        if (
+            (original is not None and not _root_drain_holds(current, original))
+            or current.lease_expires_at is None
+            or not fenced_by_worker_loss(current)
+        ):
+            return False, None
+        terminalization = _task_cancellation_terminalization_request(
+            current, worker_id=worker_id, claim_generation=current.claim_generation
+        )
+        if terminalization is None:
+            return False, None
+        evidence_identity = canonical_durable_json_bytes(
+            {
+                "schema": "cayu.task-worker-quiescence-restart-limit.v1",
+                "task_id": current.id,
+                "worker_id": worker_id,
+                "claim_generation": current.claim_generation,
+                "lease_expires_at": current.lease_expires_at.isoformat(),
+                "cancellation_idempotency_key": terminalization.idempotency_key,
+                "max_restarts": max_restarts,
+            },
+            "task_worker_quiescence_restart_limit",
+        )
+        evidence_sha256 = sha256(evidence_identity).hexdigest()
+        request = _owner_lost_cancellation_request(
+            current,
+            worker_id,
+            cancellation_idempotency_key=terminalization.idempotency_key,
+            reconciliation_idempotency_key=(
+                f"task-worker-quiescence-restart-limit:v1:{evidence_sha256}"
+            ),
+            reconciled_by=ResolutionActor(
+                subject="cayu:task-worker-quiescence",
+                source=ResolutionActorSource.SYSTEM,
+            ),
+            validator_id="cayu.task-worker",
+            validator_version="1",
+            evidence_id=(
+                f"{RESTART_LIMIT_EVIDENCE_PREFIX}{max_restarts}:"
+                f"task-worker-quiescence:{evidence_sha256}"
+            ),
+            evidence_sha256=evidence_sha256,
+            claim_generation=(
+                claim_generation if current.claim_generation == claim_generation else None
+            ),
+        )
+        try:
+            reconcile = (
+                partial(task_store.reconcile_task_cancellation, request)
+                if original is None
+                else partial(task_store._reconcile_task_cancellation, request, observed=original)
+            )
+            result = await _retry_ambiguous_recovery(reconcile)
+        except (TaskClaimLost, TaskTerminalizationConflict) as exc:
+            if isinstance(exc, _LocalExecutionAttemptBlocked):
+                return False, None
+            if current.claim_generation != claim_generation:
+                return False, None
+            # Reclaim may have fenced our claim (advancing generation to G+1) while we read it.
+            continue
+        settled = result.task
+        notify = (
+            settled
+            if (
+                settled.status is TaskStatus.CANCELLED
+                and cancelled_at_restart_limit(settled)
+                and fenced_by_worker_loss(settled)
+            )
+            else None
+        )
+        return True, notify
+    return False, None
+
+
 async def _settle_ordinary_task_cancellation_after_quiescence(
     task_store: TaskStore,
     task_id: str,
@@ -4374,8 +5091,11 @@ async def _settle_ordinary_task_cancellation_after_quiescence(
                 "Ordinary task drain lost its durable cancellation request."
             )
         try:
-            await _terminalize_claimed_task_or_detect_peer_winner(
-                task_store, terminalization, deferred=original is not None
+            await worker_store_call(
+                task_store,
+                _terminalize_claimed_task_or_detect_peer_winner(
+                    task_store, terminalization, deferred=original is not None
+                ),
             )
             return
         except DeferralRecoveryPending:
@@ -4425,7 +5145,7 @@ async def _settle_ordinary_task_cancellation_after_quiescence(
         evidence_sha256=evidence_sha256,
     )
     if original is None:
-        await task_store.reconcile_task_cancellation(request)
+        await worker_store_call(task_store, task_store.reconcile_task_cancellation(request))
         return
     await _retry_ambiguous_recovery(
         lambda: task_store._reconcile_task_cancellation(request, observed=original)
@@ -4437,7 +5157,7 @@ async def _load_disposition_task(
 ) -> Task | None:
     """Retry a transient read only for the joined root's guarded disposition."""
     if original is None:
-        return await task_store.load_task(task_id)
+        return await worker_store_call(task_store, task_store.load_task(task_id))
     return await _retry_ambiguous_recovery(lambda: task_store.load_task(task_id))
 
 
@@ -4471,6 +5191,7 @@ def _owner_lost_cancellation_request(
     outcome: TaskCancellationReconciliationOutcome = (
         TaskCancellationReconciliationOutcome.QUIESCENT
     ),
+    claim_generation: int | None = None,
 ) -> TaskCancellationReconciliationRequest:
     """Build the exact owner-lost reconciliation for a cancellation-fenced task's claim."""
 
@@ -4504,15 +5225,20 @@ def _owner_lost_cancellation_request(
     # Both values are stamped by the task store.  Worker wall time must not
     # decide whether an owner-lost reconciliation is accepted by a differently
     # clocked durable store.
-    quiescence_validated_at = max(
-        cancellation_requested_at,
-        current.lease_expires_at,
+    quiescence_validated_at = (
+        cancellation_requested_at
+        if claim_generation is not None
+        else max(
+            cancellation_requested_at,
+            current.lease_expires_at,
+        )
     )
     return TaskCancellationReconciliationRequest(
         task_id=current.id,
         original_worker_id=worker_id,
         original_handoff_id=current.interrupted_handoff_id,
         original_lease_expires_at=current.lease_expires_at,
+        claim_generation=claim_generation,
         cancellation_requested_at=cancellation_requested_at,
         cancellation_idempotency_key=cancellation_idempotency_key,
         reconciliation_idempotency_key=reconciliation_idempotency_key,
@@ -4556,7 +5282,7 @@ async def _settle_retry_task_cancellation_after_quiescence(
         receipt = None
     if receipt is not None:
         return
-    current = await task_store.load_task(task_id)
+    current = await worker_store_call(task_store, task_store.load_task(task_id))
     if current is None or current.status in {
         TaskStatus.COMPLETED,
         TaskStatus.FAILED,
@@ -4593,35 +5319,40 @@ async def _settle_retry_task_cancellation_after_quiescence(
     # Reconciliation is eligible only after this store-owned lease expiry. Use
     # durable task time for the evidence boundary rather than worker wall time.
     validated_at = max(event.occurred_at, current.lease_expires_at)
-    await task_store.reconcile_task_retry_cancellation(
-        TaskRetryCancellationReconciliationRequest(
-            task_id=current.id,
-            series_id=series.series_id,
-            attempt=series.attempt,
-            causal_budget_id=series.causal_budget_id,
-            original_worker_id=worker_id,
-            original_lease_expires_at=current.lease_expires_at,
-            cancellation_requested_at=event.occurred_at,
-            cancellation_idempotency_key=payload["settlement_idempotency_key"],
-            reconciliation_idempotency_key=(f"task-worker-retry-quiescence:v1:{evidence_sha256}"),
-            reconciliation_requested_at=validated_at,
-            reconciled_by=ResolutionActor(
-                subject="cayu:task-worker-retry-quiescence",
-                source=ResolutionActorSource.SYSTEM,
-            ),
-            evidence=TaskRetryCancellationReconciliationEvidence(
-                outcome=TaskRetryCancellationReconciliationOutcome.QUIESCENT,
-                validator_id="cayu.task-worker",
-                validator_version="1",
-                evidence_id=f"task-worker-retry-quiescence:{evidence_sha256}",
-                evidence_sha256=evidence_sha256,
-                validated_at=validated_at,
-                execution_profile_fingerprint=execution_profile_fingerprint,
-                effect_fingerprint=effect_fingerprint,
-            ),
-            expected_execution_profile_fingerprint=execution_profile_fingerprint,
-            expected_effect_fingerprint=effect_fingerprint,
-        )
+    await worker_store_call(
+        task_store,
+        task_store.reconcile_task_retry_cancellation(
+            TaskRetryCancellationReconciliationRequest(
+                task_id=current.id,
+                series_id=series.series_id,
+                attempt=series.attempt,
+                causal_budget_id=series.causal_budget_id,
+                original_worker_id=worker_id,
+                original_lease_expires_at=current.lease_expires_at,
+                cancellation_requested_at=event.occurred_at,
+                cancellation_idempotency_key=payload["settlement_idempotency_key"],
+                reconciliation_idempotency_key=(
+                    f"task-worker-retry-quiescence:v1:{evidence_sha256}"
+                ),
+                reconciliation_requested_at=validated_at,
+                reconciled_by=ResolutionActor(
+                    subject="cayu:task-worker-retry-quiescence",
+                    source=ResolutionActorSource.SYSTEM,
+                ),
+                evidence=TaskRetryCancellationReconciliationEvidence(
+                    outcome=TaskRetryCancellationReconciliationOutcome.QUIESCENT,
+                    validator_id="cayu.task-worker",
+                    validator_version="1",
+                    evidence_id=f"task-worker-retry-quiescence:{evidence_sha256}",
+                    evidence_sha256=evidence_sha256,
+                    validated_at=validated_at,
+                    execution_profile_fingerprint=execution_profile_fingerprint,
+                    effect_fingerprint=effect_fingerprint,
+                ),
+                expected_execution_profile_fingerprint=execution_profile_fingerprint,
+                expected_effect_fingerprint=effect_fingerprint,
+            )
+        ),
     )
 
 
@@ -4645,12 +5376,18 @@ def _ask_task_handler_to_stop(
     def interrupt_handler() -> bool:
         # Cancel once, as the handler time limit does. A handler
         # that resists keeps the claim until it returns.
-        if not handler_task.done() and cancellation.may_interrupt():
+        if (
+            not handler_task.done()
+            and not cancellation.interrupted
+            and cancellation.may_interrupt()
+        ):
             # This stop owns the interrupt; a later hard deadline
             # must not cancel the same handler again during cleanup.
             if cancellation.time_limit is not None:
                 cancellation.time_limit._disarm_cancellation()
-            return cancel_owned_task(handler_task)
+            if cancel_owned_task(handler_task):
+                cancellation.interrupted = True
+                return True
         return False
 
     interrupted = False
@@ -4671,6 +5408,25 @@ def _ask_task_handler_to_stop(
     return asyncio.get_running_loop().call_later(cancellation.interrupt_after_s, interrupt_handler)
 
 
+def _extract_drain_heartbeat_failure(
+    drain_heartbeat: asyncio.Task[_TaskHeartbeatOutcome],
+    *,
+    cancellation_baseline: int,
+) -> BaseException | None:
+    """Return a lease-maintenance failure from a finished drain heartbeat task."""
+
+    if drain_heartbeat.cancelled():
+        return asyncio.CancelledError("Task lease drain heartbeat was cancelled unexpectedly.")
+    exc = drain_heartbeat.exception()
+    if exc is None:
+        return None
+    if not isinstance(exc, Exception):
+        run_exit = classify_run_exit(exc, cancellation_baseline=cancellation_baseline)
+        if run_exit.kind is not RunExitKind.FAILED:
+            raise exc
+    return exc
+
+
 async def _quiesce_task_retry_handler_before_terminalization(
     task_store: TaskStore,
     task_id: str,
@@ -4681,20 +5437,24 @@ async def _quiesce_task_retry_handler_before_terminalization(
     lease_authority: _TaskLeaseAuthority,
     *,
     cancellation: _TaskCancellationDelivery | None = None,
+    worker_loss_cancellation: _TaskCancellationDelivery | None = None,
 ) -> _TaskRetryQuiescence:
     """Retain the claim until the handler settles.
 
     With ``cancellation``, the handler is first told that its task was asked to
     stop and, unless the worker opted out, cancelled once the grace period
-    passes. The claim is still retained until the handler is actually done.
+    passes. The claim is still retained through ``_heartbeat_until`` until the
+    handler is actually done; if lease authority is lost while draining, no
+    further renewals are attempted and the handler is interrupted immediately
+    unless the worker opted out of cancellation interrupts.
     """
 
-    interval = min(lease_seconds / 3, 1.0)
     owner_task = asyncio.current_task()
     if owner_task is None:  # pragma: no cover - coroutine execution invariant
         raise RuntimeError("Task retry handler quiescence requires an owning task.")
     owner_cancellation: asyncio.CancelledError | None = None
     lease_maintenance_failure: BaseException | None = None
+    loss_cancellation = cancellation if cancellation is not None else worker_loss_cancellation
     interrupt_handle = (
         None
         if cancellation is None
@@ -4702,44 +5462,119 @@ async def _quiesce_task_retry_handler_before_terminalization(
             cancellation, handler_task, worker_loss=lease_authority.cancelled_by_worker_loss
         )
     )
+    stop_drain_heartbeat = asyncio.Event()
+    drain_heartbeat: asyncio.Task[_TaskHeartbeatOutcome] | None = None
+    drain_heartbeat_observed = False
+    worker_loss_interrupted = False
+    if not handler_task.done():
+        lease_authority.keep_renewing_on_cancellation = True
+        drain_heartbeat = asyncio.create_task(
+            _heartbeat_until(
+                task_store,
+                task_id,
+                worker_id,
+                lease_seconds,
+                stop_drain_heartbeat,
+                lease_authority=lease_authority,
+                claim_deadline_monotonic=lease_authority.deadline_monotonic,
+            )
+        )
+    quiesced = False
     try:
         while not handler_task.done():
+            waiters: tuple[asyncio.Future[Any], ...] = (
+                (handler_task,)
+                if drain_heartbeat is None or drain_heartbeat_observed
+                else (handler_task, drain_heartbeat)
+            )
+            wait_timeout: float | None = None
+            if (
+                lease_maintenance_failure is not None
+                and not worker_loss_interrupted
+                and lease_authority.deadline_monotonic is not None
+            ):
+                wait_timeout = max(0.0, lease_authority.deadline_monotonic - monotonic())
             try:
-                completed, _pending = await asyncio.wait((handler_task,), timeout=interval)
-                if handler_task in completed:
-                    break
-                renewal_started = monotonic()
-                renewed = await task_store.heartbeat(
-                    task_id,
-                    worker_id,
-                    claim_generation=lease_authority.claim_generation,
-                    extend_seconds=lease_seconds,
+                await asyncio.wait(
+                    waiters,
+                    timeout=wait_timeout,
+                    return_when=asyncio.FIRST_COMPLETED,
                 )
-                lease_authority.lease_expires_at = _require_task_lease_expires_at(renewed)
-                lease_authority.deadline_monotonic = _conservative_task_lease_deadline(
-                    renewal_started, lease_seconds
-                )
-                # A successful renewal recovers the transient maintenance failure.
-                lease_maintenance_failure = None
             except asyncio.CancelledError as exc:
                 if owner_task.cancelling() <= cancellation_baseline:
                     if lease_maintenance_failure is None:
                         lease_maintenance_failure = exc
                 elif owner_cancellation is None:
                     owner_cancellation = exc
-            except Exception as exc:
-                if lease_maintenance_failure is None:
-                    lease_maintenance_failure = exc
-            except BaseException as exc:
-                run_exit = classify_run_exit(exc, cancellation_baseline=cancellation_baseline)
-                if run_exit.kind is not RunExitKind.FAILED:
-                    # The durable cancellation request keeps replacement disabled.
-                    raise
-                if lease_maintenance_failure is None:
-                    lease_maintenance_failure = exc
+            if (
+                drain_heartbeat is not None
+                and not drain_heartbeat_observed
+                and drain_heartbeat.done()
+            ):
+                drain_heartbeat_observed = True
+                drain_failure = _extract_drain_heartbeat_failure(
+                    drain_heartbeat,
+                    cancellation_baseline=cancellation_baseline,
+                )
+                if drain_failure is not None and lease_maintenance_failure is None:
+                    lease_maintenance_failure = drain_failure
+            if (
+                lease_maintenance_failure is not None
+                and not worker_loss_interrupted
+                and not handler_task.done()
+                and (
+                    isinstance(lease_maintenance_failure, TaskClaimLost)
+                    or lease_authority.deadline_monotonic is None
+                    or monotonic() >= lease_authority.deadline_monotonic
+                )
+            ):
+                worker_loss_interrupted = True
+                if interrupt_handle is not None:
+                    interrupt_handle.cancel()
+                    interrupt_handle = None
+                if loss_cancellation is not None:
+                    _ask_task_handler_to_stop(
+                        loss_cancellation,
+                        handler_task,
+                        immediately=True,
+                        worker_loss=True,
+                    )
+        quiesced = True
     finally:
         if interrupt_handle is not None:
             interrupt_handle.cancel()
+        if drain_heartbeat is not None:
+            stop_drain_heartbeat.set()
+            we_cancelled_drain = False
+            if not quiesced and not drain_heartbeat.done():
+                we_cancelled_drain = True
+                drain_heartbeat.cancel()
+            drain_outcome, drain_cancellation = await await_task_resisting_cancellation(
+                drain_heartbeat
+            )
+            if drain_cancellation is not None:
+                if owner_task.cancelling() <= cancellation_baseline:
+                    if lease_maintenance_failure is None:
+                        lease_maintenance_failure = drain_cancellation
+                elif owner_cancellation is None:
+                    owner_cancellation = drain_cancellation
+            if not drain_heartbeat_observed and drain_outcome.error is not None:
+                if isinstance(drain_outcome.error, asyncio.CancelledError) and we_cancelled_drain:
+                    pass
+                elif isinstance(drain_outcome.error, asyncio.CancelledError):
+                    if lease_maintenance_failure is None:
+                        lease_maintenance_failure = drain_outcome.error
+                elif not isinstance(drain_outcome.error, Exception):
+                    run_exit = classify_run_exit(
+                        drain_outcome.error,
+                        cancellation_baseline=cancellation_baseline,
+                    )
+                    if run_exit.kind is not RunExitKind.FAILED:
+                        raise drain_outcome.error
+                    if lease_maintenance_failure is None:
+                        lease_maintenance_failure = drain_outcome.error
+                elif lease_maintenance_failure is None:
+                    lease_maintenance_failure = drain_outcome.error
     report: TaskRetryAttemptReport | None = None
     outcome = await capture_awaitable_outcome(lambda: handler_task)
     if outcome.error is not None:
@@ -4753,14 +5588,20 @@ async def _quiesce_task_retry_handler_before_terminalization(
         report = TaskRetryAttemptReport.model_validate(
             outcome.result.model_dump(mode="python", warnings=False)
         )
-    if owner_cancellation is not None:
-        if lease_maintenance_failure is not None and owner_cancellation.__cause__ is None:
-            owner_cancellation.__cause__ = lease_maintenance_failure
-        return _TaskRetryQuiescence(owner_cancellation, report)
+    drain_failure: BaseException | None = None
     if lease_maintenance_failure is not None:
-        raise RuntimeError("Task retry lease maintenance failed while draining.") from (
-            lease_maintenance_failure
-        )
+        if isinstance(lease_maintenance_failure, TaskClaimLost):
+            drain_failure = lease_maintenance_failure
+        else:
+            drain_failure = TaskClaimLost("Task lease maintenance failed while draining.")
+            drain_failure.__cause__ = lease_maintenance_failure
+        lease_authority.authority_lost = drain_failure
+    if owner_cancellation is not None:
+        if drain_failure is not None and owner_cancellation.__cause__ is None:
+            owner_cancellation.__cause__ = drain_failure
+        return _TaskRetryQuiescence(owner_cancellation, report)
+    if drain_failure is not None:
+        raise drain_failure from exception_cause(drain_failure)
     return _TaskRetryQuiescence(None, report)
 
 
@@ -4802,6 +5643,8 @@ async def _handoff_interrupted_session(
     app: CayuApp,
     task_store: TaskStore,
     lease_authority: _TaskLeaseAuthority,
+    *,
+    kept_run: TaskParkedWait | None = None,
 ) -> None:
     """Hand off the session of the claim this callback holds, never a newer one.
 
@@ -4814,7 +5657,7 @@ async def _handoff_interrupted_session(
     worker_id = lease_authority.worker_id
     claim_generation = lease_authority.claim_generation
     assert task_id is not None and worker_id is not None and claim_generation is not None
-    task = await task_store.load_task(task_id)
+    task = await worker_store_call(task_store, task_store.load_task(task_id))
     if task is None or task.status in {
         TaskStatus.COMPLETED,
         TaskStatus.FAILED,
@@ -4861,7 +5704,7 @@ async def _handoff_interrupted_session(
             lease_authority=lease_authority,
         )
         return
-    if session.status is not SessionStatus.INTERRUPTED:
+    if session.status is not SessionStatus.INTERRUPTED and not _continues_in(session, kept_run):
         await _safe_fail(
             app,
             task_store,
@@ -4895,7 +5738,11 @@ async def _handoff_interrupted_session(
         session_id=session.id,
         session_instance_id=session.instance_id,
         session_run_epoch=session.run_epoch,
-        parked=await _session_parked_wait(app, session.id),
+        parked=(
+            kept_run
+            if session.status is SessionStatus.RUNNING
+            else await _session_parked_wait(app, session.id)
+        ),
     )
     try:
         await _settle_interrupted_task_handoff_with_retry(
@@ -4912,7 +5759,7 @@ async def _handoff_interrupted_session(
         # That durable peer winner has already settled this worker's ownership;
         # it must not abort the worker loop.  Non-terminal conflicts remain
         # authoritative and fail closed.
-        current = await task_store.load_task(task_id)
+        current = await worker_store_call(task_store, task_store.load_task(task_id))
         if current is None or current.status in {
             TaskStatus.COMPLETED,
             TaskStatus.FAILED,
@@ -4928,9 +5775,12 @@ async def _handoff_interrupted_session(
             claim_generation=claim_generation,
         )
         if cancellation is not None:
-            await _terminalize_claimed_task_or_detect_peer_winner(
+            await worker_store_call(
                 task_store,
-                cancellation,
+                _terminalize_claimed_task_or_detect_peer_winner(
+                    task_store,
+                    cancellation,
+                ),
             )
             return
         raise
@@ -4955,7 +5805,9 @@ async def _own_claim_ended_task(
     deadline_s = max(float(lease_seconds), _MIN_TASK_DISPOSITION_DEADLINE_S)
     try:
         async with asyncio.timeout(deadline_s):
-            task = await task_store.load_task(lease_authority.task_id)
+            task = await worker_store_call(
+                task_store, task_store.load_task(lease_authority.task_id)
+            )
     except Exception:
         return False
     return (
@@ -5081,8 +5933,11 @@ async def _may_await_continuation(app: CayuApp, task_store: TaskStore, handled: 
                 return False
         else:
             return await _handoff_state(task_store, handled.id) != "parked"
-        owners = await task_store.list_tasks(
-            TaskQuery(session_id=session_id, status=TaskStatus.RUNNING, limit=1)
+        owners = await worker_store_call(
+            task_store,
+            task_store.list_tasks(
+                TaskQuery(session_id=session_id, status=TaskStatus.RUNNING, limit=1)
+            ),
         )
         return bool(owners) and await _handoff_state(task_store, owners[0].id) == "unparked"
     except Exception:
@@ -5094,7 +5949,7 @@ async def _handoff_state(
 ) -> Literal["parked", "unparked"] | None:
     """How a task was handed off for continuation; ``None`` when it was not."""
 
-    task = await task_store.load_task(task_id)
+    task = await worker_store_call(task_store, task_store.load_task(task_id))
     if (
         task is None
         or task.status is not TaskStatus.RUNNING
@@ -5102,8 +5957,9 @@ async def _handoff_state(
         or task.interrupted_handoff_id is None
     ):
         return None
-    receipt = await task_store.load_interrupted_task_handoff_receipt(
-        task.id, task.interrupted_handoff_id
+    receipt = await worker_store_call(
+        task_store,
+        task_store.load_interrupted_task_handoff_receipt(task.id, task.interrupted_handoff_id),
     )
     return "parked" if receipt is not None and receipt.request.parked is not None else "unparked"
 
@@ -5270,9 +6126,12 @@ async def _settle_interrupted_task_handoff_with_retry(
             progress_sequence=progress_sequence,
         )
         try:
-            receipt = await task_store.load_interrupted_task_handoff_receipt(
-                request.task_id,
-                request.handoff_id,
+            receipt = await worker_store_call(
+                task_store,
+                task_store.load_interrupted_task_handoff_receipt(
+                    request.task_id,
+                    request.handoff_id,
+                ),
             )
         except Exception as exc:
             last_failure_diagnostic = app.redact_exception_diagnostic(
@@ -5332,7 +6191,7 @@ async def _settle_interrupted_task_handoff_attempt(
     except TaskInterruptedHandoffConflict:
         if recover_expired:
             raise
-        current = await task_store.load_task(request.task_id)
+        current = await worker_store_call(task_store, task_store.load_task(request.task_id))
         if not _task_still_matches_interrupted_handoff_request(current, request):
             raise
         receipt = await _settle_interrupted_task_handoff_once(
@@ -5514,6 +6373,18 @@ async def _recover_expired_interrupted_task_handoffs(
     # A worker's outage marks a lost task store on these task-store reads only.
     store_outage = _RECOVERY_TASK_STORE_OUTAGE.get()
     store_call = _TaskStoreOutage.passthrough if store_outage is None else store_outage.call
+
+    async def load_session(session_id: str):
+        try:
+            session = await app.session_store.load(session_id)
+        except Exception as exc:
+            if store_outage is not None and store_outage.session_answered:
+                store_outage.marked(exc)
+            raise
+        if store_outage is not None:
+            store_outage.session_answered = True
+        return session
+
     candidates = await store_call(
         lambda: task_store.list_expired_interrupted_task_handoff_candidates(
             after=after,
@@ -5539,7 +6410,7 @@ async def _recover_expired_interrupted_task_handoffs(
         next_after = (task.lease_expires_at, task.id)
         # Snapshot the run before revalidating its task claim. Recovery must
         # fence only this epoch if a replacement starts after the task read.
-        session = await app.session_store.load(task.session_id)
+        session = await load_session(task.session_id)
         if (
             session is None
             or task.session_instance_id is None
@@ -5601,7 +6472,7 @@ async def _recover_expired_interrupted_task_handoffs(
                 else:
                     failed.add(task.id)
                 continue
-            session = await app.session_store.load(task.session_id)
+            session = await load_session(task.session_id)
             if session is None or session.instance_id != task.session_instance_id:
                 continue
         if not _outcome_fences_lost_worker_run(session, task):
@@ -5667,7 +6538,7 @@ async def _recover_expired_interrupted_task_handoffs(
                 recover_expired=True,
             )
         except TaskInterruptedHandoffConflict:
-            current = await task_store.load_task(task.id)
+            current = await worker_store_call(task_store, task_store.load_task(task.id))
             if (
                 current is None
                 or current.status
@@ -5758,7 +6629,7 @@ async def _settle_expired_owner_cancellation(
             evidence_id=evidence_id,
             evidence_sha256=evidence_sha256,
         )
-        await task_store.reconcile_task_cancellation(request)
+        await worker_store_call(task_store, task_store.reconcile_task_cancellation(request))
     except (TaskTerminalizationConflict, TaskClaimLost):
         return False
     else:
@@ -5819,14 +6690,17 @@ async def _run_recovered_interrupted_task_handler(
         bound: dict[str, Any] = (
             {} if expected is None else {"task_id": expected.task_id, "expected": expected}
         )
-        return await task_store.claim_interrupted_task_continuation(
-            worker_id,
-            query,
-            handoff_id=handoff_id,
-            lease_seconds=lease_seconds,
-            after=after,
-            scan_limit=_INTERRUPTED_HANDOFF_RECOVERY_BATCH_SIZE,
-            **bound,
+        return await worker_store_call(
+            task_store,
+            task_store.claim_interrupted_task_continuation(
+                worker_id,
+                query,
+                handoff_id=handoff_id,
+                lease_seconds=lease_seconds,
+                after=after,
+                scan_limit=_INTERRUPTED_HANDOFF_RECOVERY_BATCH_SIZE,
+                **bound,
+            ),
         )
 
     async def claim():
@@ -5839,14 +6713,14 @@ async def _run_recovered_interrupted_task_handler(
             return await claim_once()
 
     claim_outcome = await capture_task_store_operation(
-        claim,
+        lambda: _keep_store_loss_recognizable(claim),
         operation_name="Interrupted-task continuation claim",
         redactor=app._secret_redactor,
         mutation_store=task_store,
         mutation_method_name="claim_interrupted_task_continuation",
     )
     if claim_outcome.failure is not None:
-        failure = claim_outcome.failure
+        failure = mark_store_failure(task_store, claim_outcome.failure)
         del claim_outcome
         raise_task_store_operation_failure(failure)
     page = claim_outcome.result
@@ -5868,6 +6742,9 @@ async def _run_recovered_interrupted_task_handler(
             "Interrupted-task continuation claim returned invalid ownership authority."
         )
 
+    presented = None if expected is None else expected.parked_wait
+    kept_run = presented if presented is not None and presented.kind == "kept_run" else None
+
     async def continue_with_bound(
         owned_app: CayuApp, owned_task: Task, owned_worker_id: str
     ) -> TaskHandlerOutcome | None:
@@ -5880,6 +6757,7 @@ async def _run_recovered_interrupted_task_handler(
             max_unproductive_handoffs=max_unproductive_handoffs,
             apply_unproductive_backoff=apply_unproductive_backoff,
             stop=stop,
+            kept_run=kept_run,
         )
 
     # Session/history reads and backoff can outlast a lease. Supervise the
@@ -5895,6 +6773,7 @@ async def _run_recovered_interrupted_task_handler(
             worker_id,
             lease_seconds,
             recover_interrupted_authority_loss=True,
+            kept_run=kept_run,
             execution_timeout_s=execution_timeout_s,
             execution_grace_s=execution_grace_s,
             interrupt_on_cancel=interrupt_on_cancel,
@@ -5904,6 +6783,24 @@ async def _run_recovered_interrupted_task_handler(
         if metrics is not None:
             metrics.handler_finished()
     return page
+
+
+def _continues_in(session: Session, kept_run: TaskParkedWait | None) -> bool:
+    """Whether a claimed continuation may go on in the session as it is.
+
+    ``kept_run`` is the wait the store's claim has checked against the task's handoff. It
+    names one session instance whose external CLI outlived its worker, and which is therefore
+    still ``running``. No other ``running`` session is ever continued.
+    """
+
+    if session.status is SessionStatus.INTERRUPTED:
+        return kept_run is None
+    return (
+        kept_run is not None
+        and kept_run.wait_id == session.instance_id
+        and session.runtime_name == "external_agent"
+        and session.status is SessionStatus.RUNNING
+    )
 
 
 async def _run_bounded_interrupted_task_handler(
@@ -5916,13 +6813,14 @@ async def _run_bounded_interrupted_task_handler(
     max_unproductive_handoffs: int | None,
     apply_unproductive_backoff: bool = True,
     stop: asyncio.Event | None,
+    kept_run: TaskParkedWait | None = None,
 ) -> TaskHandlerOutcome | None:
     assert task.session_id is not None
     session = await app.session_store.load(task.session_id)
     if (
         session is None
         or session.instance_id != task.session_instance_id
-        or session.status is not SessionStatus.INTERRUPTED
+        or not _continues_in(session, kept_run)
     ):
         logger.warning(
             "Interrupted-task continuation session changed after claim; "
@@ -6153,7 +7051,7 @@ async def _settle_recovered_continuation_authority_loss(
     """Release a still-interrupted continuation or defer it to lease recovery."""
 
     assert lease_authority.task_id is not None
-    current = await task_store.load_task(lease_authority.task_id)
+    current = await worker_store_call(task_store, task_store.load_task(lease_authority.task_id))
     if current is None or current.status in {
         TaskStatus.COMPLETED,
         TaskStatus.FAILED,
@@ -6215,7 +7113,7 @@ async def _settle_pending_runtime_task_failure_owner(
     if pending.task_id != task_id:
         raise TaskClaimLost("Pending runtime task failure is bound to a different task.") from None
 
-    current = await task_store.load_task(task_id)
+    current = await worker_store_call(task_store, task_store.load_task(task_id))
     if current is None:
         raise TaskClaimLost("Pending runtime task failure lost its attached task.") from None
     if current.status is TaskStatus.FAILED:
@@ -6294,19 +7192,22 @@ async def _settle_pending_runtime_task_failure_owner(
         raise TaskClaimLost(
             "Pending runtime task failure conflicts with its elected task mutation."
         ) from None
-    terminal, settled_by_cancellation = await _settle_claim_or_requested_cancellation(
+    terminal, settled_by_cancellation = await worker_store_call(
         task_store,
-        runtime_task_failure_terminalization_request(
-            task_id=task_id,
-            task_worker_id=worker_id,
-            task_handoff_id=lease_authority.handoff_id,
-            session_id=pending.session_id,
-            error=decision.task_error_payload,
+        _settle_claim_or_requested_cancellation(
+            task_store,
+            runtime_task_failure_terminalization_request(
+                task_id=task_id,
+                task_worker_id=worker_id,
+                task_handoff_id=lease_authority.handoff_id,
+                session_id=pending.session_id,
+                error=decision.task_error_payload,
+            ),
+            # Keep the elected failure mutation unchanged, but fence cancellation by
+            # the stable claim: heartbeats may renew its lease during settlement.
+            cancellation_claim_generation=lease_authority.claim_generation,
+            terminalize_cancellation=_terminalize_worker_cancellation,
         ),
-        # Keep the elected failure mutation unchanged, but fence cancellation by
-        # the stable claim: heartbeats may renew its lease during settlement.
-        cancellation_claim_generation=lease_authority.claim_generation,
-        terminalize_cancellation=_terminalize_worker_cancellation,
     )
     expected_status = TaskStatus.CANCELLED if settled_by_cancellation else TaskStatus.FAILED
     if (
@@ -6328,6 +7229,10 @@ def _sqlite_heartbeat_budget(task_store: TaskStore) -> ContextVar[_HeartbeatAtte
     if type(task_store) is not SQLiteTaskStore:
         return None
     return task_store._sqlite_heartbeat_budget
+
+
+# How long a worker may take to see that its task was cancelled or has ended.
+_MAX_TASK_HEARTBEAT_INTERVAL_S = 1.0
 
 
 async def _heartbeat_until(
@@ -6354,12 +7259,14 @@ async def _heartbeat_until(
     busy_retry = False
     store_failures = 0
     last_store_failure: Exception | None = None
+    expired_error: TaskClaimLost | None = None
 
     def current_deadline() -> float:
         assert claim_deadline_monotonic is not None
         return claim_deadline_monotonic
 
     def expired_lease() -> BaseException:
+        nonlocal expired_error
         logger.warning(
             "Task %s lease was not renewed before its deadline; its worker stops renewing it.",
             logged_task_id,
@@ -6367,6 +7274,7 @@ async def _heartbeat_until(
         error = TaskClaimLost("Task heartbeat acknowledgement expired before lease renewal.")
         if last_store_failure is not None:
             error.__cause__ = last_store_failure
+        expired_error = error
         return error
 
     async def heartbeat() -> Task | None:
@@ -6385,6 +7293,7 @@ async def _heartbeat_until(
             claim_deadline_monotonic=current_deadline(),
             busy_retry=busy_retry,
             context=attempt,
+            deadline_failure=expired_lease,
         )
         attempt = None
         busy_retry = False
@@ -6410,6 +7319,8 @@ async def _heartbeat_until(
 
     async def inspect_heartbeat(updated: Task | None) -> _TaskHeartbeatOutcome | None:
         if updated is not None and not lease_authority.keep_renewing_on_cancellation:
+            if monotonic() >= current_deadline():
+                raise expired_lease()
             inspection = asyncio.create_task(enforce_task_event_deadline(task_store, updated))
             try:
                 completed, _pending = await asyncio.wait(
@@ -6422,9 +7333,13 @@ async def _heartbeat_until(
                 _retain_abandoned_task_lease_operation(inspection)
                 raise expired_lease()
             updated = inspection.result()
+            if monotonic() >= current_deadline():
+                raise expired_lease()
         if (outcome := cancellation_outcome(updated)) is not None:
             return outcome
         if enforce_retry_deadline:
+            if monotonic() >= current_deadline():
+                raise expired_lease()
             retry_deadline_inspection = asyncio.create_task(
                 task_store.task_retry_deadline_elapsed(
                     task_id,
@@ -6443,7 +7358,10 @@ async def _heartbeat_until(
             if retry_deadline_inspection not in completed:
                 _retain_abandoned_task_lease_operation(retry_deadline_inspection)
                 raise expired_lease()
-            if retry_deadline_inspection.result():
+            elapsed = retry_deadline_inspection.result()
+            if monotonic() >= current_deadline():
+                raise expired_lease()
+            if elapsed:
                 return _TaskHeartbeatOutcome.ELAPSED
         return None
 
@@ -6502,7 +7420,7 @@ async def _heartbeat_until(
             ensure_claim_fence(
                 task,
                 TaskClaimFence(worker_id, lease_authority.claim_generation),
-                now=await task_store.lease_clock(),
+                now=await worker_store_call(task_store, task_store.lease_clock()),
             )
             if monotonic() >= current_deadline():
                 raise expired_lease() from heartbeat_error
@@ -6513,6 +7431,9 @@ async def _heartbeat_until(
         heartbeat_error: Exception,
     ) -> _TaskHeartbeatOutcome | None:
         nonlocal store_failures, last_store_failure, busy_retry, attempt
+        if heartbeat_error is expired_error:
+            attempt = None
+            raise heartbeat_error
         phase = "renewal" if attempt is not None else "inspection"
         proof = attempt.get(budget) if attempt is not None and budget is not None else None
         attempt = None
@@ -6563,7 +7484,7 @@ async def _heartbeat_until(
         lease_seconds=lease_seconds,
         stop=stop,
         stopped_outcome=_TaskHeartbeatOutcome.STOPPED,
-        maximum_interval_s=1.0,
+        maximum_interval_s=_MAX_TASK_HEARTBEAT_INTERVAL_S,
         after_heartbeat=inspect_heartbeat,
         on_failure=on_heartbeat_failure,
         wait=_wait_or_stop,
@@ -6583,6 +7504,7 @@ async def _renew_task_lease_before_deadline(
     claim_deadline_monotonic: float,
     busy_retry: bool = False,
     context: Context | None = None,
+    deadline_failure: Callable[[], BaseException] | None = None,
 ) -> tuple[Task | None, float]:
     """Renew the claim by its generation; the lock serializes only local deadline bookkeeping.
 
@@ -6593,11 +7515,17 @@ async def _renew_task_lease_before_deadline(
 
     async with lease_authority.lock:
         renewal_started = monotonic()
+        if renewal_started >= claim_deadline_monotonic:
+            if deadline_failure is not None:
+                raise deadline_failure()
+            raise TaskClaimLost(
+                "Task lease deadline passed before the SQLite renewal retry."
+                if busy_retry
+                else "Task heartbeat acknowledgement expired before lease renewal."
+            )
         if context is not None or busy_retry:
             from cayu.storage.tasks_sqlite import _HeartbeatAttempt
 
-            if busy_retry and renewal_started >= claim_deadline_monotonic:
-                raise TaskClaimLost("Task lease deadline passed before the SQLite renewal retry.")
             budget = _sqlite_heartbeat_budget(task_store)
             if budget is None:
                 raise TaskClaimLost("Cannot bound the SQLite renewal retry.")
@@ -6640,16 +7568,22 @@ async def _renew_task_lease_before_deadline(
                 "known lease deadline."
             )
         updated = renewal_task.result()
-        if busy_retry and monotonic() >= claim_deadline_monotonic:
-            raise TaskClaimLost("SQLite renewal retry acknowledged after the task lease deadline.")
-        if updated is not None:
-            lease_authority.lease_expires_at = _require_task_lease_expires_at(updated)
+        now = monotonic()
         renewed_deadline = _conservative_task_lease_deadline(
             renewal_started,
             lease_seconds,
         )
-        if monotonic() >= renewed_deadline:
+        if now >= renewed_deadline:
             raise TaskClaimLost("Task heartbeat acknowledgement consumed the renewed lease.")
+        if now >= claim_deadline_monotonic:
+            raise TaskClaimLost(
+                "SQLite renewal retry acknowledged after the task lease deadline."
+                if busy_retry
+                else "Task heartbeat acknowledgement arrived after the last positively "
+                "known lease deadline."
+            )
+        if updated is not None:
+            lease_authority.lease_expires_at = _require_task_lease_expires_at(updated)
         lease_authority.deadline_monotonic = renewed_deadline
         return updated, renewed_deadline
 
@@ -6660,8 +7594,12 @@ async def _renew_task_lease_before_deadline(
 _ABANDONED_TASK_LEASE_OPERATIONS: dict[asyncio.Task[Any], ApplicationAdmission | None] = {}
 
 
-def _retain_abandoned_task_lease_operation(task: asyncio.Task[Any]) -> None:
-    _ABANDONED_TASK_LEASE_OPERATIONS[task] = _current_operation_admission()
+def _retain_abandoned_task_lease_operation(
+    task: asyncio.Task[Any], admission: ApplicationAdmission | None = None
+) -> None:
+    """Keep the call for the application that owns it: by default the current operation's."""
+
+    _ABANDONED_TASK_LEASE_OPERATIONS[task] = admission or _current_operation_admission()
     task.add_done_callback(_consume_task_heartbeat_outcome)
 
 
@@ -6711,12 +7649,15 @@ async def _enforce_task_retry_deadline_with_retry(
     last_error: Exception | None = None
     for _attempt in range(3):
         try:
-            receipt = await task_store.enforce_task_retry_deadline(
-                task.id,
-                worker_id,
-                claim_generation=claim_generation,
-                token_count=token_count,
-                estimated_cost=estimated_cost,
+            receipt = await worker_store_call(
+                task_store,
+                task_store.enforce_task_retry_deadline(
+                    task.id,
+                    worker_id,
+                    claim_generation=claim_generation,
+                    token_count=token_count,
+                    estimated_cost=estimated_cost,
+                ),
             )
             if receipt is not None:
                 _validate_elapsed_task_retry_receipt(
@@ -6725,7 +7666,7 @@ async def _enforce_task_retry_deadline_with_retry(
                     expected_request_sha256=expected_request_sha256,
                 )
                 return receipt
-            current = await task_store.load_task(task.id)
+            current = await worker_store_call(task_store, task_store.load_task(task.id))
             if current is not None:
                 cancellation = _task_retry_requested_cancellation_settlement(
                     current,
@@ -6743,7 +7684,7 @@ async def _enforce_task_retry_deadline_with_retry(
             last_error = exc
 
         try:
-            current = await task_store.load_task(task.id)
+            current = await worker_store_call(task_store, task_store.load_task(task.id))
             receipt = (
                 None
                 if current is None
@@ -6869,7 +7810,7 @@ async def _settle_task_retry_cancellation_resisting_cancellation(
     """
 
     async def settle() -> TaskRetrySettlementResult:
-        task = await task_store.load_task(task_id)
+        task = await worker_store_call(task_store, task_store.load_task(task_id))
         if task is None:
             raise RuntimeError("Task retry cancellation lost its durable attempt.")
         request = _task_retry_requested_cancellation_settlement(
@@ -6908,7 +7849,9 @@ async def _load_elapsed_task_retry_receipt(
     idempotency_key = task.status_payload.get("settlement_idempotency_key")
     if not isinstance(idempotency_key, str):
         return None
-    receipt = await task_store.load_task_retry_settlement(task.id, idempotency_key)
+    receipt = await worker_store_call(
+        task_store, task_store.load_task_retry_settlement(task.id, idempotency_key)
+    )
     if receipt is None:
         return None
     if receipt.task != task or receipt.idempotency_key != idempotency_key:
@@ -7170,30 +8113,33 @@ async def _safe_fail_payload(
         # A cancellation committed first settles the attempt as cancelled.
         return settled.task.status is TaskStatus.FAILED
     try:
-        peer_terminalization_won = await _terminalize_claimed_task_or_detect_peer_winner(
+        peer_terminalization_won = await worker_store_call(
             task_store,
-            TaskTerminalizationRequest(
-                task_id=task_id,
-                worker_id=worker_id,
-                lease_expires_at=lease_expires_at,
-                claim_generation=claim_generation,
-                kind=TaskTerminalKind.FAILED,
-                error=payload,
-                handoff_id=handoff_id,
-                idempotency_key=_worker_failure_terminalization_key(
-                    task_id,
-                    worker_id,
-                    claim_generation,
+            _terminalize_claimed_task_or_detect_peer_winner(
+                task_store,
+                TaskTerminalizationRequest(
+                    task_id=task_id,
+                    worker_id=worker_id,
+                    lease_expires_at=lease_expires_at,
+                    claim_generation=claim_generation,
+                    kind=TaskTerminalKind.FAILED,
+                    error=payload,
+                    handoff_id=handoff_id,
+                    idempotency_key=_worker_failure_terminalization_key(
+                        task_id,
+                        worker_id,
+                        claim_generation,
+                    ),
                 ),
+                # The outer shield already joins caller cancellation. A second shield
+                # would also resist the disposition deadline. Keep the effect fence.
+                terminalize_cancellation=(
+                    partial(_terminalize_claimed_task, deferred=True)
+                    if timeout_claim is not None and owner_shielded
+                    else _terminalize_worker_cancellation
+                ),
+                deferred=timeout_claim is not None,
             ),
-            # The outer shield already joins caller cancellation. A second shield
-            # would also resist the disposition deadline. Keep the effect fence.
-            terminalize_cancellation=(
-                partial(_terminalize_claimed_task, deferred=True)
-                if timeout_claim is not None and owner_shielded
-                else _terminalize_worker_cancellation
-            ),
-            deferred=timeout_claim is not None,
         )
         if peer_terminalization_won:
             return False
@@ -7216,7 +8162,7 @@ async def _safe_fail_payload(
         # A handler can terminalize its task and then raise. Preserve that
         # authoritative terminal outcome, but never hide validation failures
         # for a task that is still live.
-        task = await task_store.load_task(task_id)
+        task = await worker_store_call(task_store, task_store.load_task(task_id))
         if task is not None and task.status in {
             TaskStatus.COMPLETED,
             TaskStatus.FAILED,
@@ -7252,7 +8198,7 @@ async def _settle_retry_attempt_report(
             lease_authority,
         )
     except TaskClaimLost:
-        current = await task_store.load_task(task.id)
+        current = await worker_store_call(task_store, task_store.load_task(task.id))
         if (
             current is not None
             and current.status in _HELD_TASK_STATUSES
@@ -7293,7 +8239,7 @@ async def _settle_task_retry_request_honoring_cancellation(
     try:
         return await settle_task_retry_attempt_with_retry(task_store, request)
     except TaskTerminalizationConflict:
-        task = await task_store.load_task(request.task_id)
+        task = await worker_store_call(task_store, task_store.load_task(request.task_id))
         if task is None:
             raise
         cancellation = _task_retry_requested_cancellation_settlement(
@@ -7345,8 +8291,11 @@ async def _request_deferral_cancellation(
     """
     for attempt in range(_DRAINED_RELEASE_ATTEMPTS):
         try:
-            current = await task_store.request_claimed_task_cancellation(
-                task.id, worker_id, claim_generation=task.claim_generation, error=error
+            current = await worker_store_call(
+                task_store,
+                task_store.request_claimed_task_cancellation(
+                    task.id, worker_id, claim_generation=task.claim_generation, error=error
+                ),
             )
         except TaskClaimLost:
             return False
@@ -7463,7 +8412,7 @@ async def _safe_fail_unfinished(
     lease_expires_at: datetime,
     lease_authority: _TaskLeaseAuthority | None = None,
 ) -> None:
-    task = await task_store.load_task(task_id)
+    task = await worker_store_call(task_store, task_store.load_task(task_id))
     if task is None or task.status not in {TaskStatus.CLAIMED, TaskStatus.RUNNING}:
         return
     await _safe_fail(
@@ -7504,7 +8453,7 @@ async def _settle_task_refused_by_shutdown(
     settle through the ordinary failure path.
     """
 
-    current = await task_store.load_task(task_id)
+    current = await worker_store_call(task_store, task_store.load_task(task_id))
     if current is not None and (
         _task_cancellation_requested(current) or _task_retry_cancellation_requested(current)
     ):
@@ -7524,7 +8473,7 @@ async def _settle_task_refused_by_shutdown(
         pass
     except TaskTerminalizationConflict:
         # Cancellation may have won after the initial read but before release.
-        current = await task_store.load_task(task_id)
+        current = await worker_store_call(task_store, task_store.load_task(task_id))
         if current is not None and (
             _task_cancellation_requested(current) or _task_retry_cancellation_requested(current)
         ):
@@ -7568,6 +8517,7 @@ class _TaskStoreOutage:
     def __init__(self, retry_every_s: float) -> None:
         self._retry_every_s = retry_every_s
         self.answered_once = False
+        self.session_answered = False
         self.away = False
 
     def marked(self, error: BaseException) -> BaseException:

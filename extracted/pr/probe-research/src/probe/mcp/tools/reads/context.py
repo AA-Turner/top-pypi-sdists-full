@@ -5,8 +5,10 @@ from dataclasses import dataclass, field, replace
 
 from ....sdk import errors
 from ....shared.reads.search_contract import (
+    EntityType,
     EnvelopeState,
     MissingMarker)
+from ....shared.reads.status_labels import add_status_labels
 from probe.mcp.tools.shaping.payload import to_dict
 from probe.mcp.tools.shaping.shaping import _fit_sections, _tokens
 
@@ -112,8 +114,8 @@ class ContextMixin:
         # and permanently False, so `missing` could never be empty and stopped
         # carrying information. Only versioned_assets gates content returned here.
         wanted = ContextSections(
-            relevant_experiments=relevant,
-            active_runs=active_runs[:10],
+            relevant_experiments=add_status_labels(relevant, EntityType.EXPERIMENT),
+            active_runs=add_status_labels(active_runs[:10], EntityType.RUN),
             projects=[] if project is not None else projects,
         )
         kept, truncated = _fit_sections(

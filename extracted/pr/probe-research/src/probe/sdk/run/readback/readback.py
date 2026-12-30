@@ -63,10 +63,20 @@ def step_of(row: dict) -> int | None:
 
 
 def is_rewound(row: dict) -> bool:
-    """The save is from a range a later rewind abandoned (``meta.rewound``, set
-    by the server when the run is reopened with ``rewind_to_step``)."""
+    """The run was rewound past this save: the server's answer (`rewound_to_step`; a list's `rewound`), else the
+    mark it left in ``meta.rewound``."""
+    if row.get("rewound_to_step") is not None or row.get(REWOUND_KEY):
+        return True
     mark = _meta(row).get(REWOUND_KEY)
     return isinstance(mark, dict) or mark is True
+
+
+def is_best(row: dict) -> bool:
+    """Its trainer ranked it best: the server's `is_best`, else worked out from the row (an older server)."""
+    served = row.get("is_best")
+    if isinstance(served, bool):
+        return served
+    return (_meta(row).get(BEST) is True or isinstance(row.get(BEST), dict)) and not is_rewound(row)
 
 
 def members(row: dict) -> list[str] | None:
@@ -139,7 +149,7 @@ def _candidates(rows: list[dict], which: str, callback: str | None) -> list[dict
     if callback is not None:
         found = [r for r in found if _meta(r).get("callback") == callback]
     if which == BEST:
-        found = [r for r in found if _meta(r).get("best") is True]
+        found = [r for r in found if is_best(r)]
         owners = sorted({str(_meta(r).get("callback")) for r in found if _meta(r).get("callback")})
         if len(owners) > 1:
             raise AmbiguousCheckpoint(

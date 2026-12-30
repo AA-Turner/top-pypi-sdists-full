@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 # Python internals
+from collections.abc import Awaitable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Awaitable, overload
+from typing import TYPE_CHECKING, Any, overload
 
 # Current package
 from dlthub_sdk._glue.base import Entity, Namespace

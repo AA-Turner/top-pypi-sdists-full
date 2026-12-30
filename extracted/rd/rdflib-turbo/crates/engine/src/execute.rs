@@ -47,6 +47,8 @@ pub struct Options {
     pub comparison: crate::CoreComparisonPolicy,
     /// Host callbacks for registered extensions; `None` keeps validation native.
     pub extensions: Option<crate::Extensions>,
+    /// Functions of the host program that the SPARQL of the shapes calls.
+    pub registered: Option<crate::RegisteredFunctions>,
 }
 
 impl Default for Options {
@@ -63,6 +65,7 @@ impl Default for Options {
             namespaces: Vec::new(),
             comparison: crate::CoreComparisonPolicy::default(),
             extensions: None,
+            registered: None,
         }
     }
 }
@@ -74,6 +77,8 @@ pub struct ValidationReport {
     pub recursion_warnings: Vec<String>,
     /// Direct SH.value occurrences keyed by generated result subject.
     pub boolean_values: Vec<(Term, crate::ReportTermRole, crate::BooleanObservation)>,
+    /// What each rule says about literals. The report uses it, but no expanded graph has it.
+    pub left_out: Vec<crate::LeftOutFacts>,
 }
 
 /// A validation report and only the rules that would be newly inserted.
@@ -85,6 +90,8 @@ pub struct ValidationOutcome {
 pub struct RuleExpansion {
     pub graph: Dataset,
     pub recursion_warnings: Vec<String>,
+    /// What each rule says about literals, which `graph` cannot have.
+    pub left_out: Vec<crate::LeftOutFacts>,
 }
 
 #[derive(Clone, Copy)]
@@ -244,6 +251,8 @@ mod evaluation;
 mod extension;
 #[cfg(test)]
 mod generic_message_tests;
+#[cfg(test)]
+mod language_case_tests;
 mod path_closure;
 #[cfg(test)]
 mod path_closure_tests;

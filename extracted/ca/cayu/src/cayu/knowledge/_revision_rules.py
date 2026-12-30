@@ -9,14 +9,49 @@ from cayu.knowledge.records import (
     KnowledgeChunk,
     KnowledgeEntry,
     KnowledgeEvidence,
+    KnowledgeRevisionConflict,
     KnowledgeStatus,
     _copy_entry_evidence,
+    knowledge_revision_sha256,
 )
 
 #: Where an archived revision records the reviewer who turned the proposal down, and the one
 #: who took a kept entry out of use.
 REJECTION_METADATA_KEY = "cayu:review_rejection"
 ARCHIVE_METADATA_KEY = "cayu:review_archive"
+#: The source type of an entry a maintenance proposal would put in place of others.
+KNOWLEDGE_MERGE_SOURCE_TYPE = "knowledge_maintenance"
+#: The metadata in which such an entry names its proposal, as its source ID does too.
+KNOWLEDGE_MERGE_METADATA_KEY = "cayu_knowledge_maintenance"
+#: The annotation in which a dropped merge names the maintenance decision that dropped it.
+MERGE_DECISION_ANNOTATION = "maintenance_operation_id"
+
+
+def merges_entries(entry: KnowledgeEntry) -> bool:
+    """Whether a maintenance proposal made ``entry`` out of other entries.
+
+    The metadata tells it from an entry that only has a merge's source, as a proposed change
+    of a kept one does. ``_knowledge_note_rules._merge_sql`` asks the same.
+    """
+
+    published = entry.metadata.get(KNOWLEDGE_MERGE_METADATA_KEY)
+    return (
+        entry.source_type == KNOWLEDGE_MERGE_SOURCE_TYPE
+        and entry.source_id is not None
+        and isinstance(published, dict)
+        and published.get("proposal_id") == entry.source_id
+    )
+
+
+def dropped_by_maintenance(entry: KnowledgeEntry) -> str | None:
+    """The maintenance decision ``entry`` says dropped it. A later revision copies the name,
+    so the decision itself has to be read before it counts."""
+
+    recorded = entry.metadata.get(REJECTION_METADATA_KEY)
+    annotations = recorded.get("annotations") if isinstance(recorded, dict) else None
+    named = annotations.get(MERGE_DECISION_ANNOTATION) if isinstance(annotations, dict) else None
+    archived = entry.status is KnowledgeStatus.ARCHIVED and merges_entries(entry)
+    return named if archived and type(named) is str and named.strip() else None
 
 
 def _records_a_rejection(entry: KnowledgeEntry) -> bool:
@@ -51,6 +86,19 @@ def _validate_revision_successor(
         raise ValueError("Knowledge revision `updated_at` cannot move backwards.")
     if successor.status is KnowledgeStatus.ACTIVE:
         _refuse_active_retirement(successor)
+
+
+def _require_expected_digest(current: KnowledgeEntry, expected_sha256: str | None) -> None:
+    """Refuse a write meant for the revision ``expected_sha256`` names when ``current`` is
+    another entry's, created under the same ID. Asked in the transaction that writes."""
+
+    if expected_sha256 is not None and expected_sha256 != knowledge_revision_sha256(current):
+        raise KnowledgeRevisionConflict(
+            current.id,
+            expected_revision=current.revision,
+            actual_revision=current.revision,
+            recreated=True,
+        )
 
 
 def _refuse_active_retirement(entry: KnowledgeEntry) -> None:

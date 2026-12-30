@@ -20,19 +20,21 @@ impl SharedShapes {
         inplace: bool,
     ) -> PyResult<Output> {
         self.require_dataset_policy(py, dataset)?;
-        let (mut options, publisher) =
-            Settings::capture_rules(py, settings, self.comparison_host.as_ref())?;
+        let (mut options, publisher) = Settings::capture_rules(py, settings, self)?;
+        let mut left_out = Vec::new();
         let result = py.detach(|| -> crate::Result<Prepared<Output>> {
             if inplace {
+                // A registered function may read the dataset. The commit checks the revision.
                 let current = dataset
                     .inner
-                    .write()
+                    .read()
                     .map_err(|_| crate::Error::Runtime("Dataset lock poisoned".into()))?;
                 current.next_revision()?;
                 let expected_revision = current.revision;
                 options.namespaces = current.namespaces.clone();
                 let expansion = self.inner.expand_staged(&current.data, options)?;
                 let warnings = expansion.recursion_warnings;
+                left_out = expansion.left_out;
                 Ok(Prepared::staged(
                     (None, Vec::new()),
                     expansion.graph,
@@ -49,6 +51,7 @@ impl SharedShapes {
                 let expansion = self.inner.expand_staged(&working.data, options)?;
                 working.extend(expansion.graph.iter());
                 let warnings = expansion.recursion_warnings;
+                left_out = expansion.left_out;
                 let result = NativeDataset {
                     inner: RwLock::new(working),
                 };
@@ -56,6 +59,7 @@ impl SharedShapes {
             }
         });
         let prepared = Captured::complete(publisher, py, result)?;
+        shacl_bindings::log_left_out_facts(py, &left_out);
         prepared.finish(py, dataset, 2)
     }
 }

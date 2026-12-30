@@ -1,16 +1,17 @@
 from typing import NamedTuple
 
-from pydifact.constants import M, C
+from pydifact.constants import C, M
+from pydifact.segments import Segment
 from pydifact.syntax import v1, v2, v3
 from pydifact.syntax.common import (
-    DataElement,
     CompositeDataElement,
+    DataElement,
     SyntaxVersionNumber,
 )
-from .data import partner_identification_codes
-from ... import Segment
 
-__version__ = 4
+from .data import partner_identification_codes
+
+__version__ = "4"
 
 
 class SyntaxIdentifier(v1.SyntaxIdentifier):
@@ -69,7 +70,7 @@ class TestIndicator(DataElement):
     repr = "n1"
 
 
-class InterchangeSenderInternalSubIdentification:
+class InterchangeSenderInternalSubIdentification(DataElement):
     code = "0042"
     repr = "an..35"
     title = "Interchange sender internal sub-identification"

@@ -70,6 +70,7 @@ import operator
 import re
 import typing
 import uuid
+import weakref
 
 from . import common, console, utilities
 
@@ -85,6 +86,19 @@ class KeyMetaData:
         self.read: set[uuid.UUID] = set()
         self.write: set[uuid.UUID] = set()
         self.exclusive: set[uuid.UUID] = set()
+
+
+def _set_nested_attribute(obj: typing.Any, attributes: str, value: typing.Any) -> None:
+    """
+    Set a possibly nested attribute, e.g. ``b.c`` on ``obj`` sets ``obj.b.c``.
+
+    Raises:
+        AttributeError: if an intermediate attribute does not exist
+    """
+    parent_path, _, attribute = attributes.rpartition(".")
+    if parent_path:
+        obj = operator.attrgetter(parent_path)(obj)
+    setattr(obj, attribute, value)
 
 
 class ActivityType(enum.Enum):
@@ -174,9 +188,10 @@ class ActivityStream:
         Args:
             activity_item: new item to append to the stream
         """
-        if len(self.data) > self.maximum_size:
-            self.data.pop()
         self.data.append(activity_item)
+        excess = len(self.data) - self.maximum_size
+        if excess > 0:
+            del self.data[:excess]
 
     def clear(self) -> None:
         """Delete all activities from the stream."""
@@ -278,7 +293,7 @@ class Blackboard:
         if not key_attributes:
             Blackboard.storage[key] = value
         else:
-            setattr(Blackboard.storage[key], key_attributes, value)
+            _set_nested_attribute(Blackboard.storage[key], key_attributes, value)
         Blackboard.metadata.setdefault(key, KeyMetaData())
 
     @staticmethod
@@ -391,6 +406,28 @@ class Blackboard:
         Blackboard.metadata.clear()
         Blackboard.clients.clear()
         Blackboard.activity_stream = None
+
+    @staticmethod
+    def _forget_client(client_id: uuid.UUID, remappings: dict[str, str]) -> None:
+        """
+        Remove a garbage collected client from the client and key registries.
+
+        Stored values are kept, other clients or later trees may still read them.
+
+        Args:
+            client_id: unique identifier of the client
+            remappings: the client's key remappings, i.e. the storage keys it was registered on
+        """
+        for remapped_key in set(remappings.values()):
+            key_metadata = Blackboard.metadata.get(remapped_key)
+            if key_metadata is None:
+                continue
+            key_metadata.read.discard(client_id)
+            key_metadata.write.discard(client_id)
+            key_metadata.exclusive.discard(client_id)
+            if not (key_metadata.read or key_metadata.write or key_metadata.exclusive):
+                del Blackboard.metadata[remapped_key]
+        Blackboard.clients.pop(client_id, None)
 
     @staticmethod
     def absolute_name(namespace: str, key: str) -> str:
@@ -703,12 +740,12 @@ class Client:
             def __init__(self, name):
                 super().__init__(name=name)
                 self.blackboard = self.attach_blackboard_client(name="Foo Global")
-                self.parameters = self.attach_blackboard_client(name="Foo Params", namespace="foo_parameters_")
-                self.state = self.attach_blackboard_client(name="Foo State", namespace="foo_state_")
+                self.parameters = self.attach_blackboard_client(name="Foo Params", namespace="foo_parameters")
+                self.state = self.attach_blackboard_client(name="Foo State", namespace="foo_state")
 
-                # create a key 'foo_parameters_init' on the blackboard
+                # create a key '/foo_parameters/init' on the blackboard
                 self.parameters.register_key("init", access=py_trees.common.Access.READ)
-                # create a key 'foo_state_number_of_noodles' on the blackboard
+                # create a key '/foo_state/number_of_noodles' on the blackboard
                 self.state.register_key("number_of_noodles", access=py_trees.common.Access.WRITE)
 
             def initialise(self):
@@ -726,8 +763,8 @@ class Client:
         # could equivalently do directly via the Blackboard static methods if
         # not interested in tracking / visualising the application configuration
         configuration = py_trees.blackboard.Client(name="App Config")
-        configuration.register_key("foo_parameters_init", access=py_trees.common.Access.WRITE)
-        configuration.foo_parameters_init = 3
+        configuration.register_key("/foo_parameters/init", access=py_trees.common.Access.WRITE)
+        configuration.foo_parameters.init = 3
 
         foo = Foo(name="The Foo")
         for i in range(1, 8):
@@ -800,9 +837,6 @@ class Client:
         Args:
             name: client's convenient identifier (stringifies the uuid if None)
             namespace: prefix to apply to key/variable name operations
-            read: list of keys for which this client has read access
-            write: list of keys for which this client has write access
-            exclusive: list of keys for which this client has exclusive write access
 
         Raises:
             TypeError: if the provided name is not of type str
@@ -838,6 +872,16 @@ class Client:
         super().__setattr__("required", set())
         super().__setattr__("remappings", {})
         Blackboard.clients[super().__getattribute__("unique_identifier")] = self.name
+        # The registries only hold this client's id, so they would keep it (and keep it blocking
+        # exclusive writes) forever after it is garbage collected. Stored values are kept.
+        finalizer = weakref.finalize(
+            self,
+            Blackboard._forget_client,
+            super().__getattribute__("unique_identifier"),
+            super().__getattribute__("remappings"),
+        )
+        finalizer.atexit = False
+        super().__setattr__("_finalizer", finalizer)
 
     def id(self) -> uuid.UUID:
         """
@@ -994,7 +1038,7 @@ class Client:
         else:
             blackboard_object = getattr(self, key)
             try:
-                setattr(blackboard_object, key_attributes, value)
+                _set_nested_attribute(blackboard_object, key_attributes, value)
                 return True
             except AttributeError:  # when the object doesn't have the attributes
                 return False
@@ -1056,7 +1100,8 @@ class Client:
         name_components = name.split(".")
         key = name_components[0]
         key_attributes = ".".join(name_components[1:])
-        value = getattr(self, key)  # will run through client access checks in __getattr__
+        # not getattr(), a key such as 'name' or 'read' would return the client's attribute
+        value = self.__getattr__(key)  # runs the client access checks
         if key_attributes:
             try:
                 value = operator.attrgetter(key_attributes)(value)
@@ -1222,6 +1267,7 @@ class Client:
         """
         self.unregister_all_keys(clear)
         del Blackboard.clients[super().__getattribute__("unique_identifier")]
+        super().__getattribute__("_finalizer").detach()
 
     def unregister_all_keys(self, clear: bool = True) -> None:
         """
@@ -1356,13 +1402,20 @@ class Client:
             KeyError if the key has not been previously registered
         """
         key = Blackboard.absolute_name(super().__getattribute__("namespace"), key)
-        remapped_key = super().__getattribute__("remappings")[key]
-        super().__getattribute__("read").discard(key)  # doesn't throw exceptions if it not present
-        super().__getattribute__("write").discard(key)
-        super().__getattribute__("exclusive").discard(key)
-        Blackboard.metadata[remapped_key].read.discard(super().__getattribute__("unique_identifier"))
-        Blackboard.metadata[remapped_key].write.discard(super().__getattribute__("unique_identifier"))
-        Blackboard.metadata[remapped_key].exclusive.discard(super().__getattribute__("unique_identifier"))
+        remappings = super().__getattribute__("remappings")
+        remapped_key = remappings[key]
+        unique_identifier = super().__getattribute__("unique_identifier")
+        key_metadata = Blackboard.metadata[remapped_key]
+        for client_keys, key_clients in (
+            (super().__getattribute__("read"), key_metadata.read),
+            (super().__getattribute__("write"), key_metadata.write),
+            (super().__getattribute__("exclusive"), key_metadata.exclusive),
+        ):
+            client_keys.discard(key)  # doesn't throw exceptions if it not present
+            # Several keys of this client may be remapped to the same storage key, keep the
+            # client registered there while any of them still has this access.
+            if not any(remappings[other_key] == remapped_key for other_key in client_keys):
+                key_clients.discard(unique_identifier)
         if (
             (not Blackboard.metadata[remapped_key].read)
             and (not Blackboard.metadata[remapped_key].write)

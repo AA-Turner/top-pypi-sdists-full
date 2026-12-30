@@ -3,9 +3,11 @@ from __future__ import annotations
 import asyncio
 import contextlib
 from collections.abc import Awaitable, Callable, Iterable, Iterator, Sequence
-from contextvars import ContextVar
+from contextvars import ContextVar, copy_context
 from dataclasses import dataclass
 from typing import Any, Generic, TypeVar, cast
+
+from cayu._owner_cancellation import internal_cancel, internal_uncancel
 
 _ResultT = TypeVar("_ResultT")
 
@@ -143,7 +145,8 @@ def consume_pending_task_cancellation(
             else asyncio.CancelledError(cancel_message)
         )
     while current_task.cancelling() > preserve_requests:
-        current_task.uncancel()
+        if internal_uncancel(current_task, cancellation=captured) <= 0:
+            break
     note_consumed_cancellation()
     return captured
 
@@ -222,9 +225,9 @@ def restore_task_cancellation_requests(
             _CONSUMED_CANCELLATION_OWNER.set(None)
         for _request in range(count):
             if has_cancellation_message:
-                current_task.cancel(cancellation_message)
+                internal_cancel(current_task, cancellation_message)
             else:
-                current_task.cancel()
+                internal_cancel(current_task)
 
 
 async def redeliver_task_cancellation(count: int, *, cancellation: asyncio.CancelledError) -> None:
@@ -276,6 +279,41 @@ async def await_process_launch(
                 cancellation = exc
                 deadline = loop.time() + cancelled_timeout_s
     return cancellation
+
+
+async def await_task_resisting_cancellation(
+    task: asyncio.Future[_ResultT],
+) -> tuple[CapturedAwaitableOutcome[_ResultT], asyncio.CancelledError | None]:
+    """Wait for ``task`` to finish without uncancelling or re-cancelling the caller.
+
+    Unlike ``await_shielded_task_outcome``, this leaves ``Task.cancelling()``
+    intact and consumes any pending cancellation delivery so returning normally
+    never leaves an undelivered ``_must_cancel`` request on the caller.
+    """
+
+    cancellation: asyncio.CancelledError | None = None
+    while not task.done():
+        try:
+            await asyncio.wait((task,))
+        except asyncio.CancelledError as exc:
+            if cancellation is None:
+                cancellation = exc
+    current_task = asyncio.current_task()
+    while current_task is not None and getattr(current_task, "_must_cancel", False) is True:
+        try:
+            await asyncio.sleep(0)
+        except asyncio.CancelledError as exc:
+            if cancellation is None:
+                cancellation = exc
+    if task.cancelled():
+        try:
+            task.result()
+        except asyncio.CancelledError as cancelled:
+            return CapturedAwaitableOutcome(error=cancelled), cancellation
+    exc = task.exception()
+    if exc is not None:
+        return CapturedAwaitableOutcome(error=exc), cancellation
+    return CapturedAwaitableOutcome(result=task.result()), cancellation
 
 
 async def await_shielded_task_outcome(
@@ -451,19 +489,31 @@ async def run_thread_to_completion(
     it dispatched has finished: owners that wait for that task, such as
     application shutdown, then also wait for the thread. The result of a
     cancelled call is discarded and the caller's cancellation is re-raised.
+
+    This also holds while the event loop shuts down, which cancels every task. So
+    nothing here is a task that would end before its thread does.
     """
 
-    thread_task = asyncio.ensure_future(asyncio.to_thread(func, *args, **kwargs))
-    outcome = await await_shielded_task_outcome(thread_task)
+    def run() -> tuple[_ResultT | None, BaseException | None]:
+        # Returned, because a future can't carry StopIteration: on Python 3.11 it would
+        # stay pending, and the caller with it.
+        try:
+            return func(*args, **kwargs), None
+        except BaseException as error:
+            return None, error
+
+    future = asyncio.get_running_loop().run_in_executor(None, copy_context().run, run)
+    outcome = await await_shielded_task_outcome(future)
+    result, failure = outcome.result or (None, outcome.error)
     if outcome.cancellation is not None:
         await redeliver_task_cancellation(
             outcome.cancellation_requests_consumed,
             cancellation=outcome.cancellation,
         )
         raise outcome.cancellation
-    if outcome.error is not None:
-        raise outcome.error
-    return cast("_ResultT", outcome.result)
+    if failure is not None:
+        raise failure
+    return cast("_ResultT", result)
 
 
 async def cancel_and_join(

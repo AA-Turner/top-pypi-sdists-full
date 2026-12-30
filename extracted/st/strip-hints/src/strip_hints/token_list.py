@@ -77,7 +77,8 @@ class Token(object):
     `string`.  Accessing the `token_tuple` property or converting to type `tuple`
     returns a tuple of the current values (the format Python's `untokenize`
     function expects).  The `original_string` attribute keeps the string the
-    token was created with."""
+    token was created with.  If `comment_out_continuations` is set then `to_source`
+    adds a pound sign to any lines before the token with only a backslash."""
 
     def __init__(self, token_iterable, nesting_level=None, filename=None,
                  compat_mode=False):
@@ -99,6 +100,7 @@ class Token(object):
         self.type = token_elements[0]
         self.string = token_elements[1]
         self.original_string = self.string
+        self.comment_out_continuations = False # For backslash-only lines before it.
         self.start = token_elements[2]
         self.end = token_elements[3]
         self.line = token_elements[4]
@@ -124,26 +126,34 @@ class Token(object):
             current_tuple = (self.type, self.string, self.start, self.end, self.line)
         return current_tuple
 
-    def to_whitespace(self, empty=False, strip_nl=False, strip_comments=False):
+    def to_whitespace(self, empty=False, strip_nl=False, strip_comments=False,
+                      continue_lines=False):
         """Convert the string or value of the token to a string of spaces of
-        the same length as the original string.
+        the same length as the original string.  Line breaks inside multi-line
+        strings are kept.
 
         If `empty` is true then an empty string is used for the replacement.
 
         If `strip_nl` is true then NL tokens (non-logical line breaks) are also
-        removed (converted to empty strings)."""
+        removed (converted to empty strings).
+
+        If `continue_lines` is true then any line breaks which are not removed are
+        converted to backslash line continuations, for code which is no longer
+        inside brackets or a string."""
         if strip_nl and self.type == tokenize.NL:
             self.string = ""
+            return
+        if continue_lines and self.type == tokenize.NL:
+            self.string = "\\" + self.string
             return
         if strip_comments and self.type == tokenize.COMMENT:
             self.string = ""
             return
         if self.type in ignored_types_set:
             return
-        if empty:
-            self.string = ""
-        else:
-            self.string = " " * len(self.token_tuple[1])
+        self.string = re.sub(r"[^\r\n]", "" if empty else " ", self.string)
+        if continue_lines:
+            self.string = re.sub(r"\r?\n", r"\\\g<0>", self.string)
 
     def is_op(self, *strings):
         """Return true if the token is an operator token with one of the strings
@@ -371,7 +381,10 @@ class TokenList(object):
                     copy_end = previous_end
                     continuations = "".join(re.findall(r"\\\r?\n",
                                                        source[previous_end:start]))
-                result += [source[copied_up_to:copy_end], continuations, t.string]
+                copied = source[copied_up_to:copy_end]
+                if t.comment_out_continuations:
+                    copied = re.sub(r"(\n[ \t\f]*)(?=\\\r?\n)", r"\1#", copied)
+                result += [copied, continuations, t.string]
                 copied_up_to = end
             previous_end = end
         result.append(source[copied_up_to:])

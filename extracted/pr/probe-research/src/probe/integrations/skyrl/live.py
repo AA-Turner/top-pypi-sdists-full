@@ -141,12 +141,13 @@ class SkyrlLive:
         self.attempts.end([end])
 
     # -- a Harbor try (`harbor.HarborJoin`) ----------------------------------------------------------------
-    def watch_try(self, trial: Any, hook: Any) -> None:
+    def watch_try(self, trial: Any, hook: Any, dataset_name: str | None = None) -> None:
         """One Harbor trial SkyRL's Harbor generator made: a live sample keyed by its `TrialResult.id` from START, its
-        phases as progress, its end graded as Harbor's own part (``hook``, Probe's trial hook, whose END ran first)."""
+        phases as progress, its end graded as Harbor's own part (``hook``, Probe's trial hook, whose END ran first).
+        ``dataset_name``: its SkyRL row's, before the one Harbor's part names."""
         from harbor.trial.hooks import TrialEvent
 
-        trial.add_hook(TrialEvent.START, self._make_hook(self._start_try))
+        trial.add_hook(TrialEvent.START, self._make_hook(self._start_try, dataset_name))
         for name, phase, activity in _TRY_PHASES:
             event = getattr(TrialEvent, name, None)  # each of Harbor's own events (`trial/hooks.py:17-26`)
             if event is not None:
@@ -161,12 +162,19 @@ class SkyrlLive:
 
         return call_hook
 
-    def _start_try(self, event: Any) -> None:
-        from probe.connectors.harbor.samples import build_scenario, build_task_key, get_attempt_key, read_event
+    def _start_try(self, event: Any, dataset_name: str | None) -> None:
+        from probe.connectors.harbor.samples import (
+            build_scenario,
+            build_task_key,
+            get_attempt_key,
+            read_event,
+            read_event_dataset_name,
+        )
 
         result, lock = read_event(event)
-        start = {"key": get_attempt_key(result), "task_key": build_task_key(result, lock),
-                 "scenario": build_scenario(result, lock, {}), **self._mapper.where}
+        scenario = build_scenario(result, lock, {})
+        start = {"key": get_attempt_key(result), "task_key": build_task_key(result, lock), "scenario": scenario,
+                 "dataset_name": dataset_name or read_event_dataset_name(event, scenario), **self._mapper.where}
         self.attempts.start([start])
 
     def _send_try_progress(self, event: Any, phase: AttemptPhase, activity: str) -> None:

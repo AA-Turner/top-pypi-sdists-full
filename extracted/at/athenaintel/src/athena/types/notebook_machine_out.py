@@ -24,6 +24,11 @@ class NotebookMachineOut(UniversalBaseModel):
     What the notebook's kernel is doing, in Jupyter's word (`idle`, `busy`, `starting`, `restarting`, ...). Null when the machine is not on, no kernel runs yet, or `can_join` is false.
     """
 
+    notice: typing.Optional[str] = pydantic.Field(default=None)
+    """
+    A sentence for the person. While the machine is off: why, as far as Athena knows; null when a person stopped it, or it never ran. While it is on: that it has been on for longer than its sign-in lasts, else null.
+    """
+
     size: typing.Optional[NotebookMachineSizeOut] = pydantic.Field(default=None)
     """
     The size the machine has now. Null when it is not on.

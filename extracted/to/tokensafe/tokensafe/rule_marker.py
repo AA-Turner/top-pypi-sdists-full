@@ -22,7 +22,6 @@ FULL_RULE_FINGERPRINT = "Zero Hardcoded Fallbacks"
 FULL_RULE_FINGERPRINTS = (
     "Zero Hardcoded Fallbacks",
     "TOKENSAFE GRAPH-FIRST PROTOCOL",
-    "no hardcoded fallbacks",
 )
 
 _AGENT_RULE_FILES = {
@@ -78,5 +77,35 @@ def rule_block_current(agent: str, version: str = "") -> bool:
         except OSError:
             continue
         if marker in text and _has_full_rule_fingerprint(text):
+            return True
+    return False
+
+
+def rule_block_major_current(agent: str, version: str = "") -> bool:
+    """True when a global rule file carries a full block for this MAJOR version.
+
+    Avoids re-injecting ~5 KB of duplicate SessionStart directives on every
+    patch release (e.g. v6.0.0 -> v6.0.2) while keeping rule_block_current()
+    strict for installers/upgrades.
+    """
+    if not version:
+        try:
+            from tokensafe.version_checker import CURRENT_VERSION
+            version = CURRENT_VERSION
+        except Exception:
+            return False
+    major = str(version).lstrip("v").split(".", 1)[0].strip()
+    if not major.isdigit():
+        return False
+    prefix = f"<!-- tokensafe:rules v{major}."
+    for path in rule_files_for(agent):
+        if not os.path.isfile(path):
+            continue
+        try:
+            with open(path, "r", encoding="utf-8", errors="replace") as fh:
+                text = fh.read()
+        except OSError:
+            continue
+        if prefix in text and _has_full_rule_fingerprint(text):
             return True
     return False

@@ -13,6 +13,7 @@ from datetime import UTC, date, datetime, timedelta, tzinfo
 from datetime import timezone as fixed_timezone
 from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import quote, unquote, urlsplit
+from xml.etree import ElementTree
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .const import (
@@ -22,6 +23,7 @@ from .const import (
     ACTIVITY_DOWNLOAD_URL,
     ACTIVITY_EXPORT_URL,
     ADAPTIVE_TRAINING_PLAN_URL,
+    ADAPTIVE_WORKOUT_URL,
     ANIMAL_URL,
     BADGES_URL,
     BLOOD_PRESSURE_SET_URL,
@@ -29,9 +31,12 @@ from .const import (
     BODY_COMPOSITION_URL,
     CALENDAR_EVENTS_URL,
     CALENDAR_URL,
+    COURSE_IMPORT_URL,
+    COURSE_URL,
     DAILY_EVENTS_URL,
     DAILY_HEART_RATE_URL,
     DAILY_STEPS_URL,
+    DAILY_STRESS_URL,
     DEFAULT_HEADERS,
     DEVICE_LAST_USED_URL,
     DEVICE_SOLAR_URL,
@@ -43,6 +48,7 @@ from .const import (
     GEAR_DEFAULTS_URL,
     GEAR_LINK_URL,
     GOALS_URL,
+    GRAPHQL_URL,
     HILL_SCORE_URL,
     HRV_URL,
     HYDRATION_LOG_URL,
@@ -287,6 +293,85 @@ def _assert_safe_url(url: str) -> None:
     decoded_path = unquote(urlsplit(url).path)
     if any(segment == ".." for segment in decoded_path.split("/")):
         raise ValueError(f"Invalid API URL: {url!r}")
+
+
+_MAX_COURSE_GPX_BYTES = 10 * 1024 * 1024
+
+
+def _xml_local_name(tag: str) -> str:
+    """Return an XML tag's local name without its namespace."""
+    return tag.rsplit("}", 1)[-1]
+
+
+def _validate_course_gpx(data: bytes) -> bytes:
+    """Require bounded GPX bytes with usable track geometry."""
+    if len(data) > _MAX_COURSE_GPX_BYTES:
+        raise ValueError("Course GPX must be 10 MiB or smaller")
+    upper = data.upper()
+    if b"\x00" in upper or b"<!DOCTYPE" in upper or b"<!ENTITY" in upper:
+        raise ValueError("Course GPX must not contain a DTD or entity declaration")
+    try:
+        root = ElementTree.fromstring(data)
+    except (ElementTree.ParseError, LookupError, ValueError) as err:
+        raise ValueError("Course GPX is not well-formed XML") from err
+    if _xml_local_name(root.tag) != "gpx":
+        raise ValueError("Course file root must be GPX")
+
+    found_segment = False
+    for track in root:
+        if _xml_local_name(track.tag) != "trk":
+            continue
+        for segment in track:
+            if _xml_local_name(segment.tag) != "trkseg":
+                continue
+            points = [
+                point for point in segment if _xml_local_name(point.tag) == "trkpt"
+            ]
+            for point in points:
+                try:
+                    latitude = float(point.attrib["lat"])
+                    longitude = float(point.attrib["lon"])
+                except (KeyError, TypeError, ValueError) as err:
+                    raise ValueError(
+                        "Course GPX track points require numeric latitude and longitude"
+                    ) from err
+                if not (
+                    math.isfinite(latitude)
+                    and math.isfinite(longitude)
+                    and -90 <= latitude <= 90
+                    and -180 <= longitude <= 180
+                ):
+                    raise ValueError("Course GPX track point coordinates are invalid")
+            if len(points) >= 2:
+                found_segment = True
+    if not found_segment:
+        raise ValueError(
+            "Course GPX requires a track segment with at least two track points"
+        )
+    return data
+
+
+def _validate_course_geo_points(value: Any) -> list[dict[str, Any]]:
+    """Validate the point array returned by Garmin's GPX parser."""
+    if not isinstance(value, list) or len(value) < 2:
+        raise GarminAPIError("Course GPX parse returned fewer than two points")
+    for point in value:
+        if not isinstance(point, dict):
+            raise GarminAPIError("Course GPX parse returned an invalid geo point")
+        latitude = point.get("latitude")
+        longitude = point.get("longitude")
+        if (
+            isinstance(latitude, bool)
+            or isinstance(longitude, bool)
+            or not isinstance(latitude, numbers.Real)
+            or not isinstance(longitude, numbers.Real)
+            or not math.isfinite(float(latitude))
+            or not math.isfinite(float(longitude))
+            or not -90 <= float(latitude) <= 90
+            or not -180 <= float(longitude) <= 180
+        ):
+            raise GarminAPIError("Course GPX parse returned invalid coordinates")
+    return value
 
 
 def _sanitize_filename(name: str) -> str:
@@ -684,6 +769,39 @@ def _workout_detail_fields(workout: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in fields.items() if v is not None}
 
 
+_UUID_PATTERN = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
+
+
+def _match_plan_workout(
+    item: dict[str, Any], plan_workouts: list[dict[str, Any]]
+) -> dict[str, Any]:
+    """The plan workout behind a calendar item without a workoutId, else {}.
+
+    The two share no ID, so this goes by date, then plan, then name. Names can
+    differ in language, so a single remaining workout matches without one. Any
+    doubt gives {}: no steps are better than another workout's steps.
+    """
+    candidates = [
+        w
+        for w in plan_workouts
+        if str(w.get("scheduleDate") or "")[:10] == item.get("date")
+        and not w.get("isRestDay")
+    ]
+    if plan_id := item.get("trainingPlanId"):
+        candidates = [
+            w
+            for w in candidates
+            if not (
+                ids := {w.get("trainingPlanId"), w.get("fbtAdaptivePlanId")} - {None, 0}
+            )
+            or plan_id in ids
+        ]
+    named = [w for w in candidates if w.get("workoutName") == item.get("title")]
+    if len(named) == 1:
+        return named[0]
+    return candidates[0] if len(candidates) == 1 else {}
+
+
 def _latest_heart_rate_sample(data: dict[str, Any]) -> dict[str, Any]:
     """The newest sample in a dailyHeartRate response, or {} if it has none.
 
@@ -858,6 +976,67 @@ def _local_timestamp_ms_to_datetime(
     if timestamp_ms is None:
         return None
     return datetime.fromtimestamp(timestamp_ms / 1000, tz=UTC)
+
+
+# activityLevel in the sleep response's sleepLevels.
+_SLEEP_STAGES: dict[int, str] = {0: "deep", 1: "light", 2: "rem", 3: "awake"}
+
+
+def _sleep_stage_series(raw: Any) -> list[dict[str, Any]]:
+    """Simplify the sleep response's stages to [{stage, start, end}].
+
+    Garmin reports one entry per stretch of a stage, with GMT times without an
+    offset. Entries with an unknown level or an unreadable time are dropped.
+    """
+    if not isinstance(raw, list):
+        return []
+    series = []
+    for level in raw:
+        if not isinstance(level, dict):
+            continue
+        stage = _SLEEP_STAGES.get(level.get("activityLevel"))  # type: ignore[arg-type]
+        start = _parse_gmt(level.get("startGMT"))
+        end = _parse_gmt(level.get("endGMT"))
+        if stage is None or start is None or end is None or end <= start:
+            continue
+        series.append({"stage": stage, "start": start, "end": end})
+    return sorted(series, key=lambda entry: entry["start"])
+
+
+def _body_battery_series(data: dict[str, Any]) -> list[dict[str, Any]]:
+    """Simplify the daily stress response's Body Battery rows to [{time, value}].
+
+    Each row is a list that starts with an epoch-ms timestamp; the descriptors
+    say which column holds the level. Rows without a usable level are dropped.
+    """
+    level_index = 2
+    descriptors = data.get("bodyBatteryValueDescriptorsDTOList")
+    for descriptor in descriptors if isinstance(descriptors, list) else []:
+        if (
+            isinstance(descriptor, dict)
+            and descriptor.get("bodyBatteryValueDescriptorKey") == "bodyBatteryLevel"
+        ):
+            index = descriptor.get("bodyBatteryValueDescriptorIndex")
+            if isinstance(index, int) and index > 0:
+                level_index = index
+    rows = data.get("bodyBatteryValuesArray")
+    series = []
+    for row in rows if isinstance(rows, list) else []:
+        if not isinstance(row, list) or len(row) <= level_index:
+            continue
+        timestamp, value = row[0], row[level_index]
+        if (
+            not isinstance(timestamp, (int, float))
+            or not isinstance(value, (int, float))
+            or value < 0
+        ):
+            continue
+        try:
+            measured = datetime.fromtimestamp(timestamp / 1000, tz=UTC)
+        except (ValueError, OverflowError, OSError):
+            continue
+        series.append({"time": measured, "value": value})
+    return sorted(series, key=lambda sample: sample["time"])
 
 
 def _sleep_stress_series(raw: Any) -> list[dict[str, Any]]:
@@ -1288,6 +1467,10 @@ class GarminClient:
         # Latest heart rate sample and the watch sync it was fetched after.
         self._latest_heart_rate: dict[str, Any] = {}
         self._latest_heart_rate_sync: Any = None
+        # Body Battery samples, and the day and watch sync they belong to.
+        self._body_battery_timeline: list[dict[str, Any]] = []
+        self._body_battery_timeline_day: date | None = None
+        self._body_battery_timeline_sync: Any = None
         # Per-activity lookups that only need one API call per new activity.
         self._summary_fields_cache = _PerActivityCache(
             self._EBIKE_FIELDS_EMPTY_RETRY_LIMIT
@@ -1433,6 +1616,8 @@ class GarminClient:
         # Apply CN domain + DI token URL routing
         _assert_safe_url(url)
         url = self._get_url(url)
+        private = "/course-service/" in url or url.endswith("/socialProfile")
+        label = "private endpoint" if private else url
         headers = self._auth.get_api_headers()
 
         async def _do_request() -> HttpResponse:
@@ -1459,14 +1644,14 @@ class GarminClient:
                         f"Request failed after refresh: {response.status_code}",
                         response.status_code,
                     )
-                return self._read_json(response, url)
+                return self._read_json(response, label)
 
             elif response.status_code == 204:
-                _LOGGER.debug("API %s returned 204 No Content", url)
+                _LOGGER.debug("API %s returned 204 No Content", label)
                 return {}
 
             elif response.status_code == 404:
-                _LOGGER.debug("API %s returned 404", url)
+                _LOGGER.debug("API %s returned 404", label)
                 return {}
 
             elif response.status_code == 429:
@@ -1474,7 +1659,7 @@ class GarminClient:
                     delay = RETRY_DELAYS[_retry_count]
                     _LOGGER.warning(
                         "Rate limited (429) on %s, retry in %ds (%d/%d)",
-                        url.split("/")[-1],
+                        label.split("/")[-1],
                         delay,
                         _retry_count + 1,
                         MAX_RETRIES,
@@ -1495,7 +1680,7 @@ class GarminClient:
                     _LOGGER.warning(
                         "Server error (%d) on %s, retry in %ds (%d/%d)",
                         response.status_code,
-                        url.split("/")[-1],
+                        label.split("/")[-1],
                         delay,
                         _retry_count + 1,
                         MAX_RETRIES,
@@ -1516,21 +1701,24 @@ class GarminClient:
             elif response.status_code not in ok_statuses:
                 _LOGGER.debug(
                     "API %s returned %d",
-                    url,
+                    label,
                     response.status_code,
                 )
                 raise GarminAPIError(
-                    f"Request to {url} failed: {response.status_code}",
+                    f"Request to {label} failed: {response.status_code}",
                     response.status_code,
                 )
 
-            result = self._read_json(response, url)
-            _LOGGER.debug("API response from %s: %s", url, str(result)[:5000])
+            result = self._read_json(response, label)
+            if not private:
+                _LOGGER.debug("API response from %s: %s", url, str(result)[:5000])
             return result
 
         except GarminConnectError:
             raise
         except ValueError as err:  # a 200 whose body isn't JSON
+            if private:
+                raise GarminAPIError("Invalid private API response") from None
             raise GarminAPIError(f"Invalid response from {url}: {err}") from err
 
     @staticmethod
@@ -1942,6 +2130,102 @@ class GarminClient:
         data = await self._request("GET", f"{WORKOUT_URL}/{workout_id}")
         return data if isinstance(data, dict) else {}
 
+    async def get_adaptive_workout(self, workout_uuid: str) -> dict[str, Any]:
+        """Get one training plan workout's definition by its UUID.
+
+        Garmin Coach / adaptive plan workouts have no workoutId, so get_workout
+        can't read them. The UUIDs come from get_training_plan_workouts.
+        """
+        if not isinstance(workout_uuid, str) or not _UUID_PATTERN.fullmatch(
+            workout_uuid
+        ):
+            raise ValueError("workout_uuid must be a UUID")
+        data = await self._request("GET", f"{ADAPTIVE_WORKOUT_URL}/{workout_uuid}")
+        return data if isinstance(data, dict) else {}
+
+    async def get_training_plan_workouts(
+        self, target_date: date | None = None
+    ) -> list[dict[str, Any]]:
+        """Get the active training plans' workouts around a date.
+
+        Each has a scheduleDate, workoutUuid, workoutName and, when Garmin
+        knows them, estimatedDurationInSecs and estimatedDistanceInMeters.
+        Empty without an active plan.
+        """
+        day = target_date or self.today()
+        query = (
+            f'query{{trainingPlanScalar(calendarDate:"{day.isoformat()}", '
+            'lang:"en-US", firstDayOfWeek:"monday")}'
+        )
+        answer = await self._post_request(
+            GRAPHQL_URL, {"query": query}, log_failure=False
+        )
+        data = answer.get("data") if isinstance(answer, dict) else None
+        plan_data = data.get("trainingPlanScalar") if isinstance(data, dict) else None
+        plans = (
+            plan_data.get("trainingPlanWorkoutScheduleDTOS")
+            if isinstance(plan_data, dict)
+            else None
+        )
+        return [
+            workout
+            for plan in (plans if isinstance(plans, list) else [])
+            if isinstance(plan, dict)
+            for workout in plan.get("workoutScheduleSummaries") or []
+            if isinstance(workout, dict)
+        ]
+
+    async def _plan_workout_fields(self, item: dict[str, Any]) -> dict[str, Any]:
+        """Duration, distance and steps for a scheduled item without a workoutId.
+
+        At most two calls an hour per workout, also when they fail: this is an
+        extra, so a refusal is only logged at debug level and changes nothing.
+        """
+
+        async def _cached(key: str, func: Any, arg: Any) -> Any:
+            cached = self._slow_cache.get(key)
+            if cached and time.monotonic() - cached[0] < _SLOW_CACHE_SECONDS:
+                return cached[1]
+            try:
+                value = await func(arg)
+            except GarminAuthError:
+                raise
+            except GarminConnectError as err:
+                _LOGGER.debug("Training plan workout not available: %s", err)
+                if getattr(err, "status_code", None) is None:
+                    return None  # no answer from Garmin: try again next poll
+                value = None
+            self._slow_cache[key] = (time.monotonic(), value)
+            return value
+
+        try:
+            day = date.fromisoformat(item.get("date") or "")
+        except ValueError:
+            return {}
+        plan_workouts = await _cached(
+            f"plan_workouts_{day}", self.get_training_plan_workouts, day
+        )
+        match = _match_plan_workout(item, plan_workouts or [])
+        fields = {
+            key: match[key]
+            for key in (
+                "workoutUuid",
+                "estimatedDurationInSecs",
+                "estimatedDistanceInMeters",
+            )
+            if match.get(key) is not None
+        }
+        uuid = match.get("workoutUuid")
+        if isinstance(uuid, str) and _UUID_PATTERN.fullmatch(uuid):
+            detail = await _cached(
+                f"plan_workout_{uuid}", self.get_adaptive_workout, uuid
+            )
+            if detail:
+                fields.update(_workout_detail_fields(detail))
+        if not fields.get("workoutSteps"):
+            fields.pop("workoutSteps", None)
+        return fields
+
     async def get_scheduled_workouts(self, year: int, month: int) -> dict[str, Any]:
         """Get the training calendar for a given year and month (1-12).
 
@@ -2298,6 +2582,20 @@ class GarminClient:
         data = await self._request("GET", url, params=params)
         return data if isinstance(data, dict) else {}
 
+    async def get_body_battery_timeline(
+        self, target_date: date | None = None
+    ) -> list[dict[str, Any]]:
+        """Get a day's Body Battery samples as [{time, value}], times in UTC.
+
+        About one sample every 3 minutes. They only reach Garmin when the
+        watch syncs.
+        """
+        if target_date is None:
+            target_date = self.today()
+        url = f"{DAILY_STRESS_URL}/{target_date.isoformat()}"
+        data = await self._request("GET", url)
+        return _body_battery_series(data) if isinstance(data, dict) else []
+
     async def get_move_iq_events(
         self, target_date: date | None = None
     ) -> list[dict[str, Any]]:
@@ -2456,6 +2754,8 @@ class GarminClient:
         self,
         url: str,
         json_data: dict[str, Any] | None = None,
+        *,
+        log_failure: bool = True,
     ) -> dict[str, Any]:
         """Make authenticated POST request."""
         if not self._auth.is_authenticated:
@@ -2469,7 +2769,7 @@ class GarminClient:
 
         _assert_safe_url(url)
         full_url = self._get_url(url)
-        _LOGGER.debug("POST %s with payload: %s", full_url, json_data)
+        _LOGGER.debug("POST %s", full_url)
 
         async def _do_post(hdrs: dict[str, str]) -> HttpResponse:
             return await self._http.request(
@@ -2490,7 +2790,8 @@ class GarminClient:
             response = await _do_post(headers)
 
         if response.status_code not in (200, 201, 204):
-            _LOGGER.error("POST failed %s", response.status_code)
+            if log_failure:
+                _LOGGER.error("POST failed %s", response.status_code)
             raise GarminAPIError(
                 f"POST failed: {response.status_code}", response.status_code
             )
@@ -3103,6 +3404,132 @@ class GarminClient:
 
         return content
 
+    async def get_courses(self) -> list[dict[str, Any]]:
+        """Get course summaries for the authenticated account."""
+        profile = await self.get_user_profile()
+        url = f"{COURSE_URL}/owner/{quote(profile.display_name, safe='')}"
+        data = await self._request("GET", url)
+        return data if isinstance(data, list) else []
+
+    async def get_course(self, course_id: int) -> dict[str, Any]:
+        """Get a Garmin Connect course by ID."""
+        course_id = _validate_positive_int(course_id, "course_id")
+        data = await self._request("GET", f"{COURSE_URL}/{course_id}")
+        return data if isinstance(data, dict) else {}
+
+    async def import_course_gpx(
+        self,
+        gpx_data: bytes,
+        *,
+        filename: str = "course.gpx",
+        course_name: str | None = None,
+        activity_type_id: int = 1,
+        privacy: str = "private",
+    ) -> dict[str, Any]:
+        """Parse GPX content and save it as a Garmin Connect course.
+
+        Garmin course creation is a two-stage flow: the import endpoint parses
+        and resamples the GPX without saving it, then the resulting points are
+        posted to the course endpoint.
+        """
+        if not isinstance(gpx_data, bytes):
+            raise ValueError("gpx_data must be bytes")
+        file_bytes = await asyncio.to_thread(_validate_course_gpx, gpx_data)
+        if not isinstance(filename, str) or not filename.strip():
+            raise ValueError("filename must not be empty")
+        filename = _sanitize_filename(filename.strip())
+        if not filename.lower().endswith(".gpx"):
+            raise ValueError("Course import filename must end in .gpx")
+        activity_type_id = _validate_positive_int(activity_type_id, "activity_type_id")
+        privacy_rules = {"public": 1, "private": 2}
+        if not isinstance(privacy, str) or privacy not in privacy_rules:
+            raise ValueError("privacy must be 'private' or 'public'")
+        if course_name is not None:
+            if not isinstance(course_name, str) or not course_name.strip():
+                raise ValueError("course_name must not be empty")
+            course_name = course_name.strip()
+            if len(course_name) > 128:
+                raise ValueError("course_name must be 128 characters or fewer")
+
+        if not self._auth.is_authenticated:
+            raise GarminAuthError("Not authenticated")
+        await self._ensure_token_fresh()
+
+        def _headers() -> dict[str, str]:
+            headers = self._auth.get_api_headers()
+            headers.update(DEFAULT_HEADERS)
+            return headers
+
+        full_url = self._get_url(COURSE_IMPORT_URL)
+        _assert_safe_url(full_url)
+        files = {"file": (filename, file_bytes, "application/gpx+xml")}
+
+        async def _do_import(hdrs: dict[str, str]) -> HttpResponse:
+            return await self._http.request(
+                "POST", full_url, headers=hdrs, files=files, timeout=60
+            )
+
+        headers = _headers()
+        sent_token = self._auth.di_token
+        response = await _do_import(headers)
+        if response.status_code == 401:
+            refreshed = await self._auth.refresh_session(rejected_token=sent_token)
+            if not refreshed:
+                raise self._session_expired_error()
+            response = await _do_import(_headers())
+        if response.status_code not in (200, 201):
+            raise GarminAPIError(
+                f"Course GPX parse failed: {response.status_code}",
+                response.status_code,
+            )
+        try:
+            parsed = response.json()
+        except Exception as err:
+            raise GarminAPIError(
+                "Course GPX parse returned a non-JSON response"
+            ) from err
+        if not isinstance(parsed, dict):
+            raise GarminAPIError("Course GPX parse returned an invalid response")
+        geo_points = _validate_course_geo_points(parsed.get("geoPoints"))
+        course_points = parsed.get("coursePoints")
+        if course_points is None:
+            course_points = []
+        elif not isinstance(course_points, list):
+            raise GarminAPIError("Course GPX parse returned invalid course points")
+
+        name = course_name
+        if name is None:
+            parsed_name = parsed.get("courseName")
+            name = parsed_name.strip() if isinstance(parsed_name, str) else ""
+            if not name:
+                name = filename[:-4]
+        if not name:
+            raise ValueError("course_name must not be empty")
+        if len(name) > 128:
+            raise ValueError("course_name must be 128 characters or fewer")
+
+        payload = {
+            "activityTypePk": activity_type_id,
+            "hasTurnDetectionDisabled": False,
+            "geoPoints": geo_points,
+            "courseLines": [],
+            "coursePoints": course_points,
+            "startPoint": geo_points[0],
+            "elapsedSeconds": None,
+            "openStreetMap": False,
+            "coordinateSystem": "WGS84",
+            "rulePK": privacy_rules[privacy],
+            "courseName": name,
+            "matchedToSegments": False,
+            "includeLaps": False,
+            "hasPaceBand": False,
+            "hasPowerGuide": False,
+            "favorite": False,
+            "speedMeterPerSecond": None,
+            "sourceTypeId": 3,
+        }
+        return await self._post_request(COURSE_URL, payload)
+
     async def upload_activity(self, file_path: str) -> dict[str, Any]:
         """Upload an activity file (FIT, GPX, TCX).
 
@@ -3202,6 +3629,23 @@ class GarminClient:
         activity_id = _validate_positive_int(activity_id, "activity_id")
         url = f"{GEAR_LINK_URL}/{gear_uuid}/activity/{activity_id}"
         return await self._put_request(url)
+
+    async def set_activity_name(self, activity_id: int, name: str) -> dict[str, Any]:
+        """Rename an activity.
+
+        Sends only the name, so nothing else on the activity changes.
+
+        Args:
+            activity_id: ID of the activity
+            name: The new name; surrounding whitespace is removed
+        """
+        activity_id = _validate_positive_int(activity_id, "activity_id")
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError("name must be a non-empty string")
+        url = f"{ACTIVITY_DETAILS_URL}/{activity_id}"
+        return await self._put_request(
+            url, {"activityId": activity_id, "activityName": name.strip()}
+        )
 
     async def set_activity_dogs(
         self, activity_id: int, dog_ids: list[int]
@@ -3348,7 +3792,11 @@ class GarminClient:
     # ========== Multi-Coordinator Fetch Methods ==========
 
     async def fetch_core_data(
-        self, target_date: date | None = None, *, latest_heart_rate: bool = False
+        self,
+        target_date: date | None = None,
+        *,
+        latest_heart_rate: bool = False,
+        body_battery_timeline: bool = False,
     ) -> dict[str, Any]:
         """Fetch core data: summary, daily steps, sleep.
 
@@ -3356,8 +3804,13 @@ class GarminClient:
         (see get_latest_heart_rate), re-fetched only after a new watch sync,
         since samples can't change in between.
 
+        With body_battery_timeline, also bodyBatteryTimeline: the day's samples
+        (see get_body_battery_timeline), re-fetched only after a new watch sync
+        or on a new day.
+
         API calls: get_user_summary, get_daily_steps, get_sleep_data (3 calls),
-                   plus get_latest_heart_rate (1-2) per new sync if asked
+                   plus get_latest_heart_rate (1-2) and
+                   get_body_battery_timeline (1) per new sync if asked
         """
         if target_date is None:
             target_date = self.today()
@@ -3442,6 +3895,7 @@ class GarminClient:
         avg_sleep_heart_rate = None
         sleep_body_battery_change = None
         sleep_stress = None
+        sleep_stages = None
         sleep_scores = None
         sleep_score_feedback = None
         sleep_score_insight = None
@@ -3460,6 +3914,7 @@ class GarminClient:
             restless_moments_count = sleep_data.get("restlessMomentsCount")
             sleep_body_battery_change = sleep_data.get("bodyBatteryChange")
             sleep_stress = _sleep_stress_series(sleep_data.get("sleepStress"))
+            sleep_stages = _sleep_stage_series(sleep_data.get("sleepLevels"))
             try:
                 daily_sleep = sleep_data.get("dailySleepDTO") or {}
                 sleep_alignment = daily_sleep.get("sleepAlignment") or {}
@@ -3577,6 +4032,7 @@ class GarminClient:
             "avgSleepHeartRate": avg_sleep_heart_rate,
             "sleepBodyBatteryChange": sleep_body_battery_change,
             "sleepStress": sleep_stress,
+            "sleepStages": sleep_stages,
             "sleepScores": sleep_scores,
             "sleepScoreFeedback": sleep_score_feedback,
             "sleepScoreInsight": sleep_score_insight,
@@ -3588,7 +4044,30 @@ class GarminClient:
                     summary_raw.get("lastSyncTimestampGMT")
                 )
             )
+        if body_battery_timeline:
+            data["bodyBatteryTimeline"] = await self._body_battery_timeline_since_sync(
+                target_date, summary_raw.get("lastSyncTimestampGMT")
+            )
         return _add_computed_fields(data)
+
+    async def _body_battery_timeline_since_sync(
+        self, day: date, last_sync: Any
+    ) -> list[dict[str, Any]]:
+        """A day's Body Battery samples, fetched again only on a new sync or day.
+
+        A failed fetch keeps the samples of the same day, so the next poll
+        retries; another day's samples are never returned.
+        """
+        if day != self._body_battery_timeline_day:
+            self._body_battery_timeline = []
+            self._body_battery_timeline_day = day
+            self._body_battery_timeline_sync = None
+        if last_sync is None or last_sync != self._body_battery_timeline_sync:
+            series = await self._safe_call(self.get_body_battery_timeline, day)
+            if series is not None:
+                self._body_battery_timeline = series
+                self._body_battery_timeline_sync = last_sync
+        return self._body_battery_timeline
 
     async def _latest_heart_rate_since_sync(self, last_sync: Any) -> dict[str, Any]:
         """Latest heart rate, fetched again only when the watch has synced.
@@ -3737,7 +4216,7 @@ class GarminClient:
         next_workout = scheduled_workouts[0] if scheduled_workouts else {}
         # Steps and targets for today's and the next session only, on copies
         # so scheduledWorkouts stays light. Adaptive/Coach items carry no
-        # workoutId and are left as they are.
+        # workoutId; theirs come from the training plan.
         today_workout, next_workout = dict(today_workout), dict(next_workout)
         for workout in (today_workout, next_workout):
             workout_id = workout.get("workoutId")
@@ -3746,6 +4225,8 @@ class GarminClient:
                 or not isinstance(workout_id, int)
                 or workout_id <= 0
             ):
+                if workout:
+                    workout.update(await self._plan_workout_fields(workout))
                 continue
             detail = await self._cached_safe_call(
                 f"workout_{workout_id}", self.get_workout, workout_id
@@ -4007,12 +4488,15 @@ class GarminClient:
         self._slow_cache["lifetime_totals"] = (time.monotonic(), result)
         return result
 
-    async def fetch_gear_data(self, timezone: str | None = None) -> dict[str, Any]:
+    async def fetch_gear_data(
+        self, timezone: str | None = None, *, solar: bool = True
+    ) -> dict[str, Any]:
         """Fetch gear data: gear, defaults, stats, alarms, solar, devices, sensors.
 
         API calls: get_gear_list (usage totals included), get_gear_defaults,
-                   get_devices, get_device_alarms, get_device_solar_data×N,
-                   get_device_last_used, get_sensors
+                   get_devices, get_device_alarms, get_device_last_used,
+                   get_sensors, plus get_device_solar_data for every device
+                   unless solar is False (solarIntensity is then empty)
         """
         gear = await self._safe_call(self.get_gear_list) or []
         gear_defaults: list[dict[str, Any]] = []
@@ -4079,14 +4563,15 @@ class GarminClient:
         alarms = await self._safe_call(self.get_device_alarms, devices)
         next_alarms = self._calculate_next_active_alarms(alarms, timezone)
 
-        # Solar intensity per solar-capable device
+        # Solar intensity. No known field says which devices can charge from the
+        # sun, so every device is asked; the ones without data are skipped.
         solar_intensity: list[dict[str, Any]] = []
-        for device in devices:
+        for device in devices if solar else []:
             device_id = device.get("deviceId")
             if not device_id:
                 continue
-            solar = await self._safe_call(self.get_device_solar_data, device_id)
-            dtos = (solar or {}).get("solarDailyDataDTOs") or []
+            solar_data = await self._safe_call(self.get_device_solar_data, device_id)
+            dtos = (solar_data or {}).get("solarDailyDataDTOs") or []
             if not dtos:
                 continue
             readings = dtos[0].get("solarInputReadings") or []

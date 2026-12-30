@@ -13,6 +13,7 @@ import threading
 from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
+from probe.generated.samples import TokenCount
 from probe.integrations._live import to_pass_mark
 from probe.integrations._rl_owner import HookGuard
 from probe.integrations.miles.samples.data_epoch import read_current_epoch, read_data_epoch
@@ -161,7 +162,7 @@ class RolloutCapture:
         if self._has_planned:
             return
         self._has_planned = True
-        fields = {}
+        fields = {"token_count": TokenCount.GENERATED}
         flag = getattr(args, "probe_reward_max", None)
         reward_max = to_pass_mark(flag)  # a NaN one would cost the whole plan
         if reward_max is not None:

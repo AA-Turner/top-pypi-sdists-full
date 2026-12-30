@@ -34,7 +34,7 @@ from agent_runtimes.agent.start_lists import (
     StartLists,
     choose_at_start,
     read_start_lists,
-    runs_for_said,
+    runs_as_said,
     start_choices_of,
     start_lists_of,
 )
@@ -120,7 +120,7 @@ OWN: List[Dict[str, Any]] = [
         "agent_uid": "01AAA",
         "address": "01AAA:S1",
         "state": "open",
-        "title": "Quarterly numbers",
+        "name": "Quarterly numbers",
         "agent": "assistant",
         "last_activity_at": "2026-12-21T11:55:00+00:00",
         "runs_on": {"kind": "runtime", "uid": "01raaa"},
@@ -131,7 +131,7 @@ OWN: List[Dict[str, Any]] = [
         "agent_uid": "01BBB",
         "address": "01BBB:S2",
         "state": "paused",
-        "title": "Close November",
+        "name": "Close November",
         "agent": "accountant",
         "last_activity_at": "2026-12-21T09:00:00+00:00",
         "runs_on": {"kind": "runtime", "uid": "01rbbb"},
@@ -142,7 +142,7 @@ OWN: List[Dict[str, Any]] = [
         "agent_uid": "01FFF",
         "address": "01FFF:S4",
         "state": "paused",
-        "title": "Sales by region",
+        "name": "Sales by region",
         "agent": "data-analyst",
         "last_activity_at": "2026-12-18T12:00:00+00:00",
         "runs_on": {"kind": "runtime", "uid": "01rgone"},
@@ -167,7 +167,7 @@ COLLABORATORS: List[Dict[str, Any]] = [
         "agent_uid": "01EEE",
         "address": "01EEE:S3",
         "state": "paused",
-        "title": "Where is my refund?",
+        "name": "Where is my refund?",
         "agent": "support",
         "last_activity_at": 1797760000,
         "runs_on": {"kind": "runtime", "uid": "01reee"},
@@ -193,31 +193,31 @@ def _lists() -> StartLists:
 
 
 def test_where_an_agent_runs_in_a_few_words() -> None:
-    assert runs_for_said(_entity("user", "eric"), ME) == "personal"
-    assert runs_for_said(_entity("team", "finance", "01T"), ME) == "team finance"
+    assert runs_as_said(_entity("user", "eric"), ME) == "personal"
+    assert runs_as_said(_entity("team", "finance", "01T"), ME) == "team finance"
     assert (
-        runs_for_said(_entity("organization", "acme", "01O"), ME) == "organization acme"
+        runs_as_said(_entity("organization", "acme", "01O"), ME) == "organization acme"
     )
     # Somebody else's personal agent names them.
     assert (
-        runs_for_said(_entity("user", "datalayer-demo", "01X"), ME)
+        runs_as_said(_entity("user", "datalayer-demo", "01X"), ME)
         == "personal, @datalayer-demo"
     )
-    assert runs_for_said({}, ME) == "—"
+    assert runs_as_said({}, ME) == "—"
 
 
 def test_the_sessions_are_the_web_s_newest_first_with_whose_and_where() -> None:
     lists = _lists()
     assert [row.uid for row in lists.sessions] == ["S1", "S2", "S3", "S4"]
     by_uid = {row.uid: row for row in lists.sessions}
-    assert by_uid["S1"].yours and by_uid["S1"].runs_for == "personal"
+    assert by_uid["S1"].yours and by_uid["S1"].runs_as == "personal"
     assert by_uid["S1"].agent == "Assistant"
-    assert by_uid["S2"].runs_for == "team finance"
+    assert by_uid["S2"].runs_as == "team finance"
     # A collaborator's, on your always-on agent: theirs, read only.
     assert not by_uid["S3"].yours and by_uid["S3"].held_by == "01KX7Q2ZB0BQ"
-    assert by_uid["S3"].runs_for == "organization acme"
+    assert by_uid["S3"].runs_as == "organization acme"
     # Yours on a demo shared with you: where it runs is its owner's.
-    assert by_uid["S4"].runs_for == "personal, @datalayer-demo"
+    assert by_uid["S4"].runs_as == "personal, @datalayer-demo"
 
 
 def test_a_visitor_s_session_on_your_agent_is_not_yours_to_go_on_with() -> None:
@@ -375,6 +375,16 @@ def test_a_session_on_a_runtime_not_reached_goes_on_as_resume_does() -> None:
     assert going.value.arguments == ["--resume", "01FFF:S4"]
 
 
+def test_an_open_session_goes_on_with_connect_and_a_paused_one_with_resume() -> None:
+    """The flag is read from the row's state: no request decides it."""
+    from agent_runtimes.agent.paused import go_on_command, go_on_flag
+
+    assert go_on_flag("open") == "--connect"
+    assert go_on_flag("paused") == "--resume"
+    assert go_on_command("open", "01FFF:S4") == "agent --connect 01FFF:S4"
+    assert go_on_command("paused", "01FFF:S4") == "agent --resume 01FFF:S4"
+
+
 def test_a_running_agent_opens_a_new_session_and_a_paused_one_is_resumed() -> None:
     picked = choose_at_start(
         _lists(), RUNNING, can_ask=True, ask=_ask("agent:01AAA", [])
@@ -390,7 +400,7 @@ def test_a_running_agent_opens_a_new_session_and_a_paused_one_is_resumed() -> No
         choose_at_start(
             _lists(), RUNNING[1:], can_ask=True, ask=_ask("agent:01AAA", [])
         )
-    assert going.value.arguments == ["--resume", "01AAA"]
+    assert going.value.arguments == ["--connect", "01AAA"]
 
 
 SUPPORT_ADDRESS = "https://support-desk.agent.datalayer.ai"
@@ -424,7 +434,7 @@ def _sessions(count: int) -> List[Dict[str, Any]]:
             "agent_uid": "01AAA",
             "address": f"01AAA:S{index:02d}",
             "state": "open",
-            "title": f"Question {index:02d}",
+            "name": f"Question {index:02d}",
             "last_activity_at": f"2026-12-{20 - index:02d}T12:00:00+00:00",
             "runs_on": {"kind": "runtime", "uid": "01raaa"},
             "opened_by": ME,
@@ -540,7 +550,7 @@ def test_the_lists_are_read_from_the_operator_and_the_owner_s_listing(
             "session_uid": "S1",
             "agent_uid": "01AAA",
             "state": "open",
-            "title": "Quarterly numbers",
+            "name": "Quarterly numbers",
             "runs": {"kind": "agent", "agentSpecId": "assistant"},
             "placement": {"engine": "datalayer", "runtimeUid": "01raaa"},
             "owner": {"userUid": ME},

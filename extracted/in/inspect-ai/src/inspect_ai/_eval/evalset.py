@@ -101,9 +101,11 @@ from inspect_ai.log._file import (
     ReadEvalLogsProgress,
     list_eval_logs,
     read_eval_log_headers,
+    write_log_dir_file,
     write_log_dir_manifest,
     write_log_listing,
 )
+from inspect_ai.log._formats.eee import EEEOptions
 from inspect_ai.log._log import EvalConfig
 from inspect_ai.log._recorders.buffer.buffer import cleanup_sample_buffers_for_log
 from inspect_ai.log._recorders.buffer.database import sample_buffer_shutdown_pending
@@ -415,6 +417,9 @@ def eval_set(
     sentinel_proxy: SentinelProxy | None = None,
     tamper_evident_store: str | None = None,
     sentinel_endpoints: SentinelEndpoints | None = None,
+    *,
+    log_convert: list[Literal["atif"] | EEEOptions] | None = None,
+    log_convert_dir: str | None = None,
     **kwargs: Unpack[GenerateConfigArgs],
 ) -> tuple[bool, list[EvalLog]]:
     r"""Evaluate a set of tasks.
@@ -592,10 +597,16 @@ def eval_set(
         sentinel: Monitors and protocols that watch the agent's steps (requires the `inspect_sentinel` package). Experimental: not yet a stable API; may change without notice.
             A protocol, a list or mapping of monitors and protocols with at least one protocol, a config file path or registered protocol name, or a parsed configuration. Monitors alone are an error: wrap them in `observe_only()` to record without acting.
             Overrides the task's sentinel. Defaults to no sentinel.
-        sentinel_proxy: Whether to look for a sentinel sidecar behind each model's proxy, which then judges the agent's model calls. Off unless set: `off` (the default) never looks, `auto` uses a sidecar it finds, and `required` fails a task unless one is found. Only an Anthropic, OpenAI or OpenAI-compatible model whose base URL was set is probed. Experimental: not yet a stable API; may change without notice.
+        sentinel_proxy: Whether to look for a sentinel sidecar behind each model's proxy, which then judges the agent's model calls. Off unless set: `off` (the default) never looks, `auto` uses a sidecar it finds, and `required` fails a task unless one is found. Only an Anthropic, OpenAI, OpenAI-compatible or Google model whose base URL was set is probed. Experimental: not yet a stable API; may change without notice.
         tamper_evident_store: URL of the tamper-evident store (`s3://bucket/prefix`, or `http(s)://host:port/store` with a token in `INSPECT_TAMPER_EVIDENT_TOKEN`). Each sample writes its events there as it runs. Unset (the default) turns tamper-evident logs off. Experimental: not yet a stable API; may change without notice.
         sentinel_endpoints: Named HTTP endpoints the sentinel's monitors may call with `context.host.fetch()` (requires the `inspect_sentinel` package). Experimental: not yet a stable API; may change without notice.
             A YAML or JSON file's path, or a mapping of names to a URL, an `inspect_sentinel.SentinelEndpoint` or a dictionary of an endpoint's fields. Merged over the task's endpoints by name. Write a credential as `${NAME}`, which is read from the environment. Defaults to no endpoints.
+        log_convert: Convert each task's log when the task ends with a `success`
+            log, to each target: `"atif"` (Agent Trajectory Interchange Format)
+            or `EEEOptions` (Every Eval Ever), as `convert_eval_logs()` does.
+            Other logs, and conversion errors, give a warning.
+        log_convert_dir: Directory to write `log_convert` output to (required
+            with `log_convert`).
         **kwargs: Model generation options.
 
     Returns:
@@ -742,6 +753,8 @@ def eval_set(
             log_refusals=log_refusals,
             log_buffer=log_buffer,
             log_shared=log_shared,
+            log_convert=log_convert,
+            log_convert_dir=log_convert_dir,
             log_header_only=True,
             score=score,
             score_display=score_display,
@@ -1656,8 +1669,7 @@ def eval_set_id_for_log_dir(log_dir: str, eval_set_id: str | None = None) -> str
 
     if not eval_set_id:
         eval_set_id = uuid()
-    with file(eval_set_id_file, "w") as f:
-        f.write(eval_set_id)
+    write_log_dir_file(eval_set_id_file, eval_set_id.encode())
     return eval_set_id
 
 
@@ -2500,6 +2512,7 @@ def validate_eval_set_prerequisites(
 # test_generate_config_fields_classified — it will fail until you classify it.
 GENERATE_CONFIG_FIELDS_TO_EXCLUDE = {
     "max_retries",
+    "max_transient_retries",
     "timeout",
     "attempt_timeout",
     "stream_idle_timeout",
@@ -2532,7 +2545,7 @@ def resolve_solver(
 # set) does not warrant a bump — prove it by exercising the new field in
 # tests/test_task_identifier_version.py against the current version's pinned
 # hash.
-TASK_IDENTIFIER_VERSION = 5
+TASK_IDENTIFIER_VERSION = 6
 
 
 def task_identifier(
@@ -2871,9 +2884,7 @@ def write_eval_set_info(
 
     # form target path and write
     manifest = f"{log_dir}{fs.sep}eval-set.json"
-    eval_set_json = to_json_safe(eval_set_info)
-    with file(manifest, mode="wb", fs_options=fs_options) as f:
-        f.write(eval_set_json)
+    write_log_dir_file(manifest, to_json_safe(eval_set_info), fs_options)
 
 
 def read_eval_set_info(log_dir: str, fs_options: dict[str, Any] = {}) -> EvalSet | None:

@@ -24,6 +24,7 @@ from .downstream_job_run_response import DownstreamJobRunResponse
 from .error_response import ErrorResponse
 from .external_job_run_response import ExternalJobRunResponse
 from .external_run_details import ExternalRunDetails
+from .external_run_exit_reason import ExternalRunExitReason
 from .finish_external_job_run_request import FinishExternalJobRunRequest
 from .finish_external_job_run_request_status import FinishExternalJobRunRequestStatus
 from .instance_size import InstanceSize
@@ -162,6 +163,7 @@ __all__ = (
     "ErrorResponse",
     "ExternalJobRunResponse",
     "ExternalRunDetails",
+    "ExternalRunExitReason",
     "FinishExternalJobRunRequest",
     "FinishExternalJobRunRequestStatus",
     "InstanceSize",

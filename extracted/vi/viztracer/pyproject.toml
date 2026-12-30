@@ -8,16 +8,16 @@ authors = [{name = "Tian Gao", email = "gaogaotiantian@hotmail.com"}]
 description = "A debugging and profiling tool that can trace and visualize python code execution"
 dependencies = ["objprint>=0.3.0"]
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = "Apache-2.0"
 dynamic = ["version"]
 classifiers = [
     "Development Status :: 5 - Production/Stable",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Programming Language :: Python :: Free Threading",
     "Programming Language :: Python :: Free Threading :: 3 - Stable",
     "Intended Audience :: Developers",
@@ -33,12 +33,31 @@ classifiers = [
 Homepage = "https://github.com/gaogaotiantian/viztracer"
 Documentation = "https://viztracer.readthedocs.io"
 
-[project.optional-dependencies]
-full = ["orjson"]
-
 [project.scripts]
 viztracer = "viztracer.main:main"
 vizviewer = "viztracer.viewer:viewer_main"
+vizquery = "viztracer.query:query_main"
+vizcloud = "viztracer.cloud.cli:cloud_main"
 
 [tool.setuptools.dynamic]
 version = {attr = "viztracer.__version__"}
+
+[tool.ruff]
+exclude = [
+    "src/viztracer/attach_process"
+]
+
+[tool.ruff.lint]
+select = ["I"]
+
+[tool.ruff.format]
+quote-style = "double"
+
+[tool.mypy]
+disallow_untyped_defs = true
+disallow_incomplete_defs = true
+disallow_any_generics = true
+
+[tool.pytest]
+junit_suite_name = "viztracer"
+testpaths = ["tests"]

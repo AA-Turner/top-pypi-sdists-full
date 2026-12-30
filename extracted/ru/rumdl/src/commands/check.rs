@@ -5,7 +5,7 @@ use colored::*;
 use rumdl_lib::config as rumdl_config;
 use rumdl_lib::exit_codes::exit;
 
-use crate::cli_utils::{apply_cli_overrides, load_config_with_cli_error_handling_with_dir};
+use crate::cli_utils::{apply_cli_flavor, apply_cli_overrides, load_config_with_cli_error_handling_with_dir};
 use crate::{CheckArgs, CodeBlockToolsMode, FailOn, FixMode};
 
 /// Run the check/lint/fmt command.
@@ -161,8 +161,8 @@ pub fn run_check(args: &CheckArgs, global_config_path: Option<&str>, isolated: b
     }
 
     // 3. Validate configuration
-    let registry = rumdl_config::default_registry();
-    let validation_warnings = rumdl_config::validate_config_sourced(&sourced, registry);
+    apply_cli_flavor(&mut sourced, args);
+    let validation_warnings = rumdl_config::validate_builtin_config(&sourced);
     if !validation_warnings.is_empty() && !args.silent {
         for warn in &validation_warnings {
             eprintln!("{} {}", rumdl_lib::utils::warning_label("config warning"), warn.message);
@@ -185,13 +185,24 @@ pub fn run_check(args: &CheckArgs, global_config_path: Option<&str>, isolated: b
         }
     }
 
+    let flag_conflicts = crate::file_processor::enable_disable_flag_conflicts(
+        &crate::file_processor::RuleSelectionFlags::from(&args.shared),
+    );
+    if !args.silent {
+        for message in &flag_conflicts {
+            eprintln!("{} {message}", rumdl_lib::utils::warning_label("cli warning"));
+        }
+    }
+
     // Whether any configuration problem outside per-file inline comments was
     // seen (a shadowed config, an unknown rule/option in a config file, or an
-    // unknown rule in a CLI flag). Combined with the inline-comment class from
+    // unknown or contradictory rule in a CLI flag). Combined with the inline-comment class from
     // the run below to decide the --deny-config-warnings exit. Computed before
     // `sourced` is consumed, since `discovery_warnings` lives on it.
-    let mut external_config_warning =
-        !sourced.discovery_warnings.is_empty() || !validation_warnings.is_empty() || !cli_warnings.is_empty();
+    let mut external_config_warning = !sourced.discovery_warnings.is_empty()
+        || !validation_warnings.is_empty()
+        || !cli_warnings.is_empty()
+        || !flag_conflicts.is_empty();
 
     // 3c. Apply CLI argument overrides (e.g., --flavor)
     apply_cli_overrides(&mut sourced, args);

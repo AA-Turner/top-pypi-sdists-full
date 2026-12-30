@@ -47,9 +47,11 @@ from .events import (
     MAX_EVENT_DETAIL_KEYS,
     MAX_EVENT_ID_CHARS,
     MAX_EVENTS_PER_REPORT,
+    MAX_STOP_MESSAGE_CHARS,
     SERVER_EVENT_KINDS,
     NodeEventIn,
     NodeEventKind,
+    StopKind,
 )
 from .jobs import (
     JOBS_INCOMPLETE_BREAKER,
@@ -140,6 +142,7 @@ __all__ = [
     "MAX_PROCESS_JOB_ID_CHARS",
     "MAX_QUEUED_JOBS",
     "MAX_REPORT_BYTES",
+    "MAX_STOP_MESSAGE_CHARS",
     "MAX_UNINSTALL_ERROR_CHARS",
     "NODE_CREDENTIAL_PREFIX",
     "OCCUPANTS_INCOMPLETE_BREAKER",
@@ -204,6 +207,7 @@ __all__ = [
     "SelfUpdateBlock",
     "SelfUpdateFailure",
     "StintEndReason",
+    "StopKind",
     "SubmittedJobIn",
     "UninstallOrder",
     "UpdateOrder",

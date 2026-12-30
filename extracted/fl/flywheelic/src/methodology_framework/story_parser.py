@@ -9,7 +9,7 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Sequence
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 import frontmatter
 import yaml
@@ -22,6 +22,7 @@ from methodology_framework.story_model import (
     EPIC_OPEN,
     EPIC_STATUSES,
     EpicMeta,
+    RegressionTest,
     StoryMeta,
     is_in_done_tier,
 )
@@ -82,6 +83,12 @@ class _StrictYAMLHandler(YAMLHandler):
 
 
 _STRICT_YAML_HANDLER = _StrictYAMLHandler()
+
+
+def parse_story_frontmatter(content: str) -> dict[str, object]:
+    """Parse story frontmatter without requiring the fields of a complete story."""
+    meta, _ = frontmatter.parse(content, handler=_STRICT_YAML_HANDLER)
+    return meta
 
 
 def parse_story_file(path: Path) -> StoryMeta:
@@ -163,7 +170,32 @@ def parse_story_file(path: Path) -> StoryMeta:
         waived=waived,
         acu_budget=acu_budget,
         dedupe_allow=dedupe_allow,
+        regression_test=_parse_regression_test(path, meta.get("regression_test")),
+        has_authoring_stage="authoring_stage" in meta,
+        authoring_stage=meta.get("authoring_stage"),
     )
+
+
+def _parse_regression_test(story_path: Path, raw: object) -> RegressionTest | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise ValueError(f"regression_test must be a mapping: {story_path}")
+    kind, path, name = raw.get("kind"), raw.get("path"), raw.get("name")
+    if not isinstance(kind, str) or kind not in ("unit", "scenario"):
+        raise ValueError(f"regression_test.kind must be unit or scenario: {story_path}")
+    if (
+        not isinstance(path, str)
+        or not path.strip()
+        or "\0" in path
+        or PurePosixPath(path).is_absolute()
+        or PureWindowsPath(path).anchor
+        or ".." in PureWindowsPath(path).parts
+    ):
+        raise ValueError(f"regression_test.path must be a repo-relative file path: {story_path}")
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError(f"regression_test.name must be a nonempty string: {story_path}")
+    return RegressionTest(kind, path, name.strip())
 
 
 def _parse_dedupe_allow(slug: str, raw: object) -> list[str]:

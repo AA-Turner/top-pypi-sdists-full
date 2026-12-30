@@ -491,6 +491,7 @@ class TestGarminClient:
         """
         auth = _make_auth()
         client = GarminClient(auth)
+        client.get_training_plan_workouts = AsyncMock(return_value=[])
 
         today = date.today()
         today_str = today.isoformat()
@@ -535,6 +536,7 @@ class TestGarminClient:
         """
         auth = _make_auth()
         client = GarminClient(auth)
+        client.get_training_plan_workouts = AsyncMock(return_value=[])
 
         today = date.today()
         today_str = today.isoformat()
@@ -656,6 +658,7 @@ class TestGarminClient:
     async def test_fetch_activity_data_plan_goal_event_beats_primary_event(self):
         """The plan's own goal event (with projections) takes precedence."""
         client = GarminClient(_make_auth())
+        client.get_training_plan_workouts = AsyncMock(return_value=[])
         today = date.today()
         atp_workout = {
             "id": 1,
@@ -1663,6 +1666,39 @@ class TestGarminClient:
                 {"startGMT": 1775945160000, "value": 22.0},
                 {"startGMT": None, "value": 5.0},
             ],
+            "sleepLevels": [
+                {
+                    "startGMT": "2026-04-11T20:10:00.0",
+                    "endGMT": "2026-04-11T20:40:00.0",
+                    "activityLevel": 0.0,
+                },
+                {
+                    "startGMT": "2026-04-11T20:00:00.0",
+                    "endGMT": "2026-04-11T20:10:00.0",
+                    "activityLevel": 1.0,
+                },
+                {
+                    "startGMT": "2026-04-11T20:40:00.0",
+                    "endGMT": "2026-04-11T21:00:00.0",
+                    "activityLevel": 2.0,
+                },
+                {
+                    "startGMT": "2026-04-11T21:00:00.0",
+                    "endGMT": "2026-04-11T21:05:00.0",
+                    "activityLevel": 3.0,
+                },
+                {
+                    "startGMT": "2026-04-11T21:05:00.0",
+                    "endGMT": "2026-04-11T21:10:00.0",
+                    "activityLevel": 9.0,
+                },
+                {"startGMT": None, "endGMT": None, "activityLevel": 1.0},
+                {
+                    "startGMT": "2026-04-11T21:10:00.0",
+                    "endGMT": "2026-04-11T21:20:00.0",
+                },
+                "bad",
+            ],
             "skinTempDataExists": True,
             "avgSkinTempDeviationC": 0.2,
             "avgSkinTempDeviationF": 0.3,
@@ -1717,6 +1753,20 @@ class TestGarminClient:
         assert data["sleepStress"] == [
             {"time": datetime(2026, 4, 11, 22, 0, tzinfo=UTC), "value": 18.0},
             {"time": datetime(2026, 4, 11, 22, 6, tzinfo=UTC), "value": 22.0},
+        ]
+        # Sorted by start; unknown levels and malformed entries are dropped.
+        assert data["sleepStages"] == [
+            {
+                "stage": stage,
+                "start": datetime(2026, 4, 11, *start, tzinfo=UTC),
+                "end": datetime(2026, 4, 11, *end, tzinfo=UTC),
+            }
+            for stage, start, end in (
+                ("light", (20, 0), (20, 10)),
+                ("deep", (20, 10), (20, 40)),
+                ("rem", (20, 40), (21, 0)),
+                ("awake", (21, 0), (21, 5)),
+            )
         ]
         assert data["sleepScores"]["overall"]["qualifierKey"] == "GOOD"
         assert data["sleepScores"]["stress"] == {
@@ -1799,6 +1849,7 @@ class TestGarminClient:
         assert data["avgSleepHeartRate"] is None
         assert data["sleepBodyBatteryChange"] is None
         assert data["sleepStress"] == []
+        assert data["sleepStages"] == []
         assert data["sleepScores"] == {"overall": {"value": 84}}
         assert data["sleepScoreFeedback"] is None
 
@@ -3922,17 +3973,146 @@ class TestScheduledWorkoutSteps:
         _, get_workout = await self._fetch(client, [item], self._WORKOUT)
         get_workout.assert_not_awaited()
 
-    async def test_adaptive_item_without_workout_id_is_left_alone(self):
-        client = GarminClient(_make_auth())
-        item = {
+    _UUID = "0a1b2c3d-1111-2222-3333-444455556666"
+
+    def _plan_item(self, client):
+        return {
             "id": 1789814567000,
             "itemType": "fbtAdaptiveWorkout",
-            "title": "Basis",
+            "trainingPlanId": 45489509,
+            "title": "Drempel",
             "date": client.today().isoformat(),
+            "workoutId": None,
         }
-        data, get_workout = await self._fetch(client, [item], self._WORKOUT)
+
+    def _plan_workout(self, client, **changes):
+        return {
+            "scheduleDate": client.today().isoformat(),
+            "workoutUuid": self._UUID,
+            "workoutName": "Threshold",
+            "fbtAdaptivePlanId": 45489509,
+            "estimatedDurationInSecs": 2400,
+            **changes,
+        }
+
+    async def _fetch_plan(self, client, plan_workouts, detail):
+        """fetch_activity_data with a plan item; returns today's item and the HTTP mocks."""
+        answer = {
+            "data": {
+                "trainingPlanScalar": {
+                    "trainingPlanWorkoutScheduleDTOS": [
+                        {"workoutScheduleSummaries": plan_workouts}
+                    ]
+                }
+            }
+        }
+        post = AsyncMock(return_value=answer)
+        get = AsyncMock(return_value=detail)
+        with (
+            patch.object(client, "_post_request", post),
+            patch.object(client, "_request", get),
+        ):
+            data, get_workout = await self._fetch(
+                client, [self._plan_item(client)], self._WORKOUT
+            )
         get_workout.assert_not_awaited()
-        assert "workoutSteps" not in data["todayScheduledWorkout"]
+        assert "workoutSteps" not in data["scheduledWorkouts"][0]
+        assert data["nextScheduledWorkout"] == data["todayScheduledWorkout"]
+        return data["todayScheduledWorkout"], post, get
+
+    async def test_plan_workout_gets_duration_and_steps_once_per_hour(self):
+        client = GarminClient(_make_auth())
+        workouts = [
+            self._plan_workout(client, scheduleDate="2020-01-01", workoutUuid="x"),
+            self._plan_workout(client),
+        ]
+        today, post, get = await self._fetch_plan(client, workouts, self._WORKOUT)
+        assert today["estimatedDurationInSecs"] == 2400
+        assert today["estimatedDistanceInMeters"] == 4828.02
+        assert today["workoutSteps"][0]["targetValueOne"] == 141.0
+        post.assert_awaited_once()
+        assert client.today().isoformat() in post.await_args.args[1]["query"]
+        get.assert_awaited_once_with(
+            "GET", f"{GARMIN_CONNECT_API}/workout-service/fbt-adaptive/{self._UUID}"
+        )
+        again, post, get = await self._fetch_plan(client, workouts, self._WORKOUT)
+        assert again == today
+        post.assert_not_awaited()
+        get.assert_not_awaited()
+
+    async def test_plan_workout_keeps_duration_without_detail(self):
+        client = GarminClient(_make_auth())
+        today, _, _ = await self._fetch_plan(client, [self._plan_workout(client)], {})
+        assert today["estimatedDurationInSecs"] == 2400
+        assert "workoutSteps" not in today
+
+    @pytest.mark.parametrize(
+        "changes",
+        [
+            [{"scheduleDate": "2020-01-01"}],
+            [{"isRestDay": True}],
+            [{"fbtAdaptivePlanId": 1}],
+            [{}, {"workoutName": "Base"}],
+            [],
+        ],
+        ids=["other day", "rest day", "other plan", "ambiguous", "no plan"],
+    )
+    async def test_plan_item_without_a_clear_match_is_left_alone(self, changes):
+        client = GarminClient(_make_auth())
+        today, _, get = await self._fetch_plan(
+            client, [self._plan_workout(client, **c) for c in changes], self._WORKOUT
+        )
+        assert "workoutSteps" not in today
+        assert "estimatedDurationInSecs" not in today
+        get.assert_not_awaited()
+
+    async def test_plan_name_decides_between_two_workouts(self):
+        client = GarminClient(_make_auth())
+        workouts = [
+            self._plan_workout(client, estimatedDurationInSecs=1),
+            self._plan_workout(client, workoutName="Drempel"),
+        ]
+        today, _, _ = await self._fetch_plan(client, workouts, {})
+        assert today["estimatedDurationInSecs"] == 2400
+
+    @pytest.mark.parametrize("answer", [{}, {"data": None}, {"data": {}}, []])
+    async def test_training_plan_workouts_unexpected_answer(self, answer):
+        client = GarminClient(_make_auth())
+        with patch.object(client, "_post_request", AsyncMock(return_value=answer)):
+            assert await client.get_training_plan_workouts() == []
+
+    async def test_refused_plan_request_is_quiet_and_not_repeated(self, caplog):
+        client = GarminClient(_make_auth())
+        with patch.object(
+            client._http, "request", return_value=_mock_response({}, 403)
+        ) as request:
+            for _ in range(2):
+                data, _ = await self._fetch(
+                    client, [self._plan_item(client)], self._WORKOUT
+                )
+        assert data["todayScheduledWorkout"]["title"] == "Drempel"
+        request.assert_awaited_once()
+        assert not [r for r in caplog.records if r.levelname in ("WARNING", "ERROR")]
+
+    async def test_plan_request_timeout_is_retried_and_keeps_the_rest(self):
+        client = GarminClient(_make_auth())
+        with patch.object(
+            client, "_post_request", side_effect=GarminAPIError("timeout")
+        ) as post:
+            for _ in range(2):
+                data, _ = await self._fetch(
+                    client, [self._plan_item(client)], self._WORKOUT
+                )
+        assert data["todayScheduledWorkout"]["title"] == "Drempel"
+        # Today's and next are the same item: one try each, on both polls.
+        assert post.await_count == 4
+
+    @pytest.mark.parametrize("bad", ["", "../x", "123", None, _UUID + "/x"])
+    async def test_adaptive_workout_rejects_bad_uuid(self, bad):
+        client = GarminClient(_make_auth())
+        with patch.object(client, "_request") as get, pytest.raises(ValueError):
+            await client.get_adaptive_workout(bad)
+        get.assert_not_awaited()
 
     async def test_update_and_delete_drop_cached_detail(self):
         client = GarminClient(_make_auth())
@@ -4178,6 +4358,179 @@ class TestLatestHeartRate:
             data = await client.fetch_core_data(latest_heart_rate=True)
         assert data["latestHeartRate"] == 57
         assert data["latestHeartRateTime"] == sample["latestHeartRateTime"]
+
+
+class TestBodyBatteryTimeline:
+    """The day's Body Battery samples, from the daily stress response."""
+
+    _DAY = {
+        "bodyBatteryValueDescriptorsDTOList": [
+            {
+                "bodyBatteryValueDescriptorIndex": 0,
+                "bodyBatteryValueDescriptorKey": "timestamp",
+            },
+            {
+                "bodyBatteryValueDescriptorIndex": 2,
+                "bodyBatteryValueDescriptorKey": "bodyBatteryLevel",
+            },
+        ],
+        "bodyBatteryValuesArray": [
+            [1775945160000, "MEASURED", 61, 3.0],
+            [1775944980000, "MEASURED", 60, 3.0],
+        ],
+    }
+    _SERIES = [
+        {"time": datetime(2026, 4, 11, 22, 3, tzinfo=UTC), "value": 60},
+        {"time": datetime(2026, 4, 11, 22, 6, tzinfo=UTC), "value": 61},
+    ]
+
+    async def test_get_body_battery_timeline(self):
+        from ha_garmin.const import DAILY_STRESS_URL
+
+        client = GarminClient(_make_auth())
+        client._request = AsyncMock(return_value=self._DAY)
+        assert await client.get_body_battery_timeline(date(2026, 4, 12)) == self._SERIES
+        client._request.assert_awaited_once_with(
+            "GET", f"{DAILY_STRESS_URL}/2026-04-12"
+        )
+
+    @pytest.mark.parametrize("response", [None, [], {}])
+    async def test_no_samples(self, response):
+        client = GarminClient(_make_auth())
+        client._request = AsyncMock(return_value=response)
+        assert await client.get_body_battery_timeline() == []
+
+    def test_level_column_follows_the_descriptors(self):
+        from ha_garmin.client import _body_battery_series
+
+        data = {
+            "bodyBatteryValueDescriptorsDTOList": [
+                {
+                    "bodyBatteryValueDescriptorIndex": 1,
+                    "bodyBatteryValueDescriptorKey": "bodyBatteryLevel",
+                }
+            ],
+            "bodyBatteryValuesArray": [[1775944980000, 60]],
+        }
+        assert _body_battery_series(data) == self._SERIES[:1]
+
+    @pytest.mark.parametrize(
+        "row",
+        [
+            "bad",
+            [],
+            [1775944980000, "MEASURED"],
+            [None, "MEASURED", 60, 3.0],
+            [1775944980000, "MEASURED", None, 3.0],
+            [1775944980000, "MEASURED", -1, 3.0],
+            [1e30, "MEASURED", 60, 3.0],
+        ],
+    )
+    def test_unusable_rows_are_dropped(self, row):
+        from ha_garmin.client import _body_battery_series
+
+        assert _body_battery_series({"bodyBatteryValuesArray": [row]}) == []
+
+    async def _core(self, client, sync, day=date(2026, 4, 12), **kwargs):
+        summary = {"dailyStepGoal": 1, "lastSyncTimestampGMT": sync}
+        with (
+            patch.object(
+                client, "_get_user_summary_raw", AsyncMock(return_value=summary)
+            ),
+            patch.object(client, "get_daily_steps", AsyncMock(return_value=[])),
+            patch.object(client, "_get_sleep_data_raw", AsyncMock(return_value={})),
+        ):
+            return await client.fetch_core_data(day, **kwargs)
+
+    async def test_core_data_only_when_asked(self):
+        client = GarminClient(_make_auth())
+        client.get_body_battery_timeline = AsyncMock(return_value=self._SERIES)
+        data = await self._core(client, "2026-04-12T06:00:00.0")
+        assert "bodyBatteryTimeline" not in data
+        client.get_body_battery_timeline.assert_not_awaited()
+
+    async def test_core_data_fetches_once_per_sync(self):
+        client = GarminClient(_make_auth())
+        client.get_body_battery_timeline = AsyncMock(return_value=self._SERIES)
+        for sync, calls in (("06", 1), ("06", 1), ("07", 2)):
+            data = await self._core(
+                client, f"2026-04-12T{sync}:00:00.0", body_battery_timeline=True
+            )
+            assert data["bodyBatteryTimeline"] == self._SERIES
+            assert client.get_body_battery_timeline.await_count == calls
+
+    async def test_failed_fetch_keeps_the_day_and_retries(self):
+        client = GarminClient(_make_auth())
+        client.get_body_battery_timeline = AsyncMock(
+            side_effect=[self._SERIES, GarminAPIError("down", 500), []]
+        )
+        await self._core(client, "2026-04-12T06:00:00.0", body_battery_timeline=True)
+        data = await self._core(
+            client, "2026-04-12T07:00:00.0", body_battery_timeline=True
+        )
+        assert data["bodyBatteryTimeline"] == self._SERIES
+        data = await self._core(
+            client, "2026-04-12T07:00:00.0", body_battery_timeline=True
+        )
+        assert data["bodyBatteryTimeline"] == []
+
+    async def test_new_day_never_shows_yesterdays_samples(self):
+        client = GarminClient(_make_auth())
+        client.get_body_battery_timeline = AsyncMock(
+            side_effect=[self._SERIES, GarminAPIError("down", 500)]
+        )
+        sync = "2026-04-12T21:00:00.0"
+        await self._core(client, sync, body_battery_timeline=True)
+        data = await self._core(
+            client, sync, date(2026, 4, 13), body_battery_timeline=True
+        )
+        assert data["bodyBatteryTimeline"] == []
+
+
+class TestSetActivityName:
+    async def test_sends_only_the_name(self):
+        from ha_garmin.const import ACTIVITY_DETAILS_URL
+
+        client = GarminClient(_make_auth())
+        client._put_request = AsyncMock(return_value={})
+        await client.set_activity_name(12345, " W3 · Progressive 8 km ")
+        client._put_request.assert_awaited_once_with(
+            f"{ACTIVITY_DETAILS_URL}/12345",
+            {"activityId": 12345, "activityName": "W3 · Progressive 8 km"},
+        )
+
+    @pytest.mark.parametrize(
+        ("activity_id", "name"), [(0, "Run"), (12345, ""), (12345, "  "), (12345, None)]
+    )
+    async def test_rejects_bad_input(self, activity_id, name):
+        client = GarminClient(_make_auth())
+        client._put_request = AsyncMock()
+        with pytest.raises(ValueError):
+            await client.set_activity_name(activity_id, name)
+        client._put_request.assert_not_awaited()
+
+
+class TestOptionalSolar:
+    @pytest.mark.parametrize(("kwargs", "calls"), [({}, 1), ({"solar": False}, 0)])
+    async def test_solar_requests(self, kwargs, calls):
+        client = GarminClient(_make_auth())
+        with (
+            patch.object(client, "get_gear_list", AsyncMock(return_value=[])),
+            patch.object(client, "get_user_profile", AsyncMock(return_value=_PROFILE)),
+            patch.object(
+                client, "get_devices", AsyncMock(return_value=[{"deviceId": 4}])
+            ),
+            patch.object(client, "get_device_last_used", AsyncMock(return_value={})),
+            patch.object(client, "get_device_alarms", AsyncMock(return_value=[])),
+            patch.object(client, "get_sensors", AsyncMock(return_value=[])),
+            patch.object(
+                client, "get_device_solar_data", AsyncMock(return_value={})
+            ) as solar,
+        ):
+            data = await client.fetch_gear_data(**kwargs)
+        assert solar.await_count == calls
+        assert data["solarIntensity"] == []
+        assert len(data["devices"]) == 1
 
 
 class TestLifetimeTotals:
@@ -4532,3 +4885,89 @@ class TestMoveIQ:
         )
         with pytest.raises(GarminAPIError):
             await client.fetch_move_iq_data(date(2026, 12, 3))
+
+
+class TestCourses:
+    """Course reads and the parse-then-save flow use no local files."""
+
+    GPX = b'<gpx><trk><trkseg><trkpt lat="1" lon="2"/><trkpt lat="3" lon="4"/></trkseg></trk></gpx>'
+    URL = f"{GARMIN_CONNECT_API}/course-service/course"
+    POINTS = [{"latitude": 1, "longitude": 2}, {"latitude": 3, "longitude": 4}]
+
+    async def test_reads(self):
+        client = GarminClient(_make_auth())
+        profile = MagicMock(display_name="a/b")
+        course = {"courseId": 42}
+        with (
+            patch.object(client, "get_user_profile", return_value=profile),
+            patch.object(client, "_request", side_effect=[[course], course]) as get,
+        ):
+            assert await client.get_courses() == [course]
+            assert await client.get_course(42) == course
+        assert get.await_args_list == [
+            call("GET", f"{self.URL}/owner/a%2Fb"),
+            call("GET", f"{self.URL}/42"),
+        ]
+
+    @pytest.mark.parametrize("bad", [0, -1, True, 1.5, "../"])
+    async def test_invalid_id(self, bad):
+        client = GarminClient(_make_auth())
+        with patch.object(client, "_request") as get, pytest.raises(ValueError):
+            await client.get_course(bad)
+        get.assert_not_awaited()
+
+    @pytest.mark.parametrize("privacy, rule", [("private", 2), ("public", 1)])
+    async def test_import(self, privacy, rule, caplog):
+        client = GarminClient(_make_auth())
+        parsed = {"courseName": "Parsed", "geoPoints": self.POINTS}
+        saved = {"courseId": 42}
+        caplog.set_level("DEBUG")
+        with patch.object(
+            client._http,
+            "request",
+            side_effect=[_mock_response(parsed), _mock_response(saved, 201)],
+        ) as post:
+            options = {} if privacy == "private" else {"privacy": privacy}
+            assert await client.import_course_gpx(self.GPX, **options) == saved
+        parse, save = post.await_args_list
+        assert parse.args == ("POST", client._get_url(f"{self.URL}/import"))
+        assert parse.kwargs["files"]["file"] == (
+            "course.gpx",
+            self.GPX,
+            "application/gpx+xml",
+        )
+        assert save.args == ("POST", client._get_url(self.URL))
+        body = save.kwargs["json"]
+        assert body["rulePK"] == rule
+        assert body["geoPoints"] == self.POINTS
+        assert body["startPoint"] == self.POINTS[0]
+        assert body["courseName"] == "Parsed"
+        assert "geoPoints" not in caplog.text
+
+    @pytest.mark.parametrize(
+        "bad", [b"", b"<gpx/>", b"<!DOCTYPE gpx>" + GPX, GPX.replace(b'"1"', b'"91"')]
+    )
+    async def test_invalid_gpx(self, bad):
+        client = GarminClient(_make_auth())
+        with patch.object(client._http, "request") as post, pytest.raises(ValueError):
+            await client.import_course_gpx(bad)
+        post.assert_not_awaited()
+
+    @pytest.mark.parametrize("points", [None, [], POINTS[:1], [{}, {}]])
+    async def test_invalid_parse_never_saved(self, points):
+        client = GarminClient(_make_auth())
+        response = _mock_response({"geoPoints": points})
+        with (
+            patch.object(client._http, "request", return_value=response) as post,
+            pytest.raises(GarminAPIError),
+        ):
+            await client.import_course_gpx(self.GPX)
+        post.assert_awaited_once()
+
+    async def test_course_read_does_not_log_route(self, caplog):
+        client = GarminClient(_make_auth())
+        course = {"courseId": 42, "courseName": "private route"}
+        caplog.set_level("DEBUG")
+        with patch.object(client._http, "request", return_value=_mock_response(course)):
+            assert await client.get_course(42) == course
+        assert "private route" not in caplog.text

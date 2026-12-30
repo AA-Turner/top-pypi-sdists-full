@@ -9,7 +9,6 @@ from __future__ import annotations
 # Python internals
 from collections import deque
 from dataclasses import dataclass
-from typing import Optional
 
 # Current package
 from dlthub_dlt_shim import Annotated
@@ -95,8 +94,8 @@ def dlthub_grep_job_run_logs(
     fixed: bool = False,
     count_only: bool = False,
     context: int = 0,
-    before: Optional[int] = None,
-    after: Optional[int] = None,
+    before: int | None = None,
+    after: int | None = None,
     max_matches: int = MAX_MATCHES,
     environment: TEnvironmentArgument = None,
 ) -> Annotated[LogSearchResult, CONTEXT_READ]:

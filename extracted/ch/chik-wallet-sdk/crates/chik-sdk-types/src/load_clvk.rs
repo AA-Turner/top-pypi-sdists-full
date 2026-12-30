@@ -1,15 +1,17 @@
 use std::{collections::HashMap, fs, io, path::Path, rc::Rc};
 
+use chik_rue_compiler::{Compiler, FileTree, normalize_path};
 use chiklisp::{
     classic::clvk_tools::clvkc::compile_clvk_text,
     compiler::{compiler::DefaultCompilerOpts, comptypes::CompilerOpts},
 };
 use clvk_traits::ToClvkError;
-use clvk_utils::{TreeHash, tree_hash};
+use clvk_utils::TreeHash;
 use clvkr::{Allocator, error::EvalErr, serde::node_to_bytes};
-use rue_compiler::{Compiler, FileTree, normalize_path};
 use rue_options::find_project;
 use thiserror::Error;
+
+use crate::tree_hash_ptr;
 
 /// An error that can occur when compiling a Chiklisp or Rue program with
 /// [`compile_chiklisp`](fn@compile_chiklisp) or [`compile_rue`](fn@compile_rue).
@@ -53,7 +55,7 @@ pub enum LoadClvkError {
 
     /// The Rue compiler failed.
     #[error("Rue error: {0}")]
-    Rue(#[from] rue_compiler::Error),
+    Rue(#[from] chik_rue_compiler::Error),
 }
 
 /// A compiled CLVK program, as returned by [`compile_chiklisp`](fn@compile_chiklisp) and
@@ -121,7 +123,7 @@ pub fn compile_chiklisp(
     )
     .map_err(|error| LoadClvkError::Compiler(format!("{error:?}")))?;
 
-    let hash = tree_hash(&allocator, ptr);
+    let hash = tree_hash_ptr(&allocator, ptr);
     let reveal = node_to_bytes(&allocator, ptr)?;
 
     Ok(Compilation { reveal, hash })
@@ -219,7 +221,7 @@ pub fn compile_rue(
         return Err(LoadClvkError::MainNotFound);
     };
 
-    let hash = tree_hash(&allocator, ptr);
+    let hash = tree_hash_ptr(&allocator, ptr);
     let reveal = node_to_bytes(&allocator, ptr)?;
 
     Ok(Compilation { reveal, hash })

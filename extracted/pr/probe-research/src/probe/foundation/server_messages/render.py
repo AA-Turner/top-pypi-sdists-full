@@ -18,7 +18,7 @@ UPGRADE_COMMAND = "pip install -U probe-research"
 UPDATE_HINT = f"run `{AGENT_COMMAND} update --json`"
 #: How a broken install is put back, from the chat (already-set-up.md's Reinstall or repair).
 REPAIR_COMMAND = f"{AGENT_COMMAND} repair --json"
-#: Where a person writes to Probe.
+#: Where a person writes to Probe, when the server is ours.
 SUPPORT_ADDRESS = "support@prbe.ai"
 
 
@@ -30,11 +30,11 @@ class ActionLine:
     words: Mapping[Surface, str]
     said_by: tuple[str, ...]
 
-    def render(self, message: ServerMessage, surface: Surface) -> str | None:
-        if any(phrase in message.text for phrase in self.said_by):
+    def render(self, message: ServerMessage, surface: Surface, support: str) -> str | None:
+        if any(phrase.format(support=support) in message.text for phrase in self.said_by):
             return None
         target = f"probe-research {message.min_version} or later" if message.min_version else "a newer probe-research"
-        return self.words[surface].format(target=target)
+        return self.words[surface].format(target=target, support=support)
 
 
 def _make_same_words(text: str) -> Mapping[Surface, str]:
@@ -51,13 +51,15 @@ ACTION_LINES: Mapping[Action, ActionLine] = {
     ),
     Action.REINSTALL: ActionLine(_make_same_words(f"Reinstall Probe: `{REPAIR_COMMAND}`."),
                                  said_by=("npx probe-research", "npx -y probe-research")),
-    Action.CONTACT_SUPPORT: ActionLine(_make_same_words(f"Write to {SUPPORT_ADDRESS}."), said_by=(SUPPORT_ADDRESS,)),
+    Action.CONTACT_SUPPORT: ActionLine(_make_same_words("Write to {support}."), said_by=("{support}",)),
 }
 
 
-def render_server_message(message: ServerMessage, surface: Surface = Surface.SDK) -> str:
-    """The sentence, then its action line on a line of its own when it has one."""
-    line = ACTION_LINES[message.action].render(message, surface) if message.action in ACTION_LINES else None
+def render_server_message(message: ServerMessage, surface: Surface = Surface.SDK, *,
+                          support: str = SUPPORT_ADDRESS) -> str:
+    """The sentence, then its action line on a line of its own when it has one. `support`: who runs the server that
+    said it (`sdk.settings.deployment.get_support_contact`)."""
+    line = ACTION_LINES[message.action].render(message, surface, support) if message.action in ACTION_LINES else None
     text = message.text.rstrip()
     if line is None:
         return text

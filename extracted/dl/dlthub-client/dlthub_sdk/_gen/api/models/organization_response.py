@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+# Python internals
 import datetime
 from collections.abc import Mapping
-from typing import Any, TypeVar, cast
+from typing import Any, Self, TypeVar, cast
 from uuid import UUID
 
-from attrs import define as _attrs_define
-from attrs import field as _attrs_field
+# Other libraries
+from attrs import define as _attrs_define, field as _attrs_field
 
 T = TypeVar("T", bound="OrganizationResponse")
 
@@ -17,6 +18,8 @@ class OrganizationResponse:
     Attributes:
         created_at (datetime.datetime): When it was created.
         dataplane_id (None | str): Data plane of the organization's workspaces; `null` until a region is set.
+        dataplane_url (None | str): Base URL of the organization's data plane, `https://<dataplane_id>.dlthub.com`,
+            where the Dataplane, Logs and Telemetry APIs are served; `null` until a region is set.
         description (None | str): Free-text description of the organization; `null` when none is set.
         id (UUID): Unique ID (a UUID).
         name (str): The name of the organization
@@ -25,6 +28,7 @@ class OrganizationResponse:
 
     created_at: datetime.datetime
     dataplane_id: None | str
+    dataplane_url: None | str
     description: None | str
     id: UUID
     name: str
@@ -36,6 +40,9 @@ class OrganizationResponse:
 
         dataplane_id: None | str
         dataplane_id = self.dataplane_id
+
+        dataplane_url: None | str
+        dataplane_url = self.dataplane_url
 
         description: None | str
         description = self.description
@@ -52,6 +59,7 @@ class OrganizationResponse:
             {
                 "created_at": created_at,
                 "dataplane_id": dataplane_id,
+                "dataplane_url": dataplane_url,
                 "description": description,
                 "id": id,
                 "name": name,
@@ -62,7 +70,7 @@ class OrganizationResponse:
         return field_dict
 
     @classmethod
-    def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+    def from_dict(cls, src_dict: Mapping[str, Any]) -> Self:
         d = dict(src_dict)
         created_at = datetime.datetime.fromisoformat(d.pop("created_at"))
 
@@ -72,6 +80,13 @@ class OrganizationResponse:
             return cast(None | str, data)
 
         dataplane_id = _parse_dataplane_id(d.pop("dataplane_id"))
+
+        def _parse_dataplane_url(data: object) -> None | str:
+            if data is None:
+                return data
+            return cast(None | str, data)
+
+        dataplane_url = _parse_dataplane_url(d.pop("dataplane_url"))
 
         def _parse_description(data: object) -> None | str:
             if data is None:
@@ -89,6 +104,7 @@ class OrganizationResponse:
         organization_response = cls(
             created_at=created_at,
             dataplane_id=dataplane_id,
+            dataplane_url=dataplane_url,
             description=description,
             id=id,
             name=name,

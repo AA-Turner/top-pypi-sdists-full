@@ -5,7 +5,6 @@ drawing, a link to the chart part and the hidden names the part's data refers to
 """
 
 import re
-import uuid
 from dataclasses import dataclass
 from html import escape, unescape
 from pathlib import Path
@@ -21,6 +20,7 @@ from excel_mcp.operations.charts_options import ChartOptions
 from excel_mcp.operations.sheet_refs import SheetCopyRefs
 from excel_mcp.package import Link, Part, state_of
 from excel_mcp.package.anchors import Geometry
+from excel_mcp.package.extensions import new_guid
 from excel_mcp.package.model import SheetPackage, cloned
 from excel_mcp.package.shape_names import anchored_name
 from excel_mcp.refs import parse_cell
@@ -131,7 +131,9 @@ def add(
         position = package.anchors.index(replacing.anchor)
         remove(sheet, replacing)
     number = len(sheet._charts) + len(modern_charts(sheet)) + 1  # pyright: ignore[reportAttributeAccessIssue]
-    link = Link(_free_id(package), _CHART_REL, _chart_part(workbook, chart_type, plots, options))
+    link = Link(
+        free_link_id(package), _CHART_REL, _chart_part(workbook, chart_type, plots, options)
+    )
     package.drawing_links.append(link)
     version = KINDS[chart_type].version
     anchor = _anchor(sheet, anchor_cell, options, number, link.id, version, name)
@@ -171,7 +173,7 @@ def copy(source: Worksheet, target: Worksheet, refs: SheetCopyRefs) -> None:
         package.anchors.append(chart.anchor)
 
 
-def _free_id(package: SheetPackage) -> str:
+def free_link_id(package: SheetPackage) -> str:
     used = [int(link.id[3:]) for link in package.drawing_links if link.id[3:].isdigit()]
     return f"rId{max(used, default=0) + 1}"
 
@@ -236,7 +238,7 @@ def _anchor(
         f'<xdr:cNvPr id="{number + 1}" name="{escape(name)}"><a:extLst>'
         '<a:ext uri="{FF2B5EF4-FFF2-40B4-BE49-F238E27FC236}"><a16:creationId '
         'xmlns:a16="http://schemas.microsoft.com/office/drawing/2014/main" '
-        f'id="{{{str(uuid.uuid4()).upper()}}}"/></a:ext></a:extLst></xdr:cNvPr>'
+        f'id="{new_guid()}"/></a:ext></a:extLst></xdr:cNvPr>'
         "<xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr>"
         '<xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm>'
         f'<a:graphic><a:graphicData uri="{_URI}"><cx:chart '

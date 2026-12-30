@@ -4,7 +4,7 @@
 # Test ellipsoidals earth model functions and methods.
 
 __all__ = ('Tests',)
-__version__ = '26.10.28'
+__version__ = '26.12.26'
 
 from bases import coverage, GeodSolve, geographiclib, isPython35, isPython39, RandomLatLon
 from testLatLon import Tests as _TestsLL
@@ -76,8 +76,9 @@ class Tests(_TestsLL, _TestsV):
                 self.test('toCss', p.toCss(name=n), '-111.158797 5705242.333679')
             t = fstr(c.toEcef()[:3], 3)
             self.test('toEcef',   t,  '3980581.21, -111.159, 4966824.522')
-            self.test('toEtm',    p.toEtm(), '30 N 916396 5720041')
-            self.test('toEtm',    p.toEtm(name=n), '30 N 916396 5720041')
+            # courtesy juno-kyojin <https://GitHub.com/mrJean1/PyGeodesy/pull/91>
+            self.test('toEtm',    p.toEtm(), '30 N 708207 5707224')
+            self.test('toEtm',    p.toEtm(name=n), '30 N 708207 5707224')
             self.test('toLcc',    p.toLcc(), '5639901 4612638')
             self.test('toLcc',    p.toLcc(name=n), '5639901 4612638')
             self.test('toOsgr',   p.toOsgr(), 'TQ 38876 77320')

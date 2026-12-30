@@ -1,6 +1,8 @@
+# Python internals
 from http import HTTPStatus
 from typing import Any
 
+# Other libraries
 import httpx
 
 from ... import errors
@@ -11,6 +13,7 @@ from ...types import Response
 
 
 def _get_kwargs() -> dict[str, Any]:
+
     _kwargs: dict[str, Any] = {
         "method": "get",
         "url": "/api/v1/me",

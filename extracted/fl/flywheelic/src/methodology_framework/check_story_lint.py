@@ -67,6 +67,16 @@ Three more at spec 1.8.0 (METH-178):
 * **R15** — an active story's ``labels:`` entry that is sync-managed (``feature-branch``),
   the reserved trigger label, or ``!``-prefixed, compared case-insensitively. Structural.
 
+Four opt-in rules ship at spec 1.9.0 (METH-226): R16 separates test-folder and
+code paths, R17 keeps Gherkin in test stories unless it names the code story's
+scenario regression, and R18 requires the regression name in Acceptance criteria.
+R16–R18 apply to the 1.9.0 cohort. R19 checks that blocked feature scenarios
+reference an open story, regardless of story cohort.
+
+R20 reports any ``authoring_stage`` outside draft mode, or any value other than
+``outline`` in draft mode. It is structural and covers every story tier. A valid
+draft outline is exempt from rules specific to Acceptance criteria or Validation.
+
 Two properties matter more than coverage:
 
 * **Cohort gating.** A rule applies only to stories whose ``templated_under`` stamp is at
@@ -97,18 +107,25 @@ from pathlib import Path, PurePath
 
 import yaml
 
-from methodology_framework.build_playbook import BindingConfigError, load_bindings_config
+from methodology_framework.build_playbook import (
+    BindingConfigError,
+    TestStoryConfig,
+    extract_test_story_config,
+    load_bindings_config,
+)
 from methodology_framework.jira_fields import RESERVED_TRIGGER_LABEL
 from methodology_framework.post_exec_gate import is_default_post_exec_block
+from methodology_framework.pr_story_guard import path_is_within
 from methodology_framework.story_discovery import get_all_story_files, is_epic_marker
 from methodology_framework.story_model import (
     DEFAULT_STORIES_DIR,
     DONE_TIER,
+    RegressionTest,
     is_in_done_tier,
     logical_bullets,
     templated_under_from_content,
 )
-from methodology_framework.story_parser import parse_story_file
+from methodology_framework.story_parser import parse_story_file, parse_story_frontmatter
 
 logger = logging.getLogger(__name__)
 
@@ -131,9 +148,16 @@ R12 = "R12"
 R13 = "R13"
 R14 = "R14"
 R15 = "R15"
+R16 = "R16"
+R17 = "R17"
+R18 = "R18"
+R19 = "R19"
+R20 = "R20"
+
+_DRAFT_OUTLINE_EXEMPT_RULES = frozenset({R2, R3, R4, R10, R12, R13, R17, R18})
 
 # Each cohort-gated rule's floor: the story-format spec version that introduced it.
-# ``None`` means structural — the rule predates cohorts and applies to every story.
+# ``None`` means the rule has no story-cohort gate.
 RULE_COHORT_FLOORS: dict[str, str | None] = {
     R1: None,
     R2: "1.2.0",
@@ -150,11 +174,21 @@ RULE_COHORT_FLOORS: dict[str, str | None] = {
     R13: "1.8.0",
     R14: None,
     R15: None,
+    R16: "1.9.0",
+    R17: "1.9.0",
+    R18: "1.9.0",
+    R19: None,
+    R20: None,
 }
 
 _FILES_HEADING = "Files"
 _AC_HEADING = "Acceptance criteria"
 _VALIDATION_HEADING = "Validation"
+
+_AC_SCENARIO_RE = re.compile(r"^Scenario:\s*(.*)$")
+_AC_TAG_PREFIXES = ("@story:", "@REQ-")
+_FEATURE_SCENARIO_RE = re.compile(r"^(?:Scenario(?: Outline| Template)?|Example):\s*(.*)$")
+TEST_STORY_LINT_OFF = "test-story lint is off"
 
 _BULLET_RE = re.compile(r"^\s*[-*]\s+(?P<body>.*)$")
 _BACKTICKED_RE = re.compile(r"`(?P<path>[^`]+)`")
@@ -376,6 +410,8 @@ class LintStory:
     jira_key: str | None
     requirements: tuple[str, ...] = ()
     labels: tuple[str, ...] = ()
+    regression_test: RegressionTest | None = None
+    is_draft_outline: bool = False
 
 
 @dataclass(frozen=True)
@@ -448,12 +484,14 @@ def _parse_spec_version(value: str) -> tuple[int, ...] | None:
 
 
 def rule_applies(rule_id: str, story: LintStory) -> bool:
-    """True when *rule_id*'s cohort floor admits *story*.
+    """True when the draft-outline exemption and cohort floor admit *story*.
 
     A story with no (or an unreadable) ``templated_under`` stamp is exempt from every
     cohort-gated rule, and the exemption is logged: silence here would make a whole
     cohort of never-linted stories invisible.
     """
+    if story.is_draft_outline and rule_id in _DRAFT_OUTLINE_EXEMPT_RULES:
+        return False
     floor = RULE_COHORT_FLOORS[rule_id]
     if floor is None:
         return True
@@ -495,12 +533,14 @@ def _display_path(path: Path, root: Path) -> str:
         return path.as_posix()
 
 
+def _is_active_story(path: Path, stories_root: Path) -> bool:
+    return not is_in_done_tier(path, stories_root) and not path.name.startswith("_")
+
+
 def active_story_files(stories_root: Path) -> list[Path]:
     """Story files under the active tiers: never ``done/``, never ``_``-prefixed."""
     return [
-        path
-        for path in get_all_story_files(stories_root)
-        if not is_in_done_tier(path, stories_root) and not path.name.startswith("_")
+        path for path in get_all_story_files(stories_root) if _is_active_story(path, stories_root)
     ]
 
 
@@ -577,21 +617,50 @@ def check_canceled_dependencies(story: LintStory, canceled: frozenset[str]) -> l
     ]
 
 
+def _authoring_stage_violation(display: str, draft: bool, stage: object) -> Violation | None:
+    if not draft:
+        return Violation(R20, display, "authoring_stage is only allowed in draft pull requests")
+    if stage != "outline":
+        return Violation(R20, display, "authoring_stage must be 'outline' in draft mode")
+    return None
+
+
+def _check_frontmatter_authoring_stage(content: str, display: str, draft: bool) -> list[Violation]:
+    try:
+        meta = parse_story_frontmatter(content)
+    except (ValueError, yaml.YAMLError):
+        return []
+    if "authoring_stage" in meta:
+        if violation := _authoring_stage_violation(display, draft, meta["authoring_stage"]):
+            return [violation]
+    return []
+
+
 def load_stories(
-    stories_root: Path, display_root: Path
+    stories_root: Path, display_root: Path, *, draft: bool = False
 ) -> tuple[list[LintStory], list[Violation]]:
-    """Read and parse every active story, reporting unreadable/unparseable files."""
+    """Parse active stories and check the authoring stage across all tiers."""
     stories: list[LintStory] = []
     violations: list[Violation] = []
-    for path in active_story_files(stories_root):
+    for path in get_all_story_files(stories_root):
         display = _display_path(path, display_root)
+        active = _is_active_story(path, stories_root)
         try:
             content = path.read_text(encoding="utf-8")
         except OSError as exc:
-            violations.append(Violation(PARSE_RULE_ID, display, f"unreadable story file: {exc}"))
+            if active:
+                violations.append(
+                    Violation(PARSE_RULE_ID, display, f"unreadable story file: {exc}")
+                )
             continue
         except UnicodeDecodeError as exc:
-            violations.append(Violation(PARSE_RULE_ID, display, f"undecodable story file: {exc}"))
+            if active:
+                violations.append(
+                    Violation(PARSE_RULE_ID, display, f"undecodable story file: {exc}")
+                )
+            continue
+        if not active:
+            violations.extend(_check_frontmatter_authoring_stage(content, display, draft))
             continue
         try:
             meta = parse_story_file(path)
@@ -599,7 +668,14 @@ def load_stories(
             violations.append(
                 Violation(PARSE_RULE_ID, display, f"unparseable story file: {exc}".rstrip())
             )
+            violations.extend(_check_frontmatter_authoring_stage(content, display, draft))
             continue
+        is_draft_outline = False
+        if meta.has_authoring_stage:
+            if violation := _authoring_stage_violation(display, draft, meta.authoring_stage):
+                violations.append(violation)
+            else:
+                is_draft_outline = True
         stories.append(
             LintStory(
                 path=path,
@@ -611,6 +687,8 @@ def load_stories(
                 jira_key=meta.jira_key,
                 requirements=tuple(meta.requirements),
                 labels=tuple(meta.labels),
+                regression_test=meta.regression_test,
+                is_draft_outline=is_draft_outline,
             )
         )
     return stories, violations
@@ -623,6 +701,15 @@ def files_bullets(content: str) -> list[tuple[str, bool]]:
     corpus uses — with index-file bullets dropped per the additive-index-file exemption. A
     bullet with no backticked token names no path and is ignored rather than guessed at.
     """
+    return [
+        (path, marked_new)
+        for path, marked_new in listed_file_bullets(content)
+        if ("/" in path or "." in path) and PurePath(path).name.lower() not in _INDEX_BASENAMES
+    ]
+
+
+def listed_file_bullets(content: str) -> list[tuple[str, bool]]:
+    """Return the path and new-file marker from each literal Files declaration."""
     section = _sections(content).get(_FILES_HEADING)
     if section is None:
         return []
@@ -636,11 +723,8 @@ def files_bullets(content: str) -> list[tuple[str, bool]]:
         if not token:
             continue
         candidate = token.group("path").strip()
-        if "/" not in candidate and "." not in candidate:
-            continue
-        if PurePath(candidate).name.lower() in _INDEX_BASENAMES:
-            continue
-        bullets.append((candidate, bool(_NEW_ANNOTATION_RE.search(body))))
+        if candidate:
+            bullets.append((candidate, bool(_NEW_ANNOTATION_RE.search(body))))
     return bullets
 
 
@@ -785,21 +869,29 @@ def check_unstamped_never_synced(story: LintStory) -> list[Violation]:
     return [Violation(R6, story.display, _R6_REASON)]
 
 
-def load_registry(repo_root: Path) -> tuple[list[RegistryEntry], list[Violation]]:
-    """``REQ_REGISTRY`` from the repo's bindings file; empty when unconfigured.
-
-    A missing bindings file or an absent/empty key is unconfigured, never a violation — an
-    adopter is not red on upgrade for a rule it has not opted into. A key that is present
-    but malformed is a PARSE violation on the bindings file: the adopter did opt in.
-    """
+def _read_lint_bindings(
+    repo_root: Path,
+) -> tuple[dict[str, object], TestStoryConfig | None, list[Violation]]:
     display = BINDINGS_PATH.as_posix()
     path = _contained_path(repo_root, display)
     if path is None or not path.is_file():
-        return [], []
+        return {}, TestStoryConfig("off"), []
     try:
-        config = load_bindings_config(path.read_text(encoding="utf-8"))
+        text = path.read_text(encoding="utf-8")
+        config = load_bindings_config(text)
     except (OSError, UnicodeDecodeError, BindingConfigError) as exc:
-        return [], [Violation(PARSE_RULE_ID, display, f"unreadable bindings file: {exc}")]
+        return {}, None, [Violation(PARSE_RULE_ID, display, f"unreadable bindings file: {exc}")]
+    try:
+        return config, extract_test_story_config(text), []
+    except BindingConfigError as exc:
+        return config, None, [Violation(PARSE_RULE_ID, display, str(exc))]
+
+
+def _registry_from_bindings(
+    config: dict[str, object],
+) -> tuple[list[RegistryEntry], list[Violation]]:
+    """``REQ_REGISTRY`` is empty when unconfigured; malformed entries fail lint."""
+    display = BINDINGS_PATH.as_posix()
     raw = config.get(REGISTRY_KEY)
     if raw is None or raw == []:
         return [], []
@@ -1206,6 +1298,116 @@ def check_managed_labels(story: LintStory) -> list[Violation]:
     ]
 
 
+def _undeclared_gherkin(ac: str, scenario_name: str | None) -> str | None:
+    """Find a scenario or tag line not belonging to the declared scenario."""
+    pending_tag: str | None = None
+    for raw_line in ac.splitlines():
+        line = raw_line.strip()
+        if line.startswith(_AC_TAG_PREFIXES):
+            pending_tag = pending_tag or line
+        elif match := _AC_SCENARIO_RE.match(line):
+            if match[1] != scenario_name:
+                return pending_tag or line
+            pending_tag = None
+        elif line and not line.startswith(("#", "@")) and pending_tag:
+            return pending_tag
+    return pending_tag
+
+
+def check_test_story(story: LintStory, test_folder: str) -> list[Violation]:
+    locations = {
+        path_is_within(path, test_folder) for path, _ in listed_file_bullets(story.content)
+    }
+    violations: list[Violation] = []
+    if rule_applies(R16, story) and locations == {True, False}:
+        violations.append(
+            Violation(R16, story.display, f"## Files mixes paths inside and outside {test_folder}")
+        )
+
+    check_gherkin = rule_applies(R17, story) and True not in locations
+    regression = story.regression_test
+    check_regression = rule_applies(R18, story) and regression is not None
+    if not (check_gherkin or check_regression):
+        return violations
+    ac = _sections(story.content).get(_AC_HEADING, "")
+    if check_gherkin:
+        scenario = regression.name if regression and regression.kind == "scenario" else None
+        if marker := _undeclared_gherkin(ac, scenario):
+            violations.append(
+                Violation(
+                    R17,
+                    story.display,
+                    f"## Acceptance criteria has Gherkin ({_snippet(marker)}) "
+                    f"but ## Files has no path under {test_folder}",
+                )
+            )
+    if check_regression and regression is not None:
+        if not re.search(rf"(?<!\w){re.escape(_collapse(regression.name))}(?!\w)", _collapse(ac)):
+            violations.append(
+                Violation(
+                    R18,
+                    story.display,
+                    f"regression_test name {regression.name!r} is not named "
+                    "in Acceptance criteria",
+                )
+            )
+    return violations
+
+
+def _check_feature_tags(text: str, display: str, open_slugs: set[str]) -> list[Violation]:
+    violations: list[Violation] = []
+    tags: set[str] = set()
+    docstring: str | None = None
+    for line_no, raw_line in enumerate(text.splitlines(), start=1):
+        line = raw_line.strip()
+        if docstring is not None:
+            if line == docstring:
+                docstring = None
+            continue
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("@"):
+            tags.update(line.split())
+            continue
+        if line.startswith(('"""', "```")):
+            docstring = line[:3]
+        if match := _FEATURE_SCENARIO_RE.match(line):
+            has_open_story = any(
+                tag.startswith("@story:") and tag.removeprefix("@story:") in open_slugs
+                for tag in tags
+            )
+            if "@blocked" in tags and not has_open_story:
+                violations.append(
+                    Violation(
+                        R19,
+                        display,
+                        f"line {line_no}: scenario {match[1]!r} has @blocked "
+                        "but no @story:<slug> resolving to an open story",
+                    )
+                )
+        tags.clear()
+    return violations
+
+
+def check_blocked_feature_scenarios(
+    folder: Path, repo_root: Path, stories: list[LintStory]
+) -> list[Violation]:
+    """R19 scans the feature tree once, even when no stories are open."""
+    open_slugs = {story.slug for story in stories}
+    violations: list[Violation] = []
+    for path in sorted(folder.rglob("*.feature")):
+        if not path.is_file() or not path.resolve().is_relative_to(folder):
+            continue
+        display = _display_path(path, repo_root)
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            violations.append(Violation(PARSE_RULE_ID, display, f"unreadable feature file: {exc}"))
+            continue
+        violations.extend(_check_feature_tags(text, display, open_slugs))
+    return violations
+
+
 def _read_registry_texts(
     entries: list[RegistryEntry], repo_root: Path
 ) -> list[tuple[RegistryEntry, str]]:
@@ -1223,20 +1425,41 @@ def _read_registry_texts(
     return texts
 
 
-def lint_stories(stories_root: Path, repo_root: Path) -> list[Violation]:
+def lint_stories(stories_root: Path, repo_root: Path, *, draft: bool = False) -> list[Violation]:
     """Run every rule over the active story tiers and return the violations, sorted."""
-    stories, violations = load_stories(stories_root, repo_root)
+    stories, violations = load_stories(stories_root, repo_root, draft=draft)
     violations.extend(check_file_overlap(stories, repo_root))
     violations.extend(check_never_synced_under_done_epic(stories_root, repo_root))
     violations.extend(check_duplicate_jira_keys(stories_root, repo_root))
     canceled = canceled_slugs(stories_root)
-    entries, registry_errors = load_registry(repo_root)
+    bindings, test_config, bindings_errors = _read_lint_bindings(repo_root)
+    violations.extend(bindings_errors)
+    entries, registry_errors = _registry_from_bindings(bindings)
     violations.extend(registry_errors)
     registry = _read_registry_texts(entries, repo_root)
-    if not entries and not registry_errors:
+    if not entries and not registry_errors and (test_config is not None or bindings):
         logger.info(R9_UNCONFIGURED)
     if not (repo_root / R12_PACKAGE_ROOT).is_dir():
         logger.info(R12_INACTIVE)
+    test_folder = None
+    if test_config is not None:
+        if test_config.mode == "off":
+            logger.info(TEST_STORY_LINT_OFF)
+        else:
+            test_folder = test_config.test_folder
+            assert test_folder is not None
+            folder = _contained_path(repo_root, test_folder)
+            if folder is None:
+                violations.append(
+                    Violation(
+                        PARSE_RULE_ID,
+                        BINDINGS_PATH.as_posix(),
+                        "TEST_FOLDER must resolve to a directory inside the repository",
+                    )
+                )
+                test_folder = None
+            else:
+                violations.extend(check_blocked_feature_scenarios(folder, repo_root, stories))
     for story in stories:
         if rule_applies(R2, story):
             violations.extend(check_replay_ac(story))
@@ -1250,7 +1473,8 @@ def lint_stories(stories_root: Path, repo_root: Path) -> list[Violation]:
         violations.extend(check_canceled_dependencies(story, canceled))
         if registry and rule_applies(R9, story):
             violations.extend(check_requirements_resolve(story, registry))
-        violations.extend(check_validation_present(story))
+        if rule_applies(R10, story):
+            violations.extend(check_validation_present(story))
         if rule_applies(R11, story):
             violations.extend(check_cited_sections(story, repo_root))
         if rule_applies(R12, story):
@@ -1258,6 +1482,8 @@ def lint_stories(stories_root: Path, repo_root: Path) -> list[Violation]:
         if rule_applies(R13, story):
             violations.extend(check_validation_cli_flags(story, repo_root))
         violations.extend(check_managed_labels(story))
+        if test_folder is not None:
+            violations.extend(check_test_story(story, test_folder))
     return sorted(violations, key=lambda item: (item.path, item.rule_id, item.reason))
 
 
@@ -1278,6 +1504,11 @@ def main(argv: list[str] | None = None) -> int:
         default=".",
         help="Repository root that story paths are reported and resolved against.",
     )
+    parser.add_argument(
+        "--draft",
+        action="store_true",
+        help="Allow template-derived story outlines in a draft pull request.",
+    )
     args = parser.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, format="%(message)s")
@@ -1290,7 +1521,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{PARSE_RULE_ID}: {args.stories_root}: stories root not found")
         return 1
 
-    violations = lint_stories(stories_root, repo_root)
+    violations = lint_stories(stories_root, repo_root, draft=args.draft)
     for violation in violations:
         print(violation.render())
     if violations:

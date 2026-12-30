@@ -18,16 +18,19 @@ You should have received a copy of the GNU General Public License
 along with evo.  If not, see <http://www.gnu.org/licenses/>.
 """
 
-import os
 import importlib.util
+import os
 import sys
 
 
 def get_default_plot_backend() -> str:
-    if os.name == "posix" and os.getenv("DISPLAY", default="") == "":
-        # Expect Quartz as default on Mac, X11 DISPLAY is not there by default.
-        if sys.platform != "darwin":
-            return "Agg"
+    # Expect Quartz as default on Mac, X11 DISPLAY is not there by default.
+    if (
+        os.name == "posix"
+        and os.getenv("DISPLAY", default="") == ""
+        and sys.platform != "darwin"
+    ):
+        return "Agg"
 
     backends = {"PyQt5": "qtagg", "PyQt6": "qtagg"}
     for pkg in backends:

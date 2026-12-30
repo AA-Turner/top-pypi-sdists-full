@@ -31,6 +31,7 @@ from cayu.runtime._session_outcome_publication import (
 )
 from cayu.runtime._terminal_event_publication import TerminalEventPublication
 from cayu.runtime._tool_round_executor import ToolRoundExecutor
+from cayu.sessions import _pending_tool_round_reader as pending_round_reader
 from cayu.sessions.records import Session, SessionStatus
 from cayu.sessions.store import SessionStore
 from cayu.vaults.redaction import SecretRedactor
@@ -62,6 +63,28 @@ class SetupFailurePublication:
     tool_round_executor: ToolRoundExecutor
     secret_redactor: SecretRedactor
 
+    async def recovery_input_stays_private(self, session: Session) -> bool:
+        # Recovery still owns deferred input while a model stage or tool
+        # round from the recovered boundary remains open.
+        if await self.session_store.load_active_model_completion_stage(session.id) is not None:
+            return True
+        _, open_round = await pending_round_reader.load_pending_tool_round(
+            self.session_store,
+            session.id,
+            redactor=self.secret_redactor,
+            consume_on_rejection=True,
+            runtime_session=session,
+        )
+        return open_round is not None
+
+    async def publish_recovery_input(
+        self, session: Session, invocation_context: InvocationContext
+    ) -> None:
+        if await self.session_control.interrupt_requested(session.id):
+            await self.close_round_of_stop(session, invocation_context)
+        if not await self.recovery_input_stays_private(session):
+            await self.session_store.materialize_deferred_interaction_input(session.id)
+
     async def publish(
         self,
         exc: Exception,
@@ -71,6 +94,8 @@ class SetupFailurePublication:
         task: SetupTask,
         active_run: ActiveSessionRun[SessionUsageTracker] | None,
         input_stays_private: Callable[[], Awaitable[bool]] | None = None,
+        initial_input: Callable[[bool], Awaitable[None]] | None = None,
+        initial_write_failed: bool = False,
     ) -> list[Event]:
         """Settle the failure whole and return its events, or those of the stop that won.
 
@@ -85,6 +110,18 @@ class SetupFailurePublication:
         environment_name = invocation.binding.environment_name
 
         async def publish_input() -> None:
+            # A stop can win after this write but before failure commits.
+            # Keep the same resumable input as an ordinary setup interruption.
+            if initial_input is not None:
+                try:
+                    await initial_input(True)
+                    return
+                except Exception:
+                    # The transcript writer itself can be the failing setup
+                    # step. Preserve the original input for terminal evidence
+                    # and let the failure settle its task in that case.
+                    if not initial_write_failed or ledger.before_abandonment is None:
+                        raise
             if ledger.before_abandonment is not None:
                 await ledger.before_abandonment()
 
@@ -148,7 +185,10 @@ class SetupFailurePublication:
                 raise ended
             clear_current_task_cancellation()
             settled.extend(await self.close_round_of_stop(session, invocation))
-            await publish_input()
+            if initial_input is not None:
+                await initial_input(False)
+            else:
+                await publish_input()
             async for event in self.session_finalization.handle_session_interrupted(
                 session=session,
                 registered_agent=invocation.registered_agent,

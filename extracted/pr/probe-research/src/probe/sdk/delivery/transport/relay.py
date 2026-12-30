@@ -18,6 +18,8 @@ from collections.abc import Iterator
 
 import httpx
 
+from probe.foundation.tls.server_ca import CA_BUNDLE_ENV, CA_HOSTS_ENV, get_ca_env
+
 #: On a request whose body is a file range: `(fd, offset, length)`. The relay passes the open file
 #: (the service reads it with `pread`) instead of reading it here (`blobs.py`).
 FILE_BODY_EXTENSION = "probe.file_body"
@@ -58,7 +60,9 @@ if hasattr(os, "register_at_fork"):  # POSIX only
     os.register_at_fork(after_in_child=_reset_body_file_slot)
 #: The network settings a relayed request carries (the service sends through them, not its own).
 NETWORK_NAMES = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR",
-                 "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE")
+                 "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", CA_BUNDLE_ENV, CA_HOSTS_ENV)
+#: On a relayed request: the CA its own server is trusted with, as the service takes it (`server_ca.get_ca_env`).
+CA_ENV_EXTENSION = "probe.ca_env"
 
 
 class RelayTransport(httpx.BaseTransport):
@@ -66,6 +70,12 @@ class RelayTransport(httpx.BaseTransport):
     `httpx.ConnectError` (replayable); one sent with a hello that went unanswered (`is_sent`), or an answer
     that broke off: `httpx.ReadError` (replayed only for GET/PUT); one that made no sense:
     `httpx.RemoteProtocolError`."""
+
+    def __init__(self) -> None:
+        from probe.foundation.tls.tls import load_cas
+
+        #: Read once, as the client is set up, and again while the home it is read from has not answered.
+        self._server_cas = load_cas()
 
     def handle_request(self, request: httpx.Request) -> httpx.Response:
         from probe.foundation.service_api import handoff
@@ -75,6 +85,12 @@ class RelayTransport(httpx.BaseTransport):
         from probe.foundation.service_api.transports import FdsUnsupportedError, set_answer_deadline
 
         handoff.hold_open()  # the service stays up while this process sends through it
+        if not self._server_cas.is_whole:
+            from probe.foundation.tls.tls import load_cas
+
+            self._server_cas = load_cas()
+        # What it does not say yet, the service takes from its own config.
+        request.extensions[CA_ENV_EXTENSION] = get_ca_env(str(request.url), self._server_cas)
         if handoff.is_through_drop():
             return _send_through_drop(request)
         if request.extensions.get(STREAM_EXTENSION):
@@ -206,7 +222,7 @@ def _open_stream(request: httpx.Request) -> httpx.Response:
             "headers": [[name, value] for name, value in request.headers.multi_items()],
             "timeout": {k: v for k, v in (request.extensions.get("timeout") or {}).items() if v is not None},
         }
-        env = get_network_env()
+        env = _get_request_env(request)
         if env:
             parameters["env"] = env
         try:
@@ -342,7 +358,7 @@ def _pack_head(request: httpx.Request) -> dict:
     deadline = _get_deadline_s()
     if deadline is not None:
         parameters["deadline"] = deadline
-    env = get_network_env()
+    env = _get_request_env(request)
     if env:
         parameters["env"] = env
     download = request.extensions.get(DOWNLOAD_EXTENSION)
@@ -464,6 +480,12 @@ class _SinkBody(httpx.SyncByteStream):
 
     def close(self) -> None:
         _discard_sink(self.sink)  # a temp file in the destination's folder not renamed into place goes
+
+
+def _get_request_env(request: httpx.Request) -> dict:
+    """`get_network_env`, its server CA only on a request to that server's hosts."""
+    env = {name: value for name, value in get_network_env().items() if name not in (CA_BUNDLE_ENV, CA_HOSTS_ENV)}
+    return {**env, **(request.extensions.get(CA_ENV_EXTENSION) or {})}
 
 
 def get_network_env() -> dict:

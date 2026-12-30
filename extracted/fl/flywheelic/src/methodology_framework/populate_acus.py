@@ -893,6 +893,8 @@ OUTCOME_FIELDS = (
     "refutation_cost_usd",
     "refutation_runs",
     "drift_events_by_type",
+    "authoring_stages",
+    "second_review_findings",
 )
 # New fields append, so existing positions never move under schema_version 1.
 # ``ready_to_merge_hours`` reads Jira's changelog rather than the PR; ``source``
@@ -926,6 +928,8 @@ class StoryOutcomes:
     refutation_cost_usd: float | None = None
     refutation_runs: int | None = None
     drift_events_by_type: dict[str, int] | None = None
+    authoring_stages: SidecarDoc | None = None
+    second_review_findings: int | None = None
 
     def as_payload(self) -> SidecarDoc:
         """The sidecar block: the fields in AC order, nulls included."""
@@ -949,6 +953,8 @@ class StoryOutcomes:
             "drift_events_by_type": (
                 None if self.drift_events_by_type is None else dict(self.drift_events_by_type)
             ),
+            "authoring_stages": self.authoring_stages,
+            "second_review_findings": self.second_review_findings,
         }
 
 
@@ -1616,6 +1622,106 @@ def refutation_cost_for_pr(
     return _sticky_marker_cost(pr_number, repo_slug, fetch, parse_refutation_marker)
 
 
+_AUTHORING_STAGES = ("requirements", "outlines", "stories")
+_AUTHORING_STOP_RE = re.compile(
+    r"<!-- flywheel-authoring-stop stage=(requirements|outlines|stories)"
+    r" commit=[0-9a-f]{40} -->(?:\r?\n|$)"
+)
+_STAGE_TOTALS_RE = re.compile(r"\bstage_totals=(\{\S*\})(?=\s|$)")
+_MARKER_STAGE_RE = re.compile(r"\bstage=([a-z]+)(?=\s|$)")
+_REFUTATION_VERDICTS_RE = re.compile(
+    r"\r?\nrefutation: \d+ new finding\(s\), (\d+) addressed, (\d+) standing\."
+)
+
+
+def _stage_totals(marker: re.Match[str] | None) -> dict[str, JsonValue]:
+    match = _STAGE_TOTALS_RE.search(marker["attrs"]) if marker else None
+    if match is None:
+        return {}
+    try:
+        return _as_dict(json.loads(match[1]))
+    except json.JSONDecodeError:
+        return {}
+
+
+def _stage_cost(totals: SidecarDoc) -> int | float | None:
+    value = totals.get("cost_usd")
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
+def _filing_comments(path: str, fetch: JsonFetcher) -> list[JsonValue] | None:
+    comments: list[JsonValue] = []
+    page = 1
+    while True:
+        items = fetch(path if page == 1 else f"{path}?page={page}")
+        if not isinstance(items, list):
+            return None
+        comments.extend(items)
+        if len(items) < 100:
+            return comments
+        page += 1
+
+
+def _authoring_outcomes_for_pr(
+    pr_number: int, repo_slug: str, fetch: JsonFetcher
+) -> tuple[SidecarDoc | None, int | None]:
+    """Whole filing-PR stage totals and PR-wide second-review comment count."""
+    comments = _filing_comments(f"repos/{repo_slug}/issues/{pr_number}/comments", fetch)
+    if comments is None:
+        return None, None
+    stops: dict[str, int] = {}
+    second_review = 0
+    sticky = ""
+    for comment in comments:
+        entry = _as_dict(comment)
+        body = _as_str(entry.get("body")) or ""
+        stop = _AUTHORING_STOP_RE.match(body)
+        if stop is not None:
+            stage = stop[1]
+            stops[stage] = stops.get(stage, 0) + 1
+        second_review += body.startswith("second-review:")
+        if (
+            not sticky
+            and body.startswith(REVIEW_MARKER_PREFIX)
+            and _as_dict(entry.get("user")).get("login") == REVIEW_COMMENT_AUTHOR
+        ):
+            sticky = body
+
+    review = _stage_totals(_REVIEW_MARKER_RE.match(sticky))
+    refutation_marker = _REFUTATION_MARKER_RE.search(sticky)
+    refutation = _stage_totals(refutation_marker)
+    verdict_stage = (
+        _MARKER_STAGE_RE.search(refutation_marker["attrs"]) if refutation_marker else None
+    )
+    verdicts = (
+        _REFUTATION_VERDICTS_RE.match(sticky, refutation_marker.end())
+        if refutation_marker
+        else None
+    )
+    stages: SidecarDoc = {}
+    for stage in _AUTHORING_STAGES:
+        reviewed = _as_dict(review.get(stage))
+        refuted = _as_dict(refutation.get(stage))
+        if not (reviewed or refuted or stage in stops):
+            continue
+        findings = (_as_int(reviewed.get("findings")), _as_int(refuted.get("findings")))
+        counts: SidecarDoc = {
+            "review_runs": _as_int(reviewed.get("runs")),
+            "review_cost_usd": _stage_cost(reviewed),
+            "refutation_rounds": _as_int(refuted.get("rounds")),
+            "refutation_cost_usd": _stage_cost(refuted),
+            "findings_raised": sum(n for n in findings if n is not None)
+            if findings != (None, None)
+            else None,
+            "lead_returns": stops[stage] - 1 if stage in stops else None,
+        }
+        if verdict_stage and verdict_stage[1] == stage and verdicts:
+            counts["findings_addressed"] = int(verdicts[1])
+            counts["findings_standing"] = int(verdicts[2])
+        stages[stage] = counts
+    return stages or None, second_review
+
+
 def memoized_fetcher(fetch: JsonFetcher) -> JsonFetcher:
     """*fetch* reading each path once, so the review and refutation reads share it."""
     cache: dict[str, JsonValue | None] = {}
@@ -1626,6 +1732,16 @@ def memoized_fetcher(fetch: JsonFetcher) -> JsonFetcher:
         return cache[path]
 
     return cached
+
+
+def derive_authoring_outcomes(
+    story_path: Path, stories_root: Path, repo_slug: str, fetch: JsonFetcher, *, repo_root: Path
+) -> tuple[SidecarDoc | None, int | None]:
+    filing_sha = find_filing_commit(story_path, stories_root, repo_root=repo_root)
+    filing_pr = derive_pr_number(filing_sha, repo_slug, fetch) if filing_sha else None
+    if filing_pr is None:
+        return None, None
+    return _authoring_outcomes_for_pr(filing_pr, repo_slug, fetch)
 
 
 def find_filing_commit(story_path: Path, stories_root: Path, *, repo_root: Path) -> str | None:
@@ -2189,6 +2305,9 @@ def derive_story_outcomes(
             outcomes.ready_to_merge_hours = derive_ready_to_merge_hours(
                 content, outcomes.merged_at, ready_entered
             )
+            outcomes.authoring_stages, outcomes.second_review_findings = derive_authoring_outcomes(
+                story_path, stories_root, repo_slug, fetch, repo_root=repo_root
+            )
             return {**outcomes.as_payload(), "source": "implementation_pr"}
 
     commit_sha = find_notes_commit(story_path, stories_root, repo_root=repo_root)
@@ -2222,6 +2341,9 @@ def derive_story_outcomes(
     outcomes.drift_events_by_type = derive_drift_events_by_type(content)
     outcomes.ready_to_merge_hours = derive_ready_to_merge_hours(
         content, outcomes.merged_at, ready_entered
+    )
+    outcomes.authoring_stages, outcomes.second_review_findings = derive_authoring_outcomes(
+        story_path, stories_root, repo_slug, fetch, repo_root=repo_root
     )
     return {**outcomes.as_payload(), "source": "notes_commit"}
 

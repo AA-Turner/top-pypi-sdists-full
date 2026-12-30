@@ -20,21 +20,22 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 # THE SOFTWARE.
 
-from collections.abc import Iterator, Iterable
+import logging
+import warnings
+from collections.abc import Iterable, Iterator
 
 from pydifact.constants import (
-    EDI_DEFAULT_VERSION,
+    EDI_DEFAULT_DIRECTORY,
     EDI_DEFAULT_SYNTAX,
+    EDI_DEFAULT_VERSION,
     Element,
     Elements,
-    EDI_DEFAULT_DIRECTORY,
 )
-from pydifact.exceptions import EDISyntaxError
-from pydifact.tokenizer import Tokenizer
-from pydifact.token import Token
-from pydifact.segments import Segment, SegmentFactory
 from pydifact.control import Characters
-import logging
+from pydifact.exceptions import EDISyntaxError, NonConformantEDIWarning
+from pydifact.segments import Segment, SegmentFactory
+from pydifact.token import Token
+from pydifact.tokenizer import Tokenizer
 
 logger = logging.getLogger(__name__)
 
@@ -70,9 +71,11 @@ class Parser:
         factory: The SegmentFactory to use for creating segments.
             (default: SegmentFactory())
         characters: The control characters to use. (default: Characters())
-        version: The EDI version to override. (default: from UNB header)
         directory: The directory to use for segments. (default: EDI_DEFAULT_DIRECTORY)
-        syntax_identifier: The syntax identifier to use for segments. (default: from UNB header)
+        validate: Whether to validate the parsed segments. (default: True)
+        warn_non_conformant: Whether to emit a `NonConformantEDIWarning` when
+            the input deviates from the EDIFACT specification but is accepted
+            anyway. (default: True)
     """
 
     def __init__(
@@ -80,11 +83,15 @@ class Parser:
         factory: SegmentFactory | None = None,
         characters: Characters | None = None,
         directory: str = "",
+        validate: bool = True,
+        warn_non_conformant: bool = True,
     ) -> None:
         """Initializes parser with segment factory and control characters"""
         self.factory = factory or SegmentFactory()
         self.characters = characters or Characters()
         self.directory = directory
+        self.validate = validate
+        self.warn_non_conformant = warn_non_conformant
 
         self.syntax_identifier = ""
         self.version = ""
@@ -104,25 +111,38 @@ class Parser:
         Yields:
             Segment: Parsed segment objects from the EDI message.
         """
+        # reset the values read from a previous interchange's UNB header
+        self.syntax_identifier = ""
+        self.version = ""
 
         # If there is a UNA segment, take the following 6 characters
         # unconditionally, strip them, and make control Characters()
         # for further parsing
 
-        # If it starts by UNA
-        una_pattern = "UNA"
-        if message.startswith(una_pattern):
+        # If it starts by UNA - tolerating a BOM/whitespace in front of it
+        stripped = message.lstrip("\ufeff \t\r\n")
+        if stripped.startswith("UNA"):
+            if len(stripped) != len(message):
+                self._warn_non_conformant(
+                    "Leading whitespace or BOM before the UNA segment."
+                )
+            message = stripped
             idx_una = 0
-        # Otherwise we look for UNA, so to avoid finding "lorem ipsum UNA lorem ipsum" we look for the segment separator following by UNA.
+            idx_begin = 3
+        # Otherwise look for a UNA in the middle of the message.
         else:
-            una_pattern = "'UNA"
-            idx_una = message.find(una_pattern)
+            idx_una = self._find_mid_message_una(message)
+            idx_begin = idx_una + 4
+            if idx_una > 0:
+                self._warn_non_conformant(
+                    f"Ignoring {idx_una + 1} characters of content before the "
+                    "UNA segment."
+                )
         una_found = idx_una != -1
 
         if una_found:
-            idx_begin = idx_una + len(una_pattern)
             idx_end = idx_begin + 6
-            characters = Characters.from_str(f"UNA{message[idx_begin: idx_end]}")
+            characters = Characters.from_str(f"UNA{message[idx_begin:idx_end]}")
 
             # remove the UNA segment from the string,
             # ignore everything before UNA because it should be the first segment if una_found.
@@ -136,7 +156,9 @@ class Parser:
 
         # if UNA is available, yield the UNA segment first, even before tokenizing
         if una_found:
-            yield self.factory.create_segment("UNA", str(characters))
+            yield self.factory.create_segment(
+                "UNA", str(characters), validate=self.validate
+            )
 
         tokenizer = Tokenizer()
         token_iterator = TokenIterator(tokenizer.get_tokens(message, characters))
@@ -145,11 +167,60 @@ class Parser:
             raw_segments = self.convert_tokens_to_raw_segments(token_iterator)
             try:
                 raw_segment = next(raw_segments)
-                yield self.convert_raw_segment_to_segment(
+                segment = self.convert_raw_segment_to_segment(
                     raw_segment, directory=self.directory
                 )
             except StopIteration:
                 break
+            if (
+                segment.tag == "UNB"
+                and self.version == "4"
+                and not characters.has_escape_character
+            ):
+                self._warn_non_conformant(
+                    "A space as release character (UNA position 4) is not allowed "
+                    "in syntax version 4, treating it as 'not used'."
+                )
+            yield segment
+
+    def _warn_non_conformant(self, message: str) -> None:
+        """Emit a `NonConformantEDIWarning`, unless disabled via
+        `warn_non_conformant`."""
+        if self.warn_non_conformant:
+            warnings.warn(message, category=NonConformantEDIWarning, stacklevel=3)
+
+    @staticmethod
+    def _find_mid_message_una(message: str) -> int:
+        """Find a UNA service string advice that does not start the message.
+
+        Some non-standard files (e.g. those written by SAGE COALA) put a
+        proprietary segment in front of the UNA, so a UNA can legitimately
+        appear in the middle of a message. But "UNA" also occurs in free text,
+        possibly right behind an *escaped* segment terminator - which must not
+        be mistaken for a service string advice. A candidate is therefore only
+        accepted if it is plausible as a real UNA:
+
+        * the segment terminator it declares (the 6th character after "UNA")
+          is the terminator that precedes it, and
+        * that preceding terminator is not escaped itself, i.e. the character
+          in front of it is not the escape character the candidate declares.
+
+        :param message: the EDI message to search
+        :return: the index of the segment terminator preceding "UNA", or -1 if
+                 there is no plausible candidate.
+        """
+
+        idx = message.find("'UNA")
+        while idx != -1:
+            chars = message[idx + 4 : idx + 10]
+            if (
+                len(chars) == 6
+                and chars[5] == message[idx]
+                and (idx == 0 or message[idx - 1] != chars[3])
+            ):
+                return idx
+            idx = message.find("'UNA", idx + 1)
+        return -1
 
     @staticmethod
     def get_control_characters(
@@ -283,7 +354,7 @@ class Parser:
     ) -> Segment:
         name = raw_segment.pop(0)
         if isinstance(name, list):
-            raise EDISyntaxError("Invalid segment name: {name}")
+            raise EDISyntaxError(f"Invalid segment name: {name}")
 
         if name == "UNA":
             # We found another UNA segment.
@@ -296,6 +367,16 @@ class Parser:
             # then we don't override it here, even if the UNB segment has another
             # value. The user might want to override this manually.
 
+            if (
+                not raw_segment
+                or not isinstance(raw_segment[0], list)
+                or len(raw_segment[0]) < 2
+            ):
+                raise EDISyntaxError(
+                    "UNB segment must start with a syntax identifier composite "
+                    "containing at least identifier and version."
+                )
+
             self.syntax_identifier = raw_segment[0][0]
             self.version = raw_segment[0][1]
             logger.info(
@@ -306,6 +387,7 @@ class Parser:
         return self.factory.create_segment(
             name,
             *raw_segment,
+            validate=self.validate,
             version=self.version,
             directory=directory,
         )

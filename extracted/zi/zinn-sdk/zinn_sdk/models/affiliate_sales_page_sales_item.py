@@ -8,6 +8,8 @@ from uuid import UUID
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.affiliate_sales_page_sales_item_taken_back_reason import AffiliateSalesPageSalesItemTakenBackReason
+
 if TYPE_CHECKING:
     from ..models.affiliate_sales_page_sales_item_click_ids import AffiliateSalesPageSalesItemClickIds
 
@@ -23,6 +25,8 @@ class AffiliateSalesPageSalesItem:
         referral_id (UUID):
         earned_at (datetime.datetime):
         state (str):
+        taken_back_reason (AffiliateSalesPageSalesItemTakenBackReason): Why the commission was taken back because the
+            customer's money went back, or empty.
         amount_minor (int): Commission in minor units (negative = clawback).
         currency (str):
         basis_minor (int): The net the commission was earned on.
@@ -35,6 +39,7 @@ class AffiliateSalesPageSalesItem:
     referral_id: UUID
     earned_at: datetime.datetime
     state: str
+    taken_back_reason: AffiliateSalesPageSalesItemTakenBackReason
     amount_minor: int
     currency: str
     basis_minor: int
@@ -51,6 +56,8 @@ class AffiliateSalesPageSalesItem:
         earned_at = self.earned_at.isoformat()
 
         state = self.state
+
+        taken_back_reason = self.taken_back_reason.value
 
         amount_minor = self.amount_minor
 
@@ -72,6 +79,7 @@ class AffiliateSalesPageSalesItem:
                 "referral_id": referral_id,
                 "earned_at": earned_at,
                 "state": state,
+                "taken_back_reason": taken_back_reason,
                 "amount_minor": amount_minor,
                 "currency": currency,
                 "basis_minor": basis_minor,
@@ -96,6 +104,8 @@ class AffiliateSalesPageSalesItem:
 
         state = d.pop("state")
 
+        taken_back_reason = AffiliateSalesPageSalesItemTakenBackReason(d.pop("taken_back_reason"))
+
         amount_minor = d.pop("amount_minor")
 
         currency = d.pop("currency")
@@ -113,6 +123,7 @@ class AffiliateSalesPageSalesItem:
             referral_id=referral_id,
             earned_at=earned_at,
             state=state,
+            taken_back_reason=taken_back_reason,
             amount_minor=amount_minor,
             currency=currency,
             basis_minor=basis_minor,

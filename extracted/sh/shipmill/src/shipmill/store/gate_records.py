@@ -9,11 +9,13 @@ added since the first form may be missing, and nothing here writes a key an olde
 It imports no gate, no walk and no GitHub client, so a read of a gate loads none of them.
 """
 
+import contextlib
 import datetime as dt
 import json
 import math
 import os
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+import secrets
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import replace
 from pathlib import Path
 
@@ -87,14 +89,33 @@ from shipmill.domain.reference import ItemRef
 from shipmill.domain.release.version import Version
 from shipmill.policy.refused_key import RefusedKey
 
+type Move = Callable[[Path, Path], None]
 
-def write(path: Path, data: object, ordered: bool = True) -> None:
-    """Written to a temporary file and moved into place, so a tick never leaves half a file;
-    ordered, its keys sorted"""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temp = path.with_name(f".{path.name}.tmp")
-    temp.write_text(json.dumps(data, indent=2, sort_keys=ordered) + "\n", encoding="utf-8")
-    os.replace(temp, path)
+
+def put(path: Path, raw: bytes, move: Move = os.replace) -> None:
+    """The one way to write a state file (#3871): raw written to a temporary file beside path that only this
+    call writes, then moved into place, so a reader never finds half a file and two writers of one file never
+    rename each other's away (#3820). The file is created as a plain write creates it, its mode what the umask
+    leaves. One the disk refuses is a shipmill error naming path; the temporary file is removed, and path stays
+    as it was"""
+    temp = path.with_name(f".{path.name}.{secrets.token_hex(8)}.tmp")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with os.fdopen(os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666), "wb") as handle:
+            handle.write(raw)
+        move(temp, path)
+    except OSError as exc:  # a full disk, say (#3809)
+        raise ShipmillError(
+            f"{path} can't be written: {exc}", f"make room on its disk, or make {path.parent} writable"
+        ) from exc
+    finally:
+        with contextlib.suppress(OSError):
+            temp.unlink(missing_ok=True)
+
+
+def write(path: Path, data: object, ordered: bool = True, move: Move = os.replace) -> None:
+    """data as JSON, through put; ordered, its keys sorted"""
+    put(path, (json.dumps(data, indent=2, sort_keys=ordered) + "\n").encode("utf-8"), move)
 
 
 def malformed(path: Path, exc: Exception) -> ShipmillError:
@@ -148,13 +169,10 @@ def load_prune(path: Path) -> PruneRecord | None:
 
 
 def save_prune(path: Path, record: PruneRecord) -> None:
-    """Written to a temporary file and moved into place, so a tick never leaves half a file"""
-    path.parent.mkdir(parents=True, exist_ok=True)
+    """Through write, so a tick never leaves half a file; its keys in the order they always had"""
     since = None if record.failing_since is None else record.failing_since.isoformat()
     data = {"at": record.at.isoformat(), "ok": record.ok, "error": record.error, "failing_since": since}
-    temp = path.with_name(f".{path.name}.tmp")
-    temp.write_text(json.dumps(data | {"removed": record.removed}, indent=2) + "\n", encoding="utf-8")
-    os.replace(temp, path)
+    write(path, data | {"removed": record.removed}, ordered=False)
 
 
 # -- handed.json ------------------------------------------------------------------------------------
@@ -321,10 +339,9 @@ REFUSAL_KEYS = {"key", "spec", "off", "fix"}
 REFUSAL_WHY = "why"  # a malformed key's fault (spec 087); a removed key's entry has none
 
 
-def refused_of(value: object, catalogue: Sequence[RefusedKey]) -> tuple[RefusedKey, ...]:
+def refused_of(value: object) -> tuple[RefusedKey, ...]:
     """tick.json's refused: a list of {key, spec, off, fix}, a malformed key's with its why, as
-    RefusedKey.record writes each; an entry of the catalogue reads as that entry, one a later
-    shipmill refuses as written"""
+    RefusedKey.record writes each"""
     if not isinstance(value, list):
         raise ValueError("refused must be a list of refusals")
     found = []
@@ -338,9 +355,7 @@ def refused_of(value: object, catalogue: Sequence[RefusedKey]) -> tuple[RefusedK
         why = text(entry[REFUSAL_WHY], "refused.why") if REFUSAL_WHY in entry else ""
         if REFUSAL_WHY in entry and not why:
             raise ValueError("refused.why must not be empty")
-        written = RefusedKey(key.group(1), key.group(2), spec, off, fix, why=why)
-        same = (r for r in catalogue if r.record() == written.record())
-        found.append(next(same, written))
+        found.append(RefusedKey(key.group(1), key.group(2), spec, off, fix, why=why))
     return tuple(found)
 
 
@@ -643,12 +658,11 @@ def phases_of(value: object) -> Phases:
     return Phases(tuple((str(name), seconds) for name, seconds in value.items()))
 
 
-def load_tick(path: Path, catalogue: Sequence[RefusedKey] = ()) -> TickRecord | None:
+def load_tick(path: Path) -> TickRecord | None:
     """tick.json; None before a real tick wrote one. A malformed file fails, as the gate's other
     state files do, and stays for a person to read. A key it doesn't know is ignored: the gate
     may run on an older release than the one that wrote the file (D-164), while a known key's
-    malformed value or a missing required key still fails. catalogue: the keys this release refuses
-    (`refused.CATALOGUE`, the old reader's), an entry of which reads as its own"""
+    malformed value or a missing required key still fails"""
     if not path.is_file():
         return None
     try:
@@ -686,7 +700,7 @@ def load_tick(path: Path, catalogue: Sequence[RefusedKey] = ()) -> TickRecord | 
             found,
             running_of(data["running"]),
             in_flight_of(data["in_flight"]),
-            refused_of(data.get(REFUSED, []), catalogue),
+            refused_of(data.get(REFUSED, [])),
             reads_as_of(data.get(READS_AS)),  # S-093-12: absent in one written before spec 093
             precheck_run_of(data.get(PRECHECKED)),  # spec 103: absent unless the tick ran the pre-check
             sandbox_refused_of(data[SANDBOX_REFUSALS]) if SANDBOX_REFUSALS in data else None,
@@ -790,9 +804,7 @@ def prune_journal(path: Path, key: str, now: dt.datetime, keep: dt.timedelta = R
     if not old(lines[0][1], lines[0][0]):
         return 0
     kept = [data for number, data in lines if not old(data, number)]
-    temp = path.with_name(f".{path.name}.tmp")
-    temp.write_text("".join(json.dumps(d, separators=(",", ":")) + "\n" for d in kept), encoding="utf-8")
-    os.replace(temp, path)
+    put(path, "".join(json.dumps(d, separators=(",", ":")) + "\n" for d in kept).encode("utf-8"))
     return len(lines) - len(kept)
 
 

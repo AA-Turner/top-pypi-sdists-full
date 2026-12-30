@@ -1,4 +1,4 @@
-"""Replay historical traces through a function and create an experiment."""
+"""Run historical traces through a function and create an experiment."""
 
 from __future__ import annotations
 
@@ -63,6 +63,7 @@ from bitfab.replay_invocation import (
 )
 from bitfab.running_trace import while_function_runs
 from bitfab.sandbox import (
+    DATETIME_SANDBOX_NAME,
     POSTGRES_SANDBOX_NAME,
     SANDBOX_FIXTURE_PREFIX,
     SANDBOX_SESSION_KEY,
@@ -131,7 +132,7 @@ def experiment_group_required_message(
     group_name_option: str = "experiment_group_name",
     skip_option: str = "skip_experiment_group=True",
 ) -> str:
-    """The error shown when a replay that starts an experiment names no group."""
+    """The error shown when a run that starts an experiment names no group."""
     return (
         f"{group_id_option} is required. An experiment group is one series of "
         "experiments testing one thing. Reuse the id of the group whose runs "
@@ -146,7 +147,7 @@ def experiment_group_skip_conflict_message(
     group_id_option: str = "experiment_group_id",
     group_name_option: str = "experiment_group_name",
 ) -> str:
-    """The error shown when a replay both skips and names an experiment group."""
+    """The error shown when a run both skips and names an experiment group."""
     return (
         f"{skip_option} runs without an experiment group, so it cannot be "
         f"combined with {group_id_option} or {group_name_option}."
@@ -340,7 +341,7 @@ def _resolve_concurrency(
 
 
 class TokenUsage(TypedDict):
-    """Per-item token usage from the replayed run (this item's new execution)."""
+    """Per-item token usage from this run (the item's new execution)."""
 
     input: int | None
     output: int | None
@@ -349,15 +350,22 @@ class TokenUsage(TypedDict):
 
 
 class ReplayItem(TypedDict):
-    """A single item from a replay execution.
+    """One item of a run: a single scenario run.
 
     Attributes:
         original_trace_id: Bitfab trace ID of the original trace this item
-            replayed. None for a scenario with no trace behind it.
+            was run from. None for a scenario with no trace behind it.
         original_span_id: Bitfab span ID the recorded inputs were read from.
             None for a scenario with no trace behind it.
-        scenario_id: The scenario this item replayed, when the replay selected
-            scenarios or the replayed trace belongs to one. None otherwise.
+        scenario_id: The scenario this item ran, when the run selected
+            scenarios or the original trace belongs to one. None otherwise.
+        runner_error: The exception raised by the scenario runner's own work
+            on this item rather than by the function, such as adapting its
+            inputs, resolving its database branch, or a sandbox that failed.
+            None when that work succeeded. ``trace_error`` holds what the
+            function itself raised.
+        replay_error: Deprecated: read ``runner_error``, which carries the
+            same value. Kept for readers written before the rename.
     """
 
     input: list[Any]
@@ -367,7 +375,7 @@ class ReplayItem(TypedDict):
     error: str | None
     # The actual exception raised by the replayed customer function.
     trace_error: BaseException | None
-    # The actual exception raised while Bitfab prepared this replay item.
+    runner_error: BaseException | None
     replay_error: BaseException | None
     # How long the replayed function took on this run, in ms. None if the item
     # failed before it ran. Compare against original_duration_ms.
@@ -408,7 +416,7 @@ class ReplayItem(TypedDict):
 
 
 class SkippedScenario(TypedDict):
-    """A selected scenario the replay left out, and why.
+    """A selected scenario the run left out, and why.
 
     Attributes:
         scenario_id: The scenario that was left out.
@@ -423,18 +431,18 @@ class SkippedScenario(TypedDict):
 
 
 class ReplayResult(TypedDict):
-    """Result from a replay execution.
+    """Result of a run.
 
     Attributes:
-        items: One entry per replayed work item.
-        experiment_id: The experiment this replay created. None for a dry
+        items: One entry per item that was run.
+        experiment_id: The experiment this run created. None for a dry
             run, which executes nothing and so creates no experiment.
         experiment_url: Link to the experiment in the Bitfab dashboard. None
             for a dry run.
         test_run_id: Deprecated alias for ``experiment_id``.
         test_run_url: Deprecated alias for ``experiment_url``.
-        attempts: How many times each source trace was replayed.
-        skipped_scenarios: Selected scenarios this SDK could not replay, such
+        attempts: How many times each source trace was run.
+        skipped_scenarios: Selected scenarios this SDK could not run, such
             as one with no trace and no input. Each is also logged as a
             warning. Empty when nothing was left out.
     """
@@ -467,7 +475,7 @@ def _replay_result(
     )
 
 
-SKIPPED_SCENARIO_WARNING = "Bitfab: replay left out a scenario: "
+SKIPPED_SCENARIO_WARNING = "Bitfab: the run left out a scenario: "
 
 
 def _skipped_scenarios(replay_data: dict[str, Any]) -> list[SkippedScenario]:
@@ -496,17 +504,17 @@ def _original_span_id(server_item: Mapping[str, Any]) -> str | None:
 
 
 def replay_item_key(server_item: Mapping[str, Any]) -> str | None:
-    """The ID that names a start-replay work item: its original trace, or its
+    """The ID that names a work item of a run: its original trace, or its
     scenario when it has no trace behind it.
     """
     return _original_trace_id(server_item) or server_item.get("scenarioId")
 
 
 class ReplayExperimentStart(TypedDict):
-    """The experiment a replay created, reported before any item runs.
+    """The experiment a run created, reported before any item runs.
 
     Attributes:
-        experiment_id: The experiment this replay created.
+        experiment_id: The experiment this run created.
         experiment_url: Link to the experiment in the Bitfab dashboard.
     """
 
@@ -519,12 +527,16 @@ class ReseedResult(TypedDict):
     previous_run_trace_id: str
 
 
-class ReplayError(RuntimeError):
-    """Whole-run failure with every replay item collected before it failed.
+class ScenarioRunError(RuntimeError):
+    """Whole-run failure with every item collected before it failed.
 
     ``experiment_id`` and ``experiment_url`` identify the experiment the run
     created, so it can still be opened after the failure. ``test_run_id`` and
     ``test_run_url`` are deprecated aliases carrying the same values.
+
+    ``ReplayError`` is the deprecated name of this same class, so catching
+    either name catches it. Its printed type name stays ``ReplayError``, as
+    before the rename, so output that names the type reads the same.
     """
 
     def __init__(
@@ -567,11 +579,24 @@ class ReplayError(RuntimeError):
         return self.experiment_url
 
 
-class DbBranchReplayError(RuntimeError):
-    """A requested replay database branch could not be resolved.
+ScenarioRunError.__name__ = "ReplayError"
+ScenarioRunError.__qualname__ = "ReplayError"
+
+ReplayError = ScenarioRunError
+"""Deprecated: catch :class:`ScenarioRunError`, the same class under its new
+name. ``ReplayError`` keeps working and nothing warns at runtime."""
+
+
+class DbBranchRunnerError(RuntimeError):
+    """A requested database branch for a scenario could not be resolved.
 
     ``code`` and the server's original message remain available without
-    parsing the backward-compatible replay item ``error`` string.
+    parsing the backward-compatible item ``error`` string.
+
+    ``DbBranchReplayError`` is the deprecated name of this same class, so
+    catching either name catches it. Its printed type name stays
+    ``DbBranchReplayError``, as before the rename, so output that names the
+    type reads the same.
     """
 
     def __init__(
@@ -588,27 +613,40 @@ class DbBranchReplayError(RuntimeError):
         self.cause = cause
 
 
+DbBranchRunnerError.__name__ = "DbBranchReplayError"
+DbBranchRunnerError.__qualname__ = "DbBranchReplayError"
+
+DbBranchReplayError = DbBranchRunnerError
+"""Deprecated: catch :class:`DbBranchRunnerError`, the same class under its
+new name. ``DbBranchReplayError`` keeps working and nothing warns at
+runtime."""
+
+
 class ReplayProgressItem(TypedDict):
     """The single item that just finished to produce a lifecycle event.
 
     Attributes:
-        trace_id: The server's assigned replay traces.id, read back off the
-            ingest response and surfaced as this item finishes (its trace is
+        trace_id: The server's assigned ``traces.id`` for the run's trace, read back off
+            the ingest response and surfaced as this item finishes (its trace is
             flushed on finish). None only if that flush could not confirm
             delivery in time; the client-side correlation id is never surfaced.
-        original_trace_id: The original (historical) trace that was replayed, so
-            a UI can identify or link it. Pulled from the start-replay server
+        original_trace_id: The original (historical) trace that was run again, so
+            a UI can identify or link it. Pulled from the server's run-start
             item. ``source_trace_id`` is kept as a deprecated alias.
         original_span_id: The original root span the inputs were read from; the
             key verdict persistence is scoped by. ``source_span_id`` is kept as
             a deprecated alias.
-        scenario_id: The scenario this item replayed, or None when it
-            replayed a trace that belongs to no scenario.
+        scenario_id: The scenario this item ran, or None when it
+            ran a trace that belongs to no scenario.
         input: Deserialized inputs from the original trace.
-        result: The result returned by the replayed function.
+        result: The result returned by the function.
         original_output: The original output from the historical trace.
-        error: That item's replay error (string), or None when it ran ok.
-        duration_ms: How long this item took to replay, in milliseconds.
+        error: That item's error (string), or None when it ran ok.
+        runner_error: The exception raised by the scenario runner's own work
+            on this item, or None. Same value as ``ReplayItem.runner_error``.
+        replay_error: Deprecated: read ``runner_error``, which carries the
+            same value.
+        duration_ms: How long this item took to run, in milliseconds.
     """
 
     trace_id: str | None
@@ -623,6 +661,7 @@ class ReplayProgressItem(TypedDict):
     original_output: Any
     error: str | None
     trace_error: BaseException | None
+    runner_error: BaseException | None
     replay_error: BaseException | None
     # Mirrors ReplayItem field for field, so a progress UI and a final-result
     # UI read one contract.
@@ -649,21 +688,21 @@ class _ReplayProgressBase(TypedDict):
 
 
 class ReplayItemFinishProgress(_ReplayProgressBase):
-    """Running totals reported to a replay ``on_item_finish`` callback.
+    """Running totals reported to a run's ``on_item_finish`` callback.
 
-    Replay does not know pass/fail at this point (verdicts are assigned
+    Pass or fail is not known at this point (verdicts are assigned
     later), so the totals only distinguish items whose function ran
     (``succeeded``) from items that raised (``errored``).
 
     Attributes:
         completed: Items that have finished so far, whether they succeeded
             or errored.
-        total: Total number of items in this replay run.
+        total: Total number of items in this run.
         succeeded: Of the completed items, how many ran without raising.
         errored: Of the completed items, how many raised (their ``error``
             field is set).
-        experiment_id: The experiment this replay belongs to, so a consumer
-            can poll the replay status endpoint and persist per-item verdicts
+        experiment_id: The experiment this run belongs to, so a consumer
+            can poll the experiment's status and persist per-item verdicts
             before the run completes. None for a dry run, which creates no
             experiment.
         test_run_id: Deprecated alias for ``experiment_id``.
@@ -691,7 +730,7 @@ class ReplayProgress(_ReplayProgressBase, total=False):
 
 
 class ReplayItemStartProgress(TypedDict):
-    """Lifecycle event emitted when a replay worker starts an item.
+    """Lifecycle event emitted when a worker starts an item.
 
     ``test_run_id`` is a deprecated alias for ``experiment_id``. Both are
     None for a dry run, which creates no experiment.
@@ -725,13 +764,13 @@ BITFAB_PROGRESS_PREFIX = "@@bitfab:progress "
 def report_replay_progress(
     progress: ReplayItemFinishProgress | ReplayItemStartProgress | ReplayProgress,
 ) -> None:
-    """Write a replay lifecycle event using the Bitfab plugin wire protocol.
+    """Write a run's lifecycle event using the Bitfab plugin wire protocol.
 
     Pass this as both ``on_item_start`` and ``on_item_finish`` to report in-flight
     and finished items. stdout remains available for direct-run ReplayResult JSON.
     Each line carries the experiment ID under ``experimentId``, and under the
     deprecated ``test_run_id`` for older plugins.
-    Never raises because progress reporting must not crash a replay.
+    Never raises because progress reporting must not crash a run.
     """
     with contextlib.suppress(Exception):
         payload: dict[str, Any] = dict(progress)
@@ -750,18 +789,18 @@ def _replay_json_default(value: Any) -> Any:
 
 
 def _replay_error_fields(error: BaseException) -> dict[str, Any]:
-    if isinstance(error, DbBranchReplayError):
+    if isinstance(error, DbBranchRunnerError):
         return {"original_trace_id": error.original_trace_id}
     return {}
 
 
 def serialize_replay_result(result: ReplayResult) -> str:
-    """Serialize a replay result while retaining structured exception fields."""
+    """Serialize a run's result while retaining structured exception fields."""
     return json.dumps(result, indent=2, default=_replay_json_default)
 
 
 def serialize_replay_item(item: ReplayItem) -> str:
-    """Serialize one replay item while retaining structured exception fields."""
+    """Serialize one item of a run while retaining structured exception fields."""
     return json.dumps(item, default=_replay_json_default)
 
 
@@ -782,6 +821,7 @@ def failed_replay_item(
         original_output=None,
         error=message,
         trace_error=None,
+        runner_error=None,
         replay_error=None,
         duration_ms=None,
         original_duration_ms=None,
@@ -804,34 +844,34 @@ def failed_replay_item(
 
 
 def _replay_item_error_message(error: BaseException) -> str:
-    if isinstance(error, DbBranchReplayError) and error.original_trace_id is None:
+    if isinstance(error, DbBranchRunnerError) and error.original_trace_id is None:
         return (
-            f"Replay requested a database branch but it could not be resolved "
+            f"This run requested a database branch but it could not be resolved "
             f"({error.code}): {error}. The function was not run."
         )
-    if isinstance(error, DbBranchReplayError):
+    if isinstance(error, DbBranchRunnerError):
         return (
-            "Replay requested a database branch for trace "
+            "This run requested a database branch for trace "
             f"{error.original_trace_id} but it could not be resolved "
             f"({error.code}): {error}. The function was not run, because "
-            "replaying it against the live database would produce a result that "
+            "running it against the live database would produce a result that "
             "looks valid but did not use the historical data you asked for."
         )
     return describe_error(error)
 
 
 class AdaptContext(TypedDict):
-    """Per-trace context passed to a replay ``adapt_inputs`` hook.
+    """Per-trace context passed to a run's ``adapt_inputs`` hook.
 
     Attributes:
         original_trace_id: Bitfab trace ID of the original (historical) trace
-            being replayed. Lets a table-driven adapter look up adapted inputs
+            being run again. Lets a table-driven adapter look up adapted inputs
             per trace. ``source_trace_id`` is kept as a deprecated alias. None
             for a scenario with no trace behind it.
         original_span_id: Bitfab span ID the recorded inputs were read from.
             ``source_span_id`` is kept as a deprecated alias. None for a
             scenario with no trace behind it.
-        scenario_id: The scenario being replayed, or None when the replayed
+        scenario_id: The scenario being run, or None when the original
             trace belongs to no scenario.
         metadata: The original trace's stored metadata (what ``seed_trace`` or
             ``get_current_trace().set_metadata`` recorded on it), so an adapter
@@ -904,7 +944,7 @@ def _postgres_sandbox_option(
     sandboxes: Sequence[Sandbox] | Mapping[str, SandboxSetting] | None,
     sandbox_modes: Mapping[str, SandboxModeSetting] | None,
 ) -> str:
-    """The option a replay's postgres sandbox setting came from, for errors."""
+    """The option a run's postgres sandbox setting came from, for errors."""
     if sandbox_modes and POSTGRES_SANDBOX_NAME in sandbox_modes:
         return "sandbox_modes"
     if isinstance(sandboxes, Mapping):
@@ -969,7 +1009,7 @@ def validate_code_change(
 ) -> CodeChangeType:
     if code_change is None:
         raise ValueError(
-            "replay needs a code_change naming the code this run tests: "
+            "run_scenarios needs a code_change naming the code this run tests: "
             f"{CODE_CHANGE_CHOICES}."
         )
     if not is_code_change_type(code_change):
@@ -1087,7 +1127,7 @@ def nothing_to_replay_reason(fn: Any) -> str | None:
 def _resolve_replay_fn(
     client: Bitfab, fn: Callable, trace_function_key: str | None
 ) -> tuple[Callable, str, bool]:
-    """Resolve the callable and trace function key for a replay run.
+    """Resolve the callable and trace function key for a run.
 
     Returns ``(fn, key, auto_wrapped)``. ``auto_wrapped`` is True only when
     ``fn`` was a plain callable wrapped here under an explicit key (the
@@ -1102,9 +1142,9 @@ def _resolve_replay_fn(
         if explicit_key and decorated_key != trace_function_key:
             raise ValueError(
                 f"Function {getattr(fn, '__name__', repr(fn))} is decorated with trace "
-                f"function key '{decorated_key}' but replay was called with "
+                f"function key '{decorated_key}' but run_scenarios was called with "
                 f"'{trace_function_key}'. Pass matching keys, or pass an undecorated "
-                "callable to replay it under the explicit key."
+                "callable to run it under the explicit key."
             )
         return fn, decorated_key, False
     if explicit_key:
@@ -1133,7 +1173,7 @@ def _resolve_replay_fn(
     raise ValueError(
         f"Function {getattr(fn, '__name__', repr(fn))} must be decorated with "
         "@span, or pass an explicit trace function key: "
-        'client.replay("<key>", fn). Handler-instrumented workflows '
+        'client.run_scenarios("<key>", fn). Handler-instrumented workflows '
         "(LangGraph/LangChain, Claude Agent SDK, OpenAI Agents) have no "
         "decorated root function; use the explicit-key form."
     )
@@ -1172,7 +1212,6 @@ def replay(
     agent_session_id: str | None = None,
     dataset_id: str | None = None,
     dataset_ids: list[str] | None = None,
-    grader_ids: list[str] | None = None,
     only_with_assertions: bool = False,
     only_drafts: bool = False,
     category_ids: list[str] | None = None,
@@ -1203,52 +1242,52 @@ def replay(
     retry_errored: bool = False,
     on_interrupt: Callable[[ReplayInterrupt], None] | None = None,
 ) -> ReplayResult:
-    """Replay historical traces through a function and create an experiment.
+    """Run historical traces through a function and create an experiment.
 
     Fetches the last N traces for the given trace function key, re-runs each
     through the provided function (wrapped with span decorator for tracing),
     and returns comparison data.
 
     The function is called through its full decorator chain (e.g. @retry,
-    @cache): replay injects the experiment ID via context rather than re-wrapping.
+    @cache): the SDK injects the experiment ID via context rather than re-wrapping.
 
     Args:
         client: The Bitfab client instance
-        fn: The function to replay. Either a function decorated with @span
+        fn: The function to run. Either a function decorated with @span
             (the trace function key is read from the decorator), or any plain
             callable when ``trace_function_key`` is passed explicitly.
-        trace_function_key: Explicit trace function key to replay. Required
+        trace_function_key: Explicit trace function key to run. Required
             when ``fn`` is not decorated with @span: handler-instrumented
             workflows (LangGraph/LangChain, Claude Agent SDK, OpenAI Agents)
             record traces under a key with no decorated root function in the
-            app, and this parameter is how those traces are replayed. The SDK
-            wraps ``fn`` in a span under this key internally so each replayed
+            app, and this parameter is how those traces are run. The SDK
+            wraps ``fn`` in a span under this key internally so each
             invocation records a trace tied to the experiment. When ``fn`` is a
             plain callable wrapped this way, a recorded dict root input (e.g.
             a LangGraph state) is passed to it as a single positional
             argument, matching the TypeScript SDK. A decorated ``fn`` keeps
             the decorated-path kwargs semantics whether or not a matching key
             is also passed.
-        limit: Maximum number of traces to replay (default 5). Ignored when
+        limit: Maximum number of traces to run (default 5). Ignored when
             ``trace_ids``, ``dataset_id`` or ``dataset_ids`` is passed because
-            either source already determines how many traces replay. Supplying
-            ``trace_ids`` also emits a warning. To replay part of a dataset
+            either source already determines how many traces run. Supplying
+            ``trace_ids`` also emits a warning. To run part of a dataset
             selection, name the members to run in ``trace_ids`` rather than
             bounding it here.
-        trace_ids: Optional list of trace IDs to replay (max 100). Passed
+        trace_ids: Optional list of trace IDs to run (max 100). Passed
             alongside ``dataset_id`` or ``dataset_ids`` it pins which members of
-            that selection replay, and the server rejects any ID none of those
+            that selection run, and the server rejects any ID none of those
             datasets contains. On its own it selects by ID with no dataset
             attribution.
-        scenario_ids: Optional list of scenario IDs to replay (max 100). A
-            scenario replays its trace, or calls ``fn`` with its own input
+        scenario_ids: Optional list of scenario IDs to run (max 100). A
+            scenario runs its trace, or calls ``fn`` with its own input
             when it was saved with one: a list is passed as positional
             arguments and a dict as keyword arguments.
             A scenario with no trace behind it has nothing recorded to mock
-            from, so it fails under ``mock="all"`` or mock overrides; replay it
+            from, so it fails under ``mock="all"`` or mock overrides; run it
             with ``mock="marked"`` or ``mock="none"``. Cannot be combined with
             ``trace_ids``, ``dataset_id`` or ``dataset_ids``. Scenarios this
-            SDK cannot replay are left out, logged as warnings, and listed on
+            SDK cannot run are left out, logged as warnings, and listed on
             the result's ``skipped_scenarios``.
         name: What this run changes, in a few words, such as
             'baseline' or 'shorter system prompt'. Bitfab records the
@@ -1262,9 +1301,9 @@ def replay(
             ``client.experiments``.
         max_concurrency: Maximum number of items to process in parallel.
             Set to 1 for sequential execution, or None for unlimited. Defaults to 10.
-        code_change: Required. Which code change this replay tests, stored on
+        code_change: Required. Which code change this run tests, stored on
             the resulting experiment so it can be reviewed alongside the
-            results. A replay without it is refused before any request is sent.
+            results. A run without it is refused before any request is sent.
 
             - ``"working-tree"``: the uncommitted changes in the git working
               tree, vs HEAD
@@ -1282,7 +1321,7 @@ def replay(
             The four git choices include uncommitted edits and untracked
             files, and warn and attach nothing when they find no changed files.
         code_change_description: Description of the code change being tested
-            in this replay. Defaults to one generated from the captured files.
+            in this run. Defaults to one generated from the captured files.
             Not accepted with ``"skip"``.
         code_change_files: The edited files when ``code_change`` is
             ``"manual"``, and only then. Each entry is
@@ -1299,12 +1338,12 @@ def replay(
             thing. Required, except for a dry run, a resume, or with
             ``skip_experiment_group``: reuse the ID of the group whose runs
             test the same thing, or pass a new UUID with
-            ``experiment_group_name`` to start a group. A replay without it is
+            ``experiment_group_name`` to start a group. A run without it is
             refused before any request is sent. The experiments page can stream
             results live by filtering on this ID.
         experiment_group_name: Name for the experiment group, 1 to 120
             characters, named after what this run tests. Applied when this
-            replay creates the group or the group has no name yet. A group that
+            run creates the group or the group has no name yet. A group that
             already has a name keeps it. Requires ``experiment_group_id``.
         baseline_experiment_id: Optional UUID of an earlier experiment to
             compare this run against. The server refuses an experiment
@@ -1321,55 +1360,48 @@ def replay(
             traced back to the session. When not given, the first non-empty of
             ``CLAUDE_CODE_SESSION_ID``, ``CODEX_THREAD_ID`` and
             ``AGENT_SESSION_ID`` is used, and nothing is sent when none is set.
-        dataset_id: Optional UUID of the dataset this replay runs against.
-            Mutually exclusive with ``dataset_ids``. Alone it replays the
-            dataset's full membership, and with ``trace_ids`` it replays only
+        dataset_id: Optional UUID of the dataset this run is for.
+            Mutually exclusive with ``dataset_ids``. Alone it runs the
+            dataset's full membership, and with ``trace_ids`` it runs only
             those members. Stored on the resulting experiment for durable
             dataset attribution, so it appears under the dataset's experiments.
             Validated server-side.
-        dataset_ids: Optional list of dataset UUIDs this replay runs against,
+        dataset_ids: Optional list of dataset UUIDs this run is for,
             for benchmarking one function against several corpora in a single
             run. Mutually exclusive with ``dataset_id``, so pass one dataset
-            through ``dataset_id`` and several through this. The run replays the
-            union of their traces, graded by the union of their graders, and is
-            attributed to every one of them. Passing ``trace_ids`` alongside it
-            narrows the run to those members. Validated server-side.
-        grader_ids: Optional list of grader UUIDs attached directly to this
-            experiment (max 100). At completion they are graded as the union with
-            the dataset's runnable graders. Use it to grade a single run with a
-            check you don't want to add permanently. Each must be an active/live
-            grader in the same org and trace function, or the server rejects the
-            replay.
+            through ``dataset_id`` and several through this. It runs the
+            union of their traces and is attributed to every one of them.
+            Passing ``trace_ids`` alongside it narrows the run to those members. Validated server-side.
         skip_assertion_judging: Don't judge confirmed assertions on each
-            replay. Judging is on by default: every confirmed assertion is
-            judged as its replay finishes and the verdict is saved as that
+            run. Judging is on by default: every confirmed assertion is
+            judged as its scenario run finishes and the verdict is saved as that
             assertion's agent verdict, and each judgement costs model calls.
-        only_with_assertions: Replay only the selected traces that carry at
+        only_with_assertions: Run only the selected traces that carry at
             least one confirmed assertion. Narrows whatever ``limit``,
             ``trace_ids`` or ``dataset_ids`` chose, so a run that measures
             assertion outcomes doesn't pay to re-execute traces nothing can
             grade. With ``limit`` it selects the N most recent traces that HAVE
             confirmed assertions, rather than filtering the N most recent down to
-            however few do. A draft assertion doesn't count: a replay is only
+            however few do. A draft assertion doesn't count: a scenario run is only
             judged against assertions a person has confirmed, so a
             trace carrying nothing but drafts has nothing here to measure. A
-            selection that narrows to nothing replays nothing.
-        only_drafts: Replay only the selected traces that carry at least
+            selection that narrows to nothing runs nothing.
+        only_drafts: Run only the selected traces that carry at least
             one draft assertion: not confirmed, not rejected, and not
             archived. Narrows whatever ``limit``, ``trace_ids`` or
             ``dataset_ids`` chose, the way ``only_with_assertions`` does. With
-            ``dataset_ids`` it replays the part of the dataset with a draft
+            ``dataset_ids`` it runs the part of the dataset with a draft
             assertion, and the experiment shows as a subset of that
-            dataset. A selection that narrows to nothing replays nothing.
-        category_ids: Replay only the selected traces that carry a
+            dataset. A selection that narrows to nothing runs nothing.
+        category_ids: Run only the selected traces that carry a
             confirmed assertion in one of these categories. Narrows a
             ``trace_ids`` or ``dataset_ids`` selection the way
             ``only_with_assertions`` does, but counts only assertions filed
-            under a named category. It changes which traces replay, not which
-            assertions are judged on each replay. Passing it without
+            under a named category. It changes which traces run, not which
+            assertions are judged on each scenario run. Passing it without
             ``trace_ids``, ``dataset_id`` or ``dataset_ids`` raises
-            ``ValueError``. A selection that narrows to nothing replays nothing.
-        mock: Mock strategy for child spans during replay.
+            ``ValueError``. A selection that narrows to nothing runs nothing.
+        mock: Mock strategy for child spans during a scenario run.
 
             * ``"marked"`` (default): only child spans declared with
               ``mock_on_replay=True`` on ``@client.span(...)`` return historical
@@ -1396,7 +1428,7 @@ def replay(
             the values ``Bitfab(sandboxes=...)`` takes (a mode name, ``True``,
             ``False``, a built sandbox, or ``{"mode": ...}``), or a list of
             sandboxes, which is how a sandbox of your own is passed. A service
-            named here runs as set here for this replay; one left out runs in
+            named here runs as set here for this run; one left out runs in
             the client's ``sandboxes`` mode, then in its built-in default (the
             Gmail, GitHub and Linear sandboxes are on by default). A list
             entry with a built-in sandbox's name replaces it.
@@ -1404,7 +1436,7 @@ def replay(
             database as it stood when the original trace ran; read its
             connection string inside ``fn`` with ``postgres_sandbox_url()``,
             and pass ``postgres_sandbox(min_cu=..., max_cu=...,
-            warmup_sql=...)`` to size and warm it. A replay item whose
+            warmup_sql=...)`` to size and warm it. A scenario run whose
             original trace recorded the service for other modes only fails
             before it runs, naming the mode to use instead.
         sandbox_modes: Deprecated alias for the dict form of ``sandboxes``;
@@ -1413,10 +1445,10 @@ def replay(
         experimental_selective_replay: Opt-in must_run manifest. The server
             protects required subtrees and ancestors, combining assertion targets
             and recorded reuse eligibility.
-            Requires mock="marked", no overrides or resume, and in-process replay.
+            Requires mock="marked", no overrides or resume, and running in this process.
             Item selective_replay reports execution coverage, not verdicts.
         adapt_inputs: Optional hook to reshape recorded inputs before they are
-            passed to ``fn``. Replay pulls each trace's inputs exactly as they
+            passed to ``fn``. The SDK pulls each trace's inputs exactly as they
             were captured against the signature AT TRACE TIME; when the function's
             shape has since changed, the recorded ``(args, kwargs)`` no longer line
             up and ``fn(*args, **kwargs)`` raises. The hook receives the
@@ -1433,7 +1465,7 @@ def replay(
             warmup_sql=...)]`` to size and warm it. ``True`` and a
             :class:`DbBranchOptions` mapping still turn it on the same way,
             and ``False`` and omission still leave it off.
-        attempts: How many times each source trace is replayed in this run
+        attempts: How many times each source trace is run in this run
             (1 to 100, default 1). Superseded by ``concurrency``.
         concurrency: Optional :class:`ReplayConcurrency` carrying ``attempts``,
             ``max_concurrency`` and the ``primitive`` that runs them. Passing it
@@ -1442,15 +1474,15 @@ def replay(
             in completion order (not input order), with running totals for the
             whole run and the required finished item (a
             :class:`ReplayItemFinishProgress`). It never receives a whole-run
-            completion event. Use it to render replay progress, for example a
+            completion event. Use it to render the run's progress, for example a
             terminal progress bar. Invoked on the event loop right after each
             item finishes, so keep it cheap. A raising callback never crashes
-            the run: the error is swallowed so progress UI can't break replay.
+            the run: the error is swallowed so progress UI can't break it.
         on_progress: Deprecated compatibility callback. It receives the same
             per-item events plus its legacy item-less terminal ``"complete"``
             event. Ignored when ``on_item_finish`` is also provided.
         on_item_start: Optional callback invoked when a worker begins processing
-            each item, before replay setup and customer code run. Pair it with
+            each item, before setup and customer code run. Pair it with
             ``on_item_finish`` to distinguish queued work from in-flight work. A
             raising callback never crashes the run.
         on_experiment_start: Optional callback invoked once, as soon as the
@@ -1458,13 +1490,13 @@ def replay(
             its ``experiment_id`` and ``experiment_url``. Use it to show the
             experiment link even if the run later fails. A raising callback
             never crashes the run.
-        resume: Experiment ID of a replay that stopped before every item
+        resume: Experiment ID of the run to continue, one that stopped before every item
             finished. Runs only the traces and attempts that did not finish,
             in the same experiment, and returns the finished ones with
-            ``carried_over=True`` and no payloads. The traces, attempts and
-            graders come from that experiment, so passing ``trace_ids``,
+            ``carried_over=True`` and no payloads. The traces and
+            attempts come from that experiment, so passing ``trace_ids``,
             ``scenario_ids``, ``limit``, ``dataset_id``, ``dataset_ids``, ``attempts``,
-            ``grader_ids``, ``only_with_assertions``, ``only_drafts``,
+            ``only_with_assertions``, ``only_drafts``,
             ``category_ids`` or ``dry_run`` with it is an error. Database branching and its
             settings also come from the experiment, so ``db_branch`` is
             ignored.
@@ -1478,12 +1510,12 @@ def replay(
             items are returned as carried-over errors. Only valid with
             ``resume``.
         on_interrupt: Optional callback invoked when SIGINT (Ctrl-C) or SIGTERM
-            stops the run after the experiment started, once replay has asked
+            stops the run after the experiment started, once the SDK has asked
             Bitfab to mark the experiment interrupted. It receives
             ``experiment_id``, ``experiment_url``, ``signal`` (``"SIGINT"`` or
             ``"SIGTERM"``) and ``marked_interrupted``, which is ``False`` when
-            that request failed. When it is set, replay prints nothing itself.
-            Without it, replay prints ``[replay] Experiment <id> interrupted.``,
+            that request failed. When it is set, the SDK prints nothing itself.
+            Without it, the SDK prints ``[replay] Experiment <id> interrupted.``,
             or says Bitfab could not mark it interrupted. Either way the signal
             then goes on to any handler installed before the run, or ends the
             process as it normally would.
@@ -1505,18 +1537,18 @@ def replay(
             raise ValueError("trace_ids must contain at least one trace ID.")
         if len(trace_ids) > 100:
             raise ValueError(
-                f"trace_ids supports at most 100 trace IDs per replay (got {len(trace_ids)})."
+                f"trace_ids supports at most 100 trace IDs per run (got {len(trace_ids)})."
             )
     if scenario_ids is not None:
         if not scenario_ids:
             raise ValueError("scenario_ids must contain at least one scenario ID.")
         if len(scenario_ids) > 100:
             raise ValueError(
-                f"scenario_ids supports at most 100 scenario IDs per replay (got {len(scenario_ids)})."
+                f"scenario_ids supports at most 100 scenario IDs per run (got {len(scenario_ids)})."
             )
         if trace_ids is not None or dataset_id is not None or dataset_ids is not None:
             raise ValueError(
-                "scenario_ids picks what to replay on its own, so it cannot be "
+                "scenario_ids picks what to run on its own, so it cannot be "
                 "combined with trace_ids, dataset_id or dataset_ids."
             )
     if force and resume is None:
@@ -1535,7 +1567,7 @@ def replay(
             "experiment_group_id: pass the group's ID with it."
         )
     if resume is not None and not resume.strip():
-        raise ValueError("resume needs the experiment ID of the replay to continue.")
+        raise ValueError("resume needs the experiment ID of the run to continue.")
     if agent_session_id is not None and not (
         0 < len(agent_session_id.strip()) <= _AGENT_SESSION_ID_MAX_LENGTH
     ):
@@ -1549,7 +1581,6 @@ def replay(
             dataset_id=dataset_id,
             dataset_ids=dataset_ids,
             attempts=attempts,
-            grader_ids=grader_ids,
             only_with_assertions=only_with_assertions,
             only_drafts=only_drafts,
             category_ids=category_ids,
@@ -1573,16 +1604,16 @@ def replay(
         raise ValueError(
             "concurrency primitive 'process' runs one interpreter per work "
             "item, which only the bitfab-run-scenarios registry entrypoint can re-exec. "
-            "replay() is handed a live function object and has no re-exec target, "
+            "run_scenarios() is handed a live function object and has no re-exec target, "
             "so run this pipeline through bitfab-run-scenarios --registry instead."
         )
     if limit is not None and trace_ids is not None:
         logger.warning(
-            "limit is ignored when trace_ids is passed: the explicit trace ID list already determines how many traces replay."
+            "limit is ignored when trace_ids is passed: the explicit trace ID list already determines how many traces run."
         )
     if limit is not None and scenario_ids is not None:
         logger.warning(
-            "limit is ignored when scenario_ids is passed: the explicit scenario ID list already determines how many scenarios replay."
+            "limit is ignored when scenario_ids is passed: the explicit scenario ID list already determines how many scenarios run."
         )
     nothing_to_replay = nothing_to_replay_reason(fn)
     fn, trace_function_key, auto_wrapped = _resolve_replay_fn(
@@ -1614,7 +1645,7 @@ def replay(
             )
         if in_process_mode:
             raise ValueError(
-                "experimental_selective_replay currently supports in-process replay only, not the process registry launcher."
+                "experimental_selective_replay currently supports in-process runs only, not the process registry launcher."
             )
 
     # limit is meaningless with explicit trace_ids (the ID list determines
@@ -1695,7 +1726,6 @@ def replay(
             include_db_branch_lease=include_db_branch_lease,
             include_original_metadata=adapt_inputs is not None,
             dataset_ids=resolved_dataset_ids,
-            grader_ids=grader_ids,
             db_branch_settings=db_branch_settings,
             only_with_assertions=only_with_assertions,
             only_drafts=only_drafts,
@@ -1744,7 +1774,7 @@ def replay(
         and not skipped_scenarios
     ):
         logger.warning(
-            'Bitfab: no traces matched "%s", so this replay ran nothing. %s',
+            'Bitfab: no traces matched "%s", so nothing ran. %s',
             trace_function_key,
             nothing_to_replay,
         )
@@ -1803,7 +1833,7 @@ def replay(
                 )
             except Exception:
                 logger.debug(
-                    "Bitfab: replay on_experiment_start callback raised", exc_info=True
+                    "Bitfab: on_experiment_start callback raised", exc_info=True
                 )
 
         result_items: list[ReplayItem] = []
@@ -1895,7 +1925,7 @@ def replay(
                 )
             )
         except Exception as cause:
-            raise ReplayError(
+            raise ScenarioRunError(
                 str(cause),
                 items=reported_items,
                 experiment_id=experiment_id,
@@ -1920,7 +1950,7 @@ def replay(
         try:
             complete_result = client.http_client.complete_replay(experiment_id)
         except Exception as cause:
-            raise ReplayError(
+            raise ScenarioRunError(
                 str(cause),
                 items=reported_items,
                 experiment_id=experiment_id,
@@ -1960,14 +1990,14 @@ def replay(
                 else ""
             )
             cause = RuntimeError(
-                f"Replay completed but the server has no persisted trace "
+                f"The run completed but the server has no persisted trace "
                 f"for any of the {completed_count} completed item(s) "
                 f"(experiment {experiment_id}).{server_count} Trace uploads "
                 f"were flushed, so either the uploads failed (check for "
                 f"'Bitfab: Failed to send request' errors above) or the "
-                f"replayed function is not decorated with @span."
+                f"function is not decorated with @span."
             )
-            raise ReplayError(
+            raise ScenarioRunError(
                 str(cause),
                 items=reported_items,
                 experiment_id=experiment_id,
@@ -1979,8 +2009,8 @@ def replay(
         if missing:
             logger.error(
                 f"Bitfab: server has no persisted trace for {len(missing)} of "
-                f"{completed_count} completed replay item(s) "
-                f"(experiment {experiment_id}). Their replay token usage is "
+                f"{completed_count} completed scenario run(s) "
+                f"(experiment {experiment_id}). Their token usage is "
                 f"unavailable and they cannot be judged."
             )
 
@@ -2014,7 +2044,7 @@ def replay(
                 }
             )
         except Exception:
-            logger.error("Bitfab: replay on_progress callback raised", exc_info=True)
+            logger.error("Bitfab: on_progress callback raised", exc_info=True)
     return result
 
 
@@ -2037,7 +2067,7 @@ def _resolve_code_change(
     captured = _capture_code_change(code_change, label, base)
     if captured is None:
         logger.warning(
-            'Bitfab: code_change "%s" found no changed files, so this replay has '
+            'Bitfab: code_change "%s" found no changed files, so this run has '
             "no code change attached.",
             code_change,
         )
@@ -2370,7 +2400,7 @@ def _wait_for_replay_persistence(
     timeout: float | None = None,
     labels: dict[str, str] | None = None,
 ) -> dict[str, str]:
-    """Block until the server has persisted every replay trace this run queued.
+    """Block until the server has persisted every trace this run queued.
 
     In the normal case the verdict is local: ingestion commits a request's
     carriers before it answers, so a flush that delivered every carrier has
@@ -2379,8 +2409,8 @@ def _wait_for_replay_persistence(
     the server committed, so anything short of fully delivered falls through to
     the server poll, which stays the authority there.
 
-    Returns the server-assigned ``traces.id`` for each replay trace, keyed by
-    the client-side replay trace id. It comes off the OTLP ingest response
+    Returns the server-assigned ``traces.id`` for each trace, keyed by
+    the client-side trace id. It comes off the OTLP ingest response
     during the flush, or, for a trace that had to be polled for, off the status
     answer that found it. Empty when the server predates that field or nothing
     was delivered. A trace the server never confirms within the deadline is
@@ -2455,8 +2485,8 @@ def _wait_for_replay_persistence(
 
 def _unconfirmed_replay_warning(label: str, seconds: float, flushed: bool) -> str:
     return (
-        f"[bitfab] replay {label} could not confirm all spans reached Bitfab "
-        f"within {seconds:g}s. The run continues; Bitfab will show this replay as "
+        f"[bitfab] scenario run {label} could not confirm all spans reached Bitfab "
+        f"within {seconds:g}s. The run continues; Bitfab will show this scenario run as "
         "capture incomplete."
         + ("" if flushed else " Some spans likely never left this process.")
     )
@@ -2473,7 +2503,7 @@ def execute_replay_item(
 ) -> ReplayItem:
     """Run one assigned work item against an experiment another process minted.
 
-    The child half of ``primitive="process"``. It never starts a replay: the
+    The child half of ``primitive="process"``. It never starts a run: the
     parent already called ``/replay/start`` and owns the run, so this executes
     exactly the item it was handed and returns it. Delivery is confirmed here,
     in the process that produced the spans, because the parent's transport
@@ -2508,7 +2538,7 @@ async def execute_replay_item_async(
     """Run one assigned work item inside an event loop that is already running.
 
     The same as :func:`execute_replay_item`, for a process whose own loop runs
-    the replayed code, such as a LiveKit job dispatched by ``lk agent
+    the customer's code, such as a LiveKit job dispatched by ``lk agent
     simulate``.
     """
     fn, trace_function_key, auto_wrapped = _resolve_replay_fn(
@@ -2553,7 +2583,7 @@ async def execute_replay_item_async(
             )
         except Exception as cause:
             logger.warning(
-                "Bitfab: replay item %s could not confirm trace delivery: %s",
+                "Bitfab: scenario run %s could not confirm trace delivery: %s",
                 replayed_trace_id,
                 cause,
             )
@@ -2577,7 +2607,7 @@ def _write_replay_result_file(result: ReplayResult) -> None:
             f.write(f"{serialize_replay_result(result)}\n")
     except Exception as exc:
         logger.warning(
-            "Bitfab: failed to write replay result to "
+            "Bitfab: failed to write the run's result to "
             "BITFAB_REPLAY_RESULT_PATH (%s): %s",
             result_path,
             exc,
@@ -2625,11 +2655,11 @@ def _raise_if_interrupted(
         return
     message = (
         f"Experiment {experiment_id} was interrupted, so it was not completed or "
-        f'graded. Resume it by passing resume="{experiment_id}" to replay, or with '
+        f'graded. Resume it by passing resume="{experiment_id}" to run_scenarios, or with '
         f"bitfab-run-scenarios --resume {experiment_id}."
     )
     cause = RuntimeError(message)
-    raise ReplayError(
+    raise ScenarioRunError(
         message,
         items=items,
         experiment_id=experiment_id,
@@ -2656,6 +2686,7 @@ def _carried_over_item(finished: dict[str, Any]) -> ReplayItem:
             else None
         ),
         trace_error=None,
+        runner_error=None,
         replay_error=None,
         duration_ms=None,
         original_duration_ms=None,
@@ -2699,7 +2730,6 @@ def _refuse_selection_with_resume(
     dataset_id: str | None,
     dataset_ids: list[str] | None,
     attempts: int | _ConcurrencyUnset,
-    grader_ids: list[str] | None,
     only_with_assertions: bool,
     only_drafts: bool,
     category_ids: list[str] | None,
@@ -2715,7 +2745,6 @@ def _refuse_selection_with_resume(
             ("dataset_id", dataset_id is not None),
             ("dataset_ids", dataset_ids is not None),
             ("attempts", not isinstance(attempts, _ConcurrencyUnset)),
-            ("grader_ids", grader_ids is not None),
             ("only_with_assertions", only_with_assertions),
             ("only_drafts", only_drafts),
             ("category_ids", category_ids is not None),
@@ -2729,9 +2758,9 @@ def _refuse_selection_with_resume(
     ]
     if passed:
         raise ValueError(
-            f"resume continues experiment {resume} with the traces, attempts and "
-            "graders it was started with, so it cannot be combined with "
-            f"{', '.join(passed)}. Drop them, or start a new replay."
+            f"resume continues experiment {resume} with the traces and attempts "
+            "it was started with, so it cannot be combined with "
+            f"{', '.join(passed)}. Drop them, or start a new run."
         )
 
 
@@ -2764,7 +2793,7 @@ async def _run_replay_async(
     sandboxes: list[Sandbox] | None = None,
     named_sandboxes: frozenset[str] = frozenset(),
 ) -> list[ReplayItem]:
-    """Process all replay items concurrently using asyncio.gather."""
+    """Process all items concurrently using asyncio.gather."""
     _validate_max_concurrency(max_concurrency)
     semaphore = (
         asyncio.Semaphore(max_concurrency) if max_concurrency is not None else None
@@ -2811,7 +2840,7 @@ async def _run_replay_async(
                 )
             )
         except Exception:
-            logger.debug("Bitfab: replay on_item_start callback raised", exc_info=True)
+            logger.debug("Bitfab: on_item_start callback raised", exc_info=True)
 
     from bitfab.http import flush_traces
 
@@ -2855,7 +2884,7 @@ async def _run_replay_async(
             await flush_finished_item_trace()
             server_trace_id = client.http_client.peek_server_trace_id(replayed_trace_id)
         except Exception:
-            logger.debug("Bitfab: replay per-item flush failed", exc_info=True)
+            logger.debug("Bitfab: per-item flush failed", exc_info=True)
             server_trace_id = None
         if server_trace_id is not None:
             settled_item["trace_id"] = server_trace_id
@@ -2895,6 +2924,7 @@ async def _run_replay_async(
                             original_output=settled_item["original_output"],
                             error=settled_item["error"],
                             trace_error=settled_item.get("trace_error"),
+                            runner_error=settled_item.get("runner_error"),
                             replay_error=settled_item.get("replay_error"),
                             duration_ms=settled_item.get("duration_ms"),
                             original_duration_ms=settled_item.get(
@@ -2918,9 +2948,7 @@ async def _run_replay_async(
                 )
             except Exception:
                 # Progress UI must never crash the replay run.
-                logger.debug(
-                    "Bitfab: replay on_item_finish callback raised", exc_info=True
-                )
+                logger.debug("Bitfab: on_item_finish callback raised", exc_info=True)
 
     async def process_with_limit(
         server_item: dict[str, Any],
@@ -2992,11 +3020,11 @@ async def _process_item_async(
     sandboxes: list[Sandbox] | None = None,
     named_sandboxes: frozenset[str] = frozenset(),
 ) -> tuple[ReplayItem, bool]:
-    """Fetch span data and execute a single replay item.
+    """Fetch span data and execute a single scenario run.
 
     Any error while fetching the span, building the mock tree, or
     deserializing inputs is captured on the returned item's ``error`` field
-    rather than propagated, so one bad trace never aborts the whole replay
+    rather than propagated, so one bad trace never aborts the whole
     run (mirrors the TypeScript SDK's per-item ``try/catch``).
     """
     metrics: dict[str, Any] | None = None
@@ -3032,10 +3060,10 @@ async def _process_item_async(
         )
         if include_db_branch_lease and not lease and not lease_error:
             if original_trace_id is None:
-                raise DbBranchReplayError(
+                raise DbBranchRunnerError(
                     "scenario_has_no_snapshot",
                     f"Scenario {scenario_id} has no trace, so there is no "
-                    "database state to restore. Replay it without db_branch.",
+                    "database state to restore. Run it without db_branch.",
                     None,
                 )
             try:
@@ -3047,7 +3075,7 @@ async def _process_item_async(
                     attempt,
                 )
             except Exception as cause:
-                raise DbBranchReplayError(
+                raise DbBranchRunnerError(
                     "lease_request_failed",
                     f"Bitfab could not request the database branch: {cause}",
                     original_trace_id,
@@ -3059,7 +3087,7 @@ async def _process_item_async(
             db_branch_timings = resolved.get("timings") or db_branch_timings
 
         if lease_error:
-            raise DbBranchReplayError(
+            raise DbBranchRunnerError(
                 str(lease_error.get("code")),
                 str(lease_error.get("message")),
                 original_trace_id,
@@ -3178,7 +3206,7 @@ async def _process_item_async(
         )
     except Exception as e:
         logger.warning(
-            f"Replay item for {_item_subject(server_item)} failed before execution: {e}"
+            f"Scenario run for {_item_subject(server_item)} failed before execution: {e}"
         )
         failed_item = ReplayItem(
             input=[],
@@ -3186,6 +3214,7 @@ async def _process_item_async(
             original_output=None,
             error=_replay_item_error_message(e),
             trace_error=None,
+            runner_error=e,
             replay_error=e,
             duration_ms=None,
             original_duration_ms=metrics.get("original_duration_ms")
@@ -3259,7 +3288,7 @@ def _with_inline_input(
 def _traceless_mock_error(scenario_id: str | None) -> ValueError:
     return ValueError(
         f"Scenario {scenario_id} has no recorded trace to mock from, so it "
-        'cannot replay with mock="all" or mock overrides. Replay it with '
+        'cannot run with mock="all" or mock overrides. Run it with '
         'mock="marked" or mock="none".'
     )
 
@@ -3343,8 +3372,8 @@ def _extract_server_item_metrics(
     """Pull the original trace's duration / tokens / model from the start item.
 
     Falls back to the unprefixed keys a server that predates the rename sends.
-    ``tokens`` stays None here: it is the REPLAYED run's, filled in by
-    ``replay()`` from the complete-replay response once the spans are
+    ``tokens`` stays None here: it is the NEW run's, filled in by
+    ``run_scenarios()`` from the run-completion response once the spans are
     aggregated server-side.
     """
     return {
@@ -3456,7 +3485,7 @@ def _warn_failed_items(items: list[ReplayItem]) -> None:
     logger.warning(
         "\n".join(
             [
-                f"Bitfab: {len(failed)} of {len(finished)} replayed items failed:",
+                f"Bitfab: {len(failed)} of {len(finished)} scenario runs failed:",
                 *lines,
             ]
         )
@@ -3483,6 +3512,7 @@ BUILT_IN_SANDBOX_NAMES = frozenset(
         JIRA_SANDBOX_NAME,
         NOTION_SANDBOX_NAME,
         POSTGRES_SANDBOX_NAME,
+        DATETIME_SANDBOX_NAME,
     }
 )
 
@@ -3493,7 +3523,7 @@ def _warn_custom_sandboxes_that_answered_nothing(session: SandboxSession) -> Non
             continue
         warn_once(
             f"custom-sandbox-answered-nothing:{name}",
-            f"the {name} sandbox answered no calls in this replay item, so any "
+            f"the {name} sandbox answered no calls in this scenario run, so any "
             f"call it was meant to answer ran for real. Beneath a trace() root "
             f"every node's trace_function_key is the root's key and the step's "
             f"own name is in span_name, so a match written for span() "
@@ -3696,9 +3726,9 @@ async def _execute_item_async(
     | None = None,
     client: Any = None,
 ) -> tuple[ReplayItem, bool]:
-    """Execute a single replay item: deserialize inputs, call fn with replay context.
+    """Execute a single scenario run: deserialize inputs, call fn with the run's context.
 
-    Sets the replay context so the existing @span decorator picks up
+    Sets the scenario run context so the existing @span decorator picks up
     experiment_id, input_source_span_id, and input_source_trace_id, then calls fn
     through its full decorator chain.
 
@@ -3800,6 +3830,9 @@ async def _execute_item_async(
         # supplied. Inside the try so a raising adapter surfaces on this item's
         # error instead of crashing the gather; args is reported on the item.
         try:
+            started_session = replay_ctx.get(SANDBOX_SESSION_KEY)
+            if started_session is not None and started_session.datetime_sandbox():
+                await asyncio.to_thread(started_session.start_clock)
             if adapt_inputs is not None:
                 ctx: AdaptContext = adapt_ctx or {
                     "original_trace_id": None,
@@ -3874,6 +3907,7 @@ async def _execute_item_async(
         original_output=item.get("output"),
         error=_item_error_message(item_error, fn_error, fn, args, kwargs),
         trace_error=fn_error,
+        runner_error=replay_error,
         replay_error=replay_error,
         duration_ms=replay_duration_ms,
         original_duration_ms=metrics.get("original_duration_ms"),

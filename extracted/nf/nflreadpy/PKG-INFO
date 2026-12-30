@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: nflreadpy
-Version: 0.2.0
+Version: 0.2.1
 Summary: A Python package for downloading NFL data from nflverse repositories
 Keywords: nfl,football,sports,data,analytics
 Author: Tan Ho
@@ -119,6 +119,7 @@ pbp_pandas = pbp.to_pandas()
 - `load_combine()` - nfl combine results
 - `load_depth_charts()` - depth charts
 - `load_trades()` - trades
+- `load_transactions()` - signings, trades, waivers, reserve list moves, and other transactions
 - `load_pfr_advstats()` - advanced stats from Pro Football Reference
 - `load_ff_playerids()` - ffverse/dynastyprocess player ids
 - `load_ff_rankings()` - fantasypros rankings
@@ -152,6 +153,7 @@ export NFLREADPY_CACHE_DURATION=86400 # Cache duration in seconds
 
 export NFLREADPY_VERBOSE='False' # Enable verbose output (true/false)
 export NFLREADPY_TIMEOUT=30 # HTTP request timeout in seconds
+export NFLREADPY_RETRY_MAX_TRIES=3 # Maximum number of tries for a download (1 turns retries off)
 export NFLREADPY_USER_AGENT='nflreadpy/v0.1.1' # Custom user agent string
 ```
 
@@ -166,6 +168,7 @@ update_config(
     cache_duration=86400,
     verbose=False,
     timeout=30,
+    retry_max_tries=3,
     user_agent="nflreadpy/v0.1.1",
 )
 ```
@@ -203,7 +206,7 @@ nflreadpy downloads data from the following nflverse repositories:
 - [dynastyprocess](https://github.com/dynastyprocess/data) - fantasy football data
 - [ffopportunity](https://github.com/ffverse/ffopportunity) - expected yards and fantasy points
 
-See the automation status page [here](https://nflreadr.nflverse.com/articles/nflverse_data_schedule.html)
+See the automation status page [here](https://status.nflverse.com)
 for last update date/times for each release.
 
 ## License

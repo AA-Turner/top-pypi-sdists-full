@@ -2,6 +2,7 @@
 
 pub mod color;
 pub mod conditional;
+pub mod counting;
 pub mod drawing_color;
 pub mod fonts;
 pub mod header_footer;
@@ -10,6 +11,7 @@ pub mod locale;
 pub mod numbering;
 pub mod properties;
 pub mod sections;
+pub mod shading;
 pub mod shape_geometry;
 pub mod shape_visuals;
 pub mod spellout;

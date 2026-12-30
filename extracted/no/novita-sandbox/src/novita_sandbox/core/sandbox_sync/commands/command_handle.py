@@ -1,4 +1,5 @@
-from typing import Optional, Callable, Any, Generator, Union, Tuple
+import codecs
+from typing import Optional, Callable, Any, Generator, List, Union, Tuple
 
 from novita_sandbox.core.envd.rpc import handle_rpc_exception
 from novita_sandbox.core.envd.process import process_pb2
@@ -25,6 +26,18 @@ class CommandHandle:
         """
         return self._pid
 
+    @property
+    def _stdout(self) -> str:
+        if self._result is not None and not self._stdout_chunks:
+            return self._result.stdout
+        return "".join(self._stdout_chunks)
+
+    @property
+    def _stderr(self) -> str:
+        if self._result is not None and not self._stderr_chunks:
+            return self._result.stderr
+        return "".join(self._stderr_chunks)
+
     def __init__(
         self,
         pid: int,
@@ -37,11 +50,28 @@ class CommandHandle:
         self._handle_kill = handle_kill
         self._events = events
 
-        self._stdout: str = ""
-        self._stderr: str = ""
+        self._stdout_chunks: List[str] = []
+        self._stderr_chunks: List[str] = []
+
+        self._stdout_decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+        self._stderr_decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
 
         self._result: Optional[CommandResult] = None
         self._iteration_exception: Optional[Exception] = None
+
+    def _flush_decoders(
+        self,
+    ) -> List[Union[Tuple[Stdout, None, None], Tuple[None, Stderr, None]]]:
+        events: List[Union[Tuple[Stdout, None, None], Tuple[None, Stderr, None]]] = []
+        out = self._stdout_decoder.decode(b"", final=True)
+        if out:
+            self._stdout_chunks.append(out)
+            events.append((out, None, None))
+        err = self._stderr_decoder.decode(b"", final=True)
+        if err:
+            self._stderr_chunks.append(err)
+            events.append((None, err, None))
+        return events
 
     def __iter__(self):
         """
@@ -66,22 +96,27 @@ class CommandHandle:
             for event in self._events:
                 if event.event.HasField("data"):
                     if event.event.data.stdout:
-                        out = event.event.data.stdout.decode("utf-8", "replace")
-                        self._stdout += out
-                        yield out, None, None
+                        out = self._stdout_decoder.decode(event.event.data.stdout)
+                        if out:
+                            self._stdout_chunks.append(out)
+                            yield out, None, None
                     if event.event.data.stderr:
-                        out = event.event.data.stderr.decode("utf-8", "replace")
-                        self._stderr += out
-                        yield None, out, None
+                        out = self._stderr_decoder.decode(event.event.data.stderr)
+                        if out:
+                            self._stderr_chunks.append(out)
+                            yield None, out, None
                     if event.event.data.pty:
                         yield None, None, event.event.data.pty
                 if event.event.HasField("end"):
+                    yield from self._flush_decoders()
                     self._result = CommandResult(
-                        stdout=self._stdout,
-                        stderr=self._stderr,
+                        stdout="".join(self._stdout_chunks),
+                        stderr="".join(self._stderr_chunks),
                         exit_code=event.event.end.exit_code,
                         error=event.event.end.error,
                     )
+                    self._stdout_chunks.clear()
+                    self._stderr_chunks.clear()
         except Exception as e:
             raise handle_rpc_exception(e)
 
@@ -131,8 +166,8 @@ class CommandHandle:
 
         if self._result.exit_code != 0:
             raise CommandExitException(
-                stdout=self._stdout,
-                stderr=self._stderr,
+                stdout=self._result.stdout,
+                stderr=self._result.stderr,
                 exit_code=self._result.exit_code,
                 error=self._result.error,
             )

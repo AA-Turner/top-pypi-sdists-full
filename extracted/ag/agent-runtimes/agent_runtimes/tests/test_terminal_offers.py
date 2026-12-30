@@ -131,7 +131,9 @@ class TestWordmark:
         assert f"Agent Runtimes {AGENT_VERSION} by Datalayer" in lines[4]
         # What it is and where it runs come under the mark.
         assert lines[6].strip() == "AI agents for teams · https://datalayer.ai"
-        assert lines[7].strip() == "~/here"
+        # A thin rule between what it is (or what is resumed) and the folder.
+        assert set(lines[7].strip()) == {"─"}
+        assert lines[8].strip() == "~/here"
 
         # Going on with a session: the line under the mark says which, in place of what Datalayer is.
         out = StringIO()
@@ -143,7 +145,14 @@ class TestWordmark:
             "01MAEJFMZ6YVEHK2002G189BVZ:01MAEJVXP47T85SPFMJAQX1EM3",
         )
         resumed = out.getvalue().splitlines()
-        assert resumed[6].strip() == "↻ Resuming session …QX1EM3 of agent …189BVZ"
+        # A session that runs is connected to; only a paused one is resumed.
+        assert resumed[6].strip() == "↻ Connecting session …QX1EM3 of agent …189BVZ"
+        from agent_runtimes.chat.welcome import resumes, resuming_words
+
+        assert resuming_words("A:B", paused=True)[0] == "Resuming"
+        assert resuming_words("A:B")[0] == "Connecting"
+        assert resumes(["--resume", "A:B"]) and resumes(["--resume=A:B"])
+        assert not resumes(["--connect", "A:B"]) and not resumes(["--local"])
         assert "Collaborative AI agents" not in out.getvalue()
         out = StringIO()
         draw(
@@ -156,7 +165,9 @@ class TestWordmark:
         assert "↻ Opening a new session on agent …189BVZ" in out.getvalue()
         lines = out.getvalue().splitlines()
         assert "AGENT RUNTIMES" not in out.getvalue()
-        assert not any(set(line) & set("╭╮╰╯│─") for line in lines)
+        # No box: the one line of ─ is the thin rule above the folder.
+        assert not any(set(line) & set("╭╮╰╯│") for line in lines)
+        assert sum(1 for line in lines if "─" in line) == 1
 
         out = StringIO()
         Console(file=out, width=80, color_system=None).print(
@@ -167,7 +178,7 @@ class TestWordmark:
         # "Work with your team in the same agent session" and a blank line.
         at = lines.index("Work with your team in the same agent session")
         assert lines[at + 1] == ""
-        assert lines[at + 2] == f"🤖 Agent Runtimes {AGENT_VERSION}"
+        assert lines[at + 2] == f"Agent Runtimes {AGENT_VERSION}"
         assert lines[0] == "AI agents for teams"
         assert not any(set(line) & set("╭╮╰╯│") for line in lines)
 
@@ -335,6 +346,8 @@ class TestResumedSession:
 
         assert resuming_of(["--cloud", "--resume", "A:B"]) == "A:B"
         assert resuming_of(["--resume=A:B"]) == "A:B"
+        assert resuming_of(["--connect", "A:B"]) == "A:B"
+        assert resuming_of(["--connect=A"]) == "A"
         # The picker (`--resume` with nothing after it) and a plain start resume nothing.
         assert resuming_of(["--resume", ""]) == ""
         assert resuming_of(["--local"]) == ""
@@ -353,7 +366,7 @@ class TestResumedSession:
             uid="01S",
             kind="agent",
             agent="bills-reviewer",
-            title="les sociétés\nsont disponibles ?",
+            name="les sociétés\nsont disponibles ?",
             where="cloud",
             started_at=(now - timedelta(hours=4)).isoformat(),
             turns=1,

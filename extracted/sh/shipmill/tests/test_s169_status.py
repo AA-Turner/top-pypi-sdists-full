@@ -102,8 +102,9 @@ class Reads:
             if isinstance(section, Exception):
                 raise section
             found = tuple(section)
-        action = any(WatchRow.of(r).action for r in found)
-        return Watched("state watch", REPO, action, found, ())
+        # #3818: the watch hands its rows over as rows, a line given here read as one
+        rows = tuple(r if isinstance(r, WatchRow) else WatchRow.of(r) for r in found)
+        return Watched("state watch", REPO, any(r.action for r in rows), rows, ())
 
     def triage(self, asked: TriageAsked, top: Path, now: dt.datetime) -> Triage:
         self.triaged.append(asked)
@@ -239,8 +240,10 @@ def test_s169_31_json_is_one_object_with_the_verdict_its_reasons_and_the_stages(
         "checks",
         "notes",
         "refused",
+        "saved_edits",
     }
     assert answer["refused"] == []  # S-052-11: the config's refused keys, none here
+    assert answer["saved_edits"] == []  # D-251: no copy of tracked changes the gate set aside
     assert answer["verdict"] == "STUCK"
     assert answer["reasons"] == [{"text": f"BOT_FAILED {REPO}: failed", "fix": "rerun it"}]
     assert [r["state"] for r in answer["rows"]] == ["BOT_FAILED", "SHIPMILL_VERSION"]

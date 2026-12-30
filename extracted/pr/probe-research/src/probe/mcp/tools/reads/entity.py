@@ -14,6 +14,7 @@ from ....shared.reads.search_contract import (
     EntityType,
     EnvelopeState,
     MissingMarker)
+from ....shared.reads.status_labels import add_status_labels
 from ...generated.views import View
 from ....generated.records import RunStatus
 from ...delivery.delivery import ContinuationError
@@ -122,6 +123,7 @@ class GetEntityMixin:
             if context and context.snapshot:
                 raise source_changed("document is unavailable") from exc
             raise
+        entity = add_status_labels(entity, kind)
         view = self._checked_view(kind, view)
         offset, after = _split_get_cursor(cursor, view)
         options = self._checked_view_options(kind, view, filters)

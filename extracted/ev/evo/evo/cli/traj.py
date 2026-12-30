@@ -18,12 +18,14 @@ You should have received a copy of the GNU General Public License
 along with evo.  If not, see <http://www.gnu.org/licenses/>.
 """
 
-import argparse
+from __future__ import annotations
+
 import datetime
 import logging
 import pprint
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from natsort import natsorted
 
@@ -34,6 +36,9 @@ from evo.core.trajectory import Plane
 from evo.core.trajectory_bundle import TrajectoryBundle
 from evo.tools import file_interface, log
 from evo.tools.settings import SETTINGS
+
+if TYPE_CHECKING:
+    import argparse
 
 logger = logging.getLogger(__name__)
 
@@ -279,20 +284,16 @@ def export(bundle, args):
                 writer.open()
                 for name, traj in bundle.trajectories.items():
                     dest_topic = to_topic_name(name, args)
-                    frame_id = (
-                        traj.meta["frame_id"]
-                        if "frame_id" in traj.meta
-                        else SETTINGS.ros_fallback_frame_id
+                    frame_id = traj.meta.get(
+                        "frame_id", SETTINGS.ros_fallback_frame_id
                     )
                     file_interface.write_bag_trajectory(
                         writer, traj, dest_topic, frame_id
                     )
                 if args.ref:
                     dest_topic = to_topic_name(args.ref, args)
-                    frame_id = (
-                        bundle.ref_traj.meta["frame_id"]
-                        if "frame_id" in bundle.ref_traj.meta
-                        else SETTINGS.ros_fallback_frame_id
+                    frame_id = bundle.ref_traj.meta.get(
+                        "frame_id", SETTINGS.ros_fallback_frame_id
                     )
                     file_interface.write_bag_trajectory(
                         writer, bundle.ref_traj, dest_topic, frame_id

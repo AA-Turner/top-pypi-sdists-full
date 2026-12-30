@@ -26,7 +26,7 @@ use mars_schema::mcp_server::{HeaderValue, McpTransport};
 
 use crate::diagnostic::{DiagnosticCollector, DiagnosticLevel};
 use crate::layout::Layout;
-use crate::lock::{CANONICAL_TARGET_ROOT, LockFile, RecordRef};
+use crate::lock::{CANONICAL_TARGET_ROOT, InstalledRecords, RecordRef};
 use crate::sync::target::Candidate;
 use crate::target::HOOK_KEY_PREFIX;
 
@@ -138,14 +138,14 @@ fn config_files(layout: &Layout, target_root: &str) -> Vec<(PathBuf, Vec<&'stati
     for (kind, section) in crate::target::keyed_sections(target_root) {
         add(layout.file(section.path), kind.key_prefix);
     }
-    if let Some((file, _)) = crate::compiler::config_entries::hook_file(target_root) {
+    if let Some(file) = crate::compiler::config_entries::hook_file(target_root) {
         add(layout.in_target(target_root, file), HOOK_KEY_PREFIX);
     }
     files
 }
 
 /// The shared files `lock` records any config entry in.
-fn locked_files(layout: &Layout, lock: &LockFile) -> BTreeSet<PathBuf> {
+fn locked_files(layout: &Layout, lock: &InstalledRecords) -> BTreeSet<PathBuf> {
     lock.config_entries
         .iter()
         .flat_map(|(target_root, records)| {
@@ -164,7 +164,7 @@ fn locked_files(layout: &Layout, lock: &LockFile) -> BTreeSet<PathBuf> {
 }
 
 /// Where `lock` records an item outside `.mars/`.
-fn installed_paths(layout: &Layout, lock: &LockFile) -> BTreeSet<PathBuf> {
+fn installed_paths(layout: &Layout, lock: &InstalledRecords) -> BTreeSet<PathBuf> {
     lock.items
         .values()
         .flat_map(|item| &item.outputs)
@@ -178,7 +178,7 @@ fn installed_paths(layout: &Layout, lock: &LockFile) -> BTreeSet<PathBuf> {
 }
 
 /// Every path outside `.mars/` that `lock` says the project writes, for this machine or for all.
-pub(crate) fn recorded(layout: &Layout, lock: &LockFile) -> BTreeSet<PathBuf> {
+pub(crate) fn recorded(layout: &Layout, lock: &InstalledRecords) -> BTreeSet<PathBuf> {
     let mut paths = installed_paths(layout, lock);
     paths.extend(locked_files(layout, lock));
     paths
@@ -188,10 +188,10 @@ pub(crate) fn recorded(layout: &Layout, lock: &LockFile) -> BTreeSet<PathBuf> {
 /// output outside `.mars/`, plus shared config files that hold only machine-local entries.
 pub(crate) fn settled(
     layout: &Layout,
-    lock: &LockFile,
+    lock: &InstalledRecords,
     project_targets: &BTreeSet<String>,
 ) -> BTreeSet<PathBuf> {
-    let (committed, local) = crate::lock::machine::split(lock.clone(), project_targets);
+    let (committed, local) = lock.clone().split_machine_local(project_targets);
     let mut paths = installed_paths(layout, &local);
     let committed_files = locked_files(layout, &committed);
     paths.extend(

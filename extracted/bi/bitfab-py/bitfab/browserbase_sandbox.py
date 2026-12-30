@@ -176,7 +176,7 @@ def browserbase_sandbox(
     inside_trace_only: bool = False,
     recording_trace_id: str | None = None,
 ) -> BrowserbaseSandbox:
-    """The Browserbase sandbox: replays a whole traced turn of an agent that drives Browserbase through its hosted MCP server, against the web as it was recorded.
+    """The Browserbase sandbox: runs a whole traced turn again for an agent that drives Browserbase through its hosted MCP server, against the web as it was recorded.
 
     It works on calls made through the official MCP client (``mcp.ClientSession``,
     which an Agents SDK ``MCPServerStreamableHttp`` and its subclasses use), so
@@ -188,21 +188,21 @@ def browserbase_sandbox(
     ``browserbase.<tool>`` span on the calling trace, holding what the tool
     returned and the responses the session's pages loaded during it.
 
-    In a replay, each ``start``
+    In a scenario run, each ``start``
     your code calls still opens a new Browserbase session, the Nth one standing
     in for the Nth recorded one, and every request its pages make is answered
     only from that session's recording, scripts on. A request matches by its
     body's hash, or by address in recorded order when the turn's bodies were
-    hashed with a ``request_body_key`` the replay does not have. A request the recording does not
-    have is refused and never reaches the site: each one is listed (method and
-    redacted address) on its step's span and in the sandbox's state, and the
-    replay trace's ``browserbase.diverged`` metadata is ``True`` (``False``
+    hashed with a ``request_body_key`` the scenario run does not have. A request the
+    recording does not have is refused and never reaches the site: each one is listed
+    (method and redacted address) on its step's span and in the sandbox's state, and the
+    run trace's ``browserbase.diverged`` metadata is ``True`` (``False``
     when nothing was refused). ``end`` releases the session, and every session
-    still open is released when the replay item ends, also when it fails. A
-    ``start`` with no recorded session to stand in for fails the replay item
+    still open is released when the scenario run ends, also when it fails. A
+    ``start`` with no recorded session to stand in for fails the scenario run
     and says why; it never falls back to the live site.
 
-    A call that uses a browser but names no session this replay has open (made
+    A call that uses a browser but names no session this run has open (made
     before ``start`` or after ``end``, or naming another run's session) is not
     sent, and fails the item. So does losing the connection that keeps a
     session on its recording: the session is released at once and later calls
@@ -210,7 +210,7 @@ def browserbase_sandbox(
     connection up to about 15 seconds plus the release, its page may be able to
     reach the live site, and the error says so.
 
-    It is on in every replay, in ``"recorded"`` mode, and answers only calls
+    It is on in every scenario run, in ``"recorded"`` mode, and answers only calls
     to an MCP server whose name, when it gives one, contains "browserbase" or
     "stagehand" (Browserbase's hosted server names itself ``stagehand-api``).
     Turn it off with ``sandboxes={"browserbase": False}``, which a trace
@@ -220,10 +220,10 @@ def browserbase_sandbox(
     server: the integration still traces each step, and each records with its
     own settings. When ``request_body_key``, ``capture_timeout``, the body
     domains, and ``redact`` are the same on both, the page is read once and
-    its responses are stored once, on the step's own trace, where a replay of
+    its responses are stored once, on the step's own trace, where a scenario run of
     the turn reads them too, so keep the step traces as long as the turn.
     When any differ, each reads the page over its own connection and keeps
-    its own copy. In a replay of a trace recorded with
+    its own copy. In a scenario run of a trace recorded with
     the sandbox, the integration's steps run for real and the sandbox serves
     their pages. For a trace the integration recorded alone the sandbox steps
     aside: the steps run live, or return their recorded results with
@@ -240,20 +240,20 @@ def browserbase_sandbox(
         redact: Takes text, and optionally a ``BrowserbaseStepContext``, and
             returns it with secrets blanked. It runs over each step's
             arguments, result, page and recorded responses, and request
-            bodies are hashed after it. A replay runs it over the addresses
+            bodies are hashed after it. A scenario run applies it to the addresses
             and bodies its pages request, so it must blank them the same way.
             Browserbase keys in addresses are always blanked.
         should_record: Takes a ``BrowserbaseStepContext`` and returns
             ``False`` to record a step without its responses. Its requests
-            are then refused on replay.
+            are then refused during a scenario run.
         capture_bodies_from: Only keep response bodies from these domains
             (and their subdomains). ``None`` keeps every domain's.
         skip_bodies_from: Never keep response bodies from these domains.
         request_body_key: Optional, and most people don't need it. Request
-            bodies are kept as hashes, after ``redact``, so a replay can match
+            bodies are kept as hashes, after ``redact``, so a scenario run can match
             each request to its recorded answer. ``None`` keeps a plain
             SHA-256. A secret keys the hash so a body cannot be guessed from
-            it; use the same one where the turn is recorded and replayed.
+            it; use the same one where the turn is recorded and run again.
         capture_timeout: The most seconds a step waits to read the page and
             its responses, in all, shorter or longer than the defaults. The
             time the step's own browser action takes does not count.
@@ -262,19 +262,19 @@ def browserbase_sandbox(
             function makes before it returns. A call made outside it, such as
             one in a background task that runs after the response, goes to the
             real service, and what it writes there stays. ``False`` (default)
-            answers every call during a replay.
+            answers every call during a scenario run.
         recording_trace_id: The trace whose browser recording to serve, for a
             trace that has none of its own. Pass it to ``seed_trace``: the
             seeded run is served from that trace, and only its ID is saved on
-            the new trace, so replays of the new trace find the recording
-            without it. Keep the linked trace as long as you replay from it.
+            the new trace, so scenario runs of the new trace find the recording
+            without it. Keep the linked trace as long as you run from it.
             It must be in your organization. When it is missing, cannot be
-            read, or has no browser recording, the seed or replay item fails
+            read, or has no browser recording, the seed or scenario run fails
             with an error naming it. To link a trace you already seeded, call
             ``sandbox_stores.seed("Browserbase", trace_id,
-            {"recordingTraceId": ...})``. Given to a replay, it serves every
-            trace in that replay, ahead of any saved link. ``None`` (default)
-            uses the saved link, else the replayed trace's own recording.
+            {"recordingTraceId": ...})``. Given to a scenario run, it serves every
+            trace in that run, ahead of any saved link. ``None`` (default)
+            uses the saved link, else the original trace's own recording.
 
     Raises:
         ValueError: For an unknown mode, an empty ``request_body_key`` or

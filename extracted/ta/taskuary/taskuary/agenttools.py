@@ -195,7 +195,8 @@ TOOLS = {
     # ...ONE QUESTION OR SIX, ONE SHAPE, WITH ITS SUGGESTED ANSWER (the design audit, 2026-11-27: told to give "your recommended answer" with no
     # field for it, agents wrote "(recommended)" into a choice or the question): `question` and `choices` are still read, for a saved session
     'ask_owner': ('own', "Ask what only the owner can tell you: `questions`, one or 2-6 on one card; `recommend`: the one of its `choices` you suggest.",
-                  _S({'questions': {'type': 'array', 'items': {'type': 'object', 'properties': {'question': {'type': 'string'}, 'choices': {
+                  _S({'questions': {'type': 'array', 'items': {'type': 'object', 'properties': {'question': {
+                      'type': 'string', 'description': 'Markdown; a fenced code block is drawn with its own Copy button.'}, 'choices': {
                       'type': 'array', 'items': {'type': 'string'}, 'description': 'each a whole answer: his click sends it; nothing goes out'},
                                                                                               'recommend': _STR,
                                                                                               'file': {'type': 'boolean', 'description': 'his answer is a file'}}}},
@@ -1322,7 +1323,6 @@ def _after_failure(r, ref):
     from . import agentmarket, card, proposals, systemtools
     if card.uncertain(r):
         return card.CHECK_OUTCOME
-    if card.state_of(r) == 'pending': return f'{ref} stands with why it did not go, his to press again'
     p = proposals._draft(r)
     name = p.get('type')
     if p.get('action') == 'run_tool' and systemtools.known(name):
@@ -1572,8 +1572,9 @@ def _card_call(store, tid: int, name: str, args: dict, doors: dict, skip=()) -> 
     if networks: args = _networks(args)
     # ...WHAT STANDS BESIDE `items` IS SHARED BY EVERY ITEM - never one more of them (walk 23, 2026-11-25: one version beside `items`, the other
     # inside it; the one beside them went nowhere, one card stood with one version and the agent said "both")
+    # ...but a `why` is a note to him, no words of his that would be lost: each item's own is drawn (2026-12-29: two emails refused over it were left as files)
     if TOOLS[name][0] == 'propose' and isinstance((args or {}).get('items'), list) and (its := [x for x in args['items'] if isinstance(x, dict)]) \
-            and (dead := sorted(k for k, v in args.items() if k not in ('items', 'replaces') and all(k in it and it[k] != v for it in its)
+            and (dead := sorted(k for k, v in args.items() if k not in ('items', 'replaces', 'why') and all(k in it and it[k] != v for it in its)
                                 and k in USES.get(str(args.get('kind') or '').strip().lower(), (k,)))):     # ...a field its card draws: one it does not is ignored (rule 1)
         raise ValueError(refusal(f"`{'`, `'.join(dead)}` is given beside `items` and again, differently, in every item - what stands beside them is shared by "
                                  "all, so it would be used by none; nothing was raised", "give each version (or each person's) as its own item, and beside them only what they share"))

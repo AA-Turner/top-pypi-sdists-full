@@ -82,6 +82,14 @@ class TestWorkflowYamlLoads:
                 assert "target" in t
                 assert "allowed_actors" in t
 
+    @pytest.mark.parametrize("source", ["In Review", "In Progress", "Blocked"])
+    def test_story_can_reach_done_from_eligible_status(self, source: str) -> None:
+        statuses = load_all_shapes()["workflow"]["statuses"]
+        transitions = next(
+            status["transitions"] for status in statuses if status["name"] == source
+        )
+        assert [edge["transition_id"] for edge in transitions if edge["target"] == "Done"] == [41]
+
 
 class TestCustomFieldsYamlLoads:
     """test_custom_fields_yaml_loads — shape def loads into expected structure."""
@@ -130,6 +138,24 @@ class TestAutomationRulesYamlLoads:
             assert "trigger" in rule
             assert "conditions" in rule
             assert "actions" in rule
+
+    def test_blocked_protection_exempts_only_the_closer_targeting_done(self) -> None:
+        rules = load_all_shapes()["automation_rules"]["automation_rules"]
+        rule = next(rule for rule in rules if rule["key"] == "blocked_protection")
+        assert rule["trigger"] == {"type": "issue_transitioned", "source_status": "Blocked"}
+        automation, exception = rule["conditions"]
+        assert automation["type"] == "actor_is_automation"
+        assert exception == {
+            "type": "not_all",
+            "conditions": [
+                {"type": "actor_is", "actor": "jira_close_on_merge"},
+                {"type": "destination_status_is", "status": "Done"},
+            ],
+        }
+        assert [action["type"] for action in rule["actions"]] == [
+            "revert_transition",
+            "add_comment",
+        ]
 
     def test_merge_rules_are_retired(self) -> None:
         """Tickets close through the skeleton's jira-close-on-merge workflow, not a Jira rule."""

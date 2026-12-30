@@ -1,7 +1,9 @@
 """RDFLib's Python facade over one exact-term native Store or transaction.
 
 RDFLib supplies terms, namespace management and parser/serializer boundaries.
-Its in-memory graph stores and Python SPARQL evaluators never execute here.
+Its in-memory stores never execute here. Its SPARQL evaluator does so only for prepared
+queries that the native engine cannot translate (ADR 0046), and on graphs with N3
+formulas (ADR 0094).
 """
 
 import json
@@ -28,9 +30,10 @@ from ._formulas import (
     holds_formulas,
     move_to_memory,
 )
+from ._functions import evaluates_in_rdflib, registered, update_in_rdflib
 from ._ignored import log_ignored
 from ._inference import GraphInference, _change_rows
-from ._namespaces import NamespaceBindings, stage_namespaces
+from ._namespaces import NamespaceBindings, StagedBindings
 from ._native import FormulaDocumentError, NativeStore
 from ._operations import _encode, _term
 from ._output import DEFAULT_OUTPUT, InferenceOutput
@@ -44,6 +47,7 @@ from ._parsing import (
     bytes_encoding,
     given_bytes,
 )
+from ._prepared import UnsupportedPrepared, snapshot
 from ._reads import (
     _INPUT_TERMS,
     _TERM_FACTORIES,
@@ -94,7 +98,8 @@ class RDFLibStore(ReferenceStore):
                 self.backend._rdflib_namespaces = NamespaceBindings()
             namespaces = self.backend._rdflib_namespaces
         else:
-            namespaces = NamespaceBindings(namespaces)
+            if not isinstance(namespaces, StagedBindings):  # That is a copy already.
+                namespaces = NamespaceBindings(namespaces)
             self.backend._rdflib_namespaces = namespaces
         self._namespaces = namespaces
 
@@ -235,6 +240,7 @@ class RDFLibStore(ReferenceStore):
         queryGraph,
         *,
         _dataset_context=False,
+        _source_graph=None,
         conformance=_UNSET,
         **kwargs,
     ):
@@ -246,29 +252,36 @@ class RDFLibStore(ReferenceStore):
 
                 prepared = isinstance(query, Query)
             if prepared:
-                from ._prepared import snapshot
-
                 if kwargs:
                     raise TypeError(f"Unsupported native query options: {sorted(kwargs)}")
-                source = snapshot(query, dataset_context=_dataset_context)
             else:
                 source = self._query_source(query, initNs, kwargs)
             bindings = json.dumps(
                 {str(Variable(name)): _encode(term) for name, term in initBindings.items()}
             )
+            if prepared:
+                source = snapshot(query, dataset_context=_dataset_context)
+        except UnsupportedPrepared:
+            # Nothing has been evaluated yet, so this is the only evaluation.
+            if _source_graph is None and not query.algebra.datasetClause:
+                # A graph class of RDFLib asks. It now evaluates the query itself.
+                raise
+            source = None
         except BaseException:
             if isinstance(self.backend, Transaction):
                 self.backend._native.rollback()
             raise
+        if source is None:
+            return self._query_in_rdflib(query, initBindings, queryGraph, _source_graph)
         if prepared:
             union = queryGraph == "__UNION__"
             graph = None if union else "" if queryGraph is None else self._graph(queryGraph)
             kind, payload = self.backend._native.query_prepared(source, graph, union, bindings)
         elif queryGraph == "__UNION__":
-            kind, payload = self.backend._native.query(source, True, bindings)
+            kind, payload = self.backend._native.query(source, True, bindings, registered())
         else:
             graph = "" if queryGraph is None else self._graph(queryGraph)
-            kind, payload = self.backend._native.query_graph(source, graph, bindings)
+            kind, payload = self.backend._native.query_graph(source, graph, bindings, registered())
         result = Result(kind)
         result.conformance = self.backend.conformance
         if kind == "ASK":
@@ -284,6 +297,28 @@ class RDFLibStore(ReferenceStore):
             result.graph = Graph(conformance=result.conformance.requested).parse(
                 data=payload, format="nt"
             )
+        return result
+
+    def _query_in_rdflib(self, query, bindings, name, graph):
+        """Evaluate a prepared query, of which nothing has been evaluated yet, in RDFLib."""
+        from ._formula_sparql import evaluate_prepared
+
+        if graph is None:
+            # A graph class of RDFLib asks, and would open the addresses in FROM itself.
+            union = name == "__UNION__"
+            if union or name in (None, self.default_identifier):
+                graph = RDFLibDataset(store=self, default_union=union)
+            else:
+                graph = RDFLibGraph(self, name, bind_namespaces="none")
+        result = evaluate_prepared(graph, query, bindings)
+        result.conformance = self.backend.conformance
+        if result.graph is not None:
+            # A graph of ours, with RDFLib's statements and prefixes.
+            output = Graph(conformance=result.conformance.requested)
+            for prefix, namespace in result.graph.namespaces():
+                output.bind(prefix, namespace)
+            output += result.graph
+            result.graph = output
         return result
 
     def update(
@@ -310,7 +345,9 @@ class RDFLibStore(ReferenceStore):
             if isinstance(self.backend, Transaction):
                 self.backend._native.rollback()
             raise
-        self.backend._native.update(source, bindings, graph, queryGraph == "__UNION__")
+        self.backend._native.update(
+            source, bindings, graph, queryGraph == "__UNION__", registered()
+        )
 
     def commit(self):
         raise RuntimeError("Use Graph.transaction() or StoreDataset.transaction() scoped context")
@@ -383,7 +420,7 @@ class Graph(
         conformance=_UNSET,
         **kwargs,
     ):
-        if holds_formulas(self):
+        if evaluates_in_rdflib(self, query_object, processor, initNs):
             self.store.backend._require_conformance(conformance)
             if processor == "sparql":
                 # RDFLib's engine takes a while to load, and few graphs need it.
@@ -401,6 +438,7 @@ class Graph(
             dict(self.namespaces()) if initNs is None else initNs,
             {} if initBindings is None else initBindings,
             self.identifier,
+            _source_graph=self,
             **kwargs,
         )
 
@@ -414,16 +452,9 @@ class Graph(
         conformance=_UNSET,
         **kwargs,
     ):
-        if holds_formulas(self):
+        if evaluates_in_rdflib(self, update_object, processor, initNs):
             self.store.backend._require_conformance(conformance)
-            if processor == "sparql":
-                # RDFLib's engine takes a while to load, and few graphs need it.
-                from ._formula_sparql import LocalUpdateProcessor
-
-                processor = LocalUpdateProcessor(self)
-            return RDFLibGraph.update(
-                self, update_object, processor, initNs, initBindings, False, **kwargs
-            )
+            return update_in_rdflib(self, update_object, processor, initNs, initBindings, **kwargs)
         try:
             self.store.backend._require_conformance(conformance)
             if processor != "sparql" or not use_store_provided:
@@ -480,7 +511,7 @@ class Graph(
                     # RDFLib's Turtle/TriG parser accesses the manager while
                     # resolving its base, even when the document has no prefixes.
                     if options.format in {"turtle", "trig"}:
-                        stage_namespaces(self)
+                        self.namespace_manager  # Binds the initial set.
                     if options.parse_plugin(input_source, self):
                         return self
                     document = given_bytes(source, data) if options.is_xml else None
@@ -512,7 +543,7 @@ class Graph(
                         raise FormulaDocument(document, options.base) from None
                     prefixes, ignored = json.loads(found)
                     if prefixes:
-                        stage_namespaces(self)
+                        self.namespace_manager  # Binds the initial set.
                     # RDFLib's RDF/XML parser keeps the prefix that a namespace has;
                     # its other parsers take the one of the document.
                     override = not options.is_xml
@@ -545,6 +576,7 @@ class Graph(
                     if target.__dict__["_Graph__namespace_manager"] is None:
                         graph.namespace_manager = None
                         graph._bind_namespaces = target._bind_namespaces
+                        graph._first_use_of = target
                     graph.parse(source, publicID, format, location, file, data, **args)
             except FormulaDocument as document:
                 document.add_to(target)
@@ -592,11 +624,11 @@ class Graph(
     def _document(self):
         """A place to read a document in full before it joins formulas in a Memory."""
         owner = self.store._namespaces
-        revision = owner.revision
+        staged = owner.stage()
         store = RDFLibStore(
             Store(conformance=self.conformance.requested),
             default_identifier=self.store.default_identifier,
-            namespaces=owner,
+            namespaces=staged,
         )
         if isinstance(self, StoreDataset):
             place = StoreDataset._from_store(store, default_graph_base=self.default_graph.base)
@@ -605,36 +637,28 @@ class Graph(
         with place.transaction() as graph:
             yield graph
         FormulaCopy(self.store).store(store)
-        prepared = owner.prepare_replacement(store._namespaces)
-        owner.reserve_replacement(prepared, revision)
-        owner.publish_replacement(prepared)
+        owner.take(staged)
 
     @contextmanager
     def transaction(self):
         if isinstance(self.store.backend, Transaction):
             raise RuntimeError("Nested transactions are unsupported")
         owner = self.store._namespaces
-        revision = owner.revision
-        namespaces = owner.copy()
-        reserved = False
+        staged = owner.stage()
         try:
             with self.store.backend.transaction() as transaction:
                 store = RDFLibStore(
                     transaction,
                     default_identifier=self.store.default_identifier,
-                    namespaces=namespaces,
+                    namespaces=staged,
                 )
                 yield Graph(
                     store=store, identifier=self.identifier, base=self.base, bind_namespaces="none"
                 )
-                prepared = owner.prepare_replacement(store._namespaces)
-                owner.reserve_replacement(prepared, revision)
-                reserved = True
-            owner.publish_replacement(prepared)
-            reserved = False
+                owner.reserve(staged)
+            owner.publish(staged)
         finally:
-            if reserved:
-                owner.cancel_replacement(prepared)
+            owner.release(staged)
 
 
 class StoreDataset(
@@ -673,7 +697,7 @@ class StoreDataset(
         result = cls(
             store=store, default_union=default_union, default_graph_base=default_graph_base
         )
-        manager = NamespaceManager(result, bind_namespaces="none")
+        manager = result.store._namespaces.manager(result)
         result.namespace_manager = manager
         result.default_graph.namespace_manager = manager
         return result
@@ -759,8 +783,7 @@ class StoreDataset(
             raise NotImplementedError("Delta capture requires a committed memory Store")
         source, target, identifier = self._inference_scope(destination)
         namespaces = self.store._namespaces
-        revision = namespaces.revision
-        staged = namespaces.copy()
+        staged = namespaces.stage()
         backend._last_inference = None
         changes = backend._native._prepare_inference_changes(
             inference,
@@ -770,15 +793,14 @@ class StoreDataset(
             prior_error_messages=prior_error_messages,
             output=InferenceOutput(output),
         )
-        reserved = False
         try:
             outcome = changes.outcome
             if outcome.error_messages:
                 metadata_view = RDFLibStore(backend)
                 metadata_view._namespaces = staged
-                RDFLibGraph(
-                    store=metadata_view, identifier=identifier, bind_namespaces="none"
-                ).bind("err", "http://www.daml.org/2002/03/agents/agent-ont#")
+                Graph(store=metadata_view, identifier=identifier, bind_namespaces="none").bind(
+                    "err", "http://www.daml.org/2002/03/agents/agent-ont#"
+                )
             # An independent indexed result is deliberately requested by this API.
             # The private OWL path consumes committed fresh-import leases instead.
             native = NativeStore.from_records(
@@ -795,18 +817,14 @@ class StoreDataset(
             # The caller's pending writer applies cleanup, but removals are not
             # public output: consume their identities without restoring RDF terms.
             changes.discard_removals()
-            prepared = namespaces.prepare_replacement(staged)
-            namespaces.reserve_replacement(prepared, revision)
-            reserved = True
+            namespaces.reserve(staged)
             changes.accept()
-            namespaces.publish_replacement(prepared)
-            reserved = False
+            namespaces.publish(staged)
             backend._last_inference = outcome
             result.store.backend._last_inference = outcome
             return result
         finally:
-            if reserved:
-                namespaces.cancel_replacement(prepared)
+            namespaces.release(staged)
             changes.close()
 
     def to_rdflib(self):
@@ -873,7 +891,7 @@ class StoreDataset(
         conformance=_UNSET,
         **kwargs,
     ):
-        if holds_formulas(self):
+        if evaluates_in_rdflib(self, query_object, processor, initNs):
             self.store.backend._require_conformance(conformance)
             if processor == "sparql":
                 # RDFLib's engine takes a while to load, and few graphs need it.
@@ -892,6 +910,7 @@ class StoreDataset(
             {} if initBindings is None else initBindings,
             "__UNION__" if self.default_union else DATASET_DEFAULT_GRAPH_ID,
             _dataset_context=True,
+            _source_graph=self,
             **kwargs,
         )
 
@@ -905,16 +924,9 @@ class StoreDataset(
         conformance=_UNSET,
         **kwargs,
     ):
-        if holds_formulas(self):
+        if evaluates_in_rdflib(self, update_object, processor, initNs):
             self.store.backend._require_conformance(conformance)
-            if processor == "sparql":
-                # RDFLib's engine takes a while to load, and few graphs need it.
-                from ._formula_sparql import LocalUpdateProcessor
-
-                processor = LocalUpdateProcessor(self)
-            return RDFLibGraph.update(
-                self, update_object, processor, initNs, initBindings, False, **kwargs
-            )
+            return update_in_rdflib(self, update_object, processor, initNs, initBindings, **kwargs)
         try:
             self.store.backend._require_conformance(conformance)
             if processor != "sparql" or not use_store_provided:
@@ -941,22 +953,16 @@ class StoreDataset(
         if isinstance(self.store.backend, Transaction):
             raise RuntimeError("Nested transactions are unsupported")
         owner = self.store._namespaces
-        revision = owner.revision
-        namespaces = owner.copy()
-        reserved = False
+        staged = owner.stage()
         try:
             with self.store.backend.transaction() as transaction:
-                store = RDFLibStore(transaction, namespaces=namespaces)
+                store = RDFLibStore(transaction, namespaces=staged)
                 yield StoreDataset._from_store(
                     store,
                     default_union=self.default_union,
                     default_graph_base=self.default_graph.base,
                 )
-                prepared = owner.prepare_replacement(store._namespaces)
-                owner.reserve_replacement(prepared, revision)
-                reserved = True
-            owner.publish_replacement(prepared)
-            reserved = False
+                owner.reserve(staged)
+            owner.publish(staged)
         finally:
-            if reserved:
-                owner.cancel_replacement(prepared)
+            owner.release(staged)

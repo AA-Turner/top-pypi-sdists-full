@@ -50,7 +50,7 @@ SidecarDoc = dict[str, JsonValue]
 # ``executed_under``. Tied to the ``version:`` frontmatter of
 # methodology/devin-story-format.md by tests/test_story_sidecar.py — the stamp is
 # only meaningful while the two agree.
-STORY_FORMAT_SPEC_VERSION = "1.8.0"
+STORY_FORMAT_SPEC_VERSION = "1.9.0"
 
 # Repo-relative file carrying the adopter's Flywheel version (``v0.11.0``).
 FLYWHEEL_VERSION_FILE = Path(".flywheel") / "version"
@@ -527,6 +527,15 @@ def split_at_post_exec_block(content: str) -> tuple[str, str, str]:
 # ---------------------------------------------------------------------------
 
 
+@dataclass(frozen=True)
+class RegressionTest:
+    """The test or scenario named by a story's regression declaration."""
+
+    kind: str
+    path: str
+    name: str
+
+
 @dataclass
 class StoryMeta:
     """Parsed frontmatter + rendered body of a story .md file."""
@@ -566,6 +575,9 @@ class StoryMeta:
     # (``dedupe_allow:`` frontmatter, METH-114). Author-managed: it declares a
     # title collision with an existing non-terminal issue deliberate.
     dedupe_allow: list[str] = field(default_factory=list)
+    regression_test: RegressionTest | None = None
+    has_authoring_stage: bool = False
+    authoring_stage: object = None
 
 
 # Epic states. Derived from a marker's position in the story library: a marker

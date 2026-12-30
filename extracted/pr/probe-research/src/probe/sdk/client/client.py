@@ -22,6 +22,7 @@ from ...generated.models import Authorship as Authorship  # re-export: probe.Aut
 from probe.sdk.client.core import CoreMixin
 from probe.sdk.client.disabled import DisabledClient, is_disabled_mode
 from probe.sdk.client.credentials import CredentialsMixin
+from probe.sdk.settings.read_only_seat import fetch_read_only_seat
 from probe.sdk.client.resources.artifact_reads import ArtifactReadsMixin
 from probe.sdk.client.resources.artifacts import ArtifactsMixin, ArtifactsResource
 from probe.sdk.client.resources.auth import AuthMixin, AuthResource
@@ -154,10 +155,16 @@ class Client(
         or service. Always built: a subclass (the offline client), the CLI and MCP surfaces, and a client handed
         its `settings`, `transport` or `journal` (the outbox drain, watcher and recovery, which keep delivering
         when a shell exported the mode)."""
+        # A read-only person's script gets a real client whose runs and writes do nothing (team-seats D23).
         is_scripts = cls is Client and kwargs.get("surface", Surface.SDK.value) == Surface.SDK.value and not any(
             kwargs.get(name) is not None for name in ("settings", "transport", "journal"))
-        if is_scripts and is_disabled_mode():
+        if is_scripts and is_disabled_mode(""):
             return DisabledClient()  # type: ignore[return-value]
+        is_other_key = kwargs.get("service_token") or kwargs.get("ingest_token")
+        if is_scripts and not is_other_key and fetch_read_only_seat(kwargs.get("token")) is not None:
+            from .read_only_seat import ReadOnlySeatClient
+
+            return object.__new__(ReadOnlySeatClient)
         return object.__new__(cls)
 
     @property
@@ -562,6 +569,7 @@ class Client(
     #: 'canceled' are deliberately absent -- a human or a real exit code chose
     #: those, and a stale PROBE_RUN_ID pasted into a .env must not quietly
     #: resurrect last week's cancelled run and write this week's curves into it.
+    #: (The same job started again takes its `failed` run back: `AttachRefusal.ASK_SERVER`.)
     _REOPENABLE_ON_ATTACH = ("created", "pending", "untracked", "crashed")
     #: Never started: the job's first attach is a plain status PATCH, no reopen (nothing to supersede).
     _UNSTARTED_ON_ATTACH = ("created", "pending")

@@ -1,6 +1,6 @@
 Metadata-Version: 2.3
 Name: nextcloud-mcp-server
-Version: 0.284.0
+Version: 0.301.1
 Summary: Model Context Protocol (MCP) server for Nextcloud integration - enables AI assistants to interact with Nextcloud data
 Keywords: nextcloud,mcp,model-context-protocol,llm,ai,claude,webdav,caldav,carddav
 Author: Chris Coutinho
@@ -15,7 +15,7 @@ Classifier: Programming Language :: Python :: 3.12
 Classifier: Topic :: Scientific/Engineering :: Artificial Intelligence
 Classifier: Topic :: Communications
 Classifier: Topic :: Internet :: WWW/HTTP
-Requires-Dist: nextcloud-client==0.284.0
+Requires-Dist: nextcloud-client==0.301.1
 Requires-Dist: mcp[cli]>=2.4,<2.5
 Requires-Dist: httpx2>=2.5.0
 Requires-Dist: anyio>=4.0
@@ -51,6 +51,13 @@ Requires-Dist: python-pptx>=1.0.2 ; extra == 'documents'
 Requires-Dist: python-docx>=1.2.0 ; extra == 'documents'
 Requires-Dist: openpyxl>=3.1.5 ; extra == 'documents'
 Requires-Dist: olefile>=0.47 ; extra == 'documents'
+Requires-Dist: nextcloud-mcp-server[semantic] ; extra == 'lance'
+Requires-Dist: pylance>=15.0.0,<16 ; extra == 'lance'
+Requires-Dist: pyarrow>=14 ; extra == 'lance'
+Requires-Dist: lance-namespace>=0.13.0,<0.14 ; extra == 'lance'
+Requires-Dist: lance-namespace-urllib3-client>=0.13.0,<0.14 ; extra == 'lance'
+Requires-Dist: boto3>=1.35.0 ; extra == 'lance'
+Requires-Dist: botocore>=1.35.2 ; extra == 'lance'
 Requires-Dist: pyroscope-io>=0.8.0 ; extra == 'observability'
 Requires-Dist: procrastinate>=3.11,<3.12 ; extra == 'postgres'
 Requires-Dist: psycopg[binary,pool]>=3.2 ; extra == 'postgres'
@@ -71,6 +78,7 @@ Project-URL: Repository, https://github.com/cbcoutinho/nextcloud-mcp-server
 Project-URL: Bug Tracker, https://github.com/cbcoutinho/nextcloud-mcp-server/issues
 Project-URL: Changelog, https://github.com/cbcoutinho/nextcloud-mcp-server/blob/master/CHANGELOG.md
 Provides-Extra: documents
+Provides-Extra: lance
 Provides-Extra: observability
 Provides-Extra: postgres
 Provides-Extra: semantic

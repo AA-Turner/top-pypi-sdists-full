@@ -545,7 +545,7 @@ def lease_live(session_id: str, now: "float | None" = None) -> bool:
 def daemon_status(
     session_id: str, state: "str | None" = None, now: "float | None" = None
 ) -> "tuple[str, str | None] | None":
-    """`(live|degraded, reason)` for a session in the `daemon` state, else None.
+    """`(live|degraded, reason)` for a session in the `daemon` state, else None (a read-only seat has no daemon).
 
     `reason` is what the worker recorded when it released the lease
     (`unauthorized`, `budget`, `gateway`, `handover`), `expired`
@@ -556,7 +556,7 @@ def daemon_status(
     """
     if state is None:
         state = session_state(session_id)
-    if state != STATE_DAEMON:
+    if state != STATE_DAEMON or is_read_only_seat():
         return None
     lease = read_lease(session_id)
     if lease is None or lease.get("reason") == LEASE_STOPPED:

@@ -45,7 +45,7 @@ class SampleErrorReason(StrEnum):
 
 
 class BreakCode(StrEnum):
-    """Why an episode broke (D11): a closed list, how a length limit was hit, a drop, then every `SampleErrorReason`."""
+    """Why an episode broke: a closed list, how a length limit was hit, a drop, then every `SampleErrorReason`."""
 
     CONTEXT = "context"
     OUTPUT_LIMIT = "output_limit"

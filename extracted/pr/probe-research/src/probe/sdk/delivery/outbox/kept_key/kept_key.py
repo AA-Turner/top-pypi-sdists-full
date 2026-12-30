@@ -12,14 +12,17 @@ from pathlib import Path
 from typing import Any
 
 from probe.foundation.durable.durable import file_lock, write_text_atomic
+from probe.foundation.tls.server_ca import CA_BUNDLE_ENV
 from probe.sdk.delivery.outbox.kept_key.watch_claims import WatchClaims
+from probe.sdk.settings.ca_bundle import get_named_ca_env
 
 #: In the credential queue's folder (`<outbox>/credential-v1/<fingerprint>/`), beside its `ops/`.
 KEY_FILE = "kept-key.json"
 #: The variables a kept key may hold: the one token the queue is named by (`PROBE_TOKEN`, or an ingest-only job's
-#: `PROBE_INGEST_TOKEN`) and its server, never both tokens (`pick_own_variables`).
-KEY_VARIABLES = ("PROBE_TOKEN", "PROBE_INGEST_TOKEN", "PROBE_BASE_URL")
-#: A kept key file is a few hundred bytes; anything past this is not one.
+#: `PROBE_INGEST_TOKEN`) and its server, never both tokens (`pick_own_variables`); with that server's own CA when the
+#: job was given one in its environment.
+KEY_VARIABLES = ("PROBE_TOKEN", "PROBE_INGEST_TOKEN", "PROBE_BASE_URL", CA_BUNDLE_ENV)
+#: A kept key file is a few hundred bytes, a few KB with a CA; anything past this is not one.
 _MAX_BYTES = 64 * 1024
 #: How long `clear_if_empty` waits for the receipt namespace's append lock before it keeps the key for the next pass.
 _RECEIPT_LOCK_WAIT_S = 1.0
@@ -260,6 +263,9 @@ def pick_own_variables(fingerprint: str, env: dict) -> dict | None:
         return None
     if base_url:
         kept["PROBE_BASE_URL"] = base_url
+        certificates = get_text(CA_BUNDLE_ENV)
+        if certificates and len(certificates) <= _MAX_BYTES // 2:
+            kept[CA_BUNDLE_ENV] = certificates
     return kept
 
 
@@ -368,6 +374,7 @@ def find_key_to_keep(journal: Any, settings: Any) -> tuple[KeptKey, dict] | None
         "PROBE_TOKEN": getattr(settings, "token", None),
         "PROBE_INGEST_TOKEN": getattr(settings, "ingest_token", None),
         "PROBE_BASE_URL": getattr(settings, "base_url", None),
+        **get_named_ca_env(getattr(settings, "base_url", None)),
     })
     if env is None:
         return None

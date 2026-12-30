@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: sphinx-click
-Version: 6.3.0
+Version: 6.4.0
 Summary: Sphinx extension that automatically documents click applications
 Author-email: Stephen Finucane <stephen@that.guru>
 License-Expression: MIT
@@ -29,6 +29,7 @@ Requires-Dist: docutils
 Provides-Extra: docs
 Requires-Dist: reno; extra == "docs"
 Provides-Extra: test
+Requires-Dist: myst-parser; extra == "test"
 Requires-Dist: pytest; extra == "test"
 Requires-Dist: pytest-cov; extra == "test"
 Dynamic: license-file

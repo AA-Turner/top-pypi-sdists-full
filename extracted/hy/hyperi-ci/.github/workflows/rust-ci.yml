@@ -487,7 +487,7 @@ jobs:
           if command -v node >/dev/null; then echo "found=true" >> "$GITHUB_OUTPUT"; else echo "found=false" >> "$GITHUB_OUTPUT"; fi
       - name: Set up Node.js
         if: ${{ steps.node_probe.outputs.found != 'true' }}
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           # hyperi-ci:pin runtimes.node
           node-version: "26"
@@ -693,6 +693,16 @@ jobs:
             echo "::notice::$hostport is unreachable from this runner, so tests pull from Docker Hub"
           fi
 
+      - name: Keep a test record off the runner
+        # A hosted runner that GitHub loses takes the job's whole log with it. The
+        # memory watch writes this record, and the watch runs on Linux only.
+        if: runner.environment == 'github-hosted' && runner.os == 'Linux'
+        background: true
+        continue-on-error: true
+        uses: hyperi-io/hyperi-ci/.github/actions/runner-record@main
+        with:
+          name: runner-record-rust-${{ job.check_run_id }}
+
       - name: Run tests
         # --tier full only on a full run: a CLI without the flag fails loudly rather
         # than running core under a full name. A core run passes nothing, so the
@@ -715,6 +725,15 @@ jobs:
           GITHUB_TOKEN: ${{ inputs.test-github-token == 'org' && steps.org-read-token.outputs.token || github.token }}
           HYPERCI_CLIPPY_IN_TEST: ${{ runner.os != 'Linux' && 'true' || '' }}
         run: ${{ env.HYPERCI_INSTALL }} run test ${{ needs.plan.outputs.test-tier == 'full' && '--tier full' || '' }}
+
+      - name: Stop the test record
+        # A background step holds the job open until it ends.
+        if: always() && runner.environment == 'github-hosted' && runner.os == 'Linux'
+        # A failed stop costs time, never the tests' verdict, and project-dir is
+        # missing when the checkout failed.
+        continue-on-error: true
+        working-directory: ${{ runner.temp }}
+        run: touch hyperci-test-record.stop
 
       - name: Save sccache dir
         if: ${{ runner.environment != 'self-hosted' && github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/beta') }}

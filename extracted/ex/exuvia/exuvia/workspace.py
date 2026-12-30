@@ -53,6 +53,7 @@ import sys
 import threading
 import time
 import uuid
+import weakref
 from contextlib import contextmanager, suppress
 from contextvars import Context, copy_context
 from datetime import date, datetime, timedelta, timezone
@@ -61,7 +62,7 @@ from typing import Any, Callable, Coroutine, Iterator
 
 from croniter import croniter
 
-from . import auth, delegation, envvars, filestamp, folders, mail, run_identity
+from . import auth, delegation, envvars, filestamp, folders, mail, run_identity, tables
 from .artifacts import artifact_key, artifact_store
 from .agentwork import AgentWork
 from .events import EventBus
@@ -76,8 +77,8 @@ from .pool import WarmPool, kill as kill_proc, node_environ
 from .notify import failure_webhook, payload, reports, send
 from .node_outputs import NodeOutputsMixin
 from .publishing import PublishMixin
-from .npm import Npm
-from .packages import Packages, missing_package
+from .npm import PACKAGE_JSON, Npm
+from .packages import PYPROJECT, Packages, missing_package
 from .keys import KeyViolation
 from .locks import Lock
 from .partitioned import PartitionError, sort_values
@@ -88,7 +89,7 @@ from .project import (
 )
 from .sharing import at_least
 from . import timeline
-from .outputs import lock_outputs, outputs_connection  # noqa: F401 - lock_outputs, outputs_connection: re-exported
+from .outputs import invalidate_workspace, lock_outputs, outputs_connection  # noqa: F401 - lock_outputs, outputs_connection: re-exported
 from .revisions import _ORIGIN, RevisionsMixin, acting_as
 from .runners import Broker
 from .store import open_store
@@ -143,6 +144,13 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         ``pool`` is the warm runners a hub shares between its projects
         (Hub.pool); without it the project warms its own as it loads.
         ``executor``: where nodes run, when the hub decides (Hub._executor)."""
+        # Pooled DuckDB connections are keyed by id(self). Evict any stale entry
+        # from a dead Workspace whose memory address was just reused, and retire
+        # this instance's entries when it is garbage collected (#960).
+        ws_id = id(self)
+        invalidate_workspace(ws_id)
+        fin = weakref.finalize(self, invalidate_workspace, ws_id, blocking=False)
+        fin.atexit = False
         self.project = Project(root)
         # Held while project files are written and reloaded (see editing()).
         self._edit_lock = threading.RLock()
@@ -177,6 +185,10 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         # (#576) and external-service run identity verification (#577).
         self.user_lookup: Callable[[str], Any] | None = None
         self.user_role: Callable[[Any], str | None] | None = None
+        # The role of whoever a request is from (sharing.py), set by a hub that shares projects.
+        self.caller_role: Callable[[], str | None] | None = None
+        # Why agents may not change an editable table's rows (table_grants.py), set by a hub: its apps' data policies.
+        self.table_refusal: Callable[[str], str | None] | None = None
         self.visibility_info: Callable[[str | None], dict[str, Any]] | None = None
         self.run_identity: run_identity.RunIdentityIssuer | None = None
         self.active_attempts: run_identity.ActiveAttemptStore | None = None
@@ -207,6 +219,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         # Folders of files (folders.py): one change at a time to each, and one hand at a time
         # on the stored bytes, so none are deleted while an upload of the same file comes to need them.
         self.folder_locks: dict[str, asyncio.Lock] = {}
+        self.tables = tables.Publisher(self)  # editable tables (tables.py)
         self.files_lock = threading.Lock()
         self._slots = asyncio.Semaphore(MAX_PARALLEL)
         self._inflight: dict[tuple[str, str], str] = {}  # (node, params_key) -> run_id
@@ -279,6 +292,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
     async def start(self) -> None:
         self.bus.bind(asyncio.get_running_loop())
         folders.sweep_temps(self, max_age_s=0.0)
+        self.tables.start()
         self.executor.start()  # a pool of its own: a shared one is its owner's to start
         self.packages.prebuild()  # install a changed list now, not at the next run
         # Fresh contexts: a change the watcher sees was made by editing files,
@@ -309,6 +323,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         returns the file watcher has no project file open, so the caller may
         replace or delete the project's files (on Windows a file another
         thread is reading cannot be deleted; see Hub.apply_template)."""
+        self.tables.stop()
         if self._stop_watching is not None:
             self._stop_watching.set()  # the watch thread checks it every 50 ms
         tasks = list(self._tasks)
@@ -322,6 +337,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         from . import outputs as _outputs
 
         _outputs.invalidate_project(self.project.root.name)
+        invalidate_workspace(id(self))
 
     @contextmanager
     def editing(self) -> Iterator[None]:
@@ -343,6 +359,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
             else:
                 self.record_code("file")
         self.bus.publish({"type": "graph"})
+        self.tables.look()
 
     _said_polling = False  # _watch_files fell back to polling, and said so (once a process)
 
@@ -517,8 +534,8 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
 
     @property
     def busy(self) -> bool:
-        """True while any node is queued/running, a publish or a backfill is in progress."""
-        return bool(self._inflight) or self._publishing > 0 or bool(self._backfill and self._backfill["state"] == "running")
+        """True while any node is queued/running, a publish or a backfill is in progress, or a table's edits are about to be published."""
+        return bool(self._inflight) or self.tables.pending or self._publishing > 0 or bool(self._backfill and self._backfill["state"] == "running")
 
     # -- parameters ----------------------------------------------------------
     def resolve_params(self, params: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -971,7 +988,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
             if node.parse_error:
                 state, reason = "error", node.parse_error
             elif ls is None:
-                state, reason = "new", ("no files yet" if node.files else "waiting for a push" if node.push else "never run")
+                state, reason = "new", ("no files yet" if node.files else "not published yet" if node.editable else "waiting for a push" if node.push else "never run")
                 if lr and lr["status"] == "skipped" and lr.get("error"):
                     reason = f"skipped, {lr['error']}"  # asked to run, and why it didn't
             elif not node.push and not same_code(ls, node):
@@ -1080,6 +1097,8 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
             "views": [self._view_dict(v, st) for v in self.graph.views.values()],
             "actions": [a.to_dict() for a in self.graph.actions.values()],
             "stages": [g.to_dict() for g in self.graph.stages.values()],
+            # The files its packages are listed in, those there are.
+            "manifests": [f for f in (PYPROJECT, PACKAGE_JSON) if (self.project.root / f).is_file()],
         }
 
     def shared_snapshot(self, params: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -1373,6 +1392,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         unknown = [t for t in targets if t not in g.nodes]
         if unknown:
             raise KeyError(f"unknown node(s): {', '.join(unknown)}")
+        await tables.first_versions(self, targets)
         # Resolved once, so "today" cannot roll over in the middle of a batch.
         params = self.resolve_params(params)
         status = self.status(params)
@@ -1586,6 +1606,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         drop_partitions: list[Any] | None = None,
         attach_files: list[str] | None = None,
         listed: list[str] | None = None,
+        edited: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Record ``data`` (a ``parquet`` or ``json`` file, per ``fmt``),
         explicit key retractions ``retract`` (#741), and/or partition drops
@@ -1595,7 +1616,9 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         structured ``receipt`` on the run, and returns the run with
         ``cascade``, ``up_to_date``, ``already_running``, and ``receipt``.
         ``listed``: every file of a folder's new version (folders.change only):
-        they belong to this run from now on."""
+        they belong to this run from now on.
+        ``edited``: which revision of an editable table this is, for its
+        receipt (tables.publish only)."""
         self.graph = self.project.load()
         g = self.graph
         node = g.nodes.get(name)
@@ -1606,6 +1629,8 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
                 f"{name} is a folder of files: its table lists them, so it can't be pushed. "
                 "Add files to it in the workbench (Data, Files) or with exuvia.push_file"
             )
+        if node.editable and edited is None:
+            raise ValueError(f"{name} is an editable table: people enter its rows in the workbench, so it can't be pushed")
         if not node.push:
             raise ValueError(
                 f"{name} is not a push node: add push=True to its @exuvia.node(...) to upload its output"
@@ -1770,6 +1795,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
                 "removed_partitions": list(stats.get("removed_partitions", [])),
                 "changed": did_change,
                 "attached_files": list(attach_files or []),
+                **(edited or {}),
             }
             fields["receipt"] = receipt
             self._finish(run_id, name, key, status="success", **fields)
@@ -1778,7 +1804,8 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         up_to_date: list[str] = []
         running: dict[str, str] = {}
         if cascade and did_change:
-            started, _, up_to_date, running = self.cascade_from([name], params)
+            # What people enter is published without being asked for, also before the rest of a new project has run.
+            started, _, up_to_date, running = self.cascade_from([name], params, ready_only=edited is not None)
         run_out = self.store.run(run_id) or {}
         return {
             **run_out, "receipt": receipt, "cascade": started, "up_to_date": up_to_date, "already_running": running,
@@ -1817,6 +1844,8 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         node = self.graph.nodes.get(name)
         if node is None:
             raise KeyError(f"no node named {name}")
+        if node.editable:
+            raise ValueError(f"{name} is an editable table: files can't be pushed to it")
         if not node.push:
             raise ValueError(f"{name} is not a push node: add push=True to @exuvia.node(...) to upload files")
         if node.parse_error:
@@ -1948,6 +1977,8 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
                 raise ValueError(f"{name} is not a push node: add push=True to its @exuvia.node(...)")
             if node.files:
                 raise ValueError(f"{name} is a folder of files: add files to it in the workbench or with exuvia.push_file")
+            if node.editable:
+                raise ValueError(f"{name} is an editable table: people enter its rows in the workbench, so it can't be pushed")
             if node.parse_error:
                 raise ValueError(f"{name} has an error: {node.parse_error}")
         resolved = self.resolve_params(params)
@@ -2259,7 +2290,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         return {"ok": True, "batch_id": batch_id, "status": "aborted"}
 
     def cascade_from(
-        self, names: list[str], params: dict[str, Any] | None = None
+        self, names: list[str], params: dict[str, Any] | None = None, *, ready_only: bool = False
     ) -> tuple[list[str], asyncio.Task[Any] | None, list[str], dict[str, str]]:
         """Start one cascade from all of ``names`` together: every node
         downstream of any of them that cascades, in one run, as a push or a
@@ -2270,6 +2301,8 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         brings up to date, {node: that run's id}: both are left as they are.
         Each node's run names the run that set it off (``cascade_from``): of
         the latest runs of ``names`` it reads from, the one that ended last.
+        ``ready_only`` leaves out the nodes that read one with no output yet
+        which this doesn't run either: they could only fail.
         KeyError: no such node."""
         self.graph = self.project.load()
         for name in names:
@@ -2292,6 +2325,15 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
                 break
             held -= gone
         up_to_date = [n for n in downstream if n not in targets and n not in held]
+        while ready_only:
+            made_here = {*targets, *held}
+            ready = [
+                t for t in targets
+                if all(status[d]["artifact_id"] or d in made_here for d in self.graph.upstream(t))
+            ]
+            if ready == targets:
+                break
+            targets = ready
         running = {n: self._inflight[(n, status[n]["params_key"])] for n in sorted(held)}
         if not targets:
             return [], None, up_to_date, running
@@ -2518,7 +2560,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         for dep in ordered_deps:
             ls = found.get((dep, dep_keys[dep]))
             if ls is None:
-                why = "has not been pushed yet (exuvia push)" if g.nodes[dep].push else "has no output yet"
+                why = "has not been published yet" if g.nodes[dep].editable else "has not been pushed yet (exuvia push)" if g.nodes[dep].push else "has no output yet"
                 return self._finish(run_id, name, key, status="failed", error=f"upstream {dep} {why}")
             up_owner = ls.get("restricted_to_user")
             if up_owner:
@@ -3201,7 +3243,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
                 if user is None or user.disabled:
                     reason = "the user who started this run is disabled or no longer exists"
                 elif self.user_role is not None and not at_least(self.user_role(user), "editor"):
-                    reason = "the user who started this run no longer has edit access to this project"
+                    reason = "the user who started this run does not have edit access to this project"
                 else:
                     actor = user
             else:

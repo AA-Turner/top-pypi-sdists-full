@@ -63,6 +63,10 @@ class SiteBackup:
             Measured on a real site the day this shipped: a night that changed **2 files** reused 136,518,848 bytes and
             shipped 1,132 — against a 41,344,028-byte full archive the platform would previously have taken, every night,
             for ever.
+        links_kept (int | None): Symbolic links in the website's folder that this backup holds. `null` when they were
+            not counted (an older backup, or a site on a server you connected yourself).
+        links_skipped (int | None): Symbolic links left out of this backup because their name contains a character a
+            backup cannot store, such as a line break. `null` when they were not counted.
         last_restored_at (datetime.datetime | None): When this backup was last restored FROM. ADR 0013 — an untested
             backup is not a backup, so the platform records that it was used.
         restore_status (SiteBackupRestoreStatus): The outcome of the latest restore FROM this backup. Blank means never
@@ -113,6 +117,8 @@ class SiteBackup:
     kind: SiteBackupKind
     file_count: int
     reused_bytes: int
+    links_kept: int | None
+    links_skipped: int | None
     last_restored_at: datetime.datetime | None
     restore_status: SiteBackupRestoreStatus
     restore_failure: SiteBackupRestoreFailure
@@ -159,6 +165,12 @@ class SiteBackup:
         file_count = self.file_count
 
         reused_bytes = self.reused_bytes
+
+        links_kept: int | None
+        links_kept = self.links_kept
+
+        links_skipped: int | None
+        links_skipped = self.links_skipped
 
         last_restored_at: None | str
         if isinstance(self.last_restored_at, datetime.datetime):
@@ -220,6 +232,8 @@ class SiteBackup:
                 "kind": kind,
                 "file_count": file_count,
                 "reused_bytes": reused_bytes,
+                "links_kept": links_kept,
+                "links_skipped": links_skipped,
                 "last_restored_at": last_restored_at,
                 "restore_status": restore_status,
                 "restore_failure": restore_failure,
@@ -299,6 +313,20 @@ class SiteBackup:
         file_count = d.pop("file_count")
 
         reused_bytes = d.pop("reused_bytes")
+
+        def _parse_links_kept(data: object) -> int | None:
+            if data is None:
+                return data
+            return cast(int | None, data)
+
+        links_kept = _parse_links_kept(d.pop("links_kept"))
+
+        def _parse_links_skipped(data: object) -> int | None:
+            if data is None:
+                return data
+            return cast(int | None, data)
+
+        links_skipped = _parse_links_skipped(d.pop("links_skipped"))
 
         def _parse_last_restored_at(data: object) -> datetime.datetime | None:
             if data is None:
@@ -393,6 +421,8 @@ class SiteBackup:
             kind=kind,
             file_count=file_count,
             reused_bytes=reused_bytes,
+            links_kept=links_kept,
+            links_skipped=links_skipped,
             last_restored_at=last_restored_at,
             restore_status=restore_status,
             restore_failure=restore_failure,

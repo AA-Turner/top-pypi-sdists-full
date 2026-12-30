@@ -54,6 +54,7 @@ BUILTIN_DIAGNOSTIC_CODES = (
     "TOOL_INPUT_SCHEMA_UNCONSTRAINED",
     "TOOL_INPUT_SCHEMA_RUNTIME_UNSUPPORTED",
     "TOOL_APPROVAL_VALIDITY_RULE",
+    "TOOL_HOLD_ASKS_IN_CONVERSATION",
     "TOOL_TERMINAL_PAYLOAD_UNBOUNDED",
     "TOOL_KNOWLEDGE_STORE_UNAVAILABLE",
     "TOOL_POLICY_SETTING_ALLOWS",
@@ -164,6 +165,7 @@ def check_manifest(
     project_control_plane: ProjectControlPlaneCheckEvidence | None = None,
     tags: frozenset[str] | None = None,
     deploy_only: bool = False,
+    model_agents: bool = True,
 ) -> ProjectCheckReport:
     """Run deterministic, side-effect-free checks over an application manifest."""
 
@@ -174,6 +176,8 @@ def check_manifest(
         and type(project_control_plane) is not ProjectControlPlaneCheckEvidence
     ):
         raise TypeError("project_control_plane must be ProjectControlPlaneCheckEvidence or None.")
+    if type(model_agents) is not bool:
+        raise TypeError("model_agents must be a bool.")
     requested_tags = frozenset() if tags is None else frozenset(tags)
     unknown = requested_tags - AVAILABLE_CHECK_TAGS
     if unknown:
@@ -186,8 +190,19 @@ def check_manifest(
             severity=DiagnosticSeverity.WARNING,
             subject=component,
             path=f"{component}.execution_profile_identity",
-            message=f"{component} has no stable execution identity; eval baselines cannot be compared across agent restarts or deploys.",
-            hint="Declare execution_profile_identity=ExecutionProfileBehaviorIdentity(name=..., behavior_version=..., implementation_version=...) on ToolSpec, or expose the same identity from the provider execution_profile_identity property. Then run and approve a new baseline.",
+            message=(
+                f"{component} has no stable execution identity; its sessions cannot continue in "
+                "another process (resume, approval, and recovery fail after a restart), and eval "
+                "baselines cannot be compared across agent restarts or deploys."
+            ),
+            hint=(
+                "Declare execution_profile_identity=ExecutionProfileBehaviorIdentity("
+                "name=..., behavior_version=..., implementation_version=...) on ToolSpec or "
+                "EnvironmentSpec, or expose the same identity from the component's "
+                "execution_profile_identity property. Existing sessions stored without an "
+                "identity are not retroactively repaired; for evals, run and approve a new "
+                "baseline."
+            ),
             tags=("authoring", "configuration", "deploy"),
             documentation_anchor="cayu guide diagnostics#eval-execution-identity-process-local",
             verification_command="cayu check --json",
@@ -196,7 +211,7 @@ def check_manifest(
     ]
     if service_manifest is not None:
         diagnostics.extend(_check_public_service(service_manifest, deploy=deploy_only))
-    if not manifest.agents:
+    if model_agents and not manifest.agents:
         diagnostics.append(
             ProjectDiagnostic(
                 code="APP_NO_AGENTS",
@@ -204,7 +219,11 @@ def check_manifest(
                 subject="application",
                 path="agents",
                 message="The application does not register an agent.",
-                hint="Register at least one AgentSpec with CayuApp.register_agent().",
+                hint=(
+                    "Register at least one AgentSpec with CayuApp.register_agent(), or set "
+                    "[tool.cayu].model_agents = false in pyproject.toml when nothing in the "
+                    "application calls a model."
+                ),
                 tags=("authoring", "configuration"),
                 documentation_anchor="cayu guide diagnostics#app-no-agents",
                 verification_command="cayu check --json",
@@ -268,12 +287,18 @@ def check_manifest(
                     verification_command="cayu check --fail-on warning --json",
                 )
             )
-        if agent.provider_resolution == "missing":
+        if agent.provider_resolution == "missing" and (
+            model_agents or agent.configured_provider is not None
+        ):
             provider_name = agent.configured_provider or "<default>"
             hint = (
                 f"Register provider '{provider_name}' or change {agent.name}.provider_name."
                 if agent.configured_provider is not None
-                else "Register a default provider or configure this agent's provider_name."
+                else (
+                    "Register a default provider or configure this agent's provider_name, "
+                    "or set [tool.cayu].model_agents = false in pyproject.toml when nothing "
+                    "in the application calls a model."
+                )
             )
             diagnostics.append(
                 ProjectDiagnostic(
@@ -480,6 +505,35 @@ def check_manifest(
                         verification_command="cayu check --json",
                     )
                 )
+            if tool._never_held_because is not None:
+                planned = ", ".join(f"'{name}'" for name in tool._held_planned_runs)
+                held = (
+                    f"runs of {planned} that '{tool.name}' plans"
+                    if planned
+                    else f"calls of '{tool.name}'"
+                )
+                diagnostics.append(
+                    ProjectDiagnostic(
+                        code="TOOL_HOLD_ASKS_IN_CONVERSATION",
+                        severity=DiagnosticSeverity.INFO,
+                        subject=f"tool:{agent.name}/{tool.name}",
+                        path=f"agents.{agent.name}.tools.{tool.name}.policy_coverage",
+                        message=(
+                            f"The tool policy holds {held}, but this tool can't "
+                            f"be held: {tool._never_held_because}. Its calls ask for an approval "
+                            "in the conversation, which waits until a person decides."
+                        ),
+                        hint=(
+                            "Set runs_in_any_session = True on the tool class only if a call "
+                            "means the same in another session. Otherwise expect the "
+                            "conversation to wait for this tool."
+                        ),
+                        tags=("authoring", "configuration"),
+                        parameters={"agent": agent.name, "tool": tool.name},
+                        documentation_anchor="cayu guide diagnostics#tool-hold-asks-in-conversation",
+                        verification_command="cayu check --json",
+                    )
+                )
             if tool.approval_validity_rules:
                 diagnostics.append(
                     ProjectDiagnostic(
@@ -488,7 +542,7 @@ def check_manifest(
                         subject=f"tool:{agent.name}/{tool.name}",
                         path=f"agents.{agent.name}.tools.{tool.name}.approval_validity_rules",
                         message=(
-                            f"Tool '{tool.name}' has validity rules under REQUIRE_APPROVAL: "
+                            f"Tool '{tool.name}' has validity rules under REQUIRE_APPROVAL or HOLD: "
                             + ", ".join(tool.approval_validity_rules)
                             + ". Invalid arguments are always denied."
                         ),

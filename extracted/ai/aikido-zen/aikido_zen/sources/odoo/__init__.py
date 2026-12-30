@@ -6,7 +6,6 @@ from aikido_zen.helpers.get_argument import get_argument
 from aikido_zen.helpers.logging import logger
 from aikido_zen.sinks import after, before, on_import, patch_function
 import aikido_zen.sources.functions.request_handler as funcs
-from aikido_zen.sources.functions.request_handler import pre_response as should_block
 from aikido_zen.sources.functions.response_with_context import (
     keep_context_for_body,
     record_file,
@@ -43,10 +42,9 @@ def _handle_request(func, args, kwargs):
         context = Context(req=environ, source="odoo")
         environ["aikido_zen.odoo_context"] = ref(context)
         context.set_as_current_context()
+        blocked = funcs.request_handler(stage="pre_response")
         # Odoo keeps a handled exception (exc.error_response), and its traceback holds this frame.
         del context
-        funcs.request_handler(stage="init")
-        blocked = should_block()
     except Exception as e:
         logger.debug("Exception occurred in init stage (Odoo): %s", e)
         # Otherwise Odoo would run with the previous request's input as the context.

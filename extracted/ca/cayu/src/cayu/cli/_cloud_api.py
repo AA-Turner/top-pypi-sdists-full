@@ -333,6 +333,8 @@ _REPORTED_API_REFUSALS = frozenset(
         # `cayu cloud cases retry-writers`: the Organization's Compass serves no retry of case
         # writers yet; the message names what it serves, what is needed and who upgrades it.
         (409, "case_writer_retry_unsupported"),
+        # `cayu cloud cases check-output`: the Organization's Compass predates it.
+        (409, "output_cases_unsupported"),
         (504, "operator_check_timeout"),
         # `cayu cloud service status`: an Agent with no service whose next deploy starts with
         # its worker paused (`paused`, `paused_at`).
@@ -988,6 +990,17 @@ class CloudApiClient:
 
         bound = max(0.0, min(self.agent_start_wait_seconds, seconds))
         return dataclasses.replace(self, agent_start_wait_seconds=bound)
+
+    def with_current_key(self) -> CloudApiClient:
+        """This client fixed to the key it would send now, never renewing it: for a read abandoned
+        at a deadline of its own, so no login refresh runs where nothing waits to save it."""
+
+        return dataclasses.replace(
+            self,
+            api_key=self._current_api_key(),
+            api_key_provider=None,
+            rejected_api_key_provider=None,
+        )
 
     @classmethod
     def from_key_file(

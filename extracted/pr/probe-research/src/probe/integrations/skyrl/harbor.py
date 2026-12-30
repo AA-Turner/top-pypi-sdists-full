@@ -16,6 +16,7 @@ from typing import Any
 from probe.sdk.catalog.environments import SAMPLE_LABEL_NAME, SAMPLE_LABEL_VERSION
 
 from .. import _rl_owner
+from .outputs import get_row_dataset_name
 from .staging import TrialStaging
 
 #: SkyRL's Harbor generator (`harbor_generator.py:223`) and the method that runs one trajectory's trials (`:360`).
@@ -43,9 +44,14 @@ class _Trajectory:
     """One `_harbor_agent_loop` call: the trials it created, in order."""
 
     hooks: list[Any] = field(default_factory=list)
+    #: What its SkyRL row names its dataset: its tries start under it, as its finished rows are filed.
+    dataset_name: str | None = None
 
 
 _CURRENT: contextvars.ContextVar[_Trajectory | None] = contextvars.ContextVar("probe_harbor_trajectory", default=None)
+#: The generate call's rows' dataset names, by `id(TrajectoryID)` (a task copies the context it is made in).
+_DATASET_NAMES: contextvars.ContextVar[Mapping[int, str | None]] = contextvars.ContextVar(
+    "probe_harbor_dataset_names", default={})
 
 
 def is_harbor_generator(generator: Any) -> bool:
@@ -83,7 +89,7 @@ class HarborJoin:
         @functools.wraps(original)
         async def call_agent_loop(*args: Any, **kwargs: Any) -> Any:
             trajectory_id = kwargs.get("trajectory_id", args[1] if len(args) > 1 else None)
-            binding = _Trajectory()
+            binding = _Trajectory(dataset_name=_DATASET_NAMES.get().get(id(trajectory_id)))
             token = _CURRENT.set(binding)
             try:
                 return await original(*args, **kwargs)
@@ -94,6 +100,14 @@ class HarborJoin:
         object.__setattr__(generator, AGENT_LOOP, call_agent_loop)
         _wrap_trial_class(sys.modules.get(type(generator).__module__), self)
         return True
+
+    def enter_call(self, input_batch: Mapping[str, Any]) -> contextvars.Token:
+        """A generate call begins: the trajectories its tasks run know what their rows name their dataset."""
+        rows = zip(input_batch.get("trajectory_ids") or (), input_batch.get("env_extras") or ())
+        return _DATASET_NAMES.set({id(trajectory): get_row_dataset_name(extras) for trajectory, extras in rows})
+
+    def exit_call(self, token: contextvars.Token) -> None:
+        _DATASET_NAMES.reset(token)
 
     def take(self, trajectory_ids: Any) -> dict[int, HarborTrajectory]:
         """The trials behind ``trajectory_ids`` (an output's), keyed by `id(TrajectoryID)`, and forgotten."""
@@ -117,7 +131,7 @@ class HarborJoin:
         if self.staging is not None:
             self._wrap_run(trial, hook)
         if self._live is not None:
-            self._guard.call("a live Harbor try", self._live.watch_try, trial, hook)
+            self._guard.call("a live Harbor try", self._live.watch_try, trial, hook, binding.dataset_name)
 
     def _wrap_run(self, trial: Any, hook: Any) -> None:
         """This trial's `run`, then (Harbor's scrub done) its folder staged off the loop and its upload queued."""

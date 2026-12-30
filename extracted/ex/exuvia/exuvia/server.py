@@ -36,12 +36,13 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
-from . import _STARTED, __version__, asked, auth, credfiles, dataapi, delegation, hosting, locks, mcp_http, presence, run_identity, serving, shown
+from . import _STARTED, __version__, asked, auth, credfiles, dataapi, delegation, hosting, locks, mail, mcp_http, presence, run_identity, serving, shown
 from .activity import ActivityStore
 from .audit import AuditMiddleware, AuditStore
 from .apphosts import AppStore, apps_config
 from .app_access import AppAccessStore, RenderPassStore
 from .publishers import PublisherStore
+from .table_grants import Given, TableGrantStore
 from .backup import Backup, BackupStore
 from .mirrors import Mirrors, enabled as mirrors_enabled
 from .datakeys import DataKeyStore
@@ -69,13 +70,14 @@ from .routes_project import project_routes
 from .routes_runners import _runner_routes
 from .routes_runs import history_routes, run_routes
 from .routes_sharing import _group_routes, _sharing_routes
+from .routes_tables import table_routes
 from .routes_views import timeline_routes, view_routes
 from .groups import open_groups
 from .http_util import (
     NO_CACHE, PRIVATE_IMMUTABLE, VIEW_CACHE_MB, ResponseCache, UIAssets, arrow_response, gzip_file, static_file,
 )
 from .outputs import json_limit, say_truncated
-from .sharing import at_least, open_sharing
+from .sharing import VIEWER_OPTIONS, at_least, open_sharing
 from .users import open_users
 from .workspace import Workspace, scheduler_mode
 
@@ -102,6 +104,7 @@ class AgentReq(BaseModel):
     session_id: str | None = None
     selected: str | None = None
     view: ViewOnScreen | None = None
+    in_view: bool = False  # asked in ``view`` itself, in a chat of its own (`useAgent`): the turn only reads, whoever asks
 
 
 class ActionReq(BaseModel):
@@ -172,6 +175,7 @@ def project_router(
     project_routes(r, get_ctx)
     run_routes(r, get_ctx)
     folder_routes(r, get_ctx)
+    table_routes(r, get_ctx)
     data = data_routes(r, get_ctx)
     view_routes(r, get_ctx, data, cache=view_cache)
 
@@ -287,11 +291,21 @@ def project_router(
             raise HTTPException(400, "Set ANTHROPIC_API_KEY or OPENROUTER_API_KEY (or PORTKEY_API_KEY with EXUVIA_MODEL) to enable the agent.")
         if body.session_id:
             _own_chat(ctx, body.session_id)
+        in_view = None
+        if body.in_view:
+            in_view = body.view.name if body.view else ""
+            view = ctx.ws.graph.views.get(in_view)
+            if view is None:
+                raise HTTPException(404, f"no view {in_view}")
+            if "ask" not in view.actions:
+                raise HTTPException(403, f'view {in_view} does not offer the agent: add "ask" to "actions" in its view.json')
+            if body.session_id and not agent.only_in_view(body.session_id, in_view):
+                raise HTTPException(409, "this conversation went on outside the view: start a new one")
         try:
             # The turn runs in the background: closing this stream does not
             # stop it, and /events carries the same events for re-attaching.
             _, queue = agent.start(
-                body.session_id, body.message, body.selected, body.view.model_dump() if body.view else None
+                body.session_id, body.message, body.selected, body.view.model_dump() if body.view else None, in_view
             )
         except RuntimeError as e:
             raise HTTPException(409, str(e)) from e
@@ -655,6 +669,10 @@ _VIEW_REFRESH = re.compile(r"^/views/[^/]+/refresh$")
 _TOOL_POST = re.compile(r"^/tools/([^/]+)$")
 _PUSH_POSTS = re.compile(r"^/(nodes/[^/]+/(push|retract|files)|cascade|push-batches(/[^/]+/(nodes/[^/]+|commit))?)$")
 _PUSH_DELETES = re.compile(r"^/push-batches/[^/]+$")
+# What somebody given a table may ask of it (table_grants.py): its editor's
+# routes (routes_tables.py), by itself or in a view that names it, and nothing else of the project.
+_TABLE_GETS = re.compile(r"^(?:/views/[^/]+)?/tables/([^/]+)(?:/changes)?$")
+_TABLE_POSTS = re.compile(r"^(?:/views/[^/]+)?/tables/([^/]+)/(?:rows|check|revert|publish)$")
 _APP_READER_GETS = re.compile(
     r"^(/project|/view-runtime/runtime\.js"
     r"|/views/[^/]+/(bundle|data/[^/]+(/export)?|query|docs/.+|source-files/[^/]+(/(preview|download|attachments/[^/]+(/(preview|download))?))?))$"
@@ -672,6 +690,15 @@ def _is_push_request(request: Request) -> bool:
     return False
 
 
+def _table_asked(request: Request) -> str | None:
+    """The table whose editor a request is from."""
+    m = _PROJECT_API_REST.match(request.url.path)
+    rest = (m.group(1) or "/") if m else request.url.path
+    tests = _TABLE_GETS if request.method == "GET" else _TABLE_POSTS if request.method == "POST" else None
+    found = tests.match(rest) if tests else None
+    return found.group(1) if found else None
+
+
 def _is_app_reader_request(request: Request) -> bool:
     m = _PROJECT_API_REST.match(request.url.path)
     rest = (m.group(1) or "/") if m else request.url.path
@@ -682,10 +709,26 @@ def _is_app_reader_request(request: Request) -> bool:
     return False
 
 
+# What the owner can let viewers do (sharing.VIEWER_OPTIONS): run what a view
+# offers, and talk to the agent (which checks its own tools, Agent.refused).
+_VIEWER_OPTION = {
+    "run": re.compile(r"^POST /views/[^/]+/run$"),
+    "chat": re.compile(r"^(POST /agent(/[^/]+/cancel)?|DELETE /agent/[^/]+)$"),
+}
+
+
+def _viewer_option(request: Request) -> str | None:
+    """The option that opens this request, for editors otherwise, to viewers."""
+    m = _PROJECT_API_REST.match(request.url.path)
+    rest = (m.group(1) or "/") if m else request.url.path
+    return next((o for o, what in _VIEWER_OPTION.items() if what.match(f"{request.method} {rest}")), None)
+
+
 def _needed_role(request: Request) -> str:
     """The role a project API request needs (sharing.py): reading is for
     viewers (GETs, SQL queries, the read-only tools), everything else, from
-    saving code to running a node or talking to the agent, for editors."""
+    saving code to running a node or talking to the agent, for editors (but
+    see ``_viewer_option``)."""
     if request.method in ("GET", "HEAD", "OPTIONS"):
         return "viewer"
     m = _PROJECT_API_REST.match(request.url.path)
@@ -749,6 +792,7 @@ def create_hub_app(
     hub.activity = ActivityStore(hub.groups.db, scope=hub.groups.scope)
     hub.data_keys = DataKeyStore(hub.groups.db, scope=hub.groups.scope)
     hub.publishers = PublisherStore(hub.groups.db, scope=hub.groups.scope)
+    hub.table_grants = TableGrantStore(hub.groups.db, scope=hub.groups.scope)
     hub.app_access = AppAccessStore(hub.groups.db, scope=hub.groups.scope)
     hub.render_passes = RenderPassStore(hub.groups.db, scope=hub.groups.scope)
     # Views as apps at hostnames of their own (apphosts.py): the names, on
@@ -878,7 +922,11 @@ def create_hub_app(
     app.state._runners_can_see = lambda p: hub.exists(p) and role_on(p) is not None
     app.router.routes.extend(_cached_runner_routes())
 
-    def _check_ctx_access(project: str, request: Request, need: str) -> tuple[set[str] | None, dict[str, dict[str, Any]] | None]:
+    def _check_ctx_access(
+        project: str, request: Request, need: str
+    ) -> tuple[set[str] | None, dict[str, dict[str, Any]] | None, Given | None]:
+        """What lets the request in: ``(push nodes, app scope, table)``, all
+        None for a role on the project. 403 when nothing does."""
         if not PROJECT_ID.match(project) or not hub.exists(project):
             raise HTTPException(404, f"no project {project}")
         ident = auth.current()
@@ -889,31 +937,48 @@ def create_hub_app(
             allowed = hub.publishers.allowed_nodes(project, ident)
             if not allowed:
                 raise HTTPException(403, f"this publisher token has no approved push nodes on project {project}")
-            return allowed, None
+            return allowed, None, None
         role = role_on(project)
         if at_least(role, need):
-            return None, None
+            return None, None, None
+        option = _viewer_option(request)
+        if option is not None and role is not None:
+            if hub.sharing.viewer_may(project, ident, option):
+                return None, None, None
+            raise HTTPException(
+                403,
+                f"you can view project {project} but not change it, and its owner has not let its viewers "
+                f"{mail.OPTION_WORDS[option]}: ask them for it from the project's page",
+            )
         if _is_push_request(request) and hub.publishers is not None:
             allowed = hub.publishers.allowed_nodes(project, ident)
             if allowed:
                 if ident is not None and ident.uid:
                     hub.publishers.touch_user_grant(project, ident.uid)
-                return allowed, None
+                return allowed, None, None
         if role is None and _is_app_reader_request(request) and hub.app_access is not None:
             scope = hub.app_access.reader_scope(project, ident, hub.groups)
             if scope:
-                return None, scope
+                return None, scope, None
+        table = _table_asked(request)
+        if table is not None:
+            given = hub.table_grants.given(project, ident)
+            if table in given:
+                return None, None, Given(table, given[table], reads_project=role is not None)
         raise HTTPException(403, denial(project, role, need))
 
     async def get_ctx(project: str, request: Request) -> Ctx:
         # The rules may need a database read: off the event loop (the thread
         # gets this request's context, so it sees who is signed in).
         need = _needed_role(request)
-        allowed_push, app_scope = await asyncio.to_thread(_check_ctx_access, project, request, need)
+        allowed_push, app_scope, given = await asyncio.to_thread(_check_ctx_access, project, request, need)
         request.state.publisher_nodes = allowed_push
         request.state.app_reader_scope = app_scope
-        if app_scope is None:
-            await asyncio.to_thread(note_use, project, need)
+        request.state.table_given = given
+        if app_scope is None and given is None:
+            # A viewer who runs or chats (_viewer_option) has not changed the project.
+            changes = need != "viewer" and at_least(await asyncio.to_thread(role_on, project), "editor")
+            await asyncio.to_thread(note_use, project, "editor" if changes or allowed_push is not None else "viewer")
         return await hub.get(project)
 
     app.state._get_ctx = get_ctx
@@ -982,6 +1047,11 @@ def _cached_hub_access_routes() -> list[Any]:
             "user": ident.as_dict() if ident and ident.method != "link" else None,
             "link": bool(ident and ident.link == project),
         }
+        given = hub.table_grants.given(project, ident)
+        if given:  # editable tables they may fill in, whatever else they may do (table_grants.py)
+            out["tables"] = sorted(given)
+        if given or role:
+            out["name"] = hub.project_name(project)
         if app_scope:
             out["app_access"] = {
                 "views": sorted(app_scope),
@@ -995,6 +1065,9 @@ def _cached_hub_access_routes() -> list[Any]:
             signed_in = bool(ident and ident.uid)
             out["can_request"] = signed_in and hub.sharing.people and role != "owner"
             out["requested"] = hub.sharing.request_of(project, ident.uid) if signed_in else None
+            out["requested_options"] = hub.sharing.options_asked(project, ident.uid) if signed_in else []
+            # What this person may do without being an editor (sharing.VIEWER_OPTIONS).
+            out["may"] = {o: bool(role) and hub.sharing.viewer_may(project, ident, o) for o in VIEWER_OPTIONS}
             if ident is not None and ident.role == "admin":
                 # An admin who is not its owner: whether they are in it with their
                 # admin access ("on"), or only with the role they'd have anyway.
@@ -1009,6 +1082,8 @@ def _cached_hub_access_routes() -> list[Any]:
         # Code managed elsewhere (locks.py): the page shows it and offers no edits.
         lock = hub.locks.get(project) if role else None
         out["locked"] = lock.as_dict() if lock else None
+        if given and not role and (lock := hub.locks.get(project)) and lock.run_confirm:
+            out["run_confirm"] = lock.run_confirm  # what they enter runs what reads it
         return out
 
     _HUB_ACCESS_ROUTES = list(r.routes)

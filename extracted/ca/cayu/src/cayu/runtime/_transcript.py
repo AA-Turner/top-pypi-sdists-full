@@ -330,15 +330,23 @@ def model_completed_event_payload(payload: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("Model completed payload must be an object.")
     strip_runtime_owned_execution_identity(copied)
     copied.pop("provider_state", None)
+    copied.pop("stream_cleanup_failed", None)
     strip_provider_billing_identity(copied)
     return copied
 
 
 def parse_tool_call(payload: dict[str, Any]) -> ToolCallRequest:
+    arguments_state = payload.get("arguments_state", "finalized")
+    if arguments_state not in {"finalized", "unavailable"}:
+        raise ValueError("Tool call payload arguments_state must be 'finalized' or 'unavailable'.")
+    arguments = copy_json_value(_require_payload_dict(payload, "arguments"), "arguments")
+    if arguments_state == "unavailable" and arguments:
+        raise ValueError("Unavailable tool call payload arguments must be empty.")
     return ToolCallRequest(
         id=_optional_payload_string(payload, "id") or str(uuid4()),
         name=_require_payload_string(payload, "name"),
-        arguments=copy_json_value(_require_payload_dict(payload, "arguments"), "arguments"),
+        arguments=arguments,
+        arguments_state=arguments_state,
     )
 
 

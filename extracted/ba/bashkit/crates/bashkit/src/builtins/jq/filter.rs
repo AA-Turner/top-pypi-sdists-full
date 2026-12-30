@@ -3,7 +3,8 @@
 use std::sync::{Arc, Mutex, OnceLock};
 
 use jaq_core::Compiler;
-use jaq_core::load::{Arena, File, Loader};
+use jaq_core::load::parse::Def;
+use jaq_core::load::{Arena, File, Import, Loader};
 use jaq_std::input::HasInputs;
 
 use super::compat::{
@@ -11,7 +12,10 @@ use super::compat::{
     PUBLIC_ENV_VAR_NAME, build_global_defs,
 };
 use super::errors::{format_compile_errors, format_load_errors};
-use super::{InputData, Val, altpat, jaq_json, loc, messages, regex_compat};
+use super::{
+    InputData, Val, altpat, jaq_json, loc, messages, natives, nesting, regex_compat, tail_calls,
+    time,
+};
 
 pub(super) type CompiledFilter = jaq_core::Filter<InputData<Val>>;
 
@@ -20,7 +24,12 @@ const MAX_CACHED_FILTERS: usize = 4;
 /// Retains up to four compiled plans per execution. The most recently used
 /// entry is last. Keys contain inline source and ordered binding names.
 #[derive(Default)]
-pub(crate) struct JqFilterCache(Mutex<Vec<CachedFilter>>);
+pub(crate) struct JqFilterCache(
+    Mutex<Vec<CachedFilter>>,
+    /// Evaluators that run on a thread, see [`super::live`].
+    #[cfg(not(target_family = "wasm"))]
+    pub(super) Arc<std::sync::atomic::AtomicUsize>,
+);
 
 struct CachedFilter {
     source: String,
@@ -81,9 +90,18 @@ pub(super) fn compile(
     filter_text: &str,
     var_names: &[&str],
 ) -> std::result::Result<CompiledFilter, String> {
+    crate::interpreter::on_evaluator_stack(|| compile_here(filter_text, var_names))
+}
+
+fn compile_here(
+    filter_text: &str,
+    var_names: &[&str],
+) -> std::result::Result<CompiledFilter, String> {
+    nesting::check(filter_text)?;
     let prefix = build_global_defs();
     let filter_text = loc::expand_loc(filter_text);
     let filter_text = altpat::expand_alternatives(&filter_text);
+    nesting::check(&filter_text)?;
     let compat_filter = format!("{prefix}\n{filter_text}");
     let filter_src = compat_filter.as_str();
 
@@ -99,15 +117,42 @@ pub(super) fn compile(
             .chain(compat)
             .collect()
     });
-    let loader = Loader::new(defs.iter().cloned());
     let arena = Arena::default();
+    // The loader only takes a main program as text, so a rewritten one becomes
+    // a definition that the main program calls.
+    if let Some(program) = bounded_program(filter_src, &arena) {
+        let loader = Loader::new(defs.iter().cloned().chain([program]));
+        // Errors are reported for the program as it was written.
+        if let Ok(filter) = compile_modules(loader, &arena, PROGRAM_NAME, var_names) {
+            return Ok(filter);
+        }
+    }
+    let loader = Loader::new(defs.iter().cloned());
+    compile_modules(loader, &arena, filter_src, var_names)
+}
 
-    let program = File {
-        code: filter_src,
-        path: (),
-    };
+const PROGRAM_NAME: &str = "__bashkit_program__";
 
-    let modules = match loader.load(&arena, program) {
+/// The program with its recursion bounded, if that changes anything.
+fn bounded_program<'s>(source: &'s str, arena: &'s Arena) -> Option<Def<&'s str>> {
+    let mut body = jaq_core::load::parse(source, |parser| parser.term())?;
+    tail_calls::bound_closures(&mut body, arena).then(|| Def {
+        name: PROGRAM_NAME,
+        args: Vec::new(),
+        body,
+    })
+}
+
+fn compile_modules<'s, R>(
+    loader: Loader<&'s str, (), R>,
+    arena: &'s Arena,
+    code: &'s str,
+    var_names: &[&'s str],
+) -> std::result::Result<CompiledFilter, String>
+where
+    R: FnMut(Import<'_, &'s str, ()>) -> std::result::Result<File<String, ()>, String>,
+{
+    let modules = match loader.load(arena, File { code, path: () }) {
         Ok(m) => m,
         Err(errs) => return Err(format_load_errors(errs)),
     };
@@ -142,8 +187,8 @@ pub(super) fn compile(
         )))
         .map(|(name, arity, run)| (name, arity, jaq_core::Native::<D>::new(run)))
         .collect();
-    // Replace jaq-std's `regex`-crate-backed natives (matches/split_matches/
-    // split_) with our fancy-regex backed versions so patterns with
+    // The regex natives (matches/split_matches/split_) run on fancy-regex, not
+    // on the engine of jaq-std's `regex` feature, so patterns with
     // lookahead/lookbehind/atomic groups/backrefs work.
     let regex_funs: Vec<jaq_core::native::Fun<D>> = regex_compat::funs::<D>()
         .into_vec()
@@ -156,7 +201,8 @@ pub(super) fn compile(
     // it ends the jq command with the halt code instead, so `halt` and
     // `halt_error` behave like jq without touching the host process.
     //
-    // jaq-std's `stderr_empty`/`debug_empty` write to the host (`log`);
+    // jaq-std's `stderr_empty`/`debug_empty` (its `log` feature, off here)
+    // write to the host;
     // ours buffer the text for this command's stderr (see `messages`).
     let message_funs: Vec<jaq_core::native::Fun<D>> = vec![
         (
@@ -165,28 +211,6 @@ pub(super) fn compile(
             jaq_core::Native::<D>::new(|cv| {
                 messages::stderr(&cv.1);
                 Box::new(std::iter::empty())
-            }),
-        ),
-        // jq accepts base64 with non-zero trailing bits ("YW" is "a").
-        (
-            "decode_base64",
-            jaq_core::native::v(0),
-            jaq_core::Native::<D>::new(|cv| {
-                use base64::Engine;
-                use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
-                use jaq_std::ValT;
-                const LENIENT: GeneralPurpose = GeneralPurpose::new(
-                    &base64::alphabet::STANDARD,
-                    GeneralPurposeConfig::new()
-                        .with_decode_allow_trailing_bits(true)
-                        .with_decode_padding_mode(DecodePaddingMode::Indifferent),
-                );
-                jaq_core::native::bome(cv.1.try_as_utf8_bytes().and_then(|s| {
-                    LENIENT
-                        .decode(s)
-                        .map_err(|e| jaq_core::Error::str(e.to_string()))
-                        .map(Val::from_utf8_bytes)
-                }))
             }),
         ),
         (
@@ -199,15 +223,12 @@ pub(super) fn compile(
         ),
     ];
     let native_funs = jaq_core::funs::<D>()
-        .chain(jaq_std::funs::<D>().filter(|(name, _, _)| {
-            !matches!(
-                *name,
-                "env" | "stderr_empty" | "debug_empty" | "decode_base64"
-            ) && !regex_compat::SHADOWED_NATIVE_NAMES.contains(name)
-        }))
+        .chain(jaq_std::base_funs::<D>())
+        .chain(natives::funs::<D>())
         .chain(message_funs)
         .chain(input_funs)
         .chain(regex_funs)
+        .chain(time::funs())
         .chain(jaq_json::funs::<D>());
 
     let compiler = Compiler::default()

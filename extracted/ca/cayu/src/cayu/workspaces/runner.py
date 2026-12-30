@@ -4,6 +4,7 @@ import asyncio
 import base64
 import io
 import json
+import math
 import posixpath
 import secrets
 from collections.abc import Collection, Iterable, Iterator, Sequence
@@ -43,6 +44,9 @@ from cayu.workspaces._guest_guard import (
 )
 from cayu.workspaces._tar import tar_archive_size_bound
 from cayu.workspaces.base import (
+    _SYNC_BIND_SEAL_FILENAME,
+    _SYNC_BIND_SEAL_KEY,
+    _SYNC_BIND_SEAL_MAX_BYTES,
     BoundedTarReader,
     BoundedTarStreamReader,
     RunnerBoundWorkspace,
@@ -69,7 +73,10 @@ from cayu.workspaces.base import (
     WorkspaceTextEditor,
     WorkspaceTextEditResult,
     WorkspaceTextReplacement,
+    _format_sync_bind_seal,
+    _is_sync_bind_seal_path,
     _local_resource_key,
+    _parse_sync_bind_seal,
     _runner_resource_key,
     _validate_workspace_offset,
     _validate_workspace_positive_limit,
@@ -116,6 +123,7 @@ _RUNNER_WORKSPACE_PROGRAM = (
     GUEST_DESCRIPTOR_GUARD_SOURCE
     + f"""
 MEMORY_TAR_STAGING_LIMIT_BYTES = {RUNNER_WORKSPACE_TAR_MEMORY_STAGING_LIMIT_BYTES}
+SYNC_BIND_SEAL_KEY = {_SYNC_BIND_SEAL_KEY!r}
 """
     + r"""
 import base64
@@ -173,6 +181,14 @@ def path_matches_excluded_pattern(path, excluded_path_regexes):
 
 def directory_name_key(value):
     return value.rstrip(" .").casefold()
+
+
+def is_sync_bind_seal_path(path):
+    for part in path.replace("\\", "/").split("/"):
+        if part in ("", "."):
+            continue
+        return directory_name_key(part) == SYNC_BIND_SEAL_KEY
+    return False
 
 
 def fail_guard(exc, path=None):
@@ -281,6 +297,8 @@ def collect_files(
     try:
         for name in os.listdir(dir_fd):
             rel_path = name if not prefix else prefix + "/" + name
+            if not prefix and directory_name_key(name) == SYNC_BIND_SEAL_KEY:
+                continue
             if directory_name_key(name) in excluded_directory_names:
                 continue
             if path_matches_excluded_pattern(rel_path, excluded_path_regexes):
@@ -387,6 +405,8 @@ def collect_git_entries(
     try:
         for name in sorted(os.listdir(dir_fd)):
             rel_path = name if not prefix else prefix + "/" + name
+            if not prefix and directory_name_key(name) == SYNC_BIND_SEAL_KEY:
+                continue
             if directory_name_key(name) in excluded_directory_names:
                 continue
             if path_matches_excluded_pattern(rel_path, excluded_path_regexes):
@@ -783,6 +803,11 @@ def write_tar_file(
         for member in archive:
             validate_tar_member(member, member_paths, member_parent_paths)
             tar_member_git_mode(member)
+            if is_sync_bind_seal_path(member.name):
+                fail(
+                    "invalid_path",
+                    f"Workspace tar member is reserved for internal sync metadata: {member.name}",
+                )
             if any(
                 directory_name_key(part) in excluded_directory_names
                 for part in member.name.split("/")
@@ -986,6 +1011,8 @@ def exclusion_check(names, patterns):
     excluded_patterns = tuple(map(re.compile, patterns))
 
     def require_allowed(relative):
+        if is_sync_bind_seal_path(relative):
+            raise ValueError("Workspace restore refuses reserved sync metadata.")
         if any(directory_name_key(part) in excluded_names for part in relative.split("/")):
             raise ValueError("Workspace restore refuses excluded directories.")
         if path_matches_excluded_pattern(relative, excluded_patterns):
@@ -1280,7 +1307,16 @@ def entry_is_fixed(parent, info=None):
     return bool(here.st_mode & stat.S_ISVTX) and not acts_as_owner(here, info)
 
 
-def find_write_obstacle(root_fd, paths, removed, require_allowed):
+def find_write_obstacle(
+    root_fd,
+    paths,
+    removed,
+    absent,
+    require_allowed,
+    conditional_writes,
+    conditional_deletes,
+    git_modes,
+):
     # What keeps files from being written at the paths once the removed ones are gone.
     # It asks the functions that the writes and the deletes themselves ask first.
     directories = []
@@ -1315,12 +1351,19 @@ def find_write_obstacle(root_fd, paths, removed, require_allowed):
         except GuardPathError:
             return look_at_nothing(parent, relative, rest)
         if stat.S_ISREG(info.st_mode):
-            if relative not in removed:
-                if rest != []:
-                    return relative
+            if relative in removed:
+                reads = conditional_deletes
+            elif rest != [] or relative in absent:
+                return relative
+            elif conditional_writes:
+                reads = True
+            else:
                 inspect_guarded_write_target(name, parent)  # Written in place.
-                return None
-            os.close(open_guarded_regular(name, parent, True)[0])
+                # Git has two modes, and a file that has one of them may keep it.
+                kept = not git_modes or stat.S_IMODE(info.st_mode) in (0o644, 0o755)
+                return None if kept or acts_as_owner(info) else relative
+            if reads:
+                os.close(open_guarded_regular(name, parent, True)[0])
             return look_at_nothing(parent, relative, rest, info)
         if not stat.S_ISDIR(info.st_mode):
             return relative
@@ -1348,15 +1391,24 @@ def find_write_obstacle(root_fd, paths, removed, require_allowed):
         found = visit(root_fd, first, first, rest)
         if found is not None:
             return found, directories
+    # Only a write below a removed file can have made a directory of it.
+    above = {new[:end] for new in paths for end, char in enumerate(new) if char == "/"}
     for path in sorted(removed):
         parent = None
         try:
             parent, name = open_guarded_parent(root_fd, path.split("/"), False)
-            leaf, info = open_guarded_regular(name, parent)
-            os.close(leaf)
-            if entry_is_fixed(parent, info):
+            info = guarded_lstat(name, parent)
+            file = stat.S_ISREG(info.st_mode)
+            made_way = stat.S_ISDIR(info.st_mode) and path in above
+            if conditional_writes and not file and not made_way:
                 return path, directories
-        except GuardPathError:
+            if conditional_deletes:
+                os.close(open_guarded_regular(name, parent, conditional_writes)[0])
+            if file and entry_is_fixed(parent, info):
+                return path, directories
+        except GuardPathError as exc:
+            if exc.status == "hardlink" or conditional_writes and exc.status == "escape":
+                return path, directories
             continue  # It's gone, or isn't that file any more.
         except OSError as exc:
             if exc.errno in OBSTACLE_ERRNOS:
@@ -1373,7 +1425,11 @@ def find_write_obstacle_operation(root_fd):
         root_fd,
         request["paths"],
         frozenset(request["removed"]),
+        frozenset(request["absent"]),
         exclusion_check(json.loads(sys.argv[2]), json.loads(sys.argv[3])),
+        request["conditional_writes"],
+        request["conditional_deletes"],
+        request["git_modes"],
     )
     print(json.dumps({"ok": True, "obstacle": obstacle, "directories": directories}))
 
@@ -1394,6 +1450,190 @@ def write_obstacle_main():
 
 write_obstacle_main()
 """
+
+_SYNC_BIND_SEAL_OPERATIONS = frozenset({"write_bind_seal", "read_bind_seal", "clear_bind_seal"})
+_SYNC_BIND_SEAL_PROGRAM = (
+    f"""import base64, contextlib, errno, fcntl, hashlib, json, os, secrets, stat, sys, tempfile
+NAME = {_SYNC_BIND_SEAL_FILENAME!r}
+MAX_BYTES = {_SYNC_BIND_SEAL_MAX_BYTES}
+"""
+    + r"""
+OPEN_DIR = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_CLOEXEC", 0)
+OPEN_RO = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+OPEN_TMP = (
+    os.O_WRONLY
+    | os.O_CREAT
+    | os.O_EXCL
+    | getattr(os, "O_NOFOLLOW", 0)
+    | getattr(os, "O_CLOEXEC", 0)
+)
+OPEN_LOCK = os.O_CREAT | os.O_RDWR | getattr(os, "O_CLOEXEC", 0)
+
+
+def fail(error_type, message):
+    print(json.dumps({"ok": False, "error_type": error_type, "message": message}))
+    sys.exit(1)
+
+
+def lock_parent():
+    for path in (*map(os.environ.get, ("TMPDIR", "TEMP", "TMP")), "/tmp", "/var/tmp"):
+        if path and os.path.isdir(path) and os.access(path, os.W_OK | os.X_OK):
+            return path
+    return tempfile.gettempdir()
+
+
+def lock_file_is_path(lock_fd, lock_path):
+    opened = os.fstat(lock_fd)
+    try:
+        current = os.stat(lock_path)
+    except FileNotFoundError:
+        return False
+    return (opened.st_dev, opened.st_ino) == (current.st_dev, current.st_ino)
+
+
+@contextlib.contextmanager
+def seal_lock(root_fd):
+    info = os.fstat(root_fd)
+    lock_name = hashlib.sha256(f"{info.st_dev}:{info.st_ino}\0{NAME.casefold()}".encode()).hexdigest()
+    lock_root = os.path.join(lock_parent(), "cayu-workspace-locks")
+    os.makedirs(lock_root, mode=0o700, exist_ok=True)
+    lock_path = os.path.join(lock_root, lock_name)
+    lock_fd = os.open(lock_path, OPEN_LOCK, 0o600)
+    acquired = False
+    try:
+        fcntl.flock(lock_fd, fcntl.LOCK_EX)
+        while not lock_file_is_path(lock_fd, lock_path):
+            stale_fd = lock_fd
+            lock_fd = os.open(lock_path, OPEN_LOCK, 0o600)
+            os.close(stale_fd)
+            fcntl.flock(lock_fd, fcntl.LOCK_EX)
+        acquired = True
+        yield
+    finally:
+        if acquired:
+            try:
+                if lock_file_is_path(lock_fd, lock_path):
+                    os.unlink(lock_path)
+            except OSError:
+                pass
+        fcntl.flock(lock_fd, fcntl.LOCK_UN)
+        os.close(lock_fd)
+
+
+def read_seal(root_fd):
+    try:
+        linfo = os.stat(NAME, dir_fd=root_fd, follow_symlinks=False)
+    except OSError as exc:
+        if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.ELOOP):
+            return None
+        raise
+    if not stat.S_ISREG(linfo.st_mode) or linfo.st_size > MAX_BYTES:
+        return None
+    fd = None
+    try:
+        fd = os.open(NAME, OPEN_RO, dir_fd=root_fd)
+        finfo = os.fstat(fd)
+        if not stat.S_ISREG(finfo.st_mode) or (finfo.st_dev, finfo.st_ino) != (
+            linfo.st_dev,
+            linfo.st_ino,
+        ):
+            return None
+        chunks = []
+        remaining = MAX_BYTES + 1
+        while remaining > 0:
+            chunk = os.read(fd, min(remaining, 1024))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            remaining -= len(chunk)
+        content = b"".join(chunks)
+        return None if len(content) > MAX_BYTES else content
+    except OSError as exc:
+        if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EISDIR, errno.ELOOP, errno.ENXIO):
+            return None
+        raise
+    finally:
+        if fd is not None:
+            os.close(fd)
+
+
+def write_seal(root_fd, content):
+    tmp = f".cayu-bind-seal.tmp.{secrets.token_hex(8)}"
+    fd = os.open(tmp, OPEN_TMP, 0o600, dir_fd=root_fd)
+    try:
+        view = memoryview(content)
+        while view:
+            written = os.write(fd, view)
+            view = view[written:]
+    except BaseException:
+        os.close(fd)
+        try:
+            os.unlink(tmp, dir_fd=root_fd)
+        except OSError:
+            pass
+        raise
+    os.close(fd)
+    try:
+        os.replace(tmp, NAME, src_dir_fd=root_fd, dst_dir_fd=root_fd)
+    except BaseException:
+        try:
+            os.unlink(tmp, dir_fd=root_fd)
+        except OSError:
+            pass
+        raise
+
+
+def main():
+    operation = sys.argv[1]
+    root_fd = None
+    try:
+        try:
+            root_fd = os.open(".", OPEN_DIR)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR):
+                if operation == "read_bind_seal":
+                    print(json.dumps({"ok": True, "content_base64": None}))
+                    return
+                if operation == "clear_bind_seal":
+                    print(json.dumps({"ok": True, "deleted": False}))
+                    return
+            raise
+        if operation == "write_bind_seal":
+            payload = json.loads(sys.stdin.read())
+            content = base64.b64decode(payload["content_base64"], validate=True)
+            with seal_lock(root_fd):
+                write_seal(root_fd, content)
+            print(json.dumps({"ok": True}))
+        elif operation == "read_bind_seal":
+            with seal_lock(root_fd):
+                content = read_seal(root_fd)
+            encoded = None if content is None else base64.b64encode(content).decode("ascii")
+            print(json.dumps({"ok": True, "content_base64": encoded}))
+        elif operation == "clear_bind_seal":
+            payload = json.loads(sys.stdin.read())
+            expected = base64.b64decode(payload["expected_base64"], validate=True)
+            deleted = False
+            with seal_lock(root_fd):
+                if read_seal(root_fd) == expected:
+                    try:
+                        os.unlink(NAME, dir_fd=root_fd)
+                        deleted = True
+                    except OSError as exc:
+                        if exc.errno not in (errno.ENOENT, errno.ENOTDIR):
+                            raise
+            print(json.dumps({"ok": True, "deleted": deleted}))
+        else:
+            raise ValueError("Unknown sync bind seal operation: " + operation)
+    except Exception as exc:
+        fail("workspace_error", str(exc))
+    finally:
+        if root_fd is not None:
+            os.close(root_fd)
+
+
+main()
+"""
+)
 
 
 class RunnerWorkspace(
@@ -1813,12 +2053,30 @@ class RunnerWorkspace(
         when the write fails, is cancelled, or the process sending it dies.
         """
 
+        await self._write_bytes(path, content, timeout_s=None, discard_on_failure=True)
+
+    async def _write_bytes(
+        self,
+        path: str,
+        content: bytes,
+        *,
+        timeout_s: float | None,
+        discard_on_failure: bool,
+        isolated_python: bool = False,
+    ) -> None:
         path = _validate_relative_path(path)
         self._require_path_allowed(path)
         if type(content) is not bytes:
             raise TypeError("Workspace write content must be bytes.")
+        deadline = None if timeout_s is None else asyncio.get_running_loop().time() + timeout_s
         if self._exceeds_stdin_bound(path, content):
-            await self._write_parts(path, content)
+            await self._write_parts(
+                path,
+                content,
+                deadline=deadline,
+                discard_on_failure=discard_on_failure,
+                isolated_python=isolated_python,
+            )
             return
         payload = {
             "path": path,
@@ -1829,6 +2087,8 @@ class RunnerWorkspace(
                 "write",
                 stdin=json.dumps(payload),
                 output_limit_bytes=RUNNER_WORKSPACE_SCRIPT_OUTPUT_OVERHEAD_BYTES,
+                timeout_s=self._remaining_exec_timeout_s(deadline),
+                isolated_python=isolated_python,
             )
         except ValueError:
             # A deferred runner knows its bound only once a command has started it. A
@@ -1837,7 +2097,22 @@ class RunnerWorkspace(
                 raise
         else:
             return
-        await self._write_parts(path, content)
+        await self._write_parts(
+            path,
+            content,
+            deadline=deadline,
+            discard_on_failure=discard_on_failure,
+            isolated_python=isolated_python,
+        )
+
+    @staticmethod
+    def _remaining_exec_timeout_s(deadline: float | None) -> int | None:
+        if deadline is None:
+            return None
+        remaining = deadline - asyncio.get_running_loop().time()
+        if remaining <= 0:
+            raise TimeoutError("Workspace write deadline expired.")
+        return max(1, math.ceil(remaining))
 
     def _exceeds_stdin_bound(self, path: str, content: bytes) -> bool:
         bound = self._runner.max_exec_stdin_bytes
@@ -1848,7 +2123,15 @@ class RunnerWorkspace(
         )
         return request + 4 * ((len(content) + 2) // 3) > bound
 
-    async def _write_parts(self, path: str, content: bytes) -> None:
+    async def _write_parts(
+        self,
+        path: str,
+        content: bytes,
+        *,
+        deadline: float | None = None,
+        discard_on_failure: bool = True,
+        isolated_python: bool = False,
+    ) -> None:
         bound = self._runner.max_exec_stdin_bytes
         assert bound is not None
         token = secrets.token_hex(16)
@@ -1887,8 +2170,12 @@ class RunnerWorkspace(
                     "write_part",
                     stdin=json.dumps(payload),
                     output_limit_bytes=RUNNER_WORKSPACE_SCRIPT_OUTPUT_OVERHEAD_BYTES,
+                    timeout_s=self._remaining_exec_timeout_s(deadline),
+                    isolated_python=isolated_python,
                 )
         except BaseException as leaving:
+            if not discard_on_failure:
+                raise
             # Best effort: a runner that can't run this keeps only the staged parts, in
             # the guest's temporary directory, until its sandbox ends. In a task of its
             # own, so a second cancellation doesn't stop it.
@@ -1984,10 +2271,18 @@ class RunnerWorkspace(
         )
 
     async def find_write_obstacle(
-        self, paths: tuple[str, ...], *, removed: Collection[str] = ()
+        self,
+        paths: tuple[str, ...],
+        *,
+        removed: Collection[str] = (),
+        absent: Collection[str] = (),
+        conditional_writes: bool = False,
+        conditional_deletes: bool = True,
+        git_modes: bool = False,
     ) -> tuple[str | None, tuple[str, ...]]:
         written = sorted({_validate_relative_path(path) for path in paths})
         gone = {_validate_relative_path(path) for path in removed}
+        new = {_validate_relative_path(path) for path in absent}
         for path in sorted({*written, *gone}):
             try:
                 self._require_path_allowed(path)
@@ -1997,13 +2292,11 @@ class RunnerWorkspace(
         related: dict[str, list[str]] = {
             path: [name for name in (*_paths_above(path), path) if name in gone] for path in written
         }
-        apart: list[str] = []
         for path in sorted(gone):
-            holders = [above for above in _paths_above(path) if above in related]
-            for above in holders:
-                related[above].append(path)
-            if not holders and path not in related:
-                apart.append(path)
+            for above in _paths_above(path):
+                if above in related:
+                    related[above].append(path)
+        apart = sorted(gone.difference(*related.values()))
         requests = [
             (batch, sorted({name for path in batch for name in related[path]}))
             for batch in _path_batches((path, (path, *related[path])) for path in related)
@@ -2015,7 +2308,16 @@ class RunnerWorkspace(
                 _WRITE_OBSTACLE_OPERATION,
                 json.dumps(tuple(sorted(self._excluded_directory_keys))),
                 json.dumps(self._excluded_path_regexes),
-                stdin=json.dumps({"paths": batch, "removed": going}),
+                stdin=json.dumps(
+                    {
+                        "paths": batch,
+                        "removed": going,
+                        "absent": sorted(new.intersection(batch)),
+                        "conditional_writes": conditional_writes,
+                        "conditional_deletes": conditional_deletes,
+                        "git_modes": git_modes,
+                    }
+                ),
                 output_limit_bytes=self._json_list_output_limit(),
             )
             obstacle, directories = result.get("obstacle"), result.get("directories")
@@ -2222,10 +2524,51 @@ class RunnerWorkspace(
         return manifest
 
     def _require_path_allowed(self, path: str) -> None:
+        if _is_sync_bind_seal_path(path):
+            raise WorkspacePathExcludedError(
+                "Workspace path is reserved for internal sync metadata."
+            )
         if _path_has_excluded_directory(path, self._excluded_directory_keys):
             raise WorkspacePathExcludedError("Workspace path is inside an excluded directory.")
         if _path_matches_excluded_pattern(path, self._excluded_path_pattern_keys):
             raise WorkspacePathExcludedError("Workspace path matches an excluded path pattern.")
+
+    def _supports_sync_bind_seal(self) -> bool:
+        return True
+
+    async def _write_sync_bind_seal(self, token: str) -> None:
+        content = _format_sync_bind_seal(token)
+        await self._run_json_operation(
+            "write_bind_seal",
+            stdin=json.dumps({"content_base64": base64.b64encode(content).decode("ascii")}),
+            output_limit_bytes=RUNNER_WORKSPACE_SCRIPT_OUTPUT_OVERHEAD_BYTES,
+        )
+
+    async def _read_sync_bind_seal(self) -> str | None:
+        result = await self._run_json_operation(
+            "read_bind_seal",
+            output_limit_bytes=RUNNER_WORKSPACE_SCRIPT_OUTPUT_OVERHEAD_BYTES,
+        )
+        encoded = result.get("content_base64")
+        if encoded is None:
+            return None
+        if type(encoded) is not str:
+            return None
+        try:
+            content = base64.b64decode(encoded, validate=True)
+        except Exception:
+            return None
+        return _parse_sync_bind_seal(content)
+
+    async def _clear_sync_bind_seal(self, expected_token: str) -> None:
+        if getattr(self._runner, "is_closed", False):
+            return
+        expected = _format_sync_bind_seal(expected_token)
+        await self._run_json_operation(
+            "clear_bind_seal",
+            stdin=json.dumps({"expected_base64": base64.b64encode(expected).decode("ascii")}),
+            output_limit_bytes=RUNNER_WORKSPACE_SCRIPT_OUTPUT_OVERHEAD_BYTES,
+        )
 
     def tar_copy_policy_identity(self) -> tuple[object, ...]:
         return (
@@ -2492,14 +2835,23 @@ class RunnerWorkspace(
         *args: str,
         stdin: str | None = None,
         output_limit_bytes: int,
+        timeout_s: int | None = None,
+        isolated_python: bool = False,
     ) -> dict[str, Any]:
-        command, program = _runner_workspace_command(self.python_executable, operation, *args)
-        exec_result = await self._runner.exec(
-            command,
-            cwd=self.cwd,
-            stdin=program + (stdin or ""),
-            output_limit_bytes=output_limit_bytes,
+        command, program = _runner_workspace_command(
+            self.python_executable,
+            operation,
+            *args,
+            isolated_python=isolated_python,
         )
+        exec_kwargs: dict[str, Any] = {
+            "cwd": self.cwd,
+            "stdin": program + (stdin or ""),
+            "output_limit_bytes": output_limit_bytes,
+        }
+        if timeout_s is not None:
+            exec_kwargs["timeout_s"] = timeout_s
+        exec_result = await self._runner.exec(command, **exec_kwargs)
         if exec_result.stdout_truncated:
             raise RuntimeError("Runner workspace operation output exceeded its transfer limit.")
         try:
@@ -2521,7 +2873,11 @@ class RunnerWorkspace(
         return payload
 
 
-def _runner_workspace_command(python_executable: str, *args: str) -> tuple[ExecCommand, str]:
+def _runner_workspace_command(
+    python_executable: str,
+    *args: str,
+    isolated_python: bool = False,
+) -> tuple[ExecCommand, str]:
     """Return one operation's command and the program to send ahead of its stdin.
 
     The program embeds the descriptor guard and is close to the largest single
@@ -2534,7 +2890,15 @@ def _runner_workspace_command(python_executable: str, *args: str) -> tuple[ExecC
         program = _split_write_program(program)
     elif args[0] == _WRITE_OBSTACLE_OPERATION:
         program = _program_with(program, _WRITE_OBSTACLE_SOURCE)
-    command = ExecCommand.process(python_executable, "-c", guest_program_bootstrap(program), *args)
+    elif args[0] in _SYNC_BIND_SEAL_OPERATIONS:
+        program = _SYNC_BIND_SEAL_PROGRAM
+    python_flags = ("-I", "-c") if isolated_python else ("-c",)
+    command = ExecCommand.process(
+        python_executable,
+        *python_flags,
+        guest_program_bootstrap(program),
+        *args,
+    )
     return command, program
 
 

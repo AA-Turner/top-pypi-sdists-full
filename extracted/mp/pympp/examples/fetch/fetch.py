@@ -6,7 +6,9 @@ import asyncio
 import os
 import sys
 
-from mpp.client import Mpp
+import httpx
+
+from mpp.client import PaymentClient
 from mpp.methods.tempo import TempoAccount
 from mpp.methods.tempo import client as tempo
 
@@ -62,7 +64,10 @@ async def run(args: argparse.Namespace) -> int:
         key, _, value = h.partition(":")
         headers[key.strip()] = value.strip()
 
-    async with Mpp(methods=[method]) as mpp, mpp.client() as client:
+    # Pay only the origin you asked for: a redirect elsewhere is not paid.
+    url = httpx.URL(args.url)
+    origin = f"{url.scheme}://{url.netloc.decode()}"
+    async with PaymentClient(methods=[method], allowed_origins=[origin]) as mpp, mpp.client() as client:
         response = await client.request(
             args.method,
             args.url,

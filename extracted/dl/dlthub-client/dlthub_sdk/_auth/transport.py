@@ -8,7 +8,8 @@ knows how long a person waits.
 from __future__ import annotations
 
 # Python internals
-from typing import Any, Callable, TypeVar
+from collections.abc import Callable
+from typing import Any, TypeVar
 
 # Other libraries
 import httpx

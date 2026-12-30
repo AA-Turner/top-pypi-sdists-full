@@ -13,9 +13,6 @@ So this module imports little, and the SDK loads only when a tool runs.
 
 from __future__ import annotations
 
-# Python internals
-from typing import Optional, Set
-
 # Current package
 from dlthub_dlt_shim.mcp import McpFeatures
 
@@ -34,7 +31,7 @@ _TELEMETRY_TOKENS = frozenset({TELEMETRY_FEATURE, "telemetry"})
 _RESTORE_TOKENS = frozenset({RESTORE_FEATURE, "restore_pipeline"})
 
 
-def jobs_features(requested: Set[str]) -> Optional[McpFeatures]:
+def jobs_features(requested: set[str]) -> McpFeatures | None:
     """Return the workspace, job and job run tools when the caller asked for them.
 
     Args:
@@ -56,7 +53,7 @@ def jobs_features(requested: Set[str]) -> Optional[McpFeatures]:
     )
 
 
-def logs_features(requested: Set[str]) -> Optional[McpFeatures]:
+def logs_features(requested: set[str]) -> McpFeatures | None:
     """Return the job run log tools when the caller asked for them.
 
     Args:
@@ -73,7 +70,7 @@ def logs_features(requested: Set[str]) -> Optional[McpFeatures]:
     return McpFeatures(name=LOGS_FEATURE, tools=list(logs_tools.__tools__))
 
 
-def config_features(requested: Set[str]) -> Optional[McpFeatures]:
+def config_features(requested: set[str]) -> McpFeatures | None:
     """Return the variable and configuration tools when the caller asked for them.
 
     Args:
@@ -90,7 +87,7 @@ def config_features(requested: Set[str]) -> Optional[McpFeatures]:
     return McpFeatures(name=CONFIG_FEATURE, tools=list(config_tools.__tools__))
 
 
-def telemetry_features(requested: Set[str]) -> Optional[McpFeatures]:
+def telemetry_features(requested: set[str]) -> McpFeatures | None:
     """Return the telemetry tools when the caller asked for them.
 
     Args:
@@ -107,7 +104,7 @@ def telemetry_features(requested: Set[str]) -> Optional[McpFeatures]:
     return McpFeatures(name=TELEMETRY_FEATURE, tools=list(telemetry_tools.__tools__))
 
 
-def restore_features(requested: Set[str]) -> Optional[McpFeatures]:
+def restore_features(requested: set[str]) -> McpFeatures | None:
     """Return the pipeline restore tools when the caller asked for them.
 
     Args:

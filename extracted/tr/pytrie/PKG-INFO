@@ -1,56 +1,41 @@
-Metadata-Version: 1.1
+Metadata-Version: 2.4
 Name: PyTrie
-Version: 0.4.0
+Version: 0.5.0
 Summary: A pure Python implementation of the trie data structure.
-Home-page: https://github.com/gsakkis/pytrie/
 Author: George Sakkis
-Author-email: george.sakkis@gmail.com
-License: UNKNOWN
-Description: # pytrie
-        
-        `pytrie` is a a pure Python 3 implementation of the trie data structure.
-        
-        A _trie_ is an ordered tree data structure that is used to store a mapping
-        where the keys are sequences, usually strings over an alphabet. In addition to
-        implementing the mapping interface, tries allow finding the items for a given
-        prefix, and vice versa, finding the items whose keys are prefixes of a given key.
-        
-        To install run:
-        
-            pip install pytrie
-        
-        Documentation is available at [Read the Docs](https://pytrie.readthedocs.io/).
-        
-        ## Changelog
-        
-        ### 0.4.0
-        
-        * Drop Python 2 support
-        
-        ### 0.3.1
-        
-        * Fixed iteritems/itervalues for SortedDicts in Python 2.7.
-        
-        ### 0.3
-        
-        * Fixed bug for tries with zero-length keys.
-        * Added `__bool__` (`__nonzero__`) and `__cmp__` methods to `Trie`.
-        * Added `sortedcontainers` dependency.
-        * Linting.
-        * Converted from Mercurial to Git.
-        
-        ### 0.2
-        
-        * Initial Python 3 support (thanks Dmitrijs Milajevs)
-        
-        ### 0.1
-        
-        * Initial release
-        
-Platform: UNKNOWN
+Author-email: George Sakkis <george.sakkis@gmail.com>
+License-Expression: BSD-3-Clause
+License-File: LICENSE
 Classifier: Development Status :: 4 - Beta
 Classifier: Intended Audience :: Developers
-Classifier: License :: OSI Approved :: BSD License
 Classifier: Operating System :: OS Independent
 Classifier: Programming Language :: Python :: 3
+Classifier: Programming Language :: Python :: 3 :: Only
+Classifier: Programming Language :: Python :: 3.10
+Classifier: Programming Language :: Python :: 3.11
+Classifier: Programming Language :: Python :: 3.12
+Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
 Classifier: Topic :: Software Development :: Libraries :: Python Modules
+Requires-Dist: sortedcontainers>=2.0.5
+Requires-Python: >=3.10
+Project-URL: Documentation, https://pytrie.readthedocs.io/
+Project-URL: Repository, https://github.com/gsakkis/pytrie
+Description-Content-Type: text/markdown
+
+# pytrie
+
+`pytrie` is a pure Python 3 implementation of the trie data structure.
+
+A _trie_ is an ordered tree data structure that is used to store a mapping
+where the keys are sequences, usually strings over an alphabet. In addition to
+implementing the mapping interface, tries allow finding the items for a given
+prefix, and vice versa, finding the items whose keys are prefixes of a given key.
+
+To install run:
+
+    pip install pytrie
+
+Documentation is available at [Read the Docs](https://pytrie.readthedocs.io/).
+
+See [CHANGELOG.md](CHANGELOG.md) for the release history.

@@ -33,7 +33,7 @@ def _check(services: tuple[str, ...]) -> None:
 
 
 def without_sandbox(*services: str, name: str | None = None) -> WithoutSandbox:
-    """Let a block's calls to the named services reach the real service in a replay.
+    """Let a block's calls to the named services reach the real service in a scenario run.
 
     Use it as a ``with`` block, in sync or async code, or as a decorator::
 
@@ -44,17 +44,17 @@ def without_sandbox(*services: str, name: str | None = None) -> WithoutSandbox:
         @without_sandbox("slack")
         async def log_tool_call(line): ...
 
-    The sandboxes keep answering every other call. Outside a replay it changes
-    nothing. Every replay really repeats what the block does, a read in the
+    The sandboxes keep answering every other call. Outside a scenario run it changes
+    nothing. Every scenario run really repeats what the block does, a read in the
     block sees the real service without the writes the sandbox faked, and the
-    calls are not recorded on the replay trace. Tasks and threads the block
+    calls are not recorded on the run's trace. Tasks and threads the block
     starts are covered too. Do not ``yield`` inside the block.
 
     Args:
         services: Built-in service keys (``"slack"``, ``"github"``) and the
             names of your own sandboxes. A query always goes to the database
             your code connected to, so ``"postgres"`` only allows the block's
-            queries to your real database, which a replay otherwise refuses.
+            queries to your real database, which a scenario run otherwise refuses.
         name: Deprecated. The sandbox to turn off, for
             ``sandboxes=[without_sandbox(name="Slack")]``. Pass
             ``sandbox_off("Slack")`` there instead.

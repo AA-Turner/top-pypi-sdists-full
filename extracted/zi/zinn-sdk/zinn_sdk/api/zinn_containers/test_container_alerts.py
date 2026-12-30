@@ -78,10 +78,10 @@ def sync_detailed(
 ) -> Response[Error | TestContainerAlertsResponse200]:
     """Send a test message to each channel this app alerts.
 
-     ZDQ-06c. Gated on `hosting.deploy.manage`. Posts one test message to each verified Slack, Discord,
-    Telegram or webhook destination this app alerts (its listed ones, or every verified one when none is
-    listed), at most 10. A destination that refused is a row with `ok: false` and our own text, never a
-    5xx. `429 TOO_SOON` within 10 seconds of the last press.
+     ZDQ-06c. Gated on `hosting.deploy.manage`. Posts one test message to each verified Slack, Telegram
+    or webhook destination this app alerts (its listed ones, or every verified one when none is listed),
+    at most 10. A destination that refused is a row with `ok: false` and our own text, never a 5xx. `429
+    TOO_SOON` within 10 seconds of the last press.
 
     Args:
         app_id (UUID):
@@ -112,10 +112,10 @@ def sync(
 ) -> Error | TestContainerAlertsResponse200 | None:
     """Send a test message to each channel this app alerts.
 
-     ZDQ-06c. Gated on `hosting.deploy.manage`. Posts one test message to each verified Slack, Discord,
-    Telegram or webhook destination this app alerts (its listed ones, or every verified one when none is
-    listed), at most 10. A destination that refused is a row with `ok: false` and our own text, never a
-    5xx. `429 TOO_SOON` within 10 seconds of the last press.
+     ZDQ-06c. Gated on `hosting.deploy.manage`. Posts one test message to each verified Slack, Telegram
+    or webhook destination this app alerts (its listed ones, or every verified one when none is listed),
+    at most 10. A destination that refused is a row with `ok: false` and our own text, never a 5xx. `429
+    TOO_SOON` within 10 seconds of the last press.
 
     Args:
         app_id (UUID):
@@ -141,10 +141,10 @@ async def asyncio_detailed(
 ) -> Response[Error | TestContainerAlertsResponse200]:
     """Send a test message to each channel this app alerts.
 
-     ZDQ-06c. Gated on `hosting.deploy.manage`. Posts one test message to each verified Slack, Discord,
-    Telegram or webhook destination this app alerts (its listed ones, or every verified one when none is
-    listed), at most 10. A destination that refused is a row with `ok: false` and our own text, never a
-    5xx. `429 TOO_SOON` within 10 seconds of the last press.
+     ZDQ-06c. Gated on `hosting.deploy.manage`. Posts one test message to each verified Slack, Telegram
+    or webhook destination this app alerts (its listed ones, or every verified one when none is listed),
+    at most 10. A destination that refused is a row with `ok: false` and our own text, never a 5xx. `429
+    TOO_SOON` within 10 seconds of the last press.
 
     Args:
         app_id (UUID):
@@ -173,10 +173,10 @@ async def asyncio(
 ) -> Error | TestContainerAlertsResponse200 | None:
     """Send a test message to each channel this app alerts.
 
-     ZDQ-06c. Gated on `hosting.deploy.manage`. Posts one test message to each verified Slack, Discord,
-    Telegram or webhook destination this app alerts (its listed ones, or every verified one when none is
-    listed), at most 10. A destination that refused is a row with `ok: false` and our own text, never a
-    5xx. `429 TOO_SOON` within 10 seconds of the last press.
+     ZDQ-06c. Gated on `hosting.deploy.manage`. Posts one test message to each verified Slack, Telegram
+    or webhook destination this app alerts (its listed ones, or every verified one when none is listed),
+    at most 10. A destination that refused is a row with `ok: false` and our own text, never a 5xx. `429
+    TOO_SOON` within 10 seconds of the last press.
 
     Args:
         app_id (UUID):

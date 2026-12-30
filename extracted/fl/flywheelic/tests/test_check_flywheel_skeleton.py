@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 
 import pytest
+import yaml
 
 from methodology_framework.check_flywheel_skeleton import (
     main,
@@ -17,6 +18,7 @@ from methodology_framework.flywheel_skeleton import (
     CONSUMER_WORKFLOW_DESTINATIONS,
     MANIFEST_PATH,
     SKELETON_INVENTORY,
+    STORY_PR_SUITE_PATH,
     TEMPLATE_DESTINATIONS,
     check_manifest_shape,
     check_skeleton_content,
@@ -157,6 +159,32 @@ class TestConsumerWorkflows:
         result = validate_skeleton(materialized_repo)
         assert not result.ok
         assert path in result.missing_files
+
+    @pytest.mark.parametrize("configured", [False, True])
+    def test_suite_workflow_validates_both_renders_and_detects_drift(
+        self, materialized_repo: Path, configured: bool
+    ) -> None:
+        bindings = materialized_repo / ".flywheel/playbook-bindings.yml"
+        settings = yaml.safe_load(bindings.read_text(encoding="utf-8"))
+        settings.update(TEST_STORY_MODE="run", TEST_FOLDER="tests/scenarios")
+        if configured:
+            settings["RUNWAY_SUITE_LANE"] = "example/runway/.github/workflows/suite.yml@v1"
+        bindings.write_text(yaml.safe_dump(settings), encoding="utf-8")
+        materialize(repo_root=materialized_repo, **SAMPLE_ARGS)
+        result = validate_skeleton(materialized_repo)
+        assert result.ok, result.format_errors()
+
+        workflow = materialized_repo / STORY_PR_SUITE_PATH
+        rendered = yaml.safe_load(workflow.read_text(encoding="utf-8"))
+        if configured:
+            rendered["jobs"]["runway"]["uses"] += "-stale"
+        else:
+            rendered["jobs"]["result"]["name"] = "Unexpected check name"
+        workflow.write_text(yaml.safe_dump(rendered), encoding="utf-8")
+        result = validate_skeleton(materialized_repo)
+        assert result.content_errors == [
+            f"{STORY_PR_SUITE_PATH}: differs from the managed render; rematerialize it"
+        ]
 
 
 # ---------------------------------------------------------------------------

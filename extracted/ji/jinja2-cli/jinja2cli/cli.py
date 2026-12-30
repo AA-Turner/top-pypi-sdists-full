@@ -11,10 +11,19 @@ import argparse
 import importlib
 import importlib.util
 import os
+import re
 import sys
+import traceback
 from collections.abc import Iterable, Iterator, Sequence
 from types import ModuleType
 from typing import IO, Any, Callable, Tuple, Type, Union
+
+UNDEFINED_CLASSES = (
+    "ChainableUndefined",
+    "DebugUndefined",
+    "StrictUndefined",
+    "Undefined",
+)
 
 
 class InvalidDataFormat(Exception):
@@ -71,8 +80,11 @@ ExtensionSpec = Union[str, ModuleType, Type[Any]]
 
 
 def get_format(fmt: str) -> FormatLoadResult:
+    loader = formats.get(fmt)
+    if loader is None:
+        raise InvalidDataFormat(fmt)
     try:
-        return formats[fmt]()
+        return loader()
     except ModuleNotFoundError:
         raise InvalidDataFormat(fmt)
 
@@ -86,7 +98,7 @@ def has_format(fmt: str) -> bool:
 
 
 def get_available_formats() -> Iterator[str]:
-    for fmt in formats.keys():
+    for fmt in formats:
         if has_format(fmt):
             yield fmt
     yield "auto"
@@ -138,9 +150,9 @@ def load_querystring() -> FormatLoadResult:
         >>> _parse_qs('user.first_name=Matt&user.last_name=Robenolt')
         {'user': {'first_name': 'Matt', 'last_name': 'Robenolt'}}
         """
-        dict_ = {}
+        dict_: dict[str, Any] = {}
         for k, v in parse_qs(data).items():
-            v = list(map(lambda x: x.strip(), v))
+            v = [x.strip() for x in v]
             v = v[0] if len(v) == 1 else v
             if "." in k:
                 pieces = k.split(".")
@@ -159,10 +171,12 @@ def load_querystring() -> FormatLoadResult:
 
 
 def load_toml() -> FormatLoadResult:
-    try:
-        import tomllib  # type: ignore[unresolved-import]
-    except ModuleNotFoundError:
-        import tomli as tomllib  # type: ignore[unresolved-import]
+    from importlib import import_module
+
+    if sys.version_info >= (3, 11):
+        tomllib = import_module("tomllib")
+    else:
+        tomllib = import_module("tomli")
 
     return tomllib.loads, Exception, MalformedToml
 
@@ -173,6 +187,15 @@ def load_xml() -> FormatLoadResult:
     import xmltodict
 
     return xmltodict.parse, expat.ExpatError, MalformedXML
+
+
+def _protect_env_backslashes(match: re.Match) -> str:
+    backslashes = match[0]
+    following = match.string[match.end() : match.end() + 1]
+    # An unpaired backslash before literal Unicode must remain literal too.
+    if len(backslashes) % 2 and following and not following.isascii():
+        backslashes += "\\"
+    return backslashes
 
 
 def parse_env(data: str) -> dict:
@@ -196,7 +219,10 @@ def parse_env(data: str) -> dict:
                 v = v[1:-1]
                 # Decode escape sequences for double-quoted values
                 if quote == '"':
-                    v = v.encode().decode("unicode-escape")
+                    # Escape literal Unicode, then decode the whole value once so
+                    # malformed escapes retain precedence over escape warnings.
+                    v = re.sub(r"\\+", _protect_env_backslashes, v)
+                    v = v.encode("ascii", "backslashreplace").decode("unicode-escape")
 
         dict_[k] = v
     return dict_
@@ -328,6 +354,7 @@ def render(
     extensions: list[ExtensionSpec],
     filters: list[str] | None = None,
     strict: bool = False,
+    undefined: str | None = None,
     trim_blocks: bool = False,
     lstrip_blocks: bool = False,
     autoescape: bool = False,
@@ -343,11 +370,15 @@ def render(
     search_paths: list[str] | None = None,
     template_string: str | None = None,
     base_dir: str | None = None,
+    check: bool = False,
 ) -> str:
     from jinja2 import (
+        ChainableUndefined,
+        DebugUndefined,
         Environment,
         FileSystemLoader,
         StrictUndefined,
+        Undefined,
         UndefinedError,
     )
 
@@ -388,6 +419,13 @@ def render(
     env = Environment(**env_kwargs)
     if strict:
         env.undefined = StrictUndefined
+    elif undefined is not None:
+        env.undefined = {
+            "Undefined": Undefined,
+            "ChainableUndefined": ChainableUndefined,
+            "DebugUndefined": DebugUndefined,
+            "StrictUndefined": StrictUndefined,
+        }[undefined]
 
     # Load custom filters
     if filters:
@@ -399,13 +437,20 @@ def render(
     # Add environ global
     def _environ(key: str):
         value = os.environ.get(key)
-        if value is None and strict:
+        if value is None and (strict or undefined == "StrictUndefined"):
             raise UndefinedError(f"environment variable '{key}' is not defined")
         return value
 
-    env.globals["environ"] = _environ
-    env.globals["get_context"] = lambda: data
+    env.globals["environ"] = _environ  # ty: ignore[invalid-assignment] - jinja2's globals dict is unannotated
+    env.globals["get_context"] = lambda: data  # ty: ignore[invalid-assignment] - jinja2's globals dict is unannotated
 
+    if check:
+        if template_string is not None:
+            env.parse(template_string)
+        else:
+            assert template_path is not None
+            env.get_template(os.path.basename(template_path))
+        return ""
     if template_string is not None:
         return env.from_string(template_string).render(data)
     assert template_path is not None
@@ -464,9 +509,31 @@ def resolve_extension(extension: ExtensionSpec, base_dir: str) -> ExtensionSpec:
     return module
 
 
+def stdin_has_data() -> bool:
+    if sys.stdin.isatty():
+        return False
+    if os.name == "nt":
+        return True
+    try:
+        fd = sys.stdin.fileno()
+    except (AttributeError, OSError):
+        return True
+    import select
+
+    try:
+        return bool(select.select([fd], [], [], 0)[0])
+    except (OSError, ValueError):
+        return False
+
+
 def cli(opts: argparse.Namespace, args: Sequence[str]) -> int:
     template_string: str | None = None
     template_path: str | None = None
+
+    if opts.strict and opts.undefined is not None:
+        raise InvalidUsage(
+            "cannot use --strict and --undefined together; use --undefined=StrictUndefined instead"
+        )
 
     if opts.stream:
         # Stream mode: read template from stdin, all args are data files
@@ -481,7 +548,9 @@ def cli(opts: argparse.Namespace, args: Sequence[str]) -> int:
     data: dict = {}
 
     # Determine if we're reading from stdin or files
-    if not data_files:
+    if opts.check:
+        data_files = []
+    elif not data_files:
         # No data files specified
         if opts.stream:
             # In stream mode, stdin is used for template, so no data
@@ -501,7 +570,7 @@ def cli(opts: argparse.Namespace, args: Sequence[str]) -> int:
         data_content = ""
 
         if data_file in ("-", ""):
-            if data_file == "-" or (data_file == "" and not sys.stdin.isatty()):
+            if data_file == "-" or (data_file == "" and stdin_has_data()):
                 data_content = sys.stdin.read()
             if format == "auto":
                 # default to yaml first if available since yaml
@@ -513,13 +582,15 @@ def cli(opts: argparse.Namespace, args: Sequence[str]) -> int:
         else:
             path = os.path.join(os.getcwd(), os.path.expanduser(data_file))
             if format == "auto":
-                ext = os.path.splitext(path)[1][1:]
-                if has_format(ext):
-                    format = ext
-                else:
-                    raise InvalidDataFormat(ext)
+                format = os.path.splitext(path)[1][1:].lower()
+                if not format:
+                    raise InvalidDataFormat(
+                        f"no input format for {os.path.basename(path)!r}; use --format"
+                    )
+                if format not in formats:
+                    raise InvalidDataFormat(format)
 
-            with open(path) as fp:
+            with open(path, encoding="utf-8") as fp:
                 data_content = fp.read()
 
         if data_content:
@@ -567,6 +638,7 @@ def cli(opts: argparse.Namespace, args: Sequence[str]) -> int:
         extensions,
         filters=opts.filters,
         strict=opts.strict,
+        undefined=opts.undefined,
         trim_blocks=opts.trim_blocks,
         lstrip_blocks=opts.lstrip_blocks,
         autoescape=opts.autoescape,
@@ -581,15 +653,17 @@ def cli(opts: argparse.Namespace, args: Sequence[str]) -> int:
         newline_sequence=opts.newline_sequence,
         search_paths=opts.search_paths,
         template_string=template_string,
+        check=opts.check,
     )
 
+    if opts.check:
+        return 0
     if opts.outfile is None:
-        out = sys.stdout
+        sys.stdout.write(rendered)
+        sys.stdout.flush()
     else:
-        out = open(opts.outfile, "w")
-
-    out.write(rendered)
-    out.flush()
+        with open(opts.outfile, "w", encoding="utf-8") as out:
+            out.write(rendered)
     return 0
 
 
@@ -603,7 +677,7 @@ def deep_merge(target: dict, source: dict) -> dict:
 
 
 def parse_kv_string(pairs: Iterable[str]) -> dict:
-    dict_ = {}
+    dict_: dict[str, Any] = {}
     for pair in pairs:
         try:
             k, v = pair.split("=", 1)
@@ -632,7 +706,7 @@ class ArgumentParser(argparse.ArgumentParser):
         help_text = super().format_help()
         help_text = help_text.replace(
             FORMAT_HELP_SENTINEL,
-            "format of input variables: " + ", ".join(sorted(list(get_available_formats()))),
+            "format of input variables: " + ", ".join(sorted(get_available_formats())),
         )
         return help_text
 
@@ -712,6 +786,23 @@ def run() -> int:
         action="store_true",
     )
     parser.add_argument(
+        "--undefined",
+        help=(
+            "Undefined class to use for variables not found in the context. "
+            "Choices: " + ", ".join(UNDEFINED_CLASSES)
+        ),
+        dest="undefined",
+        choices=UNDEFINED_CLASSES,
+        default=None,
+        metavar="UNDEFINED",
+    )
+    parser.add_argument(
+        "--check",
+        help="Parse the template for syntax errors without rendering it",
+        dest="check",
+        action="store_true",
+    )
+    parser.add_argument(
         "-o",
         "--outfile",
         help="File to use for output. Default is stdout.",
@@ -788,6 +879,13 @@ def run() -> int:
         action="store_true",
         dest="stream",
     )
+    parser.add_argument(
+        "-v",
+        "--verbose",
+        help="Print a full stack trace on error",
+        action="store_true",
+        dest="verbose",
+    )
     parser.add_argument("template", nargs="?", help=argparse.SUPPRESS)
     parser.add_argument("data", nargs="*", help=argparse.SUPPRESS)
     opts = parser.parse_args()
@@ -795,19 +893,25 @@ def run() -> int:
 
     opts.extensions = set(opts.extensions)
 
-    if not opts.stream:
-        if len(args) == 0:
-            parser.print_help()
-            return 1
+    try:
+        if not opts.stream:
+            if len(args) == 0:
+                parser.print_help()
+                return 1
 
-        # Without the second argv, assume they maybe want to read from stdin
-        if len(args) == 1:
-            args.append("")
+            # Without the second argv, assume they maybe want to read from stdin
+            if len(args) == 1:
+                args.append("")
 
         if opts.format not in formats and opts.format != "auto":
             raise InvalidDataFormat(opts.format)
 
-    return cli(opts, args)
+        return cli(opts, args)
+    except KeyboardInterrupt:
+        raise SystemExit(130)
+    except Exception as e:  # noqa: BLE001 - top-level handler renders any error nicely
+        _print_error(e, verbose=opts.verbose)
+        raise SystemExit(1)
 
 
 # borrowed from https://github.com/python/cpython/blob/3.14/Lib/_colorize.py#L274
@@ -816,7 +920,7 @@ def can_colorize(*, file: IO[str] | IO[bytes] | None = None) -> bool:
         """Exception-safe environment retrieval. See gh-128636."""
         try:
             return os.environ.get(k, fallback)
-        except Exception:
+        except Exception:  # noqa: BLE001 - must never raise; see gh-128636
             return fallback
 
     if file is None:
@@ -866,18 +970,25 @@ def format_exception_message(exc: Exception) -> str:
     return details
 
 
+def _print_error(exc: Exception, *, verbose: bool) -> None:
+    if verbose:
+        traceback.print_exception(type(exc), exc, exc.__traceback__, file=sys.stderr)
+        return
+    file = sys.stderr
+    message = format_exception_message(exc)
+    if can_colorize(file=file):
+        print(f"\x1b[1;35m{type(exc).__name__}\x1b[0m: \x1b[35m{message}\x1b[0m", file=file)
+    else:
+        print(f"{type(exc).__name__}: {message}", file=file)
+
+
 def main() -> None:
     try:
         raise SystemExit(run())
     except KeyboardInterrupt:
         raise SystemExit(130)
-    except Exception as e:
-        file = sys.stderr
-        message = format_exception_message(e)
-        if can_colorize(file=file):
-            print(f"\x1b[1;35m{type(e).__name__}\x1b[0m: \x1b[35m{message}\x1b[0m", file=file)
-        else:
-            print(f"{type(e).__name__}: {message}", file=file)
+    except Exception as e:  # noqa: BLE001 - top-level handler renders any error nicely
+        _print_error(e, verbose=False)
         raise SystemExit(1)
 
 

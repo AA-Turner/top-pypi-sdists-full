@@ -11,7 +11,9 @@ file that finds its functions by a name it gets while running.
 from __future__ import annotations
 
 import ast
+import io
 import re
+import tokenize
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 
@@ -22,6 +24,7 @@ _MAX_SOURCE_BYTES = 2_000_000
 _FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
 _LINE_END = re.compile(r"\r\n|\r|\n")
 _WORD = re.compile(r"\w+")
+_TYPE_COMMENT = re.compile(r"#\s*type\s*:")
 _EXAMPLE = re.compile(r"\s*(?:[rRuU]?(?:\"\"\"|'''))?\s*(?:>>>|\.\.\.)")
 _OWNERS = frozenset({"function", "comprehension"})
 _NAMESPACE_READS = frozenset(
@@ -29,7 +32,7 @@ _NAMESPACE_READS = frozenset(
 )
 
 
-@dataclass
+@dataclass(slots=True)
 class _Scope:
     parent: _Scope | None
     kind: str
@@ -38,19 +41,20 @@ class _Scope:
 
     def owns(self, name: str) -> bool:
         """Whether ``name``, written in this scope, is a function's variable."""
-        if self.kind == "class" and name in self.bound | self.outside:
+        if self.kind == "class" and (name in self.bound or name in self.outside):
             return False
         scope: _Scope | None = self
         while scope is not None:
-            if scope.kind in _OWNERS and name in scope.outside:
-                return False
-            if scope.kind in _OWNERS and name in scope.bound:
-                return True
+            if scope.kind in _OWNERS:
+                if name in scope.outside:
+                    return False
+                if name in scope.bound:
+                    return True
             scope = scope.parent
         return False
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class _Mention:
     name: str
     line: int
@@ -61,7 +65,7 @@ class _Mention:
     keyword: bool = False
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class _LineMentions:
     total: int
     own: int
@@ -70,11 +74,12 @@ class _LineMentions:
     keywords: int = 0
 
 
-def _finds_names_at_run_time(tree: ast.Module) -> bool:
+def _has_dynamic_namespace_node(nodes) -> bool:
     return any(
         (isinstance(node, ast.Name) and node.id in _NAMESPACE_READS)
         or (isinstance(node, ast.Call) and _calls_a_name_found_later(node))
-        for node in ast.walk(tree)
+        for root in nodes
+        for node in ast.walk(root)
     )
 
 
@@ -93,6 +98,7 @@ class _Reader(ast.NodeVisitor):
         self.mentions: list[_Mention] = []
         self.function_spans: list[tuple[int, int]] = []
         self.described: set[int] = set()
+        self.dynamic_namespace = False
 
     def _mention(self, name: str, line: int, column: int, **flags) -> None:
         self.mentions.append(_Mention(name, line, column, self.scope, **flags))
@@ -114,9 +120,16 @@ class _Reader(ast.NodeVisitor):
         self.scope = self.scope.parent
 
     def visit_Name(self, node: ast.Name) -> None:
+        if node.id in _NAMESPACE_READS:
+            self.dynamic_namespace = True
         if not isinstance(node.ctx, ast.Load):
             self.scope.bound.add(node.id)
         self._mention(node.id, node.lineno, node.col_offset)
+
+    def visit_Call(self, node: ast.Call) -> None:
+        if not self.dynamic_namespace and _calls_a_name_found_later(node):
+            self.dynamic_namespace = True
+        self.generic_visit(node)
 
     def visit_keyword(self, node: ast.keyword) -> None:
         if node.arg and node.lineno is not None and node.col_offset is not None:
@@ -150,6 +163,13 @@ class _Reader(ast.NodeVisitor):
         self.scope.bound.add(node.name)
         self._mention_after(word, node.name, node.lineno)
 
+    def _check_type_params(self, node) -> None:
+        if self.dynamic_namespace:
+            return
+        type_params = getattr(node, "type_params", None)
+        if type_params and _has_dynamic_namespace_node(type_params):
+            self.dynamic_namespace = True
+
     def _visit_function(self, node) -> None:
         arguments = node.args
         every = [
@@ -165,6 +185,7 @@ class _Reader(ast.NodeVisitor):
         if named:
             self._bind_definition(node, "def")
             self._visit_all([*node.decorator_list, node.returns])
+            self._check_type_params(node)
         injectable = named and self.scope.kind == "module"
         self.function_spans.append((node.lineno, node.end_lineno or node.lineno))
         self.scope = _Scope(self.scope, "function")
@@ -185,6 +206,7 @@ class _Reader(ast.NodeVisitor):
     def visit_ClassDef(self, node: ast.ClassDef) -> None:
         self._bind_definition(node, "class")
         self._visit_all([*node.decorator_list, *node.bases, *node.keywords])
+        self._check_type_params(node)
         self._inside("class", node.body)
 
     def _visit_comprehension(self, node) -> None:
@@ -225,40 +247,130 @@ class _Reader(ast.NodeVisitor):
     visit_MatchAs = visit_MatchStar = _visit_capture
 
 
-def _summarize_line_mentions(
+def _matched_line_mentions(
     text: str, mentions: list[_Mention]
-) -> dict[str, _LineMentions]:
-    encoded = text.encode("utf-8")
-    words = Counter(_WORD.findall(text))
-    by_name: dict[str, dict[int, _Mention]] = defaultdict(dict)
+) -> dict[str, _Mention | dict[int, _Mention]]:
+    is_ascii = text.isascii()
+    encoded = None if is_ascii else text.encode("utf-8")
+    by_name: dict[str, _Mention | dict[int, _Mention]] = {}
     for mention in mentions:
         # Older Pythons give names inside an f-string a position elsewhere.
-        if encoded.startswith(mention.name.encode("utf-8"), mention.column):
-            by_name[mention.name][mention.column] = mention
-    return {
-        name: _LineMentions(
-            total=words[name],
-            own=sum(not m.keyword for m in columns.values()),
-            injectable=any(m.injectable for m in columns.values()),
-            parameter=any(m.parameter for m in columns.values()),
-            keywords=sum(m.keyword for m in columns.values()),
+        matches_pos = (
+            text.startswith(mention.name, mention.column)
+            if is_ascii
+            else encoded.startswith(mention.name.encode("utf-8"), mention.column)
         )
-        for name, columns in by_name.items()
-    }
+        if matches_pos:
+            bucket = by_name.get(mention.name)
+            if bucket is None:
+                by_name[mention.name] = mention
+            elif isinstance(bucket, _Mention):
+                by_name[mention.name] = {bucket.column: bucket, mention.column: mention}
+            else:
+                bucket[mention.column] = mention
+    return by_name
+
+
+def _build_line_summary(
+    columns: _Mention | dict[int, _Mention], total: int
+) -> _LineMentions:
+    if isinstance(columns, _Mention):
+        mention = columns
+        return _LineMentions(
+            total=total,
+            own=int(not mention.keyword),
+            injectable=mention.injectable,
+            parameter=mention.parameter,
+            keywords=int(mention.keyword),
+        )
+    keywords = 0
+    injectable = False
+    parameter = False
+    for mention in columns.values():
+        keywords += mention.keyword
+        injectable = injectable or mention.injectable
+        parameter = parameter or mention.parameter
+    return _LineMentions(
+        total=total,
+        own=len(columns) - keywords,
+        injectable=injectable,
+        parameter=parameter,
+        keywords=keywords,
+    )
+
+
+def _add_line_mentions(
+    found: dict[tuple[str, int], _LineMentions],
+    line: int,
+    text: str,
+    mentions: list[_Mention],
+) -> None:
+    by_name = _matched_line_mentions(text, mentions)
+    if not by_name:
+        return
+    found_words = _WORD.findall(text)
+    if len(by_name) <= 2:
+        for name, columns in by_name.items():
+            found[name, line] = _build_line_summary(columns, found_words.count(name))
+        return
+    words = Counter(found_words)
+    for name, columns in by_name.items():
+        found[name, line] = _build_line_summary(columns, words[name])
+
+
+def _comment_columns(
+    lines: list[str], by_line: dict[int, list[_Mention]]
+) -> dict[int, int]:
+    """Tokenize only if a possible trailing comment repeats a local name."""
+    candidates = set()
+    for line, mentions in by_line.items():
+        text = lines[line - 1]
+        if "#" in text:
+            words = set(_WORD.findall(text.partition("#")[2]))
+            if any(not m.keyword and m.name in words for m in mentions):
+                candidates.add(line)
+    if not candidates:
+        return {}
+
+    columns = {}
+    try:
+        for token in tokenize.generate_tokens(io.StringIO("\n".join(lines)).readline):
+            if token.type == tokenize.ERRORTOKEN:
+                return {}
+            if token.type == tokenize.COMMENT and not _TYPE_COMMENT.match(token.string):
+                line, column = token.start
+                if line in candidates:
+                    columns[line] = column
+    except (tokenize.TokenError, SyntaxError, UnicodeError):
+        return {}
+    return columns
 
 
 def _line_mentions(reader: _Reader) -> dict[tuple[str, int], _LineMentions]:
     by_line: dict[int, list[_Mention]] = defaultdict(list)
+    owns_cache: dict[tuple[int, str], bool] = {}
+    owned: bool | None
     for mention in reader.mentions:
-        if mention.keyword or mention.scope.owns(mention.name):
+        scope = mention.scope
+        name = mention.name
+        if mention.keyword:
+            owned = True
+        elif scope.kind in _OWNERS and name in scope.bound:
+            owned = name not in scope.outside
+        else:
+            cache_key = (id(scope), name)
+            owned = owns_cache.get(cache_key)
+            if owned is None:
+                owned = scope.owns(name)
+                owns_cache[cache_key] = owned
+        if owned:
             by_line[mention.line].append(mention)
 
-    found = {}
+    comments = _comment_columns(reader.lines, by_line)
+    found: dict[tuple[str, int], _LineMentions] = {}
     for line, mentions in by_line.items():
-        for name, summary in _summarize_line_mentions(
-            reader.lines[line - 1], mentions
-        ).items():
-            found[name, line] = summary
+        text = reader.lines[line - 1][: comments.get(line)]
+        _add_line_mentions(found, line, text, mentions)
     return found
 
 
@@ -317,7 +429,7 @@ def name_mentions(file_path: str) -> NameMentions | None:
         reader.visit(tree)
     except (SyntaxError, ValueError, RecursionError):
         return None
-    dynamic = _finds_names_at_run_time(tree)
+    dynamic = reader.dynamic_namespace
     return NameMentions(
         _line_mentions(reader),
         tuple(reader.function_spans),

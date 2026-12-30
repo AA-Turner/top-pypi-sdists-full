@@ -251,12 +251,20 @@ def accepted_spec_marks(pull: dict[str, Any], bot_login: str | None) -> list[tup
     return marks
 
 
+@dataclass(frozen=True, slots=True)
+class BadUntil:
+    """An accepted-spec decided comment's until= that isn't within LONGEST_WINDOW after the comment"""
+
+    until: dt.datetime
+
+
 # Spec 067's hold of a build issue, as spec 130's start record names it (S-130-11): the spec
 # pull request, its window's end as a UTC time (None once vetoed), the vetoing login (None
 # while its window runs), and the login of a trusted person's comment after the decided marker
 # that waits unread (spec 160 section 1), None for none: it may be a veto, so the window holds
-# while it waits, re-read each run, UNREAD_RECHECK ahead
-Veto = tuple[int, str | None, str | None, str | None]
+# while it waits, re-read each run, UNREAD_RECHECK ahead. In that login's place, BadUntil: an
+# until= that gives no window to wait for, held the same way (#3839)
+Veto = tuple[int, str | None, str | None, str | BadUntil | None]
 UNREAD_RECHECK = dt.timedelta(hours=1)
 
 
@@ -268,7 +276,8 @@ def veto_hold(
     (a maintainer's relayed one too, D-103) holds them whenever it came: a veto never releases
     them, its take-up closes them. Else its veto window holds them, veto_hours from its merge:
     the newest such comment's until= less its post time is veto_hours, run from the merge, and
-    never ending before until= itself"""
+    never ending before until= itself. An until= out of LONGEST_WINDOW after its comment gives no
+    window, so it holds them until the comment is right, never releasing them (#3839)"""
     marks = accepted_spec_marks(pull, bot_login)
     if not marks:
         return None  # approved at ask or by a person's merge: nothing to wait for
@@ -279,10 +288,7 @@ def veto_hold(
     comment, until = marks[-1]
     span = until - timestamp(comment["createdAt"])
     if not dt.timedelta(0) < span <= LONGEST_WINDOW:
-        fail(
-            f"pull request #{number}'s decided comment has until={until:%Y-%m-%dT%H:%M:%SZ}, not within 168 hours "
-            "after the comment"
-        )
+        return number, f"{(now + UNREAD_RECHECK).astimezone(UTC):%Y-%m-%dT%H:%M:%SZ}", None, BadUntil(until)
     end = max(until, timestamp(pull["mergedAt"]) + span)
     waiting = unread_after_decided(pull, bot_login)
     if waiting is not None:  # spec 160 section 1: it may be a veto, so the window doesn't release
@@ -297,6 +303,11 @@ def veto_note(hold: Veto) -> str:
     number, until, who, waiting = hold
     if who is not None:
         return f"#{number} vetoed by @{who}"
+    if isinstance(waiting, BadUntil):
+        return (
+            f"veto window of #{number} can't be read: its decided comment's until={waiting.until:%Y-%m-%dT%H:%M:%SZ} "
+            "is not within 168 hours after the comment"
+        )
     if waiting is not None:
         return f"veto window of #{number} holds @{waiting}'s unread comment, until it is read"
     return f"veto window of #{number} until {until}"
@@ -1436,31 +1447,6 @@ def may_veto(comment: Comment, bot_login: str | None) -> bool:
     return by_person(comment.login, comment.association, body, bot_login)
 
 
-def relayed_after(comments: Sequence[Comment], bot_login: str, asked: int) -> tuple[int, str] | None:
-    """The newest relay after the question at index asked, as (its index, who answered), or
-    None, whether it counts or not: the label's rule (`ops.label_move`, #1331), for a question its
-    caller found, such as a person's asked after the bot (#1340); comments are oldest first. A relay
-    is a comment by the --bot-login that opens with a relay marker (spec 160 section 2)"""
-    if not 0 <= asked < len(comments):
-        fail(f"relayed_after wants a question's index, got {asked} for {len(comments)} comments")
-    for i in range(len(comments) - 1, asked, -1):
-        comment = comments[i]
-        mine = same_login(comment.login, bot_login)
-        found = question_family.relay(comment.body, question_family.REPO) if mine else None
-        if found is not None:  # a relay of a question's answer names no item, so the family's repo reads it
-            return i, found.by
-    return None
-
-
-def relay_refused_to(comments: Sequence[Comment], asked: int, at: int) -> str | None:
-    """Why the relay at index at isn't counted against the question at index asked: its marker's
-    refused= (D-228); at is relayed_after's index"""
-    if not 0 <= asked < at < len(comments):
-        fail(f"relay_refused_to wants a relay after its question, got question {asked} and relay {at}")
-    found = question_family.relay(comments[at].body, question_family.REPO)
-    return None if found is None else found.refused
-
-
 def goal_plan(issue: dict[str, Any], bot_login: str | None) -> bool:
     """S-097-5: whether the issue is a goal's plan (spec 028): labelled goal-plan, and its
     newest triage comment by a trusted author (D-16) is product intake's plan verdict, its
@@ -2129,12 +2115,15 @@ def check_is(seen: CheckSeen, kind: thread_marks.CheckKind) -> bool:
     return seen.check is not None and seen.check.kind is kind
 
 
+CHECK_WAITS = "check waiting on @"  # how WITH_PERSON's note starts on a waiting check (check_rule)
+
+
 def check_rule(seen: Sequence[CheckSeen], ends: list[str], shown: str, now: dt.datetime | None) -> tuple[str, str]:
     """parent_check over the comments as CheckSeen reads them"""
     newest = max((timestamp(e) for e in ends), default=None)
     waits = waiting_rule(seen, newest)
     if waits is not None:
-        return "WITH_PERSON", f"check waiting on @{waits[0]} since {waits[1]} {shown}"
+        return "WITH_PERSON", f"{CHECK_WAITS}{waits[0]} since {waits[1]} {shown}"
     after = None if now is None else after_rule(seen, newest)
     due = f"{shown}: run its ## Check"
     if now is not None and after is not None:
@@ -2192,17 +2181,24 @@ def project_check(
 
 def waiting_rule(seen: Sequence[CheckSeen], newest: dt.datetime | None) -> tuple[str, str] | None:
     """check_waiting over the comments as CheckSeen reads them"""
-    found: CheckSeen | None = None
-    for c in seen:  # oldest first
+    at = waiting_at(seen, newest)
+    if at is None:
+        return None
+    check = seen[at].check
+    return (check.who if check is not None and check.who else seen[at].author), seen[at].stamp
+
+
+def waiting_at(seen: Sequence[CheckSeen], newest: dt.datetime | None) -> int | None:
+    """The index of the check-waiting comment that counts, or None"""
+    found: int | None = None
+    for i, c in enumerate(seen):  # oldest first
         if not c.trusted or (newest is not None and c.at <= newest):
             continue
         if check_is(c, thread_marks.CheckKind.WAITING):
-            found = c
+            found = i
         elif check_is(c, thread_marks.CheckKind.FAILED) or c.verified:
             found = None
-    if found is None or found.check is None:
-        return None
-    return found.check.who or found.author, found.stamp
+    return found
 
 
 def upstream_note(home: str | None, asks: bool) -> str:
@@ -2385,39 +2381,26 @@ def facts_asked_at(facts: ItemFacts, bot_login: str | None) -> int | None:
     return None if asked is None else kept[asked] - shift
 
 
-def asked_at(remarks: Sequence[Remark], bot_login: str | None) -> int | None:
-    """The index of the open question among comments alone, a withdrawn one left out, or None. An
-    item's reader takes facts_asked_at, which reads its body's question too (#3612)"""
-    said = remark_turns(remarks, bot_login)
-    kept = answers.standing(said)
-    asked = answers.open_question([said[i] for i in kept], bot_login)
-    return None if asked is None else kept[asked]
-
-
 def facts_answered(facts: ItemFacts, bot_login: str | None, maintainers: answers.Maintainers = None) -> str | None:
     """settled over an item's turns (item_turns): who answered its open question, or None while it waits"""
     return settled(item_turns(facts, bot_login), bot_login, maintainers)
-
-
-def remarks_answered(
-    remarks: Sequence[Remark], bot_login: str | None, maintainers: answers.Maintainers = None
-) -> str | None:
-    """settled over comments alone: who answered the open question they ask, or None while it waits.
-    An item's reader takes facts_answered, which reads its body's question too (#3612)"""
-    return settled(remark_turns(remarks, bot_login), bot_login, maintainers)
 
 
 def answer_unread(found: tuple[str, str], facts: ItemFacts, bot_login: str | None) -> bool:
     """S-160-21: whether an item waiting on a person has a trusted person's comment that no
     reading covers yet where it may end the wait, so the comment is read before the item waits on
     anyone (spec 160 section 3's Unread): after the question of one waiting on a reply
-    (NEEDS_DECISION), or after the newest trusted hand-off of a person's item (WITH_PERSON), where
-    it may be the done report (spec 017). Owed as readings.unread_after reads it: a trusted
-    person's text, one carrying a pasted agent line too (D-62), and an issue's assignee's after
-    its newest hand-off, trusted or not (spec 160 section 1), never another outsider's"""
+    (NEEDS_DECISION), after the newest trusted hand-off of a person's item (WITH_PERSON), where
+    it may be the done report (spec 017), or after the check-waiting comment a check waits on a
+    person by (WITH_PERSON too, spec 042), where it may be the check's result (#3812). Owed as
+    readings.unread_after reads it: a trusted person's text, one carrying a pasted agent
+    line too (D-62), and an issue's assignee's after its newest hand-off, trusted or not (spec
+    160 section 1), never another outsider's"""
     remarks = facts.comments
     if found[0] == "NEEDS_DECISION":
         at = facts_asked_at(facts, bot_login)
+    elif found[0] == "WITH_PERSON" and found[1].startswith(CHECK_WAITS):
+        at = waiting_at(remark_checks(remarks, bot_login), None)
     elif found[0] == "WITH_PERSON":
         handoffs = [
             i
@@ -2434,11 +2417,6 @@ def facts_wait(facts: ItemFacts, bot_login: str | None, maintainers: answers.Mai
     """waits_on_decision over an item's facts: it waits until its open question is answered, and
     with no question at all"""
     return facts_answered(facts, bot_login, maintainers) is None
-
-
-def remarks_wait(remarks: Sequence[Remark], bot_login: str | None, maintainers: answers.Maintainers = None) -> bool:
-    """waits_on_decision over comments alone (remarks_answered); an item's reader takes facts_wait"""
-    return remarks_answered(remarks, bot_login, maintainers) is None
 
 
 def remark_relayed_veto(remark: Remark, bot_login: str | None, maintainers: answers.Maintainers) -> str | None:

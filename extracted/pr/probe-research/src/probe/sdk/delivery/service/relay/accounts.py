@@ -150,10 +150,14 @@ def fetch_team_of_key(base_url: str, key: str) -> tuple[str | None, int | None]:
     status None when nothing answered."""
     import httpx
 
+    from probe.foundation.machine_slot import can_send_key
+
     from ....settings.machine_key import LimitedKey
     from ..methods import get_network_env
     from .upstream import make_client
 
+    if not can_send_key(key, base_url):
+        return None, None
     try:
         # The relay's own proxies and CAs (H-2): the check reaches the API as the call it vouches for would.
         with make_client(get_network_env(), limits=httpx.Limits(max_connections=1)) as client:

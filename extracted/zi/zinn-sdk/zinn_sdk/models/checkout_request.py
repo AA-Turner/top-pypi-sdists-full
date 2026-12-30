@@ -70,6 +70,14 @@ class CheckoutRequest:
             the customer leaves "Renew automatically" ticked. A free order settles as before. Omitted or `false`: the
             behaviour described for `gateway`. ⛔ No schema `default` (a defaulted property becomes REQUIRED in the generated
             TypeScript).
+        credit_only (bool | Unset): The customer was told account credit covers this whole order and pressed Pay without
+            choosing another way. When `true` no card or other gateway is ever charged for this checkout: `gateway`,
+            `payment_method_id` and `new_card` are ignored. If credit does not cover the total the answer is `422` with
+            `details[0].code = CREDIT_NO_LONGER_COVERS` and no order is placed, nothing drawn and nothing charged. A balance
+            that falls after that check declines the order (`payment_failed`, credit returned). A repeat with the same
+            `Idempotency-Key` returns the same order and never reaches a gateway, even if it leaves this field out.
+            `use_credit: false` together with `credit_only: true` is a contradiction: `422` on `use_credit`. Omit it, or
+            send `false`, for the ordinary checkout. Example: True.
         accept_refund_terms (bool | Unset): The customer's EXPRESS agreement that **refunds are issued as Zinn® credit**
             on their account, not to the original payment method (Consumer Contracts Regulations 2013 reg 34(6)). Needed
             once per organisation and wording version: without it, and with no agreement on file, checkout is refused `422
@@ -116,6 +124,7 @@ class CheckoutRequest:
     payment_method_id: None | Unset | UUID = UNSET
     retry_of_order_id: None | Unset | UUID = UNSET
     new_card: bool | Unset = UNSET
+    credit_only: bool | Unset = UNSET
     accept_refund_terms: bool | Unset = UNSET
     renew_automatically: bool | Unset = UNSET
     use_credit: bool | Unset = UNSET
@@ -173,6 +182,8 @@ class CheckoutRequest:
 
         new_card = self.new_card
 
+        credit_only = self.credit_only
+
         accept_refund_terms = self.accept_refund_terms
 
         renew_automatically = self.renew_automatically
@@ -206,6 +217,8 @@ class CheckoutRequest:
             field_dict["retry_of_order_id"] = retry_of_order_id
         if new_card is not UNSET:
             field_dict["new_card"] = new_card
+        if credit_only is not UNSET:
+            field_dict["credit_only"] = credit_only
         if accept_refund_terms is not UNSET:
             field_dict["accept_refund_terms"] = accept_refund_terms
         if renew_automatically is not UNSET:
@@ -311,6 +324,8 @@ class CheckoutRequest:
 
         new_card = d.pop("new_card", UNSET)
 
+        credit_only = d.pop("credit_only", UNSET)
+
         accept_refund_terms = d.pop("accept_refund_terms", UNSET)
 
         renew_automatically = d.pop("renew_automatically", UNSET)
@@ -336,6 +351,7 @@ class CheckoutRequest:
             payment_method_id=payment_method_id,
             retry_of_order_id=retry_of_order_id,
             new_card=new_card,
+            credit_only=credit_only,
             accept_refund_terms=accept_refund_terms,
             renew_automatically=renew_automatically,
             use_credit=use_credit,

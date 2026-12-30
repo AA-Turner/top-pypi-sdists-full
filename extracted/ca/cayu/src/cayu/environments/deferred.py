@@ -27,6 +27,7 @@ from cayu.environments._cleanup_handoff import (
     keep_cleanup_owners,
 )
 from cayu.environments._phase_timing import EnvironmentPhaseTimer
+from cayu.environments._workspace_claiming import WorkspaceClaimer, workspace_claimer
 from cayu.environments.bindings import BoundWorkspace, WorkspaceBinding
 from cayu.environments.factory import (
     attach_environment_factory_cleanup_settlement_task,
@@ -68,7 +69,13 @@ it and create a fresh one instead of adopting it.
 """
 
 MaterializationEventKind = Literal[
-    "started", "completed", "failed", "binding_started", "binding_completed", "binding_failed"
+    "started",
+    "completed",
+    "failed",
+    "binding_started",
+    "binding_completed",
+    "binding_failed",
+    "bound",
 ]
 MaterializationObserver = Callable[
     [MaterializationEventKind, dict[str, Any], "BoundWorkspace | None"], Awaitable[None]
@@ -159,6 +166,8 @@ class _BindRequest:
     agent_name: str | None
     environment_name: str | None
     metadata: dict[str, Any] | None
+    # The bind itself runs later, in a tool call.
+    claimer: WorkspaceClaimer | None
 
 
 MaterializeCallable = Callable[
@@ -195,6 +204,8 @@ class DeferredMaterialization:
         self._state: _Materialized | None = None
         # Created for an admission collection, not yet admitted or bound.
         self._created: _Materialized | None = None
+        # Bound, but not ready for its first use: that is still being recorded.
+        self._recording: _Materialized | None = None
         self._created_started = 0.0
         # Runners that must never be used again but whose close has not yet
         # succeeded; finalization and the wrapper's close retry them.
@@ -204,6 +215,7 @@ class DeferredMaterialization:
         self._admission: MaterializationAdmission | None = None
         self._dispose_unmaterialized = dispose_unmaterialized
         self._finalized = False
+        self._runner_materialized = False
         self.runner = DeferredRunner(
             self,
             default_cwd=default_cwd,
@@ -219,6 +231,10 @@ class DeferredMaterialization:
     @property
     def is_materialized(self) -> bool:
         return self._state is not None
+
+    @property
+    def _materializer_succeeded(self) -> bool:
+        return self._runner_materialized
 
     @property
     def materialized_runner(self) -> Runner | None:
@@ -307,6 +323,7 @@ class DeferredMaterialization:
                     runner, binding = await self._materialize(mode)
                     if not isinstance(runner, Runner) or isinstance(runner, DeferredRunner):
                         raise TypeError("Deferred materialization must return a concrete Runner.")
+                    self._runner_materialized = True
                     if mode == "use" and run_admission and self._admission is not None:
                         # Live admission before copy-in, so a refused runner never
                         # receives workspace content or runs the triggering call.
@@ -342,25 +359,37 @@ class DeferredMaterialization:
                     if binding is not None and request is not None and mode == "use":
                         await self._notify("binding_started", {})
                         bind_timer = EnvironmentPhaseTimer()
-                        with bind_timer.installed():
-                            bound = await binding.bind(
-                                request.workspace,
-                                runner,
-                                session_id=request.session_id,
-                                agent_name=request.agent_name,
-                                environment_name=request.environment_name,
-                                metadata=request.metadata,
-                            )
+                        claiming = workspace_claimer.set(request.claimer)
+                        try:
+                            with bind_timer.installed():
+                                bound = await binding.bind(
+                                    request.workspace,
+                                    runner,
+                                    session_id=request.session_id,
+                                    agent_name=request.agent_name,
+                                    environment_name=request.environment_name,
+                                    metadata=request.metadata,
+                                )
+                        finally:
+                            workspace_claimer.reset(claiming)
+                        self._recording = _Materialized(runner=runner, binding=binding, bound=bound)
                         timings = bind_timer.payload(include_unfinished=False)
                         bind_timer = None
                         await self._notify("binding_completed", {"phase_timings": timings}, bound)
+                        # What is needed to find its files again. Nobody uses it before that.
+                        await self._notify("bound", {}, bound)
                     self._state = _Materialized(runner=runner, binding=binding, bound=bound)
-                    self._created = None
+                    self._created = self._recording = None
                 else:
                     # Created for an admission collection: the materialization
                     # completes when the first use after admission binds it.
                     return runner
             except BaseException as error:
+                recording, self._recording = self._recording, None
+                if recording is not None and not self._finalized:
+                    assert recording.binding is not None and recording.bound is not None
+                    # Nobody used it. Kept, it would hold the workspace against every later bind.
+                    recording.binding.abandon(recording.bound)
                 if runner is not None and self._state is None:
                     # Never reuse it, but keep it until its close succeeds.
                     self._created = None
@@ -812,7 +841,7 @@ class DeferredWorkspaceBinding(WorkspaceBinding):
         return self._deferred
 
     def _materialized(self) -> _Materialized | None:
-        return self._deferred._state
+        return self._deferred._state or self._deferred._recording
 
     async def bind(
         self,
@@ -832,6 +861,7 @@ class DeferredWorkspaceBinding(WorkspaceBinding):
             agent_name=agent_name,
             environment_name=environment_name,
             metadata=None if metadata is None else dict(metadata),
+            claimer=workspace_claimer.get(),
         )
         return BoundWorkspace(
             workspace=self._deferred._placeholder_workspace,
@@ -929,6 +959,7 @@ class DeferredWorkspaceBinding(WorkspaceBinding):
             raise ValueError("Deferred binding recovery state has an unsupported format.")
         # Recovery must reach the exact resource that holds unpublished output.
         live, binding = await self._deferred._materialize("recover")
+        self._deferred._runner_materialized = True
         if binding is None:
             raise RuntimeError("Deferred recovery requires the factory's real binding.")
         inner_bound = await binding._recover_completion_finalization(

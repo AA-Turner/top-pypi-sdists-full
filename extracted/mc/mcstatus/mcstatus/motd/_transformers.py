@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import abc
+import html
 import typing as t
 
+from mcstatus._utils.general import escape_ansi
 from mcstatus.motd.components import (
     AnyFormatting,
     AnyMinecraftColor,
@@ -230,7 +232,9 @@ class HtmlTransformer(PlainTransformer):
 
     @override
     def _handle_str(self, element: str, /) -> str:
-        return element.replace("\n", "<br>")
+        # Escape any HTML embedded in the text motd components to prevent
+        # malicious servers from being able to inject HTML.
+        return html.escape(element).replace("\n", "<br>")
 
     @override
     def _handle_minecraft_color(self, element: AnyMinecraftColor, /) -> str:
@@ -305,3 +309,7 @@ class AnsiTransformer(PlainTransformer):
         if element.name == "RESET":
             return "\033[0m"
         return "\033[" + self._FORMATTING_TO_ANSI_TAGS[element.name] + "m"
+
+    @override
+    def _handle_str(self, element: str, /) -> str:
+        return escape_ansi(element)

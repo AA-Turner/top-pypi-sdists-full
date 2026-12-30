@@ -201,6 +201,53 @@ def test_flatten_source_does_not_follow_unsafe_or_cyclic_inputs():
     assert len(flattened) < 1000
 
 
+@pytest.mark.parametrize("root", ["", "paper/"])
+def test_flatten_source_resolves_nested_inputs_from_main_file_directory(root):
+    files = {
+        f"{root}main.tex": (
+            "\\documentclass{article}\n\\begin{document}\n"
+            "\\include{sections/results}\n\\end{document}\n"
+        ),
+        f"{root}sections/results.tex": (
+            "\\section{Results}\n\\input{tables/scores}\n\\input{notes}\n"
+            "\\input{sibling}\n"
+        ),
+        f"{root}tables/scores.tex": "Scores table.\n",
+        f"{root}notes.tex": "Main notes.\n",
+        f"{root}sections/notes.tex": "Unused notes.\n",
+        f"{root}sections/sibling.tex": "Sibling text.\n",
+    }
+
+    flattened, _main, unmatched = latex._flatten_source_with_unmatched(files)
+
+    assert "Scores table." in flattened
+    assert "Main notes." in flattened
+    assert "Unused notes." not in flattened
+    assert "Sibling text." in flattened
+    assert unmatched == ()
+
+
+def test_flatten_source_resolves_inputs_of_imported_file_from_import_path():
+    files = {
+        "main.tex": (
+            "\\documentclass{article}\n\\begin{document}\n"
+            "\\import{appendix/}{index}\n\\end{document}\n"
+        ),
+        "appendix/index.tex": "\\input{parts/proofs}\n\\input{shared}\n",
+        "appendix/parts/proofs.tex": "\\input{lemmas}\n",
+        "appendix/lemmas.tex": "Appendix lemmas.\n",
+        "lemmas.tex": "Main lemmas.\n",
+        "shared.tex": "Shared text.\n",
+    }
+
+    flattened, _main, unmatched = latex._flatten_source_with_unmatched(files)
+
+    assert "Appendix lemmas." in flattened
+    assert "Main lemmas." not in flattened
+    assert "Shared text." in flattened
+    assert unmatched == ()
+
+
 def test_flatten_source_resolves_two_arg_import_and_subimport():
     files = {
         "main.tex": (
@@ -558,6 +605,46 @@ async def test_list_latex_sections_is_compact(monkeypatch):
         {"id": "1.1", "level": 2, "title": "Method"},
     ]
     assert "content" not in payload
+
+
+@pytest.mark.asyncio
+async def test_latex_sections_use_long_titles(monkeypatch, tmp_path):
+    source = rb"""
+\newcommand{\details}[1]{\subsubsection[{A]B}]{#1}}
+\section{Intro}
+Intro text.
+\section[Method]{Our Proposed Method}
+Method text.
+\subsection* % [Ignored]
+  [\texorpdfstring{$a$}{a}]
+  {Setup}
+\details{Implementation Details}
+% \section[Draft]{Old Draft}
+\section[Unclosed
+\section{Results}
+"""
+    archive = _tar_bytes({"main.tex": source})
+    monkeypatch.setattr(latex, "_cache_path", lambda paper_id: tmp_path / paper_id)
+    monkeypatch.setattr(latex, "_download_source_archive", lambda _paper_id: archive)
+    arguments = {"paper_id": "2401.00001"}
+
+    listed = _payload(await latex.handle_list_paper_latex_sections(arguments))
+    assert listed["status"] == "success"
+    assert listed["sections"] == [
+        {"id": "1", "level": 1, "title": "Intro"},
+        {"id": "2", "level": 1, "title": "Our Proposed Method"},
+        {"id": "2.1", "level": 2, "title": "Setup"},
+        {"id": "2.1.1", "level": 3, "title": "Implementation Details"},
+        {"id": "3", "level": 1, "title": "Results"},
+    ]
+    method = _payload(
+        await latex.handle_get_paper_latex_section(
+            {**arguments, "section_id": "Our Proposed Method"}
+        )
+    )
+    assert method["section"] == listed["sections"][1]
+    assert "Method text." in method["content"]
+    assert "Intro text." not in method["content"]
 
 
 @pytest.mark.asyncio

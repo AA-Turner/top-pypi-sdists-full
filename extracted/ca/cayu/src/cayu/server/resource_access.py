@@ -12,9 +12,15 @@ from contextlib import aclosing
 from dataclasses import asdict
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import Response, StreamingResponse
 from pydantic import Base64Bytes, BaseModel, ConfigDict, Field
+
+from cayu.server._extra import reraise_missing_server_extra
+
+try:
+    from fastapi import APIRouter, Depends, HTTPException, Query, Request
+    from fastapi.responses import Response, StreamingResponse
+except ModuleNotFoundError as exc:
+    reraise_missing_server_extra(exc)
 
 from cayu._resource_access_errors import ResourceAccessDenied
 from cayu.applications import CayuApp
@@ -223,6 +229,10 @@ def create_resource_router(
     @router.get("/tasks/{task_id}")
     async def task(task_id: str, handle: ScopedCayuAccess = access_dependency):
         return await _checked(handle.tasks.load(task_id))
+
+    @router.get("/tasks/{task_id}/blocking")
+    async def blocking_task(task_id: str, handle: ScopedCayuAccess = access_dependency):
+        return await _checked(handle.tasks.blocking(task_id))
 
     @router.post("/tasks", status_code=201)
     async def create_task(body: _TaskCreation, handle: ScopedCayuAccess = access_dependency):

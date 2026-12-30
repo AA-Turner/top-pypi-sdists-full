@@ -6,6 +6,7 @@ isort:skip_file
 import builtins
 import google.protobuf.descriptor
 import google.protobuf.message
+import sentry_protos.billing.v1.date_pb2
 import typing
 
 DESCRIPTOR: google.protobuf.descriptor.FileDescriptor
@@ -18,11 +19,16 @@ class UpsertContractBalanceRequest(google.protobuf.message.Message):
     AMOUNT_CENTS_FIELD_NUMBER: builtins.int
     PREVIOUS_CONTRACT_ID_FIELD_NUMBER: builtins.int
     PREVIOUS_CONTRACT_DOES_NOT_EXIST_FIELD_NUMBER: builtins.int
+    EXPIRES_AT_FIELD_NUMBER: builtins.int
     contract_id: builtins.int
     amount_cents: builtins.int
     """amount to be added to current balance"""
     previous_contract_id: builtins.int
     previous_contract_does_not_exist: builtins.bool
+    @property
+    def expires_at(self) -> sentry_protos.billing.v1.date_pb2.Date:
+        """First UTC day this one-time credit is unavailable. Omit for permanent credit."""
+
     def __init__(
         self,
         *,
@@ -30,9 +36,10 @@ class UpsertContractBalanceRequest(google.protobuf.message.Message):
         amount_cents: builtins.int = ...,
         previous_contract_id: builtins.int = ...,
         previous_contract_does_not_exist: builtins.bool = ...,
+        expires_at: sentry_protos.billing.v1.date_pb2.Date | None = ...,
     ) -> None: ...
-    def HasField(self, field_name: typing.Literal["previous_contract", b"previous_contract", "previous_contract_does_not_exist", b"previous_contract_does_not_exist", "previous_contract_id", b"previous_contract_id"]) -> builtins.bool: ...
-    def ClearField(self, field_name: typing.Literal["amount_cents", b"amount_cents", "contract_id", b"contract_id", "previous_contract", b"previous_contract", "previous_contract_does_not_exist", b"previous_contract_does_not_exist", "previous_contract_id", b"previous_contract_id"]) -> None: ...
+    def HasField(self, field_name: typing.Literal["expires_at", b"expires_at", "previous_contract", b"previous_contract", "previous_contract_does_not_exist", b"previous_contract_does_not_exist", "previous_contract_id", b"previous_contract_id"]) -> builtins.bool: ...
+    def ClearField(self, field_name: typing.Literal["amount_cents", b"amount_cents", "contract_id", b"contract_id", "expires_at", b"expires_at", "previous_contract", b"previous_contract", "previous_contract_does_not_exist", b"previous_contract_does_not_exist", "previous_contract_id", b"previous_contract_id"]) -> None: ...
     def WhichOneof(self, oneof_group: typing.Literal["previous_contract", b"previous_contract"]) -> typing.Literal["previous_contract_id", "previous_contract_does_not_exist"] | None: ...
 
 global___UpsertContractBalanceRequest = UpsertContractBalanceRequest

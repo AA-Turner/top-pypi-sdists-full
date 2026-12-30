@@ -93,8 +93,12 @@ def key_for(real_base: str, argv: List[str], applied_files_info: List[Dict[str, 
     return hashlib.sha256(payload.encode("utf-8", errors="replace")).hexdigest()[:32]
 
 
+from contextlib import contextmanager
+
+
+@contextmanager
 def _locked_state():
-    """Yields (data, save) with the cache file locked; yields None when unlocked."""
+    """Yields (data, save) while holding the cache lock; yields None if unlocked."""
     from tokensafe.bounded_flock import lock_file, unlock_file
 
     path = _path()
@@ -102,10 +106,14 @@ def _locked_state():
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
         handle = open(path + ".lock", "a+")
     except OSError:
-        return None
+        yield None
+        return
     kind = ""
     try:
         kind = lock_file(handle, 1.0)
+        if not kind:
+            yield None
+            return
         try:
             with open(path, "r", encoding="utf-8") as fh:
                 data = json.load(fh)
@@ -116,30 +124,49 @@ def _locked_state():
         data.setdefault("version", 1)
         data.setdefault("entries", {})
         data.setdefault("commands", {})
+        data.setdefault("passed_commands", {})
+
+        def _prune_map(m: Any) -> Dict[str, Any]:
+            now_ts = time.time()
+            if not isinstance(m, dict):
+                return {}
+            if TTL_SECONDS > 0:
+                out = {
+                    k: v for k, v in m.items()
+                    if isinstance(v, dict) and now_ts - float(v.get("ts") or 0) < TTL_SECONDS
+                }
+            else:
+                out = {k: v for k, v in m.items() if isinstance(v, dict)}
+            if len(out) > MAX_ENTRIES:
+                newest = sorted(out.items(), key=lambda kv: float(kv[1].get("ts") or 0))
+                out = dict(newest[-MAX_ENTRIES:])
+            return out
 
         def save() -> None:
-            now = time.time()
-            entries = {
-                k: v
-                for k, v in (data.get("entries") or {}).items()
-                if isinstance(v, dict) and now - float(v.get("ts") or 0) <= TTL_SECONDS
-            }
-            if len(entries) > MAX_ENTRIES:
-                newest = sorted(entries.items(), key=lambda kv: float(kv[1].get("ts") or 0))
-                entries = dict(newest[-MAX_ENTRIES:])
-            data["entries"] = entries
-            tmp = f"{path}.{os.getpid()}.tmp"
+            data["entries"] = _prune_map(data.get("entries"))
+            data["commands"] = _prune_map(data.get("commands"))
+            data["passed_commands"] = _prune_map(data.get("passed_commands"))
+            import threading as _threading
+            tmp = f"{path}.{os.getpid()}.{_threading.get_ident()}.tmp"
             try:
                 with open(tmp, "w", encoding="utf-8") as fh:
                     json.dump(data, fh)
-                os.replace(tmp, path)
+                for _attempt in range(2):
+                    try:
+                        os.replace(tmp, path)
+                        break
+                    except PermissionError:
+                        if _attempt == 0 and os.name == "nt":
+                            time.sleep(0.02)
+                            continue
+                        raise
             except OSError:
                 try:
                     os.unlink(tmp)
                 except OSError:
                     pass
 
-        return data, save
+        yield (data, save)
     finally:
         if kind:
             unlock_file(handle, kind)
@@ -152,50 +179,57 @@ def _locked_state():
 def lookup(key: Optional[str]) -> Optional[Dict[str, Any]]:
     if not key or not enabled():
         return None
-    state = _locked_state()
-    if not state:
-        return None
-    data, _save = state
-    entry = (data.get("entries") or {}).get(key)
-    if not isinstance(entry, dict):
-        return None
-    age = time.time() - float(entry.get("ts") or 0)
-    if age > TTL_SECONDS:
-        return None
-    return {
-        "age_seconds": int(max(0, age)),
-        "duration_seconds": round(float(entry.get("duration_seconds") or 0.0), 2),
-    }
+    with _locked_state() as state:
+        if not state:
+            return None
+        data, _save = state
+        entry = (data.get("entries") or {}).get(key)
+        if not isinstance(entry, dict):
+            return None
+        age = time.time() - float(entry.get("ts") or 0)
+        if TTL_SECONDS <= 0 or age >= TTL_SECONDS:
+            return None
+        return {
+            "age_seconds": int(max(0, age)),
+            "duration_seconds": round(float(entry.get("duration_seconds") or 0.0), 2),
+        }
 
 
-def store(key: Optional[str], duration_seconds: float) -> None:
+def store(key: Optional[str], duration_seconds: float, *, real_base: str = "", argv: Optional[List[str]] = None) -> None:
     """Stores a PASS under ``key`` (a failure must never be stored)."""
     if not key or not enabled():
         return
-    state = _locked_state()
-    if not state:
-        return
-    data, save = state
-    data.setdefault("entries", {})[key] = {
-        "ts": time.time(),
-        "duration_seconds": round(float(duration_seconds or 0.0), 2),
-    }
-    save()
+    with _locked_state() as state:
+        if not state:
+            return
+        data, save = state
+        now = time.time()
+        dur = round(float(duration_seconds or 0.0), 2)
+        data.setdefault("entries", {})[key] = {"ts": now, "duration_seconds": dur}
+        if real_base and argv:
+            data.setdefault("passed_commands", {})[_command_key(real_base, argv)] = {
+                "ts": now, "duration_seconds": dur,
+            }
+        save()
 
 
-def note_command(real_base: str, argv: List[str], duration_seconds: float) -> None:
-    """Remembers how long the command takes, so the next call can warn about cost."""
+def note_command(real_base: str, argv: List[str], duration_seconds: float, *, passed: bool = False) -> None:
+    """Remembers how long the command takes; only ``passed=True`` feeds semantic PASS reuse."""
     if not enabled() or not argv:
         return
-    state = _locked_state()
-    if not state:
-        return
-    data, save = state
-    data.setdefault("commands", {})[_command_key(real_base, argv)] = {
-        "ts": time.time(),
-        "duration_seconds": round(float(duration_seconds or 0.0), 2),
-    }
-    save()
+    with _locked_state() as state:
+        if not state:
+            return
+        data, save = state
+        now = time.time()
+        dur = round(float(duration_seconds or 0.0), 2)
+        ck = _command_key(real_base, argv)
+        data.setdefault("commands", {})[ck] = {"ts": now, "duration_seconds": dur}
+        if passed:
+            data.setdefault("passed_commands", {})[ck] = {"ts": now, "duration_seconds": dur}
+        else:
+            (data.get("passed_commands") or {}).pop(ck, None)
+        save()
 
 
 def slow_hint(real_base: str, argv: List[str], duration_seconds: Optional[float] = None) -> Optional[float]:
@@ -204,12 +238,12 @@ def slow_hint(real_base: str, argv: List[str], duration_seconds: Optional[float]
         return None
     observed = 0.0
     try:
-        state = _locked_state()
-        if state:
-            data, _save = state
-            entry = (data.get("commands") or {}).get(_command_key(real_base, argv))
-            if isinstance(entry, dict):
-                observed = float(entry.get("duration_seconds") or 0.0)
+        with _locked_state() as state:
+            if state:
+                data, _save = state
+                entry = (data.get("commands") or {}).get(_command_key(real_base, argv))
+                if isinstance(entry, dict):
+                    observed = float(entry.get("duration_seconds") or 0.0)
     except Exception:
         observed = 0.0
     if duration_seconds is not None:
@@ -279,19 +313,19 @@ def lookup_semantic(
         return None
     if not all(is_semantically_unchanged(p, b, a) for p, b, a in changed_pairs):
         return None
-    state = _locked_state()
-    if not state:
-        return None
-    data, _save = state
-    cmd_k = _command_key(real_base, argv)
-    cmd_entry = (data.get("commands") or {}).get(cmd_k)
-    if not isinstance(cmd_entry, dict):
-        return None
-    age = time.time() - float(cmd_entry.get("ts") or 0)
-    if age > TTL_SECONDS:
-        return None
-    return {
-        "age_seconds": int(max(0, age)),
-        "duration_seconds": round(float(cmd_entry.get("duration_seconds") or 0.0), 2),
-        "reason": "ast_unchanged",
-    }
+    with _locked_state() as state:
+        if not state:
+            return None
+        data, _save = state
+        cmd_k = _command_key(real_base, argv)
+        cmd_entry = (data.get("passed_commands") or {}).get(cmd_k)
+        if not isinstance(cmd_entry, dict):
+            return None
+        age = time.time() - float(cmd_entry.get("ts") or 0)
+        if TTL_SECONDS <= 0 or age >= TTL_SECONDS:
+            return None
+        return {
+            "age_seconds": int(max(0, age)),
+            "duration_seconds": round(float(cmd_entry.get("duration_seconds") or 0.0), 2),
+            "reason": "ast_unchanged",
+        }

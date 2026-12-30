@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from ..status_labels import get_run_label
+
 
 class RunsNotComparable(ValueError):
     """The runs asked for are too few, too many, or the same one twice."""
@@ -31,6 +33,11 @@ class ComparedRun:
     def fields(self) -> dict[str, Any]:
         """The run's own row, as `probe run get` prints it: what is hidden there is hidden here."""
         return self.record.get("run") or {}
+
+    @property
+    def status_label(self) -> str | None:
+        """The word people read for its status."""
+        return get_run_label(self.fields) if self.status else None
 
     def get_dict(self, *path: str) -> dict[str, Any]:
         """The dict at `path` of the record, empty when any part of it is absent."""

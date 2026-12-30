@@ -321,7 +321,13 @@ DEPLOYED = "agent-deployed"
 
 @pytest.fixture
 def deployed(monkeypatch: Any) -> Any:
-    """A deployment's agent that reaches Odoo in each user's name; what the gateway was sent."""
+    """A deployment's agent that reaches Odoo in each user's name.
+
+    Yields
+    ------
+    list
+        What the gateway was sent.
+    """
     from agent_runtimes.agents import principal
     from agent_runtimes.models.models import remember_agentspec_instance
 
@@ -374,7 +380,12 @@ async def test_a_person_who_has_not_let_it_act_in_their_name_is_said_what_the_tu
     event = acting.goes_without_event(*acting.run_went_without())
     assert (event.name, event.value) == (
         "acting.grant_required",
-        {"deployment_uid": "dep-1", "servers": ["odoo", "odoo-accounting"]},
+        {
+            "deployment_uid": "dep-1",
+            "principal_uid": "",
+            "person_uid": "",
+            "servers": ["odoo", "odoo-accounting"],
+        },
     )
 
 

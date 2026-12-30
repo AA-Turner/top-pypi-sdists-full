@@ -10,8 +10,8 @@ test is the one the code emits, never a list kept in this file.
 
 Paths are dotted one level deep, the depth the reference's tables document:
 ``<key>`` for a top-level key and ``<object>.<key>`` for a key of a top-level
-object. A deeper value (the ``drift_events_by_type`` counts) is documented in
-its row's Values cell. A top-level object is documented through its members'
+object. Deeper values (such as ``drift_events_by_type`` and ``authoring_stages``)
+are documented in their rows' Values cells. A top-level object is documented through its members'
 rows, so its own row is permitted but not required.
 """
 
@@ -74,7 +74,9 @@ def _sample(annotation: object, content: str) -> object:
     members = typing.get_args(annotation) if isinstance(annotation, types.UnionType) else ()
     concrete = next((arg for arg in members if arg is not type(None)), annotation)
     if typing.get_origin(concrete) is dict:
-        return derive_drift_events_by_type(content)
+        if typing.get_args(concrete) == (str, int):
+            return derive_drift_events_by_type(content)
+        return {"stories": {"review_runs": 1, "lead_returns": 0}}
     samples: dict[object, object] = {int: 1, float: 1.0, str: "2026-10-23T18:10:37Z", bool: True}
     return samples[concrete]
 
@@ -103,6 +105,7 @@ def _produced_sidecar(tmp_path: Path) -> dict[str, object]:
         written_at="2026-10-23T19:53:34+00:00",
         outcomes={**populated.as_payload(), **outcomes},
     )
+    assert payload["schema_version"] == 1
     return dict(payload)
 
 

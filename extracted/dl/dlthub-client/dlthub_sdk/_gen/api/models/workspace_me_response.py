@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+# Python internals
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, TypeVar, cast
+from typing import TYPE_CHECKING, Any, Self, TypeVar, cast
 from uuid import UUID
 
-from attrs import define as _attrs_define
-from attrs import field as _attrs_field
+# Other libraries
+from attrs import define as _attrs_define, field as _attrs_field
 
 from ..models.organization_membership_role import OrganizationMembershipRole
 from ..models.workspace_membership_role import WorkspaceMembershipRole
@@ -80,7 +81,7 @@ class WorkspaceMeResponse:
         return field_dict
 
     @classmethod
-    def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+    def from_dict(cls, src_dict: Mapping[str, Any]) -> Self:
         from ..models.organization_response import OrganizationResponse  # noqa: PLC0415
         from ..models.workspace_response import WorkspaceResponse  # noqa: PLC0415
 

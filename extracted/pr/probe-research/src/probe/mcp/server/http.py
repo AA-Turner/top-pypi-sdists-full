@@ -335,6 +335,9 @@ def http_app(mcp: Any = None, *, path: str = "/mcp") -> Any:
 def main_http() -> None:
     import uvicorn
 
+    if not os.environ.get("PROBE_BASE_URL", "").strip():
+        # Its callers' keys go there: never to an address nobody chose.
+        raise SystemExit("probe-research-mcp-http: set PROBE_BASE_URL to the address of your Probe API")
     uvicorn.run(
         http_app(),
         host=os.environ.get("HOST", "::"),

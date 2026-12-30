@@ -6,8 +6,9 @@ use std::sync::Arc;
 use oxigraph::model::*;
 
 use super::super::backend::Graph;
+use super::super::delta_rules::AddedStatements;
 use super::super::outcome::{ERROR_NAMESPACE, InferenceOutcome};
-use super::{lists, rdf_list, relations, restrictions};
+use super::{lists, relations, restrictions};
 use crate::Result;
 use crate::graph::{RDF, iri};
 
@@ -15,7 +16,8 @@ pub(in crate::inference) struct Diagnostics {
     // Output-sized: the caller's prior messages plus newly discovered diagnostics.
     messages: Vec<Arc<String>>,
     known: HashSet<Arc<String>>,
-    list_witnesses: rdf_list::ListWitnesses,
+    reported: lists::Reported,
+    integer_limit: usize,
 }
 
 impl Diagnostics {
@@ -23,7 +25,8 @@ impl Diagnostics {
         let mut diagnostics = Self {
             messages: Vec::new(),
             known: HashSet::new(),
-            list_witnesses: rdf_list::ListWitnesses::new(integer_limit),
+            reported: lists::Reported::default(),
+            integer_limit,
         };
         for message in prior {
             let message = Arc::new(message);
@@ -43,31 +46,30 @@ impl Diagnostics {
     pub(in crate::inference) fn literal(
         &mut self,
         literal: &Literal,
-        valid: impl Fn(&Literal) -> Result<bool>,
-    ) -> Result<()> {
-        if !valid(literal)? {
+        valid: impl Fn(&Literal) -> bool,
+    ) {
+        if !valid(literal) {
             self.add(format!(
                 "Lexical value of the literal '{}' does not match its datatype ({})",
                 literal.value(),
                 literal.datatype().as_str()
             ));
         }
-        Ok(())
     }
 
     pub(in crate::inference) fn round(&mut self, data: &impl Graph) -> Result<()> {
-        let limit = self.list_witnesses.integer_limit();
-        let witnesses = std::mem::replace(
-            &mut self.list_witnesses,
-            rdf_list::ListWitnesses::new(limit),
-        );
-        let result = lists::collect(data, self, &witnesses);
-        self.list_witnesses = witnesses;
+        let mut reported = std::mem::take(&mut self.reported);
+        let result = lists::collect(data, self, &mut reported, self.integer_limit);
+        self.reported = reported;
         result
     }
 
-    pub(in crate::inference) fn witnesses(&self) -> &rdf_list::ListWitnesses {
-        &self.list_witnesses
+    pub(in crate::inference) fn reject_loops(
+        &self,
+        data: &impl Graph,
+        added: Option<&AddedStatements<'_>>,
+    ) -> Result<()> {
+        lists::reject_loops(data, added, self.integer_limit)
     }
 
     pub(in crate::inference) fn finish(
@@ -81,7 +83,7 @@ impl Diagnostics {
             restrictions::collect(data, &mut self, is_zero)?;
         }
         drop(self.known);
-        drop(self.list_witnesses);
+        drop(self.reported);
         let error_messages: Vec<String> = self
             .messages
             .into_iter()

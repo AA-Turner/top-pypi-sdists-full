@@ -1,7 +1,10 @@
+from typing import Any
+
 from folium.elements import JSCSSMixin
 from folium.features import GeoJson
 from folium.map import Layer
 from folium.template import Template
+from folium.utilities import get_bounds
 
 
 class TimeSliderChoropleth(JSCSSMixin, Layer):
@@ -13,13 +16,16 @@ class TimeSliderChoropleth(JSCSSMixin, Layer):
 
     Parameters
     ----------
-    data: str
-        geojson string
+    data: str or dict
+        geojson string or dict
     styledict: dict
         A dictionary where the keys are the geojson feature ids and the values are
-        dicts of `{time: style_options_dict}`
+        dicts of `{time: style_options_dict}`, with the time in seconds since the
+        epoch.
     date_options: str, default "ddd MMM DD YYYY"
         A format string to render the currently active time in the control.
+        Dates without a time (all at midnight UTC) are the same for every reader,
+        other times are shown in the time zone of the reader.
     highlight: bool, default False
         Whether to show a visual effect on mouse hover and click.
     name : string, default None
@@ -35,17 +41,28 @@ class TimeSliderChoropleth(JSCSSMixin, Layer):
         `[-L, L-1]`, where `L` is the maximum number of time stamps in
         `styledict`. For example, use `-1` to initialize the slider to the
         latest timestamp.
+    stroke_dash_array: str or None, default "5,5"
+        Dash pattern of the feature borders, as an SVG `stroke-dasharray` value.
+        Use None for solid borders.
     """
 
     _template = Template("""
         {% macro script(this, kwargs) %}
         {
-            let timestamps = {{ this.timestamps|tojson }};
+            {# strings, to match the keys of styledict: 1.0 would become 1 as a number #}
+            let timestamps = {{ this.timestamps|map("string")|list|tojson }};
             let styledict = {{ this.styledict|tojson }};
             let current_timestamp = timestamps[{{ this.init_timestamp }}];
 
+            function selectFeature(id) {
+                return d3.selectAll('#{{ this.get_name() }}-feature-' + CSS.escape(id));
+            }
+
+            // dates without a time are the same day in every time zone
+            let whole_days = timestamps.every(timestamp => timestamp % 86400 === 0);
+
             function formatDate(date) {
-               var newdate = new moment(date);
+               var newdate = whole_days ? moment.utc(date) : new moment(date);
                return newdate.format({{this.date_format|tojson}});
             }
 
@@ -84,16 +101,15 @@ class TimeSliderChoropleth(JSCSSMixin, Layer):
 
             let fill_map = function(){
                 for (var feature_id in styledict){
-                    let style = styledict[feature_id]//[current_timestamp];
-                    var fillColor = 'white';
-                    var opacity = 0;
-                    if (current_timestamp in style){
-                        fillColor = style[current_timestamp]['color'];
-                        opacity = style[current_timestamp]['opacity'];
-                        d3.selectAll('#{{ this.get_name() }}-feature-'+feature_id
-                        ).attr('fill', fillColor)
-                        .style('fill-opacity', opacity);
-                    }
+                    const active = current_timestamp in styledict[feature_id];
+                    let style = styledict[feature_id][current_timestamp] || {
+                        color: 'white', opacity: 0
+                    };
+                    selectFeature(feature_id)
+                        .attr('fill', style.color)
+                        .attr('stroke-opacity', active ? {{ this.stroke_opacity }} : 0)
+                        .style('pointer-events', active ? null : 'none')
+                        .style('fill-opacity', style.opacity);
                 }
             }
 
@@ -107,16 +123,17 @@ class TimeSliderChoropleth(JSCSSMixin, Layer):
             let onEachFeature;
             {% if this.highlight %}
                  onEachFeature = function(feature, layer) {
+                    const styles = styledict[feature.id];
                     layer.on({
                         mouseout: function(e) {
-                        if (current_timestamp in styledict[e.target.feature.id]){
-                            var opacity = styledict[e.target.feature.id][current_timestamp]['opacity'];
-                            d3.selectAll('#{{ this.get_name() }}-feature-'+e.target.feature.id).style('fill-opacity', opacity);
+                        if (styles && styles[current_timestamp]) {
+                            var opacity = styles[current_timestamp].opacity;
+                            selectFeature(e.target.feature.id).style('fill-opacity', opacity);
                         }
                     },
                         mouseover: function(e) {
-                        if (current_timestamp in styledict[e.target.feature.id]){
-                            d3.selectAll('#{{ this.get_name() }}-feature-'+e.target.feature.id).style('fill-opacity', 1);
+                        if (styles && styles[current_timestamp]) {
+                            selectFeature(e.target.feature.id).style('fill-opacity', 1);
                         }
                     },
                         click: function(e) {
@@ -132,12 +149,7 @@ class TimeSliderChoropleth(JSCSSMixin, Layer):
             );
 
             {{ this.get_name() }}.setStyle(function(feature) {
-                if (feature.properties.style !== undefined){
-                    return feature.properties.style;
-                }
-                else{
-                    return "";
-                }
+                return (feature.properties || {}).style;
             });
 
             let onOverlayAdd = function(e) {
@@ -147,10 +159,10 @@ class TimeSliderChoropleth(JSCSSMixin, Layer):
 
                 $("#slider_{{ this.get_name() }}").show();
 
-                d3.selectAll('path')
+                d3.selectAll('path[id^="{{ this.get_name() }}-feature-"]')
                 .attr('stroke', '{{ this.stroke_color }}')
                 .attr('stroke-width', {{ this.stroke_width }})
-                .attr('stroke-dasharray', '5,5')
+                .attr('stroke-dasharray', {{ this.stroke_dash_array|tojson }})
                 .attr('stroke-opacity', {{ this.stroke_opacity }})
                 .attr('fill-opacity', 0);
 
@@ -177,20 +189,34 @@ class TimeSliderChoropleth(JSCSSMixin, Layer):
         ),
     ]
 
+    data: dict[str, Any]
+    date_format: str
+    highlight: bool
+
+    stroke_opacity: float
+    stroke_width: float
+    stroke_color: str
+    stroke_dash_array: str | None
+
+    timestamps: list[Any]
+    styledict: dict[str, dict[Any, Any]]
+    init_timestamp: int
+
     def __init__(
         self,
-        data,
-        styledict,
+        data: str | dict[str, Any],
+        styledict: dict[str, dict[Any, Any]],
         date_options: str = "ddd MMM DD YYYY",
         highlight: bool = False,
-        name=None,
-        overlay=True,
-        control=True,
-        show=True,
-        init_timestamp=0,
-        stroke_opacity=1,
-        stroke_width=0.8,
-        stroke_color="#FFFFFF",
+        name: str | None = None,
+        overlay: bool = True,
+        control: bool = True,
+        show: bool = True,
+        init_timestamp: int = 0,
+        stroke_opacity: float = 1,
+        stroke_width: float = 0.8,
+        stroke_color: str = "#FFFFFF",
+        stroke_dash_array: str | None = "5,5",
     ):
         super().__init__(name=name, overlay=overlay, control=control, show=show)
         self.data = GeoJson.process_data(GeoJson({}), data)
@@ -200,6 +226,7 @@ class TimeSliderChoropleth(JSCSSMixin, Layer):
         self.stroke_opacity = stroke_opacity
         self.stroke_width = stroke_width
         self.stroke_color = stroke_color
+        self.stroke_dash_array = stroke_dash_array
 
         if not isinstance(styledict, dict):
             raise ValueError(f"styledict must be a dictionary, got {styledict!r}")
@@ -210,14 +237,16 @@ class TimeSliderChoropleth(JSCSSMixin, Layer):
                     f"Each item in styledict must be a dictionary, got {val!r}"
                 )
 
-        # Make set of timestamps.
-        timestamps_set = set()
-        for feature in styledict.values():
-            timestamps_set.update(set(feature.keys()))
+        # Match the string keys in the serialized style dictionary before deduplication.
+        by_key = {
+            str(timestamp): timestamp
+            for feature in styledict.values()
+            for timestamp in feature
+        }
         try:
-            timestamps = sorted(timestamps_set, key=int)
+            timestamps = sorted(by_key.values(), key=int)
         except (TypeError, ValueError):
-            timestamps = sorted(timestamps_set)
+            timestamps = sorted(by_key.values(), key=str)
 
         self.timestamps = timestamps
         self.styledict = styledict
@@ -227,3 +256,11 @@ class TimeSliderChoropleth(JSCSSMixin, Layer):
         if init_timestamp < 0:
             init_timestamp = len(timestamps) + init_timestamp
         self.init_timestamp = init_timestamp
+
+    def _get_self_bounds(self) -> list[list[float | None]]:
+        """
+        Computes the bounds of the object itself (not including its children)
+        in the form [[lat_min, lon_min], [lat_max, lon_max]].
+
+        """
+        return get_bounds(self.data, lonlat=True)

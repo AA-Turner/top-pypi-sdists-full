@@ -33,6 +33,8 @@ class UpdateCurrentPrincipalBody:
             follow the browser. Anything `zoneinfo` does not know is refused with 422.
         date_format (UpdateCurrentPrincipalBodyDateFormat | Unset): How the day, month and year are ordered when dates
             are shown: day-month-year, month-day-year, year-month-day, or empty to follow the language.
+        device_id (str | Unset): The web console's random browser id, sent once when `signup_device_wanted` is `true`.
+            Kept only as a keyed hash, to protect against abuse; ignored when it was not asked for, and never returned.
     """
 
     locale: str | Unset = UNSET
@@ -41,6 +43,7 @@ class UpdateCurrentPrincipalBody:
     marketing_opt_out: bool | Unset = UNSET
     time_zone: str | Unset = UNSET
     date_format: UpdateCurrentPrincipalBodyDateFormat | Unset = UNSET
+    device_id: str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -58,6 +61,8 @@ class UpdateCurrentPrincipalBody:
         if not isinstance(self.date_format, Unset):
             date_format = self.date_format.value
 
+        device_id = self.device_id
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update({})
@@ -73,6 +78,8 @@ class UpdateCurrentPrincipalBody:
             field_dict["time_zone"] = time_zone
         if date_format is not UNSET:
             field_dict["date_format"] = date_format
+        if device_id is not UNSET:
+            field_dict["device_id"] = device_id
 
         return field_dict
 
@@ -96,6 +103,8 @@ class UpdateCurrentPrincipalBody:
         else:
             date_format = UpdateCurrentPrincipalBodyDateFormat(_date_format)
 
+        device_id = d.pop("device_id", UNSET)
+
         update_current_principal_body = cls(
             locale=locale,
             currency=currency,
@@ -103,6 +112,7 @@ class UpdateCurrentPrincipalBody:
             marketing_opt_out=marketing_opt_out,
             time_zone=time_zone,
             date_format=date_format,
+            device_id=device_id,
         )
 
         update_current_principal_body.additional_properties = d

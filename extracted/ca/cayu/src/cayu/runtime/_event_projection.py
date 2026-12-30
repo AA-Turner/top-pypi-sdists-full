@@ -76,6 +76,7 @@ from cayu.tools._web_access_results import (
 from cayu.tools.base import (
     _COMMAND_POLICY_DENIAL_SOURCE,
     _FORK_TOOL_CALL_LIMIT_DENIAL_SOURCE,
+    _HELD_DENIAL_SOURCE,
     _POLICY_DENIAL_TRUNCATION_MARKER,
     _TOOL_POLICY_DENIAL_SOURCE,
     ToolEffect,
@@ -167,6 +168,7 @@ _INTERACTION_TERMINAL_EVENT_TYPE_VALUES = frozenset(
 _POLICY_DENIAL_DECISIONS = {
     _TOOL_POLICY_DENIAL_SOURCE: frozenset({"deny"}),
     _FORK_TOOL_CALL_LIMIT_DENIAL_SOURCE: frozenset({"deny"}),
+    _HELD_DENIAL_SOURCE: frozenset({"deny"}),
     _COMMAND_POLICY_DENIAL_SOURCE: frozenset(
         {
             "deny",
@@ -190,6 +192,7 @@ _POSITIVE_INTEGER_CONTROL_KEYS = frozenset(
         "start_event_sequence",
     }
 )
+_TIMEOUT_STOP_CONTROL_KEYS = frozenset({"stopped_after_seconds", "stopped_by"})
 _TERMINAL_CONTROL_KEYS = frozenset(
     {
         "terminal_outcome",
@@ -202,6 +205,8 @@ _TERMINAL_CONTROL_KEYS = frozenset(
         "durable_value_error_observed_lower_bound",
         "isolated_tool_failure_code",
         "isolated_tool_cleanup_failure_code",
+        "stopped_after_seconds",
+        "stopped_by",
         "tool_execution_boundary",
         "tool_timeout_strength",
     }
@@ -684,6 +689,7 @@ _DECLARED_FIXED_CONTROLS: Mapping[
     },
     EventType.MODEL_COMPLETED: {
         ("purpose",): frozenset({"context_compaction"}),
+        ("stream_cleanup_failed",): frozenset({True, False}),
         ("budget_settlements", "*", "settlement_kind"): _BUDGET_SETTLEMENT_KIND_VALUES,
         ("budget_settlements", "*", "status"): _BUDGET_RESERVATION_STATUS_VALUES,
         ("budget_settlements", "*", "pricing", "match"): _PRICING_MATCH_VALUES,
@@ -1364,6 +1370,11 @@ def _quarantine_pre_execution_tool_arguments(
         value.pop("arguments", None)
         value.pop("effective_arguments", None)
         value.pop("approved_arguments", None)
+        planned_runs = value.get("planned_runs")
+        if type(planned_runs) is list:
+            for run in planned_runs:
+                if type(run) is dict:
+                    run.pop("arguments", None)
         if had_private_arguments or had_quarantine_marker:
             value["arguments_state"] = "quarantined"
 
@@ -3284,8 +3295,17 @@ def _remove_malformed_public_controls(
     structured = result.get("structured")
     if type(structured) is not dict:
         return
+    original_result = event.payload.get("result")
+    original_structured = (
+        original_result.get("structured") if type(original_result) is dict else None
+    )
+    has_terminal_outcome = "terminal_outcome" in event.payload or (
+        type(original_structured) is dict and "terminal_outcome" in original_structured
+    )
     for field_name in _TERMINAL_CONTROL_KEYS:
-        if field_name not in controls:
+        if field_name not in controls and (
+            has_terminal_outcome or field_name not in _TIMEOUT_STOP_CONTROL_KEYS
+        ):
             structured.pop(field_name, None)
 
 
@@ -3595,6 +3615,10 @@ def _recognize_policy_block_controls(
         "fork_controller_allowance",
         # A loop policy that closed the round before any of its calls ran.
         "loop_policy",
+        # A workspace with one writer at a time that this call couldn't have.
+        "workspace_in_use",
+        # A tool policy that failed while evaluating the round before any call started.
+        "tool_policy_failed",
     }:
         if decision is not None or requested_decision is not None:
             raise ValueError("Hook-origin tool blocks cannot assert a policy decision.")

@@ -6,6 +6,7 @@ isort:skip_file
 import builtins
 import google.protobuf.descriptor
 import google.protobuf.message
+import sentry_protos.billing.v1.date_pb2
 import sentry_protos.billing.v1.services.engagement.v1.recurring_credit_pb2
 import typing
 
@@ -21,6 +22,7 @@ class AddMonetaryGrantRequest(google.protobuf.message.Message):
     AMOUNT_FIELD_NUMBER: builtins.int
     TYPE_FIELD_NUMBER: builtins.int
     NUMBER_OF_PERIODS_FIELD_NUMBER: builtins.int
+    EXPIRES_AT_FIELD_NUMBER: builtins.int
     organization_id: builtins.int
     previous_contract_id: builtins.int
     contract_id: builtins.int
@@ -33,6 +35,10 @@ class AddMonetaryGrantRequest(google.protobuf.message.Message):
     """Omit for a one-time balance top-up. When set, creates a recurring credit
     for this many billing periods.
     """
+    @property
+    def expires_at(self) -> sentry_protos.billing.v1.date_pb2.Date:
+        """First UTC day this one-time credit is unavailable. Omit for permanent credit."""
+
     def __init__(
         self,
         *,
@@ -42,9 +48,10 @@ class AddMonetaryGrantRequest(google.protobuf.message.Message):
         amount: builtins.int = ...,
         type: sentry_protos.billing.v1.services.engagement.v1.recurring_credit_pb2.RecurringCreditType.ValueType | None = ...,
         number_of_periods: builtins.int | None = ...,
+        expires_at: sentry_protos.billing.v1.date_pb2.Date | None = ...,
     ) -> None: ...
-    def HasField(self, field_name: typing.Literal["_number_of_periods", b"_number_of_periods", "_previous_contract_id", b"_previous_contract_id", "_type", b"_type", "number_of_periods", b"number_of_periods", "previous_contract_id", b"previous_contract_id", "type", b"type"]) -> builtins.bool: ...
-    def ClearField(self, field_name: typing.Literal["_number_of_periods", b"_number_of_periods", "_previous_contract_id", b"_previous_contract_id", "_type", b"_type", "amount", b"amount", "contract_id", b"contract_id", "number_of_periods", b"number_of_periods", "organization_id", b"organization_id", "previous_contract_id", b"previous_contract_id", "type", b"type"]) -> None: ...
+    def HasField(self, field_name: typing.Literal["_number_of_periods", b"_number_of_periods", "_previous_contract_id", b"_previous_contract_id", "_type", b"_type", "expires_at", b"expires_at", "number_of_periods", b"number_of_periods", "previous_contract_id", b"previous_contract_id", "type", b"type"]) -> builtins.bool: ...
+    def ClearField(self, field_name: typing.Literal["_number_of_periods", b"_number_of_periods", "_previous_contract_id", b"_previous_contract_id", "_type", b"_type", "amount", b"amount", "contract_id", b"contract_id", "expires_at", b"expires_at", "number_of_periods", b"number_of_periods", "organization_id", b"organization_id", "previous_contract_id", b"previous_contract_id", "type", b"type"]) -> None: ...
     @typing.overload
     def WhichOneof(self, oneof_group: typing.Literal["_number_of_periods", b"_number_of_periods"]) -> typing.Literal["number_of_periods"] | None: ...
     @typing.overload

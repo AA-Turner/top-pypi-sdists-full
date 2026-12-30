@@ -11,7 +11,7 @@ from collections.abc import AsyncGenerator, Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
 from functools import partial
-from typing import Any, NoReturn
+from typing import Any, Literal, NoReturn
 
 from cayu._task_wait import (
     ShieldedTaskOutcome,
@@ -35,9 +35,11 @@ from cayu.connections.models import MODEL_SLOT_METADATA_KEY, session_model_slot
 from cayu.context.base import validate_context_messages
 from cayu.deadlines import (
     EXECUTION_DEADLINE_METADATA_KEY,
+    ExecutionDeadline,
     ExecutionDeadlineExceeded,
     current_execution_deadline,
     effective_deadline,
+    new_run_execution_deadline,
 )
 from cayu.egress.transitions import require_forkable_egress_authority_transition
 from cayu.environments.rebuild import EnvironmentRebuildRecord
@@ -99,7 +101,10 @@ from cayu.runtime import _runtime_records as runtime_records
 from cayu.runtime import _session_request_boundary as session_request_boundary
 from cayu.runtime import _transcript as transcript_helpers
 from cayu.runtime._application_run_defaults import ceiled_run_controls
-from cayu.runtime._checkpoint_store import advance_task_retention_epoch
+from cayu.runtime._checkpoint_store import (
+    advance_task_retention_epoch,
+    load_runtime_session_checkpoint_snapshot,
+)
 from cayu.runtime._child_session_identity import ChildSessionKind, generate_child_session_id
 from cayu.runtime._durable_tool_round import _environment_name as _environment_name
 from cayu.runtime._environment_allocation import (
@@ -113,19 +118,23 @@ from cayu.runtime._environment_lifecycle import (
 from cayu.runtime._event_writer import RuntimeEventWriter
 from cayu.runtime._execution_profile_classification import ExecutionProfileClassifier
 from cayu.runtime._execution_profile_continuation import ExecutionProfileContinuation
+from cayu.runtime._fork_source_capture import _fork_source_snapshot_from_material
 from cayu.runtime._fork_source_snapshot import (
     fork_source_checkpoint_sha256,
     strip_source_owned_fork_checkpoint_state,
 )
+from cayu.runtime._held_tool_call_outcomes import carry_untold
 from cayu.runtime._interruption_coordinator import (
     _PENDING_INTERRUPTION_CASCADE_CHECKPOINT_KEY,
     _PENDING_SESSION_INTERRUPT_CHECKPOINT_KEY,
+    BackgroundInterruptionCoordinator,
 )
 from cayu.runtime._model_step_executor import (
     _model_request_tools,
     _tool_capability_ceiling_exposure,
 )
 from cayu.runtime._recovery_ownership import RecoveryOwnership
+from cayu.runtime._rollover_source import require_rollover_checkpoint
 from cayu.runtime._session_tool_discovery import (
     _require_tool_discovery_view,
     _tool_discovery_operation_initializer,
@@ -136,6 +145,12 @@ from cayu.runtime._task_execution_admission import (
     session_identity_retired,
 )
 from cayu.runtime._tool_invocation.admission import ToolInvocationAdmission
+from cayu.runtime._transcript_view import (
+    DurableTranscript,
+    effective_projection_cursor,
+    model_transcript_view,
+    remap_model_positions_in_checkpoint,
+)
 from cayu.runtime.build_provenance import current_runtime_build_provenance
 from cayu.runtime.execution_identity import ExecutionProfileBehaviorIdentity
 from cayu.runtime.execution_profiles import (
@@ -151,15 +166,17 @@ from cayu.session_metadata import (
 from cayu.sessions import _pending_approval_reader as pending_approval_reader
 from cayu.sessions import _pending_tool_round_reader as pending_round_reader
 from cayu.sessions._checkpoint_publication import _initial_transcript_pending_interaction_id
+from cayu.sessions._completion_finalization import (
+    keeps_next_turn_waiting,
+    lost_run_owes_files,
+    pending_completion_finalization_from_checkpoint,
+)
 from cayu.sessions._execution_profile_checkpoint import (
     EXECUTION_PROFILE_METADATA_KEY,
     execution_profile_session_metadata,
     model_failover_progress_for_session,
 )
-from cayu.sessions._execution_profile_rules import (
-    _session_metadata_with_model_projection,
-    session_model_projection_cursor,
-)
+from cayu.sessions._execution_profile_rules import _session_metadata_with_model_projection
 from cayu.sessions._fork_evidence import GRANT_RESET_EVENT_SUFFIX, fork_evidence_event_ids
 from cayu.sessions._fork_simulation import (
     FORK_SIMULATED_TOOLS_METADATA_KEY,
@@ -169,6 +186,7 @@ from cayu.sessions._fork_simulation import (
     fork_stand_in_tools,
 )
 from cayu.sessions._model_failover import ModelFailoverPolicy, ModelTarget
+from cayu.sessions._paired_writes import OWED_OUTCOME_STATUSES
 from cayu.sessions._run_identity import (
     RUN_LINEAGE_METADATA_KEY,
     run_lineage_for_creation,
@@ -196,6 +214,7 @@ from cayu.sessions.forks import (
     ForkRefusalReason,
     ForkRefused,
     ForkRequestConflict,
+    ForkSourceSnapshot,
     ForkSystemPromptPolicy,
     ForkSystemPromptReplacement,
     ProfiledSessionForkResult,
@@ -221,7 +240,10 @@ from cayu.sessions.records import (
     SessionStatus,
     _fork_source_session_instance_fingerprint,
 )
-from cayu.sessions.recovery import _incomplete_recovery_claim_from_checkpoint
+from cayu.sessions.recovery import (
+    GO_ON_WITHOUT_FILES,
+    _incomplete_recovery_claim_from_checkpoint,
+)
 from cayu.sessions.requests import (
     ForkSessionRequest,
     _fork_initial_invocation_request_sha256,
@@ -254,6 +276,8 @@ from cayu.workspaces.revisions import WorkspaceForkLineage, WorkspaceForkLineage
 logger = logging.getLogger(__name__)
 
 _FORKABLE_SESSION_STATUSES = _session_checkpoint_admission._RESUMABLE_SESSION_STATUSES
+# An interrupted session may be waiting for an approval or an answer, so it hasn't ended.
+_ENDED_SESSION_STATUSES = frozenset({SessionStatus.COMPLETED, SessionStatus.FAILED})
 _INTERRUPTED_FORK_WITHOUT_CHECKPOINT_MESSAGE = (
     "Interrupted sessions can be forked without checkpoint state only at a transcript_cursor."
 )
@@ -332,6 +356,22 @@ def _validate_fork_source_checkpoint_state(
             "Interrupted session cannot be forked because checkpoint state is missing.",
         )
     require_no_pending_wake(source_checkpoint)
+    # A cursor fork is the way to go on beside a session that owes files. It takes none of them.
+    if not cursor_fork and (
+        keeps_next_turn_waiting(pending_completion_finalization_from_checkpoint(source_checkpoint))
+        or (
+            current_source.status in OWED_OUTCOME_STATUSES
+            and lost_run_owes_files(current_source.status, source_checkpoint)
+        )
+    ):
+        raise _fork_refused(
+            ForkRefusalReason.SOURCE_NEEDS_RECOVERY,
+            "Session still has to copy its workspace back, and a fork could delete those files. "
+            "Fork it once its last run has finished. If that run is gone, recover the session "
+            f"first (recover_incomplete_session). {GO_ON_WITHOUT_FILES} To go on beside it as it "
+            "is, fork it at a position of its transcript without its checkpoint "
+            "(copy_checkpoint=False, transcript_cursor=...).",
+        )
     pending_user_input, _ = user_input_lifecycle_authority_from_checkpoint(
         source_checkpoint,
         redactor=redactor,
@@ -963,8 +1003,10 @@ class SessionFork:
             [Session, str | None], Awaitable[EnvironmentRebuildRecord | None]
         ],
         session_settings: Callable[[ToolPolicy], dict[str, Any] | None] | None = None,
+        background_interruption_coordinator: BackgroundInterruptionCoordinator | None = None,
     ) -> None:
         self.session_store = session_store
+        self._background_interruption_coordinator = background_interruption_coordinator
         # The lifecycle owns the registry: it takes and releases the branch uses at binds.
         self.fork_workspaces = environment_lifecycle.fork_workspaces
         self._task_store = task_store
@@ -996,6 +1038,110 @@ class SessionFork:
             execution_profile_process_identity,
             "execution_profile_process_identity",
         )
+
+    async def wait_for_source_interruption_cascade(
+        self,
+        session_id: str,
+        *,
+        deadline: ExecutionDeadline | None = None,
+    ) -> Literal["none", "failed"]:
+        """Wait for an in-progress interruption cascade on a fork or rollover source."""
+
+        if self._background_interruption_coordinator is None:
+            return "failed"
+        state = (
+            await self._background_interruption_coordinator.wait_for_pending_interruption_cascade(
+                session_id,
+                deadline=deadline,
+            )
+        )
+        if state == "pending":
+            raise _fork_refused(
+                ForkRefusalReason.SOURCE_OPERATION_IN_PROGRESS,
+                "Session has an incomplete background interruption cascade still in progress.",
+            )
+        return state
+
+    async def capture_fork_source_snapshot(
+        self,
+        private_session_id: str,
+        *,
+        transcript_store: SessionStore,
+    ) -> ForkSourceSnapshot:
+        """Capture one double-read exact snapshot of a settled fork source."""
+
+        source: Session | None = None
+        checkpoint: dict[str, Any] | None = None
+        transcript: TranscriptSnapshot | None = None
+        snapshot: ForkSourceSnapshot | None = None
+        current_source: Session | None = None
+        current_checkpoint: dict[str, Any] | None = None
+        current_transcript: TranscriptSnapshot | None = None
+        current: ForkSourceSnapshot | None = None
+        try:
+            await self.preflight_source(private_session_id)
+            source, checkpoint = await load_runtime_session_checkpoint_snapshot(
+                self.session_store,
+                private_session_id,
+            )
+            if (
+                source.status in _FORKABLE_SESSION_STATUSES
+                and checkpoint is not None
+                and _PENDING_INTERRUPTION_CASCADE_CHECKPOINT_KEY in checkpoint
+            ):
+                snapshot_deadline = effective_deadline(
+                    current_execution_deadline(),
+                    source.execution_deadline,
+                )
+                cascade_state = await self.wait_for_source_interruption_cascade(
+                    source.id,
+                    deadline=snapshot_deadline,
+                )
+                if cascade_state == "none":
+                    checkpoint.clear()
+                    checkpoint = None
+                    source, checkpoint = await load_runtime_session_checkpoint_snapshot(
+                        self.session_store,
+                        private_session_id,
+                    )
+            await self.preflight_fork_source_checkpoint_state(source, checkpoint)
+            transcript = await transcript_store.load_transcript_snapshot(private_session_id)
+            snapshot = _fork_source_snapshot_from_material(
+                source,
+                checkpoint,
+                transcript,
+                redactor=self._secret_redactor,
+            )
+            # A terminal source may be resumed concurrently with inspection. Re-read all
+            # asserted material and fail closed instead of returning a mixed snapshot.
+            current_source, current_checkpoint = await load_runtime_session_checkpoint_snapshot(
+                self.session_store,
+                private_session_id,
+            )
+            await self.preflight_fork_source_checkpoint_state(
+                current_source,
+                current_checkpoint,
+            )
+            current_transcript = await transcript_store.load_transcript_snapshot(private_session_id)
+            current = _fork_source_snapshot_from_material(
+                current_source,
+                current_checkpoint,
+                current_transcript,
+                redactor=self._secret_redactor,
+            )
+            if current != snapshot:
+                raise SessionRunFenced("Fork source changed while its exact snapshot was captured.")
+            return snapshot
+        finally:
+            source = current_source = None
+            if type(checkpoint) is dict:
+                checkpoint.clear()
+            checkpoint = None
+            if type(current_checkpoint) is dict:
+                current_checkpoint.clear()
+            current_checkpoint = None
+            transcript = current_transcript = None
+            snapshot = current = None
 
     async def preflight_source(self, session_id: str) -> None:
         """Inspect source task authority using the operation's configured store."""
@@ -1432,8 +1578,14 @@ class SessionFork:
             raise
         if seed is not None:
             seed.require_source(source_session)
-        fork_deadline = effective_deadline(
-            current_execution_deadline(), source_session.execution_deadline
+        # A controller's fork of a session that ended replays it apart from the
+        # work that session did, so the time that work had doesn't bound it: it is
+        # bounded as a new run is, and by the controller's caps. Every other fork
+        # may carry on its source's work and never outlives it.
+        fork_deadline = (
+            new_run_execution_deadline()
+            if verified_controller is not None and source_session.status in _ENDED_SESSION_STATUSES
+            else effective_deadline(current_execution_deadline(), source_session.execution_deadline)
         )
         fork_deadline.require_admission("fork")
         # Only first-time creation executes against source authority. Keep the
@@ -2081,15 +2233,14 @@ class SessionFork:
         ):
             raise NotImplementedError("Store does not attest atomic model failover forks.")
 
-        source_projection_cursor = session_model_projection_cursor(source_session)
-        if source_model_selection is not None:
-            source_projection_cursor = max(
-                source_projection_cursor, source_model_selection.projection_cursor
-            )
+        source_projection_cursor = effective_projection_cursor(
+            source_session, source_model_selection
+        )
         model_changed = model != source_session.model
         provider_changed = registered_provider.name != source_session.provider_name
         target_changed = model_changed or provider_changed
         expected_fork_transcript: tuple[Message, ...] | None = None
+        fork_position_map: dict[int, int] | None = None
         fork_projection_cursor = 0
         selected_source_cursor = 0
         source_snapshot_cursor = 0
@@ -2161,9 +2312,19 @@ class SessionFork:
                 portable_messages: list[Message] = []
                 try:
                     if target_changed:
-                        portable_projection = model_target.project_portable_transcript(
-                            list(expected_fork_transcript)
-                        )
+                        if request.copy_checkpoint:
+                            # A checkpoint copy requires the whole, unmodified transcript.
+                            # The parent may already omit rows after an earlier switch.
+                            durable = DurableTranscript.from_snapshot(source_snapshot)
+                            portable_projection = model_transcript_view(durable, durable.cursor)
+                            fork_position_map = model_transcript_view(
+                                durable, source_projection_cursor
+                            ).position_map_to(portable_projection)
+                            del durable
+                        else:
+                            portable_projection = model_target.project_portable_transcript(
+                                list(expected_fork_transcript)
+                            )
                         portable_messages = [
                             detach_message(message) for message in portable_projection.messages
                         ]
@@ -2294,7 +2455,8 @@ class SessionFork:
                 prompt_workflow.require_prepared_intent(source_checkpoint)
             if seed is not None:
                 seed.require_source(current_source)
-                return seed.checkpoint()
+                require_rollover_checkpoint(current_source, source_checkpoint, seed)
+                return carry_untold(source_checkpoint, seed.checkpoint())
             if not request.copy_checkpoint:
                 # Nothing is copied, so a pending approval stays with the source.
                 return None
@@ -2306,6 +2468,10 @@ class SessionFork:
                 # definition of inheritable checkpoint state. Source-owned run,
                 # publication, receipt, and recall records remain with the parent.
                 strip_source_owned_fork_checkpoint_state(fork_checkpoint)
+                if fork_position_map is not None:
+                    fork_checkpoint = remap_model_positions_in_checkpoint(
+                        fork_checkpoint, position_map=fork_position_map
+                    )
             if not session_request_boundary.fork_checkpoint_is_secret_free(
                 fork_checkpoint,
                 redactor=self._secret_redactor,
@@ -2515,6 +2681,20 @@ class SessionFork:
         source_checkpoint_preflight = await self.session_store.load_checkpoint(source_session.id)
         preflight_checkpoint: dict[str, Any] | None = None
         try:
+            if (
+                source_checkpoint_preflight is not None
+                and _PENDING_INTERRUPTION_CASCADE_CHECKPOINT_KEY in source_checkpoint_preflight
+            ):
+                cascade_state = await self.wait_for_source_interruption_cascade(
+                    source_session.id,
+                    deadline=fork_deadline,
+                )
+                if cascade_state == "none":
+                    if type(source_checkpoint_preflight) is dict:
+                        source_checkpoint_preflight.clear()
+                    source_checkpoint_preflight = await self.session_store.load_checkpoint(
+                        source_session.id
+                    )
             preflight_checkpoint = (
                 None
                 if source_checkpoint_preflight is None
@@ -2544,6 +2724,7 @@ class SessionFork:
                 isolated_workspace,
                 child_session_id=destination_session_id,
                 source_session_id=source_session.id,
+                root_session_id=source_session.invocation.root_session_id,
                 environment_name=environment_name,
             )
             # The durable fact every later binding of the child and its descendants reads.
@@ -2925,6 +3106,7 @@ class SessionFork:
                     events=[copy_event(event) for event in prepared_events],
                     transcript_validator=transcript_validator,
                     operation_initializer=tool_discovery_initializer,
+                    source_ending=None if seed is None else seed.ending,
                     max_controller_forks=(
                         None
                         if verified_controller is None

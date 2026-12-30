@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 import sys
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import replace
@@ -30,6 +31,7 @@ from cayu._validation import (
 from cayu.budgets.billing import BillingIdentity
 from cayu.context.base import (
     ContextPressureEstimate,
+    _model_request_overhead_sha256,
     context_input_coverage,
     copy_context_pressure_estimate,
 )
@@ -48,10 +50,11 @@ from cayu.execution_units import ModelAttemptIdentity, copy_model_attempt_identi
 from cayu.memory.evidence import ContextExposureEvidenceKind, ContextExposureState
 from cayu.messages import ProviderStatePart
 from cayu.providers._credential_boundary import (
-    _merge_provider_cancellation_failures,
     aclosing_provider_stream,
     credential_safe_provider_cancellation,
     detach_credential_safe_provider_cancellation,
+    is_cleanup_only_provider_stream_error,
+    merge_provider_cancellations,
     provider_cancellation_admission_deadline,
     provider_cancellation_failures,
     stream_cleanup_cancelled_after_provider_failure,
@@ -101,6 +104,7 @@ from cayu.runtime._model_completion_delivery import (
     _combine_authoritative_model_failure,
     _combine_post_completion_failures,
     _durable_assistant_step_result,
+    _model_completion_event_with_stream_cleanup_failed,
     _non_turn_model_completion_event,
     _publish_model_completion,
     _take_model_completion_cancellation,
@@ -167,6 +171,8 @@ from cayu.sessions.store import SessionStore
 from cayu.tools.exposure import ResolvedToolExposure, resolved_tool_exposure_authority
 from cayu.tools.gateway import TargetedToolGatewayProjection
 from cayu.vaults.redaction import SecretRedactor
+
+logger = logging.getLogger(__name__)
 
 
 def _provider_failure_proves_no_model_effect(failure: BaseException) -> bool:
@@ -303,6 +309,7 @@ def _model_context_overflow_error_event(
     attempt: int,
     max_attempts: int,
     model_attempt_identity: ModelAttemptIdentity,
+    output_before_failure: bool,
 ) -> Event:
     """Terminalize one dispatched context-overflow attempt without retrying it."""
 
@@ -322,6 +329,7 @@ def _model_context_overflow_error_event(
         environment_name=environment_name,
         payload=_retry_attempt_payload(
             payload,
+            output_before_failure=output_before_failure,
             execution_provider_name=provider_name,
             requested_model=requested_model,
             step=step,
@@ -379,7 +387,7 @@ class LiveModelAttempt:
         retry_policy: RetryPolicy,
         model_attempt_identity: ModelAttemptIdentity,
         transcript_cursor_before_request: int,
-        record_model_completion: Callable[[Event], Event],
+        record_model_completion: Callable[[Event], Awaitable[Event]],
         record_refused_attempt: Callable[[ModelAttemptIdentity], None],
         before_provider_dispatch: Callable[[ModelAttemptIdentity], Awaitable[None]],
         validate_live_model_semantics: Callable[[], None],
@@ -399,12 +407,14 @@ class LiveModelAttempt:
         child_session_notification_binding: ChildSessionNotificationStageBinding | None,
         prepared_model_completion_dispatch: ModelCompletionDispatch | None,
         bound_retry_decision: Callable[[RetryDecision], RetryDecision],
+        stop_on_unpriced_output: bool = False,
         retry_elapsed_s: Callable[[], float] | None = None,
         request_controls: dict[str, Any] | None = None,
     ) -> AsyncIterator[tuple[Event | None, AssistantStepResult | None]]:
         input_coverage = context_input_coverage(
             model_request.messages, transcript_cursor=transcript_cursor_before_request
         )
+        context_overhead_sha256 = _model_request_overhead_sha256(model_request)
         retry_policy = copy_retry_policy(retry_policy)
         if type(deadline_admission) is not ProviderStreamDeadlineAdmission:
             raise TypeError("deadline_admission must be ProviderStreamDeadlineAdmission.")
@@ -628,6 +638,63 @@ class LiveModelAttempt:
         provider_control_error_emitted = False
         provider_effect_observed = False
         post_completion_failure: BaseException | None = None
+        stream_cleanup_failed = False
+
+        def record_post_completion_stream_cleanup_failure() -> None:
+            nonlocal stream_cleanup_failed
+            stream_cleanup_failed = True
+            logger.warning(
+                "Provider stream cleanup failed after model completion: "
+                "session_id=%s provider=%s model_step_id=%s model_attempt_id=%s error_type=%s",
+                session.id,
+                registered_provider.name,
+                model_attempt_identity.model_step_id,
+                model_attempt_identity.model_attempt_id,
+                "ProviderStreamCleanupError",
+            )
+
+        error_recorded = False
+
+        async def record_abandoned_output(
+            snapshot: ProviderOperationSnapshot | None = None,
+        ) -> None:
+            # The caller may leave at the error yield itself. Its cost is already
+            # recorded then, and a completed response has its own final usage.
+            if background_exposure_recovery_pending() and (
+                snapshot is None
+                or snapshot.status
+                not in {
+                    ProviderOperationStatus.FAILED,
+                    ProviderOperationStatus.CANCELLED,
+                    ProviderOperationStatus.EXPIRED,
+                }
+            ):
+                # A reconnectable operation owns its outcome, including a completion
+                # that won cancellation. Discarding it would also prevent reconnect.
+                return
+            if not provider_effect_observed or model_completed or error_recorded:
+                return
+            await self._event_writer.emit(
+                event_with_execution_profile_authority(
+                    Event(
+                        # Cancellation is not a provider failure. The response
+                        # was discarded without final usage and has no retry.
+                        type=EventType.MODEL_ATTEMPT_DISCARDED,
+                        session_id=session.id,
+                        agent_name=registered_agent.spec.name,
+                        environment_name=environment_name,
+                        payload=_retry_attempt_payload(
+                            {"model": model_request.model, "provider": registered_provider.name},
+                            step=step,
+                            attempt=attempt,
+                            max_attempts=max_attempts,
+                            model_attempt_identity=model_attempt_identity,
+                            output_before_failure=True,
+                        ),
+                    ),
+                    execution_profile,
+                )
+            )
 
         def background_exposure_recovery_pending() -> bool:
             return bool(
@@ -890,6 +957,23 @@ class LiveModelAttempt:
                     ModelStreamEventType.HOSTED_TOOL_CALL,
                     ModelStreamEventType.CITATION,
                 }:
+                    # Before the event is saved: recovery replays what is saved, and one that
+                    # can't be used would fail it each time.
+                    output_part = (
+                        _hosted_tool_call_part(
+                            stream_event,
+                            provider_name=registered_provider.name,
+                            model=model_request.model,
+                            model_attempt_identity=model_attempt_identity,
+                        )
+                        if stream_event.type is ModelStreamEventType.HOSTED_TOOL_CALL
+                        else _citation_part(
+                            stream_event,
+                            provider_name=registered_provider.name,
+                            model_attempt_identity=model_attempt_identity,
+                            assistant_parts=assistant_parts,
+                        )
+                    )
                     progress_runtime_event = _model_stream_event_to_runtime_event(
                         stream_event,
                         session=session,
@@ -930,24 +1014,8 @@ class LiveModelAttempt:
                         provider_operation_state = progress.state
                         if progress.replayed:
                             continue
-                    if stream_event.type is ModelStreamEventType.HOSTED_TOOL_CALL:
-                        hosted_part = _hosted_tool_call_part(
-                            stream_event,
-                            provider_name=registered_provider.name,
-                            model=model_request.model,
-                            model_attempt_identity=model_attempt_identity,
-                        )
-                        if hosted_part is not None:
-                            assistant_parts.append(hosted_part)
-                    else:
-                        assistant_parts.append(
-                            _citation_part(
-                                stream_event,
-                                provider_name=registered_provider.name,
-                                model_attempt_identity=model_attempt_identity,
-                                assistant_parts=assistant_parts,
-                            )
-                        )
+                    if output_part is not None:
+                        assistant_parts.append(output_part)
                     emitted_event = (
                         await self._event_writer.emit(progress_runtime_event)
                         if progress_emitted_event is None
@@ -1246,6 +1314,7 @@ class LiveModelAttempt:
                             classification.payload() if classification is not None else None
                         ),
                         context_pressure_estimate=context_pressure_estimate,
+                        context_overhead_sha256=context_overhead_sha256,
                         transcript_cursor_after_completion=(
                             transcript_cursor_before_request
                             + (
@@ -1322,7 +1391,7 @@ class LiveModelAttempt:
                         )
                         yield await self._event_writer.emit(delta_event), None
                     if model_completion_publisher is None:
-                        completion_event = record_model_completion(completion_event)
+                        completion_event = await record_model_completion(completion_event)
                         yield await self._event_writer.emit(completion_event), None
                     if completion_terminal_error is not None:
                         break
@@ -1391,6 +1460,8 @@ class LiveModelAttempt:
                             if isinstance(provider_error, ModelStreamDeadlineError)
                             else RetrySuppression.PROVIDER_OPERATION
                             if provider_operation_state is not None
+                            else RetrySuppression.PROVIDER_EFFECT_OBSERVED
+                            if stop_on_unpriced_output and provider_effect_observed
                             else None
                         ),
                         retryable=(
@@ -1439,6 +1510,7 @@ class LiveModelAttempt:
                                 None if execution_profile is None else execution_profile.fingerprint
                             ),
                             retry_decision=stream_retry_decision,
+                            output_before_failure=provider_effect_observed,
                         )
                         (
                             progress,
@@ -1479,6 +1551,7 @@ class LiveModelAttempt:
                         execution_profile_fingerprint=(
                             None if execution_profile is None else execution_profile.fingerprint
                         ),
+                        output_before_failure=provider_effect_observed,
                         retry_decision=(
                             stream_retry_decision
                             if stream_event.type == ModelStreamEventType.ERROR
@@ -1489,6 +1562,7 @@ class LiveModelAttempt:
                 else:
                     emitted_event = progress_emitted_event
                 if stream_event.type == ModelStreamEventType.ERROR:
+                    error_recorded = True
                     if stream_retry_decision is None:  # pragma: no cover - set above
                         raise AssertionError("Model error lost its retry decision.")
                     failure = ModelAttemptFailed(
@@ -1555,6 +1629,7 @@ class LiveModelAttempt:
                     cancellation_snapshot,
                     ambiguous_suffix="interrupted",
                 )
+                await record_abandoned_output(cancellation_snapshot)
                 raise
             post_completion_failure = exc
         except asyncio.CancelledError as exc:
@@ -1677,6 +1752,7 @@ class LiveModelAttempt:
                     cancellation_snapshot,
                     ambiguous_suffix="cancelled-with-unknown-provider-outcome",
                 )
+                await record_abandoned_output(cancellation_snapshot)
                 raise exc from None
             if caller_cancellation:
                 post_completion_failure = exc
@@ -1688,6 +1764,7 @@ class LiveModelAttempt:
                         ContextExposureEvidenceKind.AMBIGUOUS_TRANSPORT,
                         context_exposure_ref("consumer-abandoned-stream"),
                     )
+                await record_abandoned_output()
                 raise
             post_completion_failure = exc
         except BaseExceptionGroup as exc:
@@ -1740,6 +1817,7 @@ class LiveModelAttempt:
                             automatic_retry_disabled=True,
                             retry_suppression=RetrySuppression.PROVIDER_EFFECT_OBSERVED,
                         ) from exc
+                await record_abandoned_output()
                 raise
             post_completion_failure = exc
         except ModelAttemptFailed as exc:
@@ -1780,10 +1858,21 @@ class LiveModelAttempt:
                     exc,
                     message="Model stream deadline and diagnostic publication both failed.",
                 ) from None
+            cleanup_only_post_completion = (
+                model_completion_publisher is not None
+                and model_completed
+                and is_cleanup_only_provider_stream_error(exc)
+            )
+            if cleanup_only_post_completion:
+                record_post_completion_stream_cleanup_failure()
             provider_failure = None
-            durable_error = extract_durable_value_error(exc)
+            durable_error = (
+                None if cleanup_only_post_completion else extract_durable_value_error(exc)
+            )
             invalid_provider_error = False
-            if isinstance(exc, ModelProviderError) or durable_error is None:
+            if not cleanup_only_post_completion and (
+                isinstance(exc, ModelProviderError) or durable_error is None
+            ):
                 try:
                     provider_failure = copy_provider_exception_control(exc)
                 except DurableValueError as portability_error:
@@ -1923,6 +2012,7 @@ class LiveModelAttempt:
                                         max_attempts=max_attempts,
                                         model_attempt_identity=model_attempt_identity,
                                         decision=durable_stream_failure.retry_decision,
+                                        output_before_failure=provider_effect_observed,
                                     ),
                                 ),
                                 execution_profile,
@@ -1930,7 +2020,9 @@ class LiveModelAttempt:
                         ),
                         None,
                     )
-            else:  # pragma: no cover - every Exception has a control or durable failure
+            elif (
+                not cleanup_only_post_completion
+            ):  # pragma: no cover - every Exception has a control or durable failure
                 raise RuntimeError("Provider exception handling lost its failure state.") from None
         except BaseException as exc:
             if model_completion_publisher is None or not model_completed:
@@ -1953,53 +2045,52 @@ class LiveModelAttempt:
                             provider_events,
                         ).aclose()
                     else:
-                        async with aclosing_provider_stream(provider_events):
+                        async with aclosing_provider_stream(
+                            provider_events,
+                            cancellation_baseline=provider_cancellation_baseline,
+                        ):
                             pass
                 except BaseException as cleanup_failure:
-                    if isinstance(cleanup_failure, asyncio.CancelledError) and (
+                    if (
+                        model_completion_publisher is not None
+                        and model_completed
+                        and active_failure is None
+                        and is_cleanup_only_provider_stream_error(cleanup_failure)
+                    ):
+                        record_post_completion_stream_cleanup_failure()
+                    elif isinstance(cleanup_failure, asyncio.CancelledError) and (
                         model_completion_publisher is None or not model_completed
                     ):
                         raise
-                    primary_failure = (
-                        post_completion_failure
-                        or provider_control_failure
-                        or durable_stream_failure
-                        or active_failure
-                    )
-                    if primary_failure is None or primary_failure is cleanup_failure:
-                        combined_failure = cleanup_failure
-                    elif isinstance(primary_failure, asyncio.CancelledError) and isinstance(
-                        cleanup_failure, asyncio.CancelledError
-                    ):
-                        # Keep cancellation pending through bounded provider
-                        # cleanup, then retain one caller cancellation carrying
-                        # the authenticated diagnostics from both owners.
-                        combined_failure = credential_safe_provider_cancellation(
-                            "Provider operation cancelled",
-                            preserve_empty_artifacts=False,
-                            stream_cleanup_cancelled_after_failure=(
-                                stream_cleanup_cancelled_after_provider_failure(primary_failure)
-                                or stream_cleanup_cancelled_after_provider_failure(cleanup_failure)
-                            ),
-                            native_admission_deadline=(
-                                provider_cancellation_admission_deadline(primary_failure)
-                                or provider_cancellation_admission_deadline(cleanup_failure)
-                            ),
-                            provider_cancellation_failures=_merge_provider_cancellation_failures(
-                                provider_cancellation_failures(primary_failure),
-                                provider_cancellation_failures(cleanup_failure),
-                            ),
-                        )
                     else:
-                        combined_failure = _combine_post_completion_failures(
-                            primary_failure, cleanup_failure
+                        primary_failure = (
+                            post_completion_failure
+                            or provider_control_failure
+                            or durable_stream_failure
+                            or active_failure
                         )
-                    if background_dispatch_invoked and model_completed:
-                        post_completion_failure = combined_failure
-                    elif model_completion_publisher is None or not model_completed:
-                        raise combined_failure from None
-                    else:
-                        post_completion_failure = combined_failure
+                        if primary_failure is None or primary_failure is cleanup_failure:
+                            combined_failure = cleanup_failure
+                        elif (
+                            type(primary_failure) is asyncio.CancelledError
+                            and type(cleanup_failure) is asyncio.CancelledError
+                        ):
+                            # Keep cancellation pending through bounded provider
+                            # cleanup, then retain one caller cancellation carrying
+                            # the authenticated diagnostics from both owners.
+                            combined_failure = merge_provider_cancellations(
+                                primary_failure, cleanup_failure
+                            )
+                        else:
+                            combined_failure = _combine_post_completion_failures(
+                                primary_failure, cleanup_failure
+                            )
+                        if background_dispatch_invoked and model_completed:
+                            post_completion_failure = combined_failure
+                        elif model_completion_publisher is None or not model_completed:
+                            raise combined_failure from None
+                        else:
+                            post_completion_failure = combined_failure
 
         if (
             not model_completed
@@ -2171,7 +2262,11 @@ class LiveModelAttempt:
                     transcript_cursor=completion_dispatch.stage.source_transcript_cursor,
                 )
             )
-            publication_event = record_model_completion(publication_event)
+            if stream_cleanup_failed:
+                publication_event = _model_completion_event_with_stream_cleanup_failed(
+                    publication_event
+                )
+            publication_event = await record_model_completion(publication_event)
             publication_request = ModelCompletionPublicationRequest(
                 dispatch=completion_dispatch,
                 assistant_step_result=durable_step_result,
@@ -2236,6 +2331,7 @@ class LiveModelAttempt:
                     event_with_execution_profile_authority(
                         _model_context_overflow_error_event(
                             provider_control_failure,
+                            output_before_failure=provider_effect_observed and not model_completed,
                             session=session,
                             provider_name=registered_provider.name,
                             requested_model=model_request.model,

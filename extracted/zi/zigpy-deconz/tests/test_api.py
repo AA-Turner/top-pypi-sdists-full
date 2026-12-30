@@ -4,23 +4,16 @@ import asyncio
 import collections
 import inspect
 import logging
-import sys
+from unittest.mock import AsyncMock, MagicMock, call, patch
 
 import pytest
 import zigpy.config
 import zigpy.types as zigpy_t
 import zigpy.zgp
 
-if sys.version_info[:2] < (3, 11):
-    from async_timeout import timeout as asyncio_timeout
-else:
-    from asyncio import timeout as asyncio_timeout
-
 from zigpy_deconz import api as deconz_api, types as t, uart
 import zigpy_deconz.exception
 import zigpy_deconz.zigbee.application
-
-from .async_mock import AsyncMock, MagicMock, call, patch
 
 DEVICE_CONFIG = {zigpy.config.CONF_DEVICE_PATH: "/dev/null"}
 
@@ -194,12 +187,30 @@ async def test_connect_failure(api, mock_command_rsp):
         nonlocal transport
         transport = api._uart._transport
 
-        raise asyncio.TimeoutError()
+        raise TimeoutError()
 
     with patch.object(api, "version", side_effect=mock_version):
         # We connect but fail to probe
         with pytest.raises(asyncio.TimeoutError):
             await api.connect()
+
+    assert api._uart is None
+    assert len(transport.close.mock_calls) == 1
+
+
+async def test_connect_cancelled(api):
+    # The radio never responds
+    with patch.object(api, "version", side_effect=asyncio.Event().wait):
+        task = asyncio.create_task(api.connect())
+
+        while api._uart is None:
+            await asyncio.sleep(0)
+
+        transport = api._uart._transport
+        task.cancel()
+
+        with pytest.raises(asyncio.CancelledError):
+            await task
 
     assert api._uart is None
     assert len(transport.close.mock_calls) == 1
@@ -710,7 +721,7 @@ async def test_aps_data_request_relays(relays, api, mock_command_rsp):
             aps_payload=b"aps payload",
         )
 
-        assert "has non-trailing optional argument" in str(exc.value)
+    assert "has non-trailing optional argument" in str(exc.value)
 
 
 async def test_aps_data_request_retries_failure(api, mock_command_rsp):
@@ -746,6 +757,7 @@ async def test_aps_data_request_retries_failure(api, mock_command_rsp):
     assert len(mock_rsp.mock_calls) == 1
 
 
+@patch.object(deconz_api, "COMMAND_TIMEOUT", 0.1)
 async def test_aps_data_request_locking(caplog, api, mock_command_rsp):
     await api.connect()
 
@@ -799,6 +811,332 @@ async def test_aps_data_request_locking(caplog, api, mock_command_rsp):
     assert len(mock_rsp.mock_calls) == 1
 
 
+@pytest.mark.parametrize("close_fails", [False, True])
+async def test_aps_data_request_waiting_for_free_slots_disconnect(
+    api, mock_command_rsp, close_fails
+):
+    await api.connect()
+
+    # No free slots
+    send_network_state(api, device_state=deconz_api.DeviceStateFlags.APSDE_DATA_CONFIRM)
+
+    await asyncio.sleep(0.1)
+
+    sends = [
+        asyncio.create_task(
+            api.aps_data_request(
+                req_id=req_id,
+                dst_addr_ep=t.DeconzAddressEndpoint.deserialize(b"\x02\xaa\x55\x01")[0],
+                profile=0x0104,
+                cluster=0x0007,
+                src_ep=1,
+                aps_payload=b"aps payload",
+            )
+        )
+        for req_id in range(3)
+    ]
+
+    await asyncio.sleep(0.1)
+    assert not any(send.done() for send in sends)
+
+    # The connection goes away before the firmware reports free slots again
+    if close_fails:
+        api._uart.disconnect = AsyncMock(side_effect=RuntimeError("close failed"))
+
+        with pytest.raises(RuntimeError):
+            await api.disconnect()
+    else:
+        await api.disconnect()
+
+    # The waiting requests fail instead of waiting forever
+    for send in sends:
+        with pytest.raises(zigpy_deconz.exception.CommandError):
+            async with asyncio.timeout(1):
+                await send
+
+
+async def test_aps_data_request_no_free_slots_during_disconnect(api):
+    """Test that a state change received last does not keep requests waiting."""
+    await api.connect()
+
+    no_free_slots = deconz_api.DeviceState(
+        network_state=deconz_api.NetworkState2.CONNECTED,
+        device_state=deconz_api.DeviceStateFlags(0),
+    )
+    api._handle_device_state_changed(
+        status=deconz_api.Status.SUCCESS, device_state=no_free_slots
+    )
+
+    sends = [
+        asyncio.create_task(
+            api.aps_data_request(
+                req_id=req_id,
+                dst_addr_ep=t.DeconzAddressEndpoint.deserialize(b"\x02\xaa\x55\x01")[0],
+                profile=0x0104,
+                cluster=0x0007,
+                src_ep=1,
+                aps_payload=b"aps payload",
+            )
+        )
+        for req_id in range(3)
+    ]
+    await asyncio.sleep(0.1)
+
+    async def disconnect():
+        # `data_received` handles state changes in the next step of the event loop
+        asyncio.get_running_loop().call_soon(
+            lambda: api._handle_device_state_changed(
+                status=deconz_api.Status.SUCCESS, device_state=no_free_slots
+            )
+        )
+
+    api._uart.disconnect = disconnect
+    await api.disconnect()
+
+    for send in sends:
+        with pytest.raises(zigpy_deconz.exception.CommandError):
+            async with asyncio.timeout(1):
+                await send
+
+
+async def test_aps_data_request_waiting_requests_sent_one_by_one(api, mock_command_rsp):
+    """Test that a single freed slot does not release every waiting request."""
+    await api.connect()
+
+    # The firmware has no free slots left after every request
+    mock_rsp = mock_command_rsp(
+        command_id=deconz_api.CommandId.aps_data_request,
+        params={},
+        rsp={
+            "status": deconz_api.Status.SUCCESS,
+            "frame_length": t.uint16_t(9),
+            "payload_length": t.uint16_t(2),
+            "device_state": deconz_api.DeviceState(
+                network_state=deconz_api.NetworkState2.CONNECTED,
+                device_state=deconz_api.DeviceStateFlags(0),
+            ),
+            "request_id": t.uint8_t(0x00),
+        },
+    )
+
+    send_network_state(api, device_state=deconz_api.DeviceStateFlags(0))
+    await asyncio.sleep(0.1)
+
+    sends = [
+        asyncio.create_task(
+            api.aps_data_request(
+                req_id=req_id,
+                dst_addr_ep=t.DeconzAddressEndpoint.deserialize(b"\x02\xaa\x55\x01")[0],
+                profile=0x0104,
+                cluster=0x0007,
+                src_ep=1,
+                aps_payload=b"aps payload",
+            )
+        )
+        for req_id in range(3)
+    ]
+
+    await asyncio.sleep(0.1)
+    assert len(mock_rsp.mock_calls) == 0
+
+    for num_sent in range(1, 3 + 1):
+        send_network_state(
+            api,
+            device_state=deconz_api.DeviceStateFlags.APSDE_DATA_REQUEST_FREE_SLOTS_AVAILABLE,
+        )
+        await asyncio.sleep(0.1)
+        assert len(mock_rsp.mock_calls) == num_sent
+
+    await asyncio.gather(*sends)
+
+
+async def test_aps_data_request_cancelled_before_response(api, mock_command_rsp):
+    """Test that the response to a cancelled request still updates the free slots."""
+    await api.connect()
+
+    # The first request takes the only free slot
+    mock_rsp = mock_command_rsp(
+        command_id=deconz_api.CommandId.aps_data_request,
+        params={},
+        rsp={
+            "status": deconz_api.Status.SUCCESS,
+            "frame_length": t.uint16_t(9),
+            "payload_length": t.uint16_t(2),
+            "device_state": deconz_api.DeviceState(
+                network_state=deconz_api.NetworkState2.CONNECTED,
+                device_state=deconz_api.DeviceStateFlags(0),
+            ),
+            "request_id": t.uint8_t(0x00),
+        },
+    )
+
+    def send_request(req_id):
+        return asyncio.create_task(
+            api.aps_data_request(
+                req_id=req_id,
+                dst_addr_ep=t.DeconzAddressEndpoint.deserialize(b"\x02\xaa\x55\x01")[0],
+                profile=0x0104,
+                cluster=0x0007,
+                src_ep=1,
+                aps_payload=b"aps payload",
+            )
+        )
+
+    # Cancel it after it was sent, before the response is received
+    data_received = api.data_received
+
+    def delayed_data_received(data):
+        asyncio.get_running_loop().call_later(0.05, data_received, data)
+
+    with patch.object(api, "data_received", side_effect=delayed_data_received):
+        cancelled = send_request(0)
+        await asyncio.sleep(0.01)
+        assert len(mock_rsp.mock_calls) == 1
+
+        cancelled.cancel()
+
+        with pytest.raises(asyncio.CancelledError):
+            await cancelled
+
+    await asyncio.sleep(0.1)
+
+    # The next request waits until the firmware reports a free slot
+    send = send_request(1)
+    await asyncio.sleep(0.1)
+    assert len(mock_rsp.mock_calls) == 1
+
+    send_network_state(
+        api,
+        device_state=deconz_api.DeviceStateFlags.APSDE_DATA_REQUEST_FREE_SLOTS_AVAILABLE,
+    )
+    await send
+    assert len(mock_rsp.mock_calls) == 2
+
+
+async def test_aps_data_request_busy_updates_free_slots(api, mock_command_rsp):
+    """Test that requests wait after one was rejected because no slots are free."""
+    await api.connect()
+
+    # The last slot was used up after the firmware reported it as free
+    rsp = {
+        "status": deconz_api.Status.BUSY,
+        "frame_length": t.uint16_t(9),
+        "payload_length": t.uint16_t(2),
+        "device_state": deconz_api.DeviceState(
+            network_state=deconz_api.NetworkState2.CONNECTED,
+            device_state=deconz_api.DeviceStateFlags(0),
+        ),
+        "request_id": t.uint8_t(0x00),
+    }
+    mock_rsp = mock_command_rsp(
+        command_id=deconz_api.CommandId.aps_data_request, params={}, rsp=rsp
+    )
+
+    send_network_state(
+        api,
+        device_state=deconz_api.DeviceStateFlags.APSDE_DATA_REQUEST_FREE_SLOTS_AVAILABLE,
+    )
+    await asyncio.sleep(0.1)
+
+    sends = [
+        asyncio.create_task(
+            api.aps_data_request(
+                req_id=req_id,
+                dst_addr_ep=t.DeconzAddressEndpoint.deserialize(b"\x02\xaa\x55\x01")[0],
+                profile=0x0104,
+                cluster=0x0007,
+                src_ep=1,
+                aps_payload=b"aps payload",
+            )
+        )
+        for req_id in range(3)
+    ]
+
+    await asyncio.sleep(0.1)
+
+    # Only the first request is rejected, the others wait for a free slot
+    assert len(mock_rsp.mock_calls) == 1
+
+    with pytest.raises(zigpy_deconz.exception.CommandError) as exc:
+        await sends[0]
+
+    assert exc.value.status == deconz_api.Status.BUSY
+    assert not sends[1].done()
+    assert not sends[2].done()
+
+    rsp["status"] = deconz_api.Status.SUCCESS
+    rsp["device_state"] = deconz_api.DeviceState(
+        network_state=deconz_api.NetworkState2.CONNECTED,
+        device_state=deconz_api.DeviceStateFlags.APSDE_DATA_REQUEST_FREE_SLOTS_AVAILABLE,
+    )
+    send_network_state(
+        api,
+        device_state=deconz_api.DeviceStateFlags.APSDE_DATA_REQUEST_FREE_SLOTS_AVAILABLE,
+    )
+
+    await asyncio.gather(*sends[1:])
+    assert len(mock_rsp.mock_calls) == 3
+
+
+@pytest.mark.parametrize(
+    ("status", "device_state"),
+    [
+        # The response can end before the device state
+        (deconz_api.Status.BUSY, None),
+        (
+            deconz_api.Status.NO_NETWORK,
+            deconz_api.DeviceState(
+                network_state=deconz_api.NetworkState2.OFFLINE,
+                device_state=deconz_api.DeviceStateFlags(0),
+            ),
+        ),
+    ],
+)
+async def test_aps_data_request_errors_keep_free_slots(
+    api, mock_command_rsp, caplog, status, device_state
+):
+    """Test that requests do not wait after an error that isn't about free slots."""
+    await api.connect()
+
+    mock_rsp = mock_command_rsp(
+        command_id=deconz_api.CommandId.aps_data_request,
+        params={},
+        rsp={
+            "status": status,
+            "frame_length": t.uint16_t(7 if device_state is None else 9),
+            "payload_length": t.uint16_t(0 if device_state is None else 2),
+            "device_state": device_state,
+            "request_id": t.uint8_t(0x00),
+        },
+    )
+
+    send_network_state(
+        api,
+        device_state=deconz_api.DeviceStateFlags.APSDE_DATA_REQUEST_FREE_SLOTS_AVAILABLE,
+    )
+    await asyncio.sleep(0.1)
+
+    for num_sent in range(1, 2 + 1):
+        with pytest.raises(zigpy_deconz.exception.CommandError) as exc:
+            async with asyncio.timeout(1):
+                await api.aps_data_request(
+                    req_id=0x00,
+                    dst_addr_ep=t.DeconzAddressEndpoint.deserialize(
+                        b"\x02\xaa\x55\x01"
+                    )[0],
+                    profile=0x0104,
+                    cluster=0x0007,
+                    src_ep=1,
+                    aps_payload=b"aps payload",
+                )
+
+        assert exc.value.status == status
+        assert len(mock_rsp.mock_calls) == num_sent
+        await asyncio.sleep(0.1)
+
+    assert "AttributeError" not in caplog.text
+
+
 async def test_connection_lost(api):
     await api.connect()
 
@@ -822,6 +1160,31 @@ async def test_unknown_command(api, caplog):
         "Unknown command received: Command(command_id=<CommandId.undefined_0xff: 255>,"
         " seq=170, payload=b'\\xbb')"
     ) in caplog.text
+
+
+@pytest.mark.parametrize(
+    "frame",
+    [
+        # Beacon, serial protocol 1.22 section 7.4.5
+        "1F 01 00 0E 00 07 00 00 00 62 1A 0F 86 00",
+        # Log message
+        "22 01 00 0E 00 07 00 43 6F 6E 42 65 65 0A",
+    ],
+)
+async def test_firmware_messages(api, caplog, frame):
+    """Beacons and log messages are neither unknown commands nor responses."""
+    await api.connect()
+
+    waiting = asyncio.get_running_loop().create_future()
+    api._awaiting[1][deconz_api.CommandId.version].append(waiting)
+
+    with caplog.at_level(logging.DEBUG):
+        api.data_received(bytes.fromhex(frame))
+
+    assert "Ignoring firmware message" in caplog.text
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+    assert not api._mismatched_response_timers
+    assert not waiting.done()
 
 
 async def test_bad_command_parsing(api, caplog):
@@ -976,6 +1339,112 @@ async def test_data_poller(api, mock_command_rsp):
     assert task.done()
 
 
+@pytest.mark.parametrize("still_queued", [True, False])
+async def test_data_poller_failed_poll(api, mock_command_rsp, still_queued):
+    """Test that the device state is read again after a data poll fails."""
+    flags = deconz_api.DeviceStateFlags
+    polls = []
+
+    await api.connect()
+
+    device_state = flags.APSDE_DATA_REQUEST_FREE_SLOTS_AVAILABLE
+    if still_queued:
+        device_state |= flags.APSDE_DATA_INDICATION
+
+    mock_command_rsp(
+        command_id=deconz_api.CommandId.device_state,
+        params={},
+        rsp={
+            "status": deconz_api.Status.SUCCESS,
+            "frame_length": t.uint16_t(8),
+            "device_state": deconz_api.DeviceState(
+                network_state=deconz_api.NetworkState2.CONNECTED,
+                device_state=device_state,
+            ),
+            "reserved1": t.uint8_t(0),
+            "reserved2": t.uint8_t(0),
+        },
+        replace=True,
+    )
+
+    src_addr = t.DeconzAddress()
+    src_addr.address_mode = t.AddressMode.NWK
+    src_addr.address = t.NWK(0xE695)
+
+    dst_addr = t.DeconzAddress()
+    dst_addr.address_mode = t.AddressMode.NWK
+    dst_addr.address = t.NWK(0x0000)
+
+    mock_command_rsp(
+        command_id=deconz_api.CommandId.aps_data_indication,
+        params={},
+        rsp={
+            "status": deconz_api.Status.SUCCESS,
+            "frame_length": t.uint16_t(33),
+            "payload_length": t.uint16_t(26),
+            "device_state": deconz_api.DeviceState(
+                network_state=deconz_api.NetworkState2.CONNECTED,
+                device_state=flags.APSDE_DATA_REQUEST_FREE_SLOTS_AVAILABLE,
+            ),
+            "dst_addr": dst_addr,
+            "dst_ep": t.uint8_t(1),
+            "src_addr": src_addr,
+            "src_ep": t.uint8_t(1),
+            "profile_id": t.uint16_t(260),
+            "cluster_id": t.uint16_t(0x0006),
+            "asdu": t.LongOctetString(b"\x01\x01\x01"),
+            "reserved1": t.uint8_t(0),
+            "reserved2": t.uint8_t(0),
+            "lqi": t.uint8_t(255),
+            "reserved3": t.uint8_t(0),
+            "reserved4": t.uint8_t(0),
+            "reserved5": t.uint8_t(0),
+            "reserved6": t.uint8_t(0),
+            "rssi": t.int8s(-49),
+        },
+    )
+
+    respond = api._uart.send.side_effect
+
+    def send(data):
+        command, _ = deconz_api.Command.deserialize(data)
+
+        if command.command_id == deconz_api.CommandId.aps_data_indication:
+            polls.append(command)
+
+            # The first poll gets no response
+            if len(polls) == 1:
+                return
+
+        respond(data)
+
+    api._uart.send.side_effect = send
+
+    async with asyncio.timeout(5):
+        # The firmware reports the frame once, while it has no free slots
+        with patch.object(deconz_api, "COMMAND_TIMEOUT", 0.1):
+            send_network_state(api, device_state=flags.APSDE_DATA_INDICATION)
+
+            while not polls:
+                await asyncio.sleep(0.01)
+
+        assert not api._free_slots_available_event.is_set()
+
+        # The poller is restarted after a second
+        await api._free_slots_available_event.wait()
+
+        while still_queued and not api._app.packet_received.called:
+            await asyncio.sleep(0.01)
+
+    await asyncio.sleep(0.05)
+
+    # The frame is only polled again if the firmware still has it
+    assert len(polls) == (2 if still_queued else 1)
+    assert api._app.packet_received.call_count == (1 if still_queued else 0)
+
+    await api.disconnect()
+
+
 async def test_get_device_state(api, mock_command_rsp):
     await api.connect()
 
@@ -1034,7 +1503,7 @@ async def test_add_neighbour(api, mock_command_rsp):
 
 async def test_add_neighbour_conbee3_success(api):
     api._command = AsyncMock(wraps=api._command)
-    api._uart = AsyncMock()
+    api._uart = MagicMock()
 
     # Simulate a good but invalid response from the Conbee III
     asyncio.get_running_loop().call_later(
@@ -1063,7 +1532,7 @@ async def test_add_neighbour_conbee3_success(api):
 
 async def test_add_neighbour_conbee3_failure(api):
     api._command = AsyncMock(wraps=api._command)
-    api._uart = AsyncMock()
+    api._uart = MagicMock()
 
     # Simulate a bad response from the Conbee III
     asyncio.get_running_loop().call_later(
@@ -1154,7 +1623,7 @@ async def test_firmware_responding_with_wrong_type_with_correct_seq(
 
     with caplog.at_level(logging.DEBUG), pytest.raises(asyncio.TimeoutError):
         # We wait beyond 500ms to make sure it triggers
-        async with asyncio_timeout(0.6):
+        async with asyncio.timeout(0.6):
             await api.send_command(deconz_api.CommandId.aps_data_confirm)
 
     assert (
@@ -1217,7 +1686,7 @@ async def test_firmware_responding_with_wrong_type_with_correct_seq_eventual_res
             ).serialize(),
         )
 
-        async with asyncio_timeout(0.2):
+        async with asyncio.timeout(0.2):
             rsp = await api.send_command(deconz_api.CommandId.aps_data_confirm)
 
     assert rsp["request_id"] == 16
@@ -1240,3 +1709,142 @@ def test_get_command_priority(api):
             deconz_api.Command(command_id=deconz_api.CommandId.aps_data_request)
         )
     )
+
+
+@pytest.mark.parametrize(
+    ("command_id", "kwargs", "request_hex", "response_hex", "expected"),
+    [
+        (
+            deconz_api.CommandId.aps_data_request,
+            {
+                "request_id": 44,
+                "flags": t.DeconzSendDataFlags.NONE,
+                "dst": t.DeconzAddressEndpoint.deserialize(b"\x02\xc3\xe9\x03")[0],
+                "profile_id": 260,
+                "cluster_id": 6,
+                "src_ep": 1,
+                "asdu": b"\x00,\x00\x00\x00",
+                "tx_options": t.DeconzTransmitOptions.USE_NWK_KEY_SECURITY,
+                "radius": 0,
+            },
+            "1221001b0014002c0002c3e90304010600010500002c0000000200",
+            "12210009000200222c",
+            {
+                "device_state": deconz_api.DeviceState(
+                    network_state=deconz_api.NetworkState2.CONNECTED,
+                    device_state=(
+                        deconz_api.DeviceStateFlags.APSDE_DATA_REQUEST_FREE_SLOTS_AVAILABLE
+                    ),
+                ),
+                "request_id": 44,
+            },
+        ),
+        (
+            deconz_api.CommandId.aps_data_confirm,
+            {},
+            "04240007000000",
+            # Only the status is changed, to tell it from the reserved bytes
+            "04240013000c00262c02c3e90301a700000000",
+            {
+                "device_state": deconz_api.DeviceState(
+                    network_state=deconz_api.NetworkState2.CONNECTED,
+                    device_state=(
+                        deconz_api.DeviceStateFlags.APSDE_DATA_CONFIRM
+                        | deconz_api.DeviceStateFlags.APSDE_DATA_REQUEST_FREE_SLOTS_AVAILABLE
+                    ),
+                ),
+                "request_id": 44,
+                "dst_addr": t.DeconzAddressEndpoint.deserialize(b"\x02\xc3\xe9\x03")[0],
+                "src_ep": 1,
+                "confirm_status": deconz_api.TXStatus(0xA7),  # APS_NO_ACK
+            },
+        ),
+        (
+            deconz_api.CommandId.aps_data_indication,
+            {"flags": t.DataIndicationFlags.Always_Use_NWK_Source_Addr},
+            "1764000800010001",
+            # Only the source endpoint is changed, to tell it from the destination's
+            (
+                "1764002b0024002a02000001025b5502040100ef0d0009c50200276d0200040000000000"
+                "afff08008b02d6"
+            ),
+            {
+                "device_state": deconz_api.DeviceState(
+                    network_state=deconz_api.NetworkState2.CONNECTED,
+                    device_state=(
+                        deconz_api.DeviceStateFlags.APSDE_DATA_INDICATION
+                        | deconz_api.DeviceStateFlags.APSDE_DATA_REQUEST_FREE_SLOTS_AVAILABLE
+                    ),
+                ),
+                "dst_addr": t.DeconzAddress.deserialize(b"\x02\x00\x00")[0],
+                "dst_ep": 1,
+                "src_addr": t.DeconzAddress.deserialize(b"\x02\x5b\x55")[0],
+                "src_ep": 2,
+                "profile_id": 260,
+                "cluster_id": 0xEF00,
+                "asdu": bytes.fromhex("09c50200276d02000400000000"),
+                "lqi": 255,
+                "rssi": -42,
+            },
+        ),
+    ],
+)
+async def test_wire_format(
+    api, gateway, command_id, kwargs, request_hex, response_hex, expected
+):
+    """Commands match the bytes seen on the wire."""
+    await api.connect()
+
+    request = bytes.fromhex(request_hex)
+    api._seq = request[1]
+    gateway.send = MagicMock(
+        side_effect=lambda _: asyncio.get_running_loop().call_soon(
+            api.data_received, bytes.fromhex(response_hex)
+        )
+    )
+
+    rsp = await api._command(command_id, **kwargs)
+
+    assert gateway.send.mock_calls[0] == call(request)
+    assert {k: rsp[k] for k in expected} == expected
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "request_hex"),
+    [
+        ({}, "1221001b0014002c0002c3e90304010600010500002c0000000200"),
+        # The relays flag is set and the relays are appended
+        (
+            {
+                "relays": [0x1234, 0x5678],
+                "tx_options": (
+                    t.DeconzTransmitOptions.USE_NWK_KEY_SECURITY
+                    | t.DeconzTransmitOptions.USE_APS_ACKS
+                ),
+                "radius": 30,
+            },
+            "122100200019002c0202c3e90304010600010500002c000000061e0234127856",
+        ),
+    ],
+)
+async def test_wire_format_aps_data_request(api, gateway, kwargs, request_hex):
+    await api.connect()
+
+    api._seq = 0x21
+    gateway.send = MagicMock(
+        side_effect=lambda _: asyncio.get_running_loop().call_soon(
+            api.data_received, bytes.fromhex("12210009000200222c")
+        )
+    )
+
+    await api.aps_data_request(
+        req_id=44,
+        dst_addr_ep=t.DeconzAddressEndpoint.deserialize(b"\x02\xc3\xe9\x03")[0],
+        profile=260,
+        cluster=6,
+        src_ep=1,
+        aps_payload=b"\x00,\x00\x00\x00",
+        **kwargs,
+    )
+
+    assert gateway.send.mock_calls[0] == call(bytes.fromhex(request_hex))

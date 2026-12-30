@@ -40,12 +40,19 @@ from typing import Any
 
 import yaml
 
-from methodology_framework.build_playbook import find_unreplaced, substitute
+from methodology_framework.build_playbook import (
+    BindingConfigError,
+    extract_test_story_config,
+    find_unreplaced,
+    substitute,
+)
 from methodology_framework.flywheel_skeleton import (
     BINARY_DESTINATIONS,
     CONSUMER_WORKFLOW_DESTINATIONS,
     MANIFEST_PATH,
     SEED_TEMPLATE_MAP,
+    STORY_PR_SUITE_PATH,
+    STORY_PR_SUITE_TEMPLATE,
     TEMPLATE_MAP,
     WRAPPER_DESTINATIONS,
     build_manifest,
@@ -57,6 +64,7 @@ from methodology_framework.flywheel_workflow_refs import (
     stamp_action_version,
     stamp_workflow_version,
 )
+from methodology_framework.pr_suite_selector import STORY_PR_TEST_SUITE_CHECK_NAME
 from methodology_framework.router_skill import render_router_skill, write_router_skill
 
 MATERIALIZER_VERSION = "0.4.0"
@@ -420,6 +428,37 @@ def _render_playbook_bindings(
     )
 
 
+def _suite_lane_pin(bindings: dict[str, Any]) -> str | None:
+    if "RUNWAY_SUITE_LANE" not in bindings:
+        return None
+    # Validate the pin independently: a missing pin must still produce a workflow
+    # so the PR check can report a run-mode configuration error.
+    config = extract_test_story_config(
+        yaml.safe_dump({"RUNWAY_SUITE_LANE": bindings["RUNWAY_SUITE_LANE"]})
+    )
+    lane = config.runway_suite_lane
+    if lane is not None and "${{" in lane:
+        raise BindingConfigError("RUNWAY_SUITE_LANE must be a literal workflow reference")
+    return lane
+
+
+def _render_story_pr_suite(package_version: str, lane: str | None) -> str:
+    template = _read_template(STORY_PR_SUITE_TEMPLATE)
+    before, _, tail = template.partition("  # BEGIN RUNWAY JOB\n")
+    runway_job, _, after = tail.partition("  # END RUNWAY JOB\n")
+    content = before + (runway_job if lane else "") + after
+    return substitute(
+        re.sub(r'"\{\{([A-Z_]+)\}\}"', r"{{\1}}", content),
+        {
+            "SUITE_CHECK_NAME": json.dumps(STORY_PR_TEST_SUITE_CHECK_NAME),
+            "FLYWHEEL_PACKAGE_VERSION": json.dumps(_validate_package_version(package_version)),
+            "RUNWAY_SUITE_LANE": json.dumps(lane or ""),
+            "SUITE_NEEDS": "[select, runway]" if lane else "[select]",
+            "SUITE_LANE_RESULT": "${{ needs.runway.result }}" if lane else '""',
+        },
+    )
+
+
 def materialize(
     *,
     repo_root: Path,
@@ -461,6 +500,14 @@ def materialize(
         "STORY_PATH_PATTERN": story_path_pattern,
         "CONFIG_DOC_PATH": config_doc_path,
     }
+    bindings_path = root / ".flywheel" / "playbook-bindings.yml"
+    existing_bindings = (
+        bindings_path.read_text(encoding="utf-8") if bindings_path.is_file() else None
+    )
+    bindings_content = _render_playbook_bindings(bindings, existing_bindings, path=bindings_path)
+    suite_workflow = _render_story_pr_suite(
+        validated_pkg_version, _suite_lane_pin(yaml.safe_load(bindings_content))
+    )
 
     written: list[str] = []
 
@@ -477,12 +524,14 @@ def materialize(
             written.append(dest_rel)
             continue
 
-        content = _read_template(source_parts)
+        content = (
+            suite_workflow if dest_rel == STORY_PR_SUITE_PATH else _read_template(source_parts)
+        )
 
         if dest_rel in WRAPPER_DESTINATIONS:
             content = stamp_workflow_version(content, normalized_version)
 
-        if dest_rel in CONSUMER_WORKFLOW_DESTINATIONS:
+        if dest_rel in CONSUMER_WORKFLOW_DESTINATIONS and dest_rel != STORY_PR_SUITE_PATH:
             content = substitute(content, bindings)
             content = stamp_action_version(content, normalized_version)
             unreplaced = find_unreplaced(content)
@@ -502,11 +551,6 @@ def materialize(
     written.append(".flywheel/version")
 
     # .flywheel/playbook-bindings.yml
-    bindings_path = root / ".flywheel" / "playbook-bindings.yml"
-    existing_bindings = (
-        bindings_path.read_text(encoding="utf-8") if bindings_path.is_file() else None
-    )
-    bindings_content = _render_playbook_bindings(bindings, existing_bindings, path=bindings_path)
     bindings_path.write_text(bindings_content, encoding="utf-8", newline="\n")
     written.append(".flywheel/playbook-bindings.yml")
 

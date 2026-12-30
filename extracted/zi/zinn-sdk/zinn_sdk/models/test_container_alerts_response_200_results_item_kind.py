@@ -2,7 +2,6 @@ from enum import StrEnum
 
 
 class TestContainerAlertsResponse200ResultsItemKind(StrEnum):
-    DISCORD = "discord"
     SLACK = "slack"
     TELEGRAM = "telegram"
     WEBHOOK = "webhook"

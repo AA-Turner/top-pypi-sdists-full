@@ -15,6 +15,7 @@ from shipmill.domain.gate.change_check import Changes
 from shipmill.domain.gate.watch_row import WatchRow as Finding
 from shipmill.reconcile.state_read import StateRead, WatchState
 
+from . import own_log
 from . import watch_out as watch
 from .test_sweep_reads import printed, upgrade_host
 from .test_watch_tiers import FAKE_GH, HEAD, NOW, known, pr
@@ -134,14 +135,14 @@ def test_s148_11_a_refused_read_is_a_failed_read_with_its_exit_code_not_the_gate
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_s148_13_the_rule_is_recorded_in_two_places_and_the_310_rule_holds_the_shims_alone() -> None:
-    decisions = (ROOT / "docs" / "decisions.md").read_text(encoding="utf-8")
+def test_s148_13_the_rule_is_recorded_in_two_places_and_the_310_rule_holds_the_guard_and_command_alone() -> None:
+    decisions = own_log.text()
     assert "## D-185: A skill script holds no logic" in decisions
     model = (ROOT / "docs" / "state-model.md").read_text(encoding="utf-8")
     assert "Where a rule lives is one of two places (D-185): **code**" in model and "or **prose**" in model
     assert "**script**" not in model
     claude = (ROOT / "CLAUDE.md").read_text(encoding="utf-8")
-    assert "A skill script is a guard and a shim alone" in claude
+    assert "A skill script is a guard and a command alone" in claude
     assert "only those\n  few lines must stay Python 3.10 compatible" in claude
     assert "Skill scripts run with `uv run --no-project python`" not in claude
 

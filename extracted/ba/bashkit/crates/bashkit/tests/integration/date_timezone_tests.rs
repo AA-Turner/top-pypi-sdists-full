@@ -298,3 +298,156 @@ async fn weekday_midnight_observes_dst_rules() {
     assert_eq!(result.exit_code, 1);
     assert!(result.stdout.is_empty());
 }
+
+/// A compiled zone file (RFC 8536) with one offset, seven hours east of UTC.
+fn host_zone_file() -> Vec<u8> {
+    let mut block = b"TZif2".to_vec();
+    block.extend([0; 15]);
+    for count in [0u32, 0, 0, 0, 1, 5] {
+        block.extend(count.to_be_bytes());
+    }
+    block.extend((7 * 3600i32).to_be_bytes());
+    block.extend(b"\0\0HOST\0");
+    [&block[..], &block, b"\nHOST-7\n"].concat()
+}
+
+/// THREAT[TM-INF-018]: named zones come from the data in the binary, whatever
+/// zoneinfo the host has. In a child process, because `TZDIR` belongs to the
+/// whole process.
+#[test]
+fn host_zoneinfo_is_never_read() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("Europe")).unwrap();
+    for name in ["Europe/Berlin", "Europe/Host_Only"] {
+        std::fs::write(dir.path().join(name), host_zone_file()).unwrap();
+    }
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "--nocapture"])
+        .arg("date_timezone_tests::host_zoneinfo_is_never_read_child")
+        .env("TZDIR", dir.path())
+        .env("TZ", "Europe/Host_Only")
+        .env("BASHKIT_DATE_TZDIR_CHILD", "1")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains("1 passed"),
+        "{stdout}{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[tokio::test]
+async fn host_zoneinfo_is_never_read_child() {
+    if std::env::var_os("BASHKIT_DATE_TZDIR_CHILD").is_none() {
+        return;
+    }
+    for (tz, expected) in [
+        (None, "10:40 UTC +0000\n"),
+        (Some("Europe/Berlin"), "11:40 CET +0100\n"),
+        (Some("Europe/Host_Only"), "10:40 UTC +0000\n"),
+    ] {
+        let result = fixed_date(tz, "date '+%H:%M %Z %z'").await;
+        assert_eq!(result.stdout, expected, "TZ={tz:?}");
+    }
+}
+
+#[tokio::test]
+async fn zone_names_are_case_sensitive_and_must_exist() {
+    for tz in [
+        "europe/berlin",
+        "EUROPE/BERLIN",
+        "etc/gmt-5",
+        "Etc/Unknown",
+        "posixrules",
+    ] {
+        let result = fixed_date(Some(tz), "date '+%H:%M %Z %z'").await;
+        assert_eq!(result.stdout, "10:40 UTC +0000\n", "TZ={tz}");
+    }
+}
+
+/// The zone used last is remembered, which must not show.
+#[tokio::test]
+async fn zones_can_alternate_in_one_script() {
+    let result = fixed_date(
+        None,
+        "for z in Europe/Berlin Asia/Tokyo Europe/Berlin europe/berlin Asia/Tokyo; do
+             TZ=$z date '+%H:%M %Z'
+         done",
+    )
+    .await;
+    assert_eq!(
+        result.stdout,
+        "11:40 CET\n19:40 JST\n11:40 CET\n10:40 UTC\n19:40 JST\n"
+    );
+}
+
+#[tokio::test]
+async fn zones_cover_history_the_far_future_and_the_clock_extremes() {
+    for (epoch, expected) in [
+        // Local mean time has seconds in its offset.
+        (-5_364_662_400i64, "1799-12-31 19:03:58 LMT -0456\n"),
+        (-880_218_000, "1942-02-09 03:00:00 EWT -0400\n"),
+        (3_550_000_000, "2082-06-29 19:06:40 EDT -0400\n"),
+        (4_118_000_000, "2100-06-29 20:53:20 EDT -0400\n"),
+        // Years that chrono can print and jiff cannot reach.
+        (300_000_000_000, "+11476-08-15 00:20:00 EST -0500\n"),
+        (-400_000_000_000, "-10706-07-03 03:57:18 LMT -0456\n"),
+    ] {
+        let script = format!("date -d @{epoch} '+%Y-%m-%d %H:%M:%S %Z %z'");
+        let result = fixed_date(Some("America/New_York"), &script).await;
+        assert_eq!(result.stdout, expected, "{epoch}");
+    }
+}
+
+/// `date` followed `TZ`, but `ls -l`, `touch -t` and `uptime` used UTC (#3304).
+#[tokio::test]
+async fn every_command_that_shows_or_reads_local_time_follows_tz() {
+    let script = "
+touch -d @1705315200 a && ls -l a | cut -d' ' -f2-
+ls -l | grep -o '20[0-9-]* [0-9:]*'
+touch -t 202401151040 b && stat -c %Y b
+touch -t 01151040.30 b && stat -c %Y b
+touch -d '2024-07-01 12:00' b && stat -c %Y b
+uptime | cut -d' ' -f2
+uptime -s
+printf '%(%H:%M)T\\n' 1705315200
+echo | awk '{ print strftime(\"%H:%M\", 1705315200) }'
+find a -printf '%TH:%TM\\n'";
+    let utc = "       0 2024-01-15 10:40 a\n2024-01-15 10:40\n\
+         1705315200\n1705315230\n1719835200\n10:40:00\n2024-01-15 10:40:00\n10:40\n10:40\n10:40\n";
+    let chicago = "       0 2024-01-15 04:40 a\n2024-01-15 04:40\n\
+         1705336800\n1705336830\n1719853200\n04:40:00\n2024-01-15 04:40:00\n04:40\n04:40\n04:40\n";
+    let script = format!("mkdir -p /tmp/z; cd /tmp/z{script}");
+    for (tz, expected) in [
+        (None, utc),
+        (Some("America/Chicago"), chicago),
+        (Some(":America/Chicago"), utc),
+    ] {
+        let result = fixed_date(tz, &script).await;
+        assert_eq!(result.stdout, expected, "{tz:?} {}", result.stderr);
+    }
+    // A time that the zone skips.
+    let result = fixed_date(Some("America/New_York"), "touch -t 202403100230 x").await;
+    assert_eq!(result.exit_code, 1);
+    assert_eq!(result.stderr, "touch: invalid date format '202403100230'\n");
+}
+
+/// Local mean time has seconds in its offset. Recorded from GNU date 9.4.
+#[tokio::test]
+async fn an_offset_with_seconds_is_cut_not_rounded() {
+    let mut bash = Bash::builder().build();
+    let script = "for z in Africa/Monrovia America/New_York; do for t in 0 -3000000000; do
+        TZ=$z date -d @$t '+%F %T %z %:z %::z %:::z %Z %%z %%:z é%z'; done; done
+        TZ=Africa/Monrovia date -R -d @0; TZ=Africa/Monrovia date -Iseconds -d @0";
+    let result = bash.exec(script).await.unwrap();
+    assert_eq!(
+        result.stdout,
+        "1969-12-31 23:15:30 -0044 -00:44 -00:44:30 -00:44:30 MMT %z %:z é-0044\n\
+         1874-12-07 17:56:52 -0043 -00:43 -00:43:08 -00:43:08 LMT %z %:z é-0043\n\
+         1969-12-31 19:00:00 -0500 -05:00 -05:00:00 -05 EST %z %:z é-0500\n\
+         1874-12-07 13:43:58 -0456 -04:56 -04:56:02 -04:56:02 LMT %z %:z é-0456\n\
+         Wed, 31 Dec 1969 23:15:30 -0044\n\
+         1969-12-31T23:15:30-00:44\n"
+    );
+}

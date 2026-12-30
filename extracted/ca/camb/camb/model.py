@@ -6,6 +6,7 @@ from typing import ClassVar, overload
 from . import _ini, bbn, constants
 from . import recombination as recomb
 from . import reionization as reion
+from ._config import config
 from .baseconfig import (
     AllocatableArrayDouble,
     AllocatableArrayInt,
@@ -48,7 +49,9 @@ Transfer_Weyl = 10
 Transfer_Newt_vel_cdm = 11
 Transfer_Newt_vel_baryon = 12
 Transfer_vel_baryon_cdm = 13
-Transfer_max = Transfer_vel_baryon_cdm
+Transfer_Psi_N = 14
+Transfer_Phi_N = 15
+Transfer_max = Transfer_Phi_N
 
 # for 21cm case
 Transfer_monopole = 4
@@ -91,6 +94,8 @@ transfer_names = [
     "v_newtonian_cdm",
     "v_newtonian_baryon",
     "v_baryon_cdm",
+    "Psi_N",
+    "Phi_N",
 ]
 
 evolve_names = transfer_names + [
@@ -147,7 +152,10 @@ class TransferParams(CAMB_Structure):
         (
             "accurate_massive_neutrinos",
             c_bool,
-            "True if you want neutrino transfer functions accurate (false by default)",
+            (
+                "Use more massive neutrino multipoles (false by default). Unless MassiveNuMethod is Nu_int, this only"
+                " matters at high redshift, as neutrinos are later evolved as a fluid well inside the horizon"
+            ),
         ),
         ("kmax", c_double, "k_max to output (no h in units)"),
         ("k_per_logint", c_int, "number of points per log k interval. If zero, set an irregular optimized spacing"),
@@ -165,8 +173,8 @@ class AccuracyParams(CAMB_Structure):
     """
     Structure with parameters governing numerical accuracy. AccuracyBoost will also scale almost all the other
     parameters except for lSampleBoost (which is specific to the output interpolation) and lAccuracyBoost
-    (which is specific to the multipole hierarchy evolution), e.g. setting AccuracyBoost=2, IntTolBoost=1.5, means
-    that internally the k sampling for integration will be boosted by AccuracyBoost*IntTolBoost = 3.
+    (which is specific to the multipole hierarchy evolution), e.g. setting AccuracyBoost=2, IntkAccuracyBoost=1.5, means
+    that internally the k sampling for integration will be boosted by AccuracyBoost*IntkAccuracyBoost = 3.
 
     Not intended to be separately instantiated, only used as part of CAMBparams.
     If you want to set fields with :func:`.camb.set_params`, use 'Accuracy.xxx':yyy in the parameter dictionary.
@@ -186,7 +194,11 @@ class AccuracyParams(CAMB_Structure):
             c_double,
             "accuracy for sampling in ell for interpolation for the C_l (if >=50, all ell are calculated)",
         ),
-        ("lAccuracyBoost", c_double, "Boosts number of multipoles integrated in Boltzmann hierarchy"),
+        (
+            "lAccuracyBoost",
+            c_double,
+            "Boosts number of multipoles, or modes representing higher multipoles, in Boltzmann hierarchy",
+        ),
         ("AccuratePolarization", c_bool, "Do you care about the accuracy of the polarization Cls?"),
         ("AccurateBB", c_bool, "Do you care about BB accuracy (e.g. in lensing)"),
         ("AccurateReionization", c_bool, "Do you care about percent level accuracy on EE signal from reionization?"),
@@ -229,14 +241,18 @@ class SourceTermParams(CAMB_Structure):
             "limber_windows",
             c_bool,
             "Use Limber approximation where appropriate. CMB lensing uses Limber even if limber_window is false, "
-            + "but method is changed to be consistent with other sources if limber_windows is true",
+            + "but method is changed to be consistent with other sources if limber_windows is true. "
+            + "Number counts use the next-order Limber approximation above 7 chi/sigma_chi (12 chi/sigma_chi for "
+            + "low bias, and first order above that for sharp windows or counts_density off; "
+            + "6 chi/sigma_chi with AccuracyTarget = 0)",
         ),
         (
             "limber_phi_lmin",
             c_int,
             (
                 "When limber_windows=True, the minimum L to use Limber approximation for the "
-                "lensing potential and other sources (which may use higher but not lower)"
+                "lensing potential and other sources (which may use higher but not lower). "
+                "Correlations of the lensing potential with T, E and custom sources also do not use it at L < 400"
             ),
         ),
         ("counts_density", c_bool, "Include the density perturbation source"),
@@ -260,7 +276,11 @@ class SourceTermParams(CAMB_Structure):
         ("line_basic", c_bool, "Include main 21cm monopole density/spin temperature sources"),
         ("line_distortions", c_bool, "Redshift distortions for 21cm"),
         ("line_extra", c_bool, "Include other sources"),
-        ("line_reionization", c_bool, "Replace the E modes with 21cm polarization"),
+        (
+            "line_reionization",
+            c_bool,
+            "Replace the E modes with 21cm polarization (requires a single 21cm source window)",
+        ),
         ("use_21cm_mK", c_bool, "Use mK units for 21cm"),
     )
 
@@ -391,7 +411,18 @@ class CAMBparams(F2003Class):
         ),
         ("OutputNormalization", c_int, "If non-zero, multipole to normalize the C_L at"),
         ("Alens", c_double, "non-physical scaling amplitude for the CMB lensing spectrum power"),
-        ("MassiveNuMethod", c_int, {"names": ["Nu_int", "Nu_trunc", "Nu_approx", "Nu_best"]}),
+        (
+            "MassiveNuMethod",
+            c_int,
+            {"names": ["Nu_int", "Nu_trunc", "Nu_approx", "Nu_best"]},
+            (
+                "Late-time evolution of massive neutrino perturbations. Nu_int integrates the momentum hierarchy to z=0;"
+                " Nu_best (or equivalently Nu_trunc or Nu_approx) switches to fluid equations with the correct"
+                " free-streaming response inside the horizon."
+                " Nu_int is slower and less accurate for light neutrinos with default settings; to check the fluid use it"
+                " with accurate_massive_neutrinos and raised neutrino_q_boost and lAccuracyBoost"
+            ),
+        ),
         (
             "DoLateRadTruncation",
             c_bool,
@@ -406,8 +437,12 @@ class CAMBparams(F2003Class):
             "Evolve a separate equation for the baryon sound speed rather than using background approximation",
         ),
         ("Evolve_delta_xe", c_bool, "Evolve ionization fraction perturbations"),
-        ("Evolve_delta_Ts", c_bool, "Evolve the spin temperature perturbation (for 21cm)"),
-        ("Do21cm", c_bool, "21cm is not yet implemented via the python wrapper"),
+        (
+            "Evolve_delta_Ts",
+            c_bool,
+            "Evolve the spin temperature perturbation (slow, only for checking the equilibrium result used for 21cm)",
+        ),
+        ("Do21cm", c_bool, "calculate 21cm quantities (set automatically for 21cm SourceWindows)"),
         ("transfer_21cm_cl", c_bool, "Get 21cm C_L at a given fixed redshift"),
         ("Log_lvalues", c_bool, "Use log spacing for sampling in L"),
         (
@@ -429,7 +464,7 @@ class CAMBparams(F2003Class):
         ("SetNeutrinoHierarchy", _set_neutrinos_args),
         ("SetNeutrinoMasses", _set_neutrinos_args),
         ("Validate", None, c_int),
-        ("PrimordialPower", [numpy_1d, numpy_1d, POINTER(c_int), POINTER(c_int)]),
+        ("PrimordialPower", [numpy_1d, numpy_1d, POINTER(c_int), POINTER(c_int)], c_int),
         ("SetCustomSourcesFunc", [POINTER(c_int), POINTER(ctypes.c_void_p), numpy_1d_int]),
     )
 
@@ -520,18 +555,20 @@ class CAMBparams(F2003Class):
         # sample function logspace, finely enough that it interpolates accurately
         N = N_min
         ktest = np.logspace(np.log10(kmin), np.log10(kmax), N // 2)
-        PK_test = P_scalar(ktest, *args)
+        spectra = [P_scalar] if P_tensor is None else [P_scalar, P_tensor]
+        PK_test = [P(ktest, *args) for P in spectra]
         while True:
             ks = np.logspace(np.log10(kmin), np.log10(kmax), N)
-            PK_compare = InterpolatedUnivariateSpline(ktest, PK_test)(ks)
-            PK = P_scalar(ks, *args)
-            if np.allclose(PK, PK_compare, atol=np.max(PK) * 1e-6, rtol=rtol):
+            PK = [P(ks, *args) for P in spectra]
+            if all(
+                np.allclose(P, InterpolatedUnivariateSpline(ktest, P_test)(ks), atol=np.max(P) * 1e-6, rtol=rtol)
+                for P, P_test in zip(PK, PK_test)
+            ):
                 break
             N *= 2
             PK_test = PK
             ktest = ks
-        PK_t = None if P_tensor is None else P_tensor(ks, *args)
-        self.set_initial_power_table(ks, PK, PK_t, effective_ns_for_nonlinear)
+        self.set_initial_power_table(ks, *PK, effective_ns_for_nonlinear=effective_ns_for_nonlinear)
         return self
 
     def set_initial_power_table(self, k, pk=None, pk_tensor=None, effective_ns_for_nonlinear=None):
@@ -608,11 +645,10 @@ class CAMBparams(F2003Class):
 
         data = camb.CAMBdata()
         if not cosmomc_approx:
-            zstar = c_double()
             _set_H0(self, est_H0)
             data.calc_background_no_thermo(self)
             # get_zstar initializes the recombination model
-            zstar = data.f_get_zstar(byref(zstar))
+            zstar = data.f_get_zstar()
 
         def f(H0):
             _set_H0(self, H0)
@@ -624,10 +660,31 @@ class CAMBparams(F2003Class):
                 theta_test = rs / (data.angular_diameter_distance(zstar) * (1 + zstar))
             return theta_test - theta
 
+        def raise_lower_limit(H0_min, H0_max):
+            # When the model gives an error for small H0, bisect for a larger H0 that works and has too small a theta
+            # (e.g. EarlyQuintessence has an error if its density today is too large a fraction of the total)
+            f(H0_max)
+            for _ in range(20):
+                H0 = (H0_min + H0_max) / 2
+                try:
+                    if f(H0) <= 0:
+                        return H0, H0_max
+                    H0_max = H0
+                except CAMBError:
+                    H0_min = H0
+            return None
+
         try:
             # noinspection PyTypeChecker
+            try:
+                H0 = brentq(f, *theta_H0_range, rtol=5e-5)
+            except CAMBError:
+                H0_range = raise_lower_limit(*theta_H0_range)
+                if H0_range is None:
+                    raise
+                H0 = brentq(f, *H0_range, rtol=5e-5)
             # use _set_H0 so any model state updated by setter_H0 matches the final H0
-            _set_H0(self, brentq(f, theta_H0_range[0], theta_H0_range[1], rtol=5e-5))
+            _set_H0(self, H0)
             if not cosmomc_approx and abs(self.H0 - est_H0) > iteration_threshold:
                 # iterate with recalculation of recombination and zstar
                 self.set_H0_for_theta(
@@ -656,6 +713,8 @@ class CAMBparams(F2003Class):
         nnu=constants.default_nnu,
         YHe: float | None = None,
         meffsterile=0.0,
+        omwdmh2=0.0,
+        m_wdm: float | None = None,
         standard_neutrino_neff=constants.default_nnu,
         TCMB=constants.COBE_CMBTemp,
         tau: float | None = None,
@@ -711,11 +770,20 @@ class CAMBparams(F2003Class):
         :param YHe: Helium mass fraction. If None, set from BBN consistency.
         :param meffsterile: effective mass of sterile neutrinos (set along with nnu greater than the standard value).
                  Defined as in the Planck papers. You do not need to also change num_massive_neutrinos.
+        :param omwdmh2: physical density in warm dark matter, for a thermal relic of mass m_wdm. This is in addition to omch2,
+                 so set omch2=0 if all the dark matter is warm. It is included as an additional massive neutrino eigenstate
+                 (with lower temperature), so it is part of omnuh2, and not of omch2 or the delta_nonu transfer function.
+                 The small contribution to N_eff is in addition to nnu. For accurate results where the matter power is
+                 suppressed by more than a factor of about five increase Accuracy.neutrino_q_boost (e.g. to 4). Non-linear
+                 models are not calibrated for warm dark matter, and Halofit and HMcode give too much power at high
+                 redshift. The PTHalofit non-linear model is better for CMB lensing, and SecondOrderPK for the matter
+                 power at high redshift.
+        :param m_wdm: thermal relic mass of the warm dark matter in keV (not eV, as for neutrinos)
         :param standard_neutrino_neff:  default value for N_eff in standard cosmology (non-integer to allow for partial
                 heating of neutrinos at electron-positron annihilation and QED effects)
         :param TCMB: CMB temperature (in Kelvin)
         :param tau: optical depth; if None and zrei is None, current Reion settings are not changed
-        :param zrei: reionization mid-point optical depth (set tau=None to use this)
+        :param zrei: reionization mid-point redshift (set tau=None to use this)
         :param Alens: (non-physical) scaling of the lensing potential compared to prediction
         :param bbn_predictor: :class:`.bbn.BBNPredictor` instance used to get YHe from BBN consistency if YHe is None,
          or name of a BBN predictor class, or file name of an interpolation table
@@ -726,13 +794,29 @@ class CAMBparams(F2003Class):
          changed for each H0 because it depends explicitly on H0
         """
 
+        neutrino_mass_fac = constants.neutrino_mass_fac * (constants.COBE_CMBTemp / TCMB) ** 3
+        delta_neff_wdm = 0.0
+        if omwdmh2:
+            if omwdmh2 < 0:
+                raise CAMBValueError("omwdmh2 must not be negative")
+            if m_wdm is None or m_wdm <= 0:
+                raise CAMBValueError("Set m_wdm (in keV) to a positive value when using omwdmh2")
+            # Density is proportional to m T^3, and N_eff to T^4, for relic temperature T
+            delta_neff_wdm = (omwdmh2 * neutrino_mass_fac / (m_wdm * 1000)) ** (4 / 3)
+            if not 0 < delta_neff_wdm <= 1:
+                raise CAMBValueError(
+                    "m_wdm (in keV) must be finite, and large enough that the relic is colder than neutrinos"
+                )
+
         if YHe is None:
             # use BBN prediction
             if isinstance(bbn_predictor, str):
                 self.bbn_predictor = bbn.get_predictor(bbn_predictor)
             else:
                 self.bbn_predictor = bbn_predictor or bbn.get_predictor()
-            YHe = self.bbn_predictor.Y_He(ombh2 * (constants.COBE_CMBTemp / TCMB) ** 3, nnu - standard_neutrino_neff)
+            YHe = self.bbn_predictor.Y_He(
+                ombh2 * (constants.COBE_CMBTemp / TCMB) ** 3, nnu - standard_neutrino_neff + delta_neff_wdm
+            )
         self.YHe: float = YHe
         self.TCMB = TCMB
         self.ombh2 = ombh2
@@ -747,7 +831,6 @@ class CAMBparams(F2003Class):
         if omnuh2_active is None and mnu is None:
             raise CAMBError("Set one of mnu or omnuh2_active.")
 
-        neutrino_mass_fac = constants.neutrino_mass_fac * (constants.COBE_CMBTemp / TCMB) ** 3
         omnuh2_sterile = meffsterile / neutrino_mass_fac
         if omnuh2_sterile > 0 and nnu < standard_neutrino_neff:
             raise CAMBError(f"sterile neutrino mass required Neff> {standard_neutrino_neff:.3g}")
@@ -766,6 +849,8 @@ class CAMBparams(F2003Class):
             byref(c_int(int(num_massive_neutrinos))),
             byref(c_double(standard_neutrino_neff)),
         )
+        if omwdmh2:
+            self._add_thermal_relic(omwdmh2, delta_neff_wdm)
 
         if cosmomc_theta or thetastar:
             if H0 is not None:
@@ -794,6 +879,21 @@ class CAMBparams(F2003Class):
             self.Reion.set_zrei(zrei)
 
         return self
+
+    def _add_thermal_relic(self, omh2, delta_neff):
+        # Add a massive eigenstate with density omh2 today, and contribution delta_neff to N_eff when relativistic
+        n = self.nu_mass_eigenstates
+        if n == max_nu:
+            raise CAMBError("Too many massive neutrino eigenstates")
+        omnuh2 = self.omnuh2 + omh2
+        self.nu_mass_eigenstates = n + 1  # (sets the size of the arrays)
+        self.num_nu_massive += 1
+        for i in range(n):
+            self.nu_mass_fractions[i] *= self.omnuh2 / omnuh2
+        self.nu_mass_fractions[n] = omh2 / omnuh2
+        self.nu_mass_degeneracies[n] = delta_neff
+        self.nu_mass_numbers[n] = 1
+        self.omnuh2 = omnuh2
 
     @property
     def h(self):
@@ -901,8 +1001,6 @@ class CAMBparams(F2003Class):
         :param dark_energy_model:  model to use ('fluid' or 'ppf'), default is 'fluid'
         :return: self
         """
-        if dark_energy_model == "fluid" and np.any(np.asarray(w) < -1):
-            raise CAMBError("fluid dark energy model does not support w crossing -1")
         self.DarkEnergy = self.make_class_named(dark_energy_model, DarkEnergyEqnOfState)
         # Note that assigning to allocatable fields makes deep copies of the object
         self.DarkEnergy.set_w_a_table(a, w)
@@ -927,6 +1025,7 @@ class CAMBparams(F2003Class):
         """
         try:
             ombh2 = ombh2 if ombh2 is not None else self.ombh2
+            ombh2 = ombh2 * (constants.COBE_CMBTemp / self.TCMB) ** 3  # depends on the baryon to photon ratio
             delta_neff = delta_neff if delta_neff is not None else self.N_eff - constants.default_nnu
             return self.bbn_predictor.Y_p(ombh2, delta_neff)
         except AttributeError:
@@ -945,6 +1044,7 @@ class CAMBparams(F2003Class):
         """
         try:
             ombh2 = ombh2 if ombh2 is not None else self.ombh2
+            ombh2 = ombh2 * (constants.COBE_CMBTemp / self.TCMB) ** 3  # depends on the baryon to photon ratio
             delta_neff = delta_neff if delta_neff is not None else self.N_eff - constants.default_nnu
             return self.bbn_predictor.DH(ombh2, delta_neff)
         except AttributeError:
@@ -966,7 +1066,10 @@ class CAMBparams(F2003Class):
         :param kmax: maximum k to calculate (where k is just k, not k/h)
         :param k_per_logint: minimum number of k steps per log k. Set to zero to use default optimized spacing.
         :param nonlinear: if None, uses existing setting, otherwise boolean for whether to use non-linear matter power.
-        :param accurate_massive_neutrino_transfers: if you want the massive neutrino transfers accurately
+        :param accurate_massive_neutrino_transfers: use more massive neutrino multipoles. Unless MassiveNuMethod is
+                            "Nu_int", this only matters at high redshift, as neutrinos are later evolved as a fluid
+                            well inside the horizon (accurate to about 0.2% at low redshift). For the massive neutrino
+                            power at high redshift also increase Accuracy.neutrino_q_boost (see :ref:`transfer-variables`)
         :param silent: if True, don't give warnings about sort order
         :return: self
         """
@@ -1035,12 +1138,16 @@ class CAMBparams(F2003Class):
         (but may not be accurate there). To fix the l_max for output arrays use the optional input argument
         to :meth:`.results.CAMBdata.get_cmb_power_spectra` etc.
 
+        Lensed B modes at all L depend on the E modes to L of about 3000, which are extrapolated above l_max using a
+        template, so use lmax of at least 1000 if they need to be accurate.
+
         :param lmax: :math:`\ell_{\rm max}` you want
         :param max_eta_k: maximum value of :math:`k \eta_0\approx k\chi_*` to use, which indirectly sets k_max.
                           If None, sensible value set automatically.
         :param lens_potential_accuracy: Set to 1 or higher to manually set lensing potential accuracy, or 0 to
                                         reproduce the previous low-accuracy default. If None, use an automatic
-                                        high-accuracy default of ``max(4, (lmax - 1500) / 500)``. The floor of 4
+                                        high-accuracy default of ``max(4, (lmax - 1500) / 500)``, or 0 if ``DoLensing``
+                                        is false. The floor of 4
                                         is set by lensing-potential convergence (the lensed CMB needs less); both
                                         are within check_accuracy tolerances.
         :param lens_output_margin: the :math:`\Delta \ell_{\rm max}` margin added to ``max_l`` when ``DoLensing``
@@ -1061,7 +1168,7 @@ class CAMBparams(F2003Class):
             self.max_l = lmax
         self.max_eta_k = max_eta_k or self.max_l * k_eta_fac
         if lens_potential_accuracy is None:
-            lens_potential_accuracy = max(4.0, (lmax - 1500.0) / 500.0)
+            lens_potential_accuracy = max(4.0, (lmax - 1500.0) / 500.0) if self.DoLensing else 0
         if lens_potential_accuracy:
             self.set_nonlinear_lensing(nonlinear is not False)
             self.max_eta_k = max(self.max_eta_k, lens_k_eta_reference * lens_potential_accuracy)
@@ -1104,7 +1211,8 @@ class CAMBparams(F2003Class):
         karr = np.ascontiguousarray([k] if np.isscalar(k) else k, dtype=np.float64)
         n = karr.shape[0]
         powers = np.empty(n)
-        self.f_PrimordialPower(karr, powers, byref(c_int(n)), byref(c_int(ix)))
+        if self.f_PrimordialPower(karr, powers, byref(c_int(n)), byref(c_int(ix))):
+            config.check_global_error("primordial_power")
         if np.isscalar(k):
             return powers[0]
         else:
@@ -1117,6 +1225,11 @@ class CAMBparams(F2003Class):
     ):
         r"""
         Set custom sources for angular power spectrum using camb.symbolic sympy expressions.
+
+        The default time steps and wavenumber ranges are those needed for the CMB. For sources much closer than
+        recombination, increase `Accuracy.TimeStepBoost`, `Accuracy.BessIntBoost` and `max_eta_k` and check that the
+        results have converged: small-scale power is otherwise wrong or missing. For example, for sources at z=1 and
+        lmax=2000 they may need to be about 6, 3 and 20000.
 
         :param custom_sources: list of sympy expressions for the angular power spectrum sources
         :param source_names: optional list of string names for the sources

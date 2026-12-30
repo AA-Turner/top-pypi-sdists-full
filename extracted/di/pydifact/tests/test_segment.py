@@ -13,9 +13,17 @@
 #
 #    You should have received a copy of the GNU Lesser General Public License
 #    along with this program.  If not, see <http://www.gnu.org/licenses/>.
+import xml.etree.ElementTree as ET
+
 import pytest
 
-from pydifact.exceptions import MissingImplementationWarning
+from pydifact import segments
+from pydifact.exceptions import (
+    MissingImplementationWarning,
+    NonConformantEDIWarning,
+    ValidationError,
+)
+from pydifact.parser import Parser
 from pydifact.segments import Segment
 
 elements = ["field1", ["field2", "extra"], "stuff"]
@@ -23,7 +31,7 @@ elements = ["field1", ["field2", "extra"], "stuff"]
 
 def test_get_segment_code_empty():
     # check if pytest output contains warning
-    with pytest.warns(SyntaxWarning):
+    with pytest.warns(NonConformantEDIWarning):
         Segment("OMD")  # noqa
 
 
@@ -86,7 +94,7 @@ def test_invalid_segment_tag():
 def test_validate_missing_directory_warns_not_raises():
     """Regression: validate() must emit MissingImplementationWarning and not
     raise when segments.xml is absent for the given directory."""
-    seg = Segment("UNB", ["UNOC", "1"], "sender", "rcpt", ["200102", "1200"], "42")
+    seg = Segment("BGM", ["380"], "1")
     with pytest.warns(MissingImplementationWarning):
         seg.validate(syntax_version="1", directory="nonexistent_dir")
 
@@ -100,4 +108,94 @@ def test_has_plugin():
         def validate(self, *args, **kwargs):
             pass
 
-    assert TestSegment in Segment.plugins
+    assert Segment.plugins[("TES", "4")] is TestSegment
+
+
+def test_factory_normalises_version_type():
+    """The syntax version is compared as str, an int works the same."""
+    from pydifact.segments import SegmentFactory
+    from pydifact.syntax import v4
+
+    elements = (["UNOC", "4"], "1", "2", ["20200102", "2212"], "42")
+    for version in ("4", 4):
+        segment = SegmentFactory.create_segment("UNB", *elements, version=version)
+        assert type(segment) is v4.UNBSegment
+
+
+def test_getitem_out_of_range_returns_none():
+    seg = Segment("FTX", "a")
+    assert seg[0] == "a"
+    assert seg[-1] == "a"
+    assert seg[100] is None
+    assert seg[-100] is None
+
+
+def test_validate_directory_outside_package_raises():
+    seg = Segment("BGM", ["380"], "1")
+    with pytest.raises(ValueError):
+        seg.validate(syntax_version="1", directory="../..")
+
+
+# PAC 7224 (PackageQuantity) is n..8
+@pytest.mark.parametrize("value", ["-2", "1,5", "1.5", "0000", "-0,5", "12345678"])
+def test_numeric_element_accepts_iso9735_values(value):
+    Segment("PAC", value).validate(syntax_version="4", directory="d24a")
+
+
+# sign and decimal mark do not count towards the length
+def test_numeric_element_length_excludes_sign_and_decimal_mark():
+    Segment("PAC", "-1234567,8").validate(syntax_version="4", directory="d24a")
+    with pytest.raises(ValidationError):
+        Segment("PAC", "-12345678,9").validate(syntax_version="4", directory="d24a")
+
+
+@pytest.mark.parametrize("value", ["1a", " 2", "2 ", "1,", ",5", "1,2,3", "1-", "--1"])
+def test_numeric_element_rejects_non_numeric(value):
+    with pytest.raises(ValidationError):
+        Segment("PAC", value).validate(syntax_version="4", directory="d24a")
+
+
+def test_parser_accepts_negative_numeric_element():
+    edi = (
+        "UNB+UNOA:4+SENDER+RECIPIENT+20240101:1200+REF1'"
+        "UNH+1+INVOIC:D:24A:UN'"
+        "PAC+-2'"
+        "UNT+3+1'"
+        "UNZ+1+REF1'"
+    )
+    assert [s.tag for s in Parser().parse(edi)][2] == "PAC"
+
+
+# no directory ships a top-level "a" element longer than one character, so use a
+# minimal segment definition to exercise the alphabetic check
+@pytest.fixture
+def alpha_segment_xml(monkeypatch):
+    root = ET.fromstring(
+        '<segments><segment id="TST">'
+        '<data_element id="1" name="Name" repeat="1" type="a" maxlength="35"/>'
+        "</segment></segments>"
+    )
+    monkeypatch.setattr(segments, "_load_segments_xml", lambda directory: root)
+
+
+def test_alpha_element_allows_space(alpha_segment_xml):
+    Segment("TST", "New Zealand").validate(syntax_version="4", directory="d24a")
+
+
+def test_alpha_element_rejects_digits(alpha_segment_xml):
+    with pytest.raises(ValidationError):
+        Segment("TST", "Area 51").validate(syntax_version="4", directory="d24a")
+
+
+# an empty mandatory element is a content error only: the segment layout stays
+# intact, so it is accepted with a warning – a missing element still raises
+def test_empty_mandatory_element_warns():
+    with pytest.warns(NonConformantEDIWarning, match="0062"):
+        Segment("UNH", "", ["INVOIC", "D", "24A", "UN"]).validate(
+            syntax_version="4", directory="d24a"
+        )
+
+
+def test_missing_mandatory_element_raises():
+    with pytest.raises(ValidationError, match="Too few elements"):
+        Segment("UNH", "1").validate(syntax_version="4", directory="d24a")

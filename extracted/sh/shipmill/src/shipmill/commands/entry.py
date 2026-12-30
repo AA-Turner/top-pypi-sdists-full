@@ -1,11 +1,9 @@
 """The console script, `shipmill.commands.entry:run` (spec 169 section 2, D-224 (5)), and the
-runner of a moved command. It answers what names no command too: `--help`, `--version`, an unknown
-command, the dropped `queue` (S-175-29). It routes before it imports the old CLI: only a command of
-`LEFT` is handed to `cli.run`, whose import is most of a short command's start.
+runner of a command. It answers what names no command too: `--help`, `--version`, an unknown
+command, the dropped `queue` (S-175-29), a renamed group.
 
 The runner prints and a command never does: it takes the result `run` returns, finds its view and
-writes the output. It is the one module of `commands` that imports `present`, `views` and the old
-CLI"""
+writes the output. It is the one module of `commands` that imports `present` and `views`"""
 
 import importlib
 import importlib.metadata
@@ -14,7 +12,6 @@ import sys
 import traceback
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
-from types import MappingProxyType
 from typing import Any, TextIO, cast
 
 from shipmill import cli_command, commands, ops, present
@@ -28,7 +25,6 @@ from shipmill.policy.table import Invalid
 from shipmill.views import View
 
 type Load = Callable[[str], Command]
-type Old = Callable[[list[str]], int]
 type ViewOf = Callable[[object], View[Any]]
 
 HELP_FLAGS = frozenset({"-h", "--help"})
@@ -36,14 +32,24 @@ VERSION_FLAG = "--version"
 PROGRAM = "shipmill"
 """What a refusal names as its command when the arguments name none"""
 
-LEFT: Mapping[Words, str] = MappingProxyType(
-    {
-        ("deprecations",): "print which connected repos still rely on each deprecated key (spec 047)",
-        ("script", "gh-call"): "run gh as the skills' scripts do, within the host's budget",
-    }
-)
-"""The commands the old CLI still runs, each under its words, with its line in `shipmill --help`. A
-command leaves it with the change that moves it"""
+RENAMED: Mapping[Words, Words] = {
+    ("script", "specs"): ("spec",),
+    ("specs",): ("spec",),
+    ("script", "decisions"): ("adr",),
+    ("decisions",): ("adr",),
+    ("decide",): ("zone",),
+}
+"""The groups that have another name since a release, and a guess at one, each to the group its commands are in now
+(#3825 to #3827). A name that is gone writes nothing and says the new one"""
+
+ABOUT_GROUP: Mapping[Words, str] = {
+    ("adr",): """The decisions log: the repository's standing rules, D-n, each with its reason and what supersedes it.
+It holds rules of process beside those of architecture. A decision on one issue or pull request
+is in the group `decision`.""",
+    ("zone",): """The decision zones: which of them a change touches, and what each lets an agent do. These commands
+only read; the group `decision` writes a decision on an issue or a pull request.""",
+}
+"""What a group's help says of it above its commands, where their lines leave a doubt (#3826, #3827)"""
 
 ABOUT = """Release lanes driven by a hand-written CHANGELOG, and the agents' side of a GitHub repo.
 --repo PATH names the repository checkout (default: .)."""
@@ -67,7 +73,7 @@ def load_module(name: str) -> Command:
 def run(argv: Sequence[str] | None = None) -> None:
     """The console script and `python -m shipmill`: argv, else the process's arguments, run, and the
     process exited with its code"""
-    code = answered(sys.argv[1:] if argv is None else argv, old_cli)
+    code = answered(sys.argv[1:] if argv is None else argv)
     try:
         sys.stdout.flush()
     except OSError:  # a reader gone: the interpreter's own flush at exit would change the code
@@ -75,16 +81,8 @@ def run(argv: Sequence[str] | None = None) -> None:
     sys.exit(code)
 
 
-def old_cli(argv: list[str]) -> int:
-    """A command of `LEFT` run by the old CLI, imported for it alone, which exits the process itself"""
-    from shipmill import cli
-
-    cli.run(argv)
-    return 0
-
-
 def execute(found: Found, out: TextIO, err: TextIO, load: Load = load_module, view_of: ViewOf = View.of) -> int:
-    """A moved command run as the output rule says (spec 166 section 5, O-1, O-2), and its exit
+    """A command run as the output rule says (spec 166 section 5, O-1, O-2), and its exit
     code: its result printed by its view, whose `exits` give the code; a `Refused` it raises as
     the refusal object, exit 2; any other exception as the same object with the one refusal
     `INTERNAL`, its traceback on `err`, exit 1. A command with
@@ -127,14 +125,18 @@ def execute(found: Found, out: TextIO, err: TextIO, load: Load = load_module, vi
 
 def said(exc: ShipmillError) -> list[str]:
     """A refusal as its lines on stderr, for a command whose stdout is another program's or a log: each refusal with
-    its code, and a leak's block, which names its own command, as it is"""
+    its code, its fix and who takes the next step when it isn't the caller (`Refused.told`), then each URL a partial
+    failure already wrote (#3841), and a leak's block, which names its own command, as it is"""
     if isinstance(exc, LeakRefused):
         return [str(exc)]
-    if isinstance(exc, RulesFailed):  # #3114: as `cli.run` prints it
+    if isinstance(exc, RulesFailed):  # #3114: as the triage read's fail wrote it when the rules lived there
         return [f"error: {exc}"]
     if isinstance(exc, Invalid):  # its message names no fix, and a gate's log is where an owner looks for it
         return [f"shipmill: {exc}", *([f"shipmill: fix: {exc.fix}"] if exc.fix else [])]
-    return [f"shipmill: {line}" for line in (exc.lines() if isinstance(exc, ops.Refused) else [str(exc)])]
+    if not isinstance(exc, ops.Refused):
+        return [f"shipmill: {exc}"]
+    written = exc.written if isinstance(exc, ops.Partial) else ()
+    return [f"shipmill: {line}" for line in [*exc.told(), *(f"written: {url}" for url in written)]]
 
 
 def written(
@@ -171,29 +173,26 @@ def written(
 
 def answered(
     argv: Sequence[str],
-    old: Old,
-    left: Mapping[Words, str] = LEFT,
     moved: Mapping[Words, str] = MOVED,
     out: TextIO | None = None,
     err: TextIO | None = None,
     load: Load = load_module,
     view_of: ViewOf = View.of,
 ) -> int:
-    """argv's exit code: a moved command run here, one of `left` by `old`, given the very arguments, and
-    any other argument list answered here (S-175-29): the help and the version printed, else a refusal"""
+    """argv's exit code: a command run, and any other argument list answered here (S-175-29): the help and
+    the version printed, else a refusal"""
     out, err = out or sys.stdout, err or sys.stderr
     found = commands.find(argv, moved)
     if found is not None:
         return execute(found, out, err, load, view_of)
-    if commands.find(argv, left) is not None:
-        return old(list(argv))
     repo, rest = commands.ahead(argv)
-    group = group_of(rest, (*moved, *left))
+    group = group_of(rest, moved)
     word = rest[len(group)] if len(rest) > len(group) else None
     if word in HELP_FLAGS:
-        lines = listing(group, moved, left, load)
+        lines = listing(group, moved, load)
         if group:
-            out.write(f"usage: shipmill {' '.join(group)} <command> [options]\n\n{lines}")
+            about = f"{ABOUT_GROUP[group]}\n\n" if group in ABOUT_GROUP else ""
+            out.write(f"usage: shipmill {' '.join(group)} <command> [options]\n\n{about}{lines}")
         else:
             out.write(f"usage: shipmill [--repo PATH] <command> [options]\n\n{ABOUT}\n\n")
             out.write(f"commands, each with its own --help:\n{lines}\n{NOTES}\n")
@@ -201,7 +200,7 @@ def answered(
     if word == VERSION_FLAG and not group:
         out.write(f"shipmill {importlib.metadata.version('shipmill')}\n")
         return 0
-    failure = refused(" ".join(group) or PROGRAM, unknown(group, word, rest, repo, (*moved, *left)))
+    failure = refused(" ".join(group) or PROGRAM, unknown(group, word, rest, repo, moved))
     out.write(present.render(failure, present.Format.JSON))
     return failure.exit_code
 
@@ -212,6 +211,9 @@ def unknown(
     """The refusal of arguments that name no command: what follows the group they do name, if any"""
     if word == "queue" and not group:
         return ops.refuse(ops.Code.BAD_ARGUMENTS, queue_dropped(rest[1:], Path(repo[1]) if repo else Path(".")))
+    old = (*group, word) if word is not None else group
+    if old in RENAMED:
+        return renamed(old, rest[len(old) :], known)
     if group:
         names = ", ".join(" ".join(words) for words in under(group, known))
         return ops.refuse(ops.Code.BAD_ARGUMENTS, f"shipmill {' '.join(group)} takes a command: {names}")
@@ -225,6 +227,20 @@ def unknown(
     else:
         said = f"shipmill has no command {word!r}"
     return ops.refuse(ops.Code.BAD_ARGUMENTS, said, listed)
+
+
+def renamed(old: Words, after: Sequence[str], known: Iterable[Words]) -> ops.Refused:
+    """The refusal of a group's old name: the command the arguments mean under its name now, or the whole group
+    when they name none of its commands"""
+    new = RENAMED[old]
+    verb = tuple(after[:1])
+    if (*new, *verb) in known:
+        was, now = " ".join((*old, *verb)), " ".join((*new, *verb))
+        said, fix = f"`shipmill {was}` is now `shipmill {now}`", f"{cli_command()} {now}, with the same arguments"
+    else:
+        was, now = " ".join(old), " ".join(new)
+        said, fix = f"the commands of `shipmill {was}` are now under `shipmill {now}`", f"{cli_command()} {now} --help"
+    return ops.refuse(ops.Code.BAD_ARGUMENTS, said, fix)
 
 
 def queue_dropped(words: Sequence[str], checkout: Path) -> str:
@@ -252,9 +268,8 @@ def under(group: Words, known: Iterable[Words]) -> list[Words]:
     return [words for words in known if len(words) > len(group) and words[: len(group)] == group]
 
 
-def listing(group: Words, moved: Mapping[Words, str], left: Mapping[Words, str], load: Load) -> str:
+def listing(group: Words, moved: Mapping[Words, str], load: Load) -> str:
     """One line per command of a group, sorted by its words: them and its help"""
-    lines = dict(left) | {words: load(moved[words]).HELP for words in under(group, moved)}
-    about = {" ".join(words): lines[words] for words in sorted(under(group, lines))}
+    about = {" ".join(words): load(moved[words]).HELP for words in sorted(under(group, moved))}
     width = max(len(name) for name in about)
     return "".join(f"  {name:<{width}}  {text}\n" for name, text in about.items())

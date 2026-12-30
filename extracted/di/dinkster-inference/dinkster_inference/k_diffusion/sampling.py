@@ -14,6 +14,7 @@ import dinkster_inference.model_patcher
 import dinkster_inference.model_sampling
 
 import dinkster_inference.memory_management
+from dinkster_inference import sampling_seed
 from dinkster_inference.utils import model_trange as trange
 
 def append_zero(x):
@@ -76,17 +77,38 @@ def get_ancestral_step(sigma_from, sigma_to, eta=1.):
 
 
 def default_noise_sampler(x, seed=None):
-    if seed is not None:
-        if x.device == torch.device("cpu"):
-            seed += 1
-
-        generator = torch.Generator(device=x.device)
-        generator.manual_seed(seed)
-    else:
-        generator = None
+    generator = sampling_seed.generator(seed, x.device, offset=1 if x.device.type == "cpu" else 0)
 
     return lambda sigma, sigma_next: torch.randn(x.size(), dtype=x.dtype, layout=x.layout, device=x.device, generator=generator)
 
+
+def step_noise_sampler(model, seed=None):
+    """Noise for samplers that draw during the steps without a noise sampler, from one stream per sampling call.
+
+    A seeded run keeps the values it had when these draws came from torch's global streams, which
+    preparing the initial noise used to seed. A non-CPU stream starts at the seed. On CPU the
+    draws continue the stream that produced the initial noise: the caller that prepared the noise
+    passes its generator to sampling as noise_generator, an argument that goes with the call to
+    the model this sampler runs on. Nothing shared between calls holds it.
+
+    Without that generator the place the initial noise left its stream at is not known, and the
+    CPU stream gets a seed offset of its own. Every draw of such a call then differs from the
+    value the global stream gave; the initial noise and the steps before the first draw do not.
+    """
+    generator = None
+
+    def sample(x):
+        nonlocal generator
+        if generator is None:
+            if x.device.type == "cpu":
+                generator = getattr(model, "noise_generator", None)
+                if generator is None:
+                    generator = sampling_seed.generator(seed, offset=2)
+            else:
+                generator = sampling_seed.generator(seed, x.device)
+        return torch.randn(x.size(), dtype=x.dtype, layout=x.layout, device=x.device, generator=generator)
+
+    return sample
 
 class BatchedBrownianTree:
     """A wrapper around torchsde.BrownianTree that enables batches of entropy."""
@@ -98,9 +120,8 @@ class BatchedBrownianTree:
         if w0 is None:
             w0 = torch.zeros_like(x)
         self.batched = False
-        if seed is None:
-            seed = (torch.randint(0, 2 ** 63 - 1, ()).item(),)
-        elif isinstance(seed, (tuple, list)):
+        seed = sampling_seed.resolve_seed(seed)
+        if isinstance(seed, (tuple, list)):
             if len(seed) != x.shape[0]:
                 raise ValueError("Passing a list or tuple of seeds to BatchedBrownianTree requires a length matching the batch size.")
             self.batched = True
@@ -191,6 +212,7 @@ def sample_euler(model, x, sigmas, extra_args=None, callback=None, disable=None,
     """Implements Algorithm 2 (Euler steps) from Karras et al. (2022)."""
     extra_args = {} if extra_args is None else extra_args
     s_in = x.new_ones([x.shape[0]])
+    step_noise = step_noise_sampler(model, extra_args.get("seed"))
     for i in trange(len(sigmas) - 1, disable=disable):
         if s_churn > 0:
             gamma = min(s_churn / (len(sigmas) - 1), 2 ** 0.5 - 1) if s_tmin <= sigmas[i] <= s_tmax else 0.
@@ -200,7 +222,7 @@ def sample_euler(model, x, sigmas, extra_args=None, callback=None, disable=None,
             sigma_hat = sigmas[i]
 
         if gamma > 0:
-            eps = torch.randn_like(x) * s_noise
+            eps = step_noise(x) * s_noise
             x = x + eps * (sigma_hat ** 2 - sigmas[i] ** 2) ** 0.5
         denoised = model(x, sigma_hat * s_in, **extra_args)
         d = to_d(x, sigma_hat, denoised)
@@ -209,6 +231,7 @@ def sample_euler(model, x, sigmas, extra_args=None, callback=None, disable=None,
         dt = sigmas[i + 1] - sigma_hat
         # Euler method
         x = x + d * dt
+        del denoised, d
     return x
 
 
@@ -234,6 +257,7 @@ def sample_euler_ancestral(model, x, sigmas, extra_args=None, callback=None, dis
             # Euler method
             dt = sigma_down - sigmas[i]
             x = x + d * dt + noise_sampler(sigmas[i], sigmas[i + 1]) * s_noise * sigma_up
+            del denoised, d
     return x
 
 @torch.no_grad()
@@ -261,6 +285,7 @@ def sample_euler_ancestral_RF(model, x, sigmas, extra_args=None, callback=None, 
             # Euler method
             sigma_down_i_ratio = sigma_down / sigmas[i]
             x = sigma_down_i_ratio * x + (1 - sigma_down_i_ratio) * denoised
+            del denoised
             if eta > 0:
                 x = (alpha_ip1 / alpha_down) * x + noise_sampler(sigmas[i], sigmas[i + 1]) * s_noise * renoise_coeff
     return x
@@ -270,6 +295,7 @@ def sample_heun(model, x, sigmas, extra_args=None, callback=None, disable=None, 
     """Implements Algorithm 2 (Heun steps) from Karras et al. (2022)."""
     extra_args = {} if extra_args is None else extra_args
     s_in = x.new_ones([x.shape[0]])
+    step_noise = step_noise_sampler(model, extra_args.get("seed"))
     for i in trange(len(sigmas) - 1, disable=disable):
         if s_churn > 0:
             gamma = min(s_churn / (len(sigmas) - 1), 2 ** 0.5 - 1) if s_tmin <= sigmas[i] <= s_tmax else 0.
@@ -280,7 +306,7 @@ def sample_heun(model, x, sigmas, extra_args=None, callback=None, disable=None, 
 
         sigma_hat = sigmas[i] * (gamma + 1)
         if gamma > 0:
-            eps = torch.randn_like(x) * s_noise
+            eps = step_noise(x) * s_noise
             x = x + eps * (sigma_hat ** 2 - sigmas[i] ** 2) ** 0.5
         denoised = model(x, sigma_hat * s_in, **extra_args)
         d = to_d(x, sigma_hat, denoised)
@@ -305,6 +331,7 @@ def sample_dpm_2(model, x, sigmas, extra_args=None, callback=None, disable=None,
     """A sampler inspired by DPM-Solver-2 and Algorithm 2 from Karras et al. (2022)."""
     extra_args = {} if extra_args is None else extra_args
     s_in = x.new_ones([x.shape[0]])
+    step_noise = step_noise_sampler(model, extra_args.get("seed"))
     for i in trange(len(sigmas) - 1, disable=disable):
         if s_churn > 0:
             gamma = min(s_churn / (len(sigmas) - 1), 2 ** 0.5 - 1) if s_tmin <= sigmas[i] <= s_tmax else 0.
@@ -314,7 +341,7 @@ def sample_dpm_2(model, x, sigmas, extra_args=None, callback=None, disable=None,
             sigma_hat = sigmas[i]
 
         if gamma > 0:
-            eps = torch.randn_like(x) * s_noise
+            eps = step_noise(x) * s_noise
             x = x + eps * (sigma_hat ** 2 - sigmas[i] ** 2) ** 0.5
         denoised = model(x, sigma_hat * s_in, **extra_args)
         d = to_d(x, sigma_hat, denoised)
@@ -484,6 +511,36 @@ def sample_cfgpp_ud10_ab(model, x, sigmas, extra_args=None, callback=None, disab
     return _sample_cfgpp_history(model, x, sigmas, extra_args=extra_args, callback=callback, disable=disable, history_weight=0.25, zero_weight=1.0, uncond_history_weight=0.1)
 
 
+def sample_ab3(model, x, sigmas, extra_args=None, callback=None, disable=None):
+    'Third-order Adams\u2013Bashforth in sigma space with an explicit midpoint first step.'
+    extra_args = {} if extra_args is None else extra_args
+    times = sigmas.tolist()
+    batch = x.new_ones(x.shape[0])
+    history = []
+    nodes = []
+    for i in trange(len(times) - 1, desc="AB3 sampling", unit="step", disable=disable):
+        t, end = times[i:i + 2]
+        if t == end:
+            continue
+        denoised = model(x, batch * sigmas[i], **extra_args)
+        d = to_d(x, sigmas[i], denoised)
+        if callback is not None:
+            callback(dict(x=x, i=i, sigma=sigmas[i], sigma_hat=sigmas[i], denoised=denoised))
+        history = [d, *history[:2]]
+        nodes = [*nodes[-2:], t]
+        if len(nodes) == 1:
+            mid = (t + end) / 2
+            x_mid = x + (mid - t) * d
+            d_mid = (x_mid - model(x_mid, batch * mid, **extra_args)) / mid
+            x = x + (end - t) * d_mid
+        else:
+            order = len(nodes)
+            grid = nodes + [end]
+            coeffs = [linear_multistep_coeff(order, grid, order - 1, j) for j in range(order)]
+            x = x + sum(weight * d for weight, d in zip(coeffs, history))
+    return x
+
+
 @torch.no_grad()
 def sample_lms(model, x, sigmas, extra_args=None, callback=None, disable=None, order=4):
     extra_args = {} if extra_args is None else extra_args
@@ -505,6 +562,7 @@ def sample_lms(model, x, sigmas, extra_args=None, callback=None, disable=None, o
             cur_order = min(i + 1, order)
             coeffs = [linear_multistep_coeff(cur_order, sigmas_cpu, i, j) for j in range(cur_order)]
             x = x + sum(coeff * d for coeff, d in zip(coeffs, reversed(ds)))
+            del denoised
     return x
 
 
@@ -882,6 +940,7 @@ def sample_dpmpp_2m(model, x, sigmas, extra_args=None, callback=None, disable=No
             r = h_last / h
             denoised_d = (1 + 1 / (2 * r)) * denoised - (1 / (2 * r)) * old_denoised
             x = (sigma_fn(t_next) / sigma_fn(t)) * x - (-h).expm1() * denoised_d
+            del denoised_d
         old_denoised = denoised
     return x
 
@@ -994,12 +1053,14 @@ def sample_dpmpp_3m_sde(model, x, sigmas, extra_args=None, callback=None, disabl
                 phi_2 = h_eta.neg().expm1() / h_eta + 1
                 phi_3 = phi_2 / h_eta - 0.5
                 x = x + (alpha_t * phi_2) * d1 - (alpha_t * phi_3) * d2
+                del d1_0, d1_1, d1, d2
             elif h_1 is not None:
                 # DPM-Solver++(2M) SDE
                 r = h_1 / h
                 d = (denoised - denoised_1) / r
                 phi_2 = h_eta.neg().expm1() / h_eta + 1
                 x = x + (alpha_t * phi_2) * d
+                del d
 
             if eta > 0 and s_noise > 0:
                 x = x + noise_sampler(sigmas[i], sigmas[i + 1]) * sigmas[i + 1] * (-2 * h * eta).expm1().neg().sqrt() * s_noise
@@ -1070,6 +1131,7 @@ def generic_step_sampler(model, x, sigmas, extra_args=None, callback=None, disab
         if callback is not None:
             callback({'x': x, 'i': i, 'sigma': sigmas[i], 'sigma_hat': sigmas[i], 'denoised': denoised})
         x = step_function(x / torch.sqrt(1.0 + sigmas[i] ** 2.0), sigmas[i], sigmas[i + 1], (x - denoised) / sigmas[i], noise_sampler)
+        del denoised
         if sigmas[i + 1] != 0:
             x *= torch.sqrt(1.0 + sigmas[i + 1] ** 2.0)
     return x
@@ -1110,6 +1172,7 @@ def sample_lcm(model, x, sigmas, extra_args=None, callback=None, disable=None, n
             if s_noise_i != 1.0:
                 noise = noise * s_noise_i
             x = model_sampling.noise_scaling(sigmas[i + 1], noise, x)
+            del denoised, noise
     return x
 
 
@@ -1118,10 +1181,11 @@ def sample_heunpp2(model, x, sigmas, extra_args=None, callback=None, disable=Non
     # From MIT licensed: https://github.com/Carzit/sd-webui-samplers-scheduler/
     extra_args = {} if extra_args is None else extra_args
     s_in = x.new_ones([x.shape[0]])
+    step_noise = step_noise_sampler(model, extra_args.get("seed"))
     s_end = sigmas[-1]
     for i in trange(len(sigmas) - 1, disable=disable):
         gamma = min(s_churn / (len(sigmas) - 1), 2 ** 0.5 - 1) if s_tmin <= sigmas[i] <= s_tmax else 0.
-        eps = torch.randn_like(x) * s_noise
+        eps = step_noise(x) * s_noise
         sigma_hat = sigmas[i] * (gamma + 1)
         if gamma > 0:
             x = x + eps * (sigma_hat ** 2 - sigmas[i] ** 2) ** 0.5
@@ -1209,6 +1273,7 @@ def sample_ipndm(model, x, sigmas, extra_args=None, callback=None, disable=None,
             buffer_model[-1] = d_cur
         else:
             buffer_model.append(d_cur)
+        del denoised
 
     return x_next
 
@@ -1275,6 +1340,7 @@ def sample_ipndm_v(model, x, sigmas, extra_args=None, callback=None, disable=Non
             buffer_model[-1] = d_cur.detach()
         else:
             buffer_model.append(d_cur.detach())
+        del denoised
 
     return x_next
 
@@ -1326,6 +1392,7 @@ def sample_deis(model, x, sigmas, extra_args=None, callback=None, disable=None, 
             buffer_model[-1] = d_cur.detach()
         else:
             buffer_model.append(d_cur.detach())
+        del denoised
 
     return x_next
 
@@ -1496,6 +1563,7 @@ def res_multistep(model, x, sigmas, extra_args=None, callback=None, disable=None
                 d = to_d(x, sigmas[i], denoised)
                 dt = sigma_down - sigmas[i]
                 x = x + d * dt
+            del d
         else:
             # Second order multistep method in https://arxiv.org/pdf/2308.02157
             t, t_old, t_next, t_prev = t_fn(sigmas[i]), t_fn(old_sigma_down), t_fn(sigma_down), t_fn(sigmas[i - 1])
@@ -1580,7 +1648,9 @@ def sample_gradient_estimation(model, x, sigmas, extra_args=None, callback=None,
                 # Gradient estimation
                 d_bar = (ge_gamma - 1) * (d - old_d)
                 x = x + d_bar * dt
+                del d_bar
         old_d = d
+        del denoised
     return x
 
 
@@ -1648,6 +1718,7 @@ def sample_er_sde(model, x, sigmas, extra_args=None, callback=None, disable=None
                     s_u = torch.sum((lambda_pos - er_lambda_s) / scaled_pos) * lambda_step_size
                     denoised_u = (denoised_d - old_denoised_d) / ((er_lambda_s - er_lambdas[i - 2]) / 2)
                     x = x + alpha_t * ((dt ** 2) / 2 + s_u * noise_scaler(er_lambda_t)) * denoised_u
+                    del denoised_u
                 old_denoised_d = denoised_d
 
             if s_noise > 0:
@@ -1942,7 +2013,7 @@ def sample_ar_video(model, x, sigmas, extra_args=None, callback=None, disable=No
             'does not support this interface \u2014 choose a different sampler.'
         )
 
-    seed = extra_args.get("seed", 0)
+    seed = sampling_seed.resolve_seed(extra_args.get("seed", 0))
 
     bs, c, lat_t, lat_h, lat_w = x.shape
     frame_seq_len = -(-lat_h // 2) * -(-lat_w // 2) # ceiling division
@@ -2002,8 +2073,8 @@ def sample_ar_video(model, x, sigmas, extra_args=None, callback=None, disable=No
                     noisy_input = denoised
                 else:
                     sigma_next = sigmas[i + 1]
-                    torch.manual_seed(seed + block_idx * 1000 + i)
-                    fresh_noise = torch.randn_like(denoised)
+                    generator = sampling_seed.generator(seed, denoised.device, offset=block_idx * 1000 + i)
+                    fresh_noise = torch.empty_like(denoised).normal_(generator=generator)
                     noisy_input = (1.0 - sigma_next) * denoised + sigma_next * fresh_noise
 
                     for cache in kv_caches:

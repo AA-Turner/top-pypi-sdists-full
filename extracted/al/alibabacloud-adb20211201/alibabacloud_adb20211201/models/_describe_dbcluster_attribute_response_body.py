@@ -107,6 +107,7 @@ class DescribeDBClusterAttributeResponseBodyItemsDBCluster(DaraModel):
         lock_mode: str = None,
         lock_reason: str = None,
         maintain_time: str = None,
+        mcp_access_enabled: bool = None,
         mode: str = None,
         pay_type: str = None,
         port: int = None,
@@ -159,6 +160,8 @@ class DescribeDBClusterAttributeResponseBodyItemsDBCluster(DaraModel):
         self.lock_mode = lock_mode
         self.lock_reason = lock_reason
         self.maintain_time = maintain_time
+        # 部署在 ASI 上的普通实例返回 MCP 访问开关。true 表示已开启，false 表示已关闭。
+        self.mcp_access_enabled = mcp_access_enabled
         self.mode = mode
         self.pay_type = pay_type
         self.port = port
@@ -176,6 +179,7 @@ class DescribeDBClusterAttributeResponseBodyItemsDBCluster(DaraModel):
         self.secondary_zone_id = secondary_zone_id
         self.storage_resource = storage_resource
         self.storage_resource_total = storage_resource_total
+        # 实例支持的功能。McpAccess 与 AutoMC、ClickhouseEngine 取值格式相同。true 表示该普通实例部署在 ASI 上，支持 MCP；false 表示不支持。当前开关状态见 McpAccessEnabled。
         self.supported_features = supported_features
         self.tags = tags
         self.task_info = task_info
@@ -269,6 +273,9 @@ class DescribeDBClusterAttributeResponseBodyItemsDBCluster(DaraModel):
 
         if self.maintain_time is not None:
             result['MaintainTime'] = self.maintain_time
+
+        if self.mcp_access_enabled is not None:
+            result['McpAccessEnabled'] = self.mcp_access_enabled
 
         if self.mode is not None:
             result['Mode'] = self.mode
@@ -426,6 +433,9 @@ class DescribeDBClusterAttributeResponseBodyItemsDBCluster(DaraModel):
 
         if m.get('MaintainTime') is not None:
             self.maintain_time = m.get('MaintainTime')
+
+        if m.get('McpAccessEnabled') is not None:
+            self.mcp_access_enabled = m.get('McpAccessEnabled')
 
         if m.get('Mode') is not None:
             self.mode = m.get('Mode')

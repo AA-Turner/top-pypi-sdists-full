@@ -1,13 +1,17 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..models.seo_autopilot_offer_niche import SeoAutopilotOfferNiche
 from ..models.seo_autopilot_offer_plan import SeoAutopilotOfferPlan
+
+if TYPE_CHECKING:
+    from ..models.seo_autopilot_offer_includes_type_0 import SeoAutopilotOfferIncludesType0
+
 
 T = TypeVar("T", bound="SeoAutopilotOffer")
 
@@ -29,6 +33,12 @@ class SeoAutopilotOffer:
         interval (str):
         custom (bool): True for the custom monthly budget: the customer picks the amount with `getSeoAutopilotEstimate`
             and buys it with `seo_budget_minor`; its price is the minimum.
+        includes (None | SeoAutopilotOfferIncludesType0): What the plan includes each month, read from the tables that
+            fulfil it: the same contents the public page and the partner feed show. Null for a row with no fixed contents
+            (the older link plans, the custom budget).
+        links_a_month (int | None): About how many links to the customer's site a managed bundle brings a month. Null
+            for every other row.
+        featured (bool): True for the plans we sell today. False for an older plan that keeps renewing.
     """
 
     code: str
@@ -40,9 +50,14 @@ class SeoAutopilotOffer:
     currency: str
     interval: str
     custom: bool
+    includes: None | SeoAutopilotOfferIncludesType0
+    links_a_month: int | None
+    featured: bool
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.seo_autopilot_offer_includes_type_0 import SeoAutopilotOfferIncludesType0  # noqa: PLC0415
+
         code = self.code
 
         plan = self.plan.value
@@ -61,6 +76,17 @@ class SeoAutopilotOffer:
 
         custom = self.custom
 
+        includes: dict[str, Any] | None
+        if isinstance(self.includes, SeoAutopilotOfferIncludesType0):
+            includes = self.includes.to_dict()
+        else:
+            includes = self.includes
+
+        links_a_month: int | None
+        links_a_month = self.links_a_month
+
+        featured = self.featured
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -74,6 +100,9 @@ class SeoAutopilotOffer:
                 "currency": currency,
                 "interval": interval,
                 "custom": custom,
+                "includes": includes,
+                "links_a_month": links_a_month,
+                "featured": featured,
             }
         )
 
@@ -81,6 +110,8 @@ class SeoAutopilotOffer:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.seo_autopilot_offer_includes_type_0 import SeoAutopilotOfferIncludesType0  # noqa: PLC0415
+
         d = dict(src_dict)
         code = d.pop("code")
 
@@ -100,6 +131,30 @@ class SeoAutopilotOffer:
 
         custom = d.pop("custom")
 
+        def _parse_includes(data: object) -> None | SeoAutopilotOfferIncludesType0:
+            if data is None:
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                includes_type_0 = SeoAutopilotOfferIncludesType0.from_dict(data)
+
+                return includes_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | SeoAutopilotOfferIncludesType0, data)
+
+        includes = _parse_includes(d.pop("includes"))
+
+        def _parse_links_a_month(data: object) -> int | None:
+            if data is None:
+                return data
+            return cast(int | None, data)
+
+        links_a_month = _parse_links_a_month(d.pop("links_a_month"))
+
+        featured = d.pop("featured")
+
         seo_autopilot_offer = cls(
             code=code,
             plan=plan,
@@ -110,6 +165,9 @@ class SeoAutopilotOffer:
             currency=currency,
             interval=interval,
             custom=custom,
+            includes=includes,
+            links_a_month=links_a_month,
+            featured=featured,
         )
 
         seo_autopilot_offer.additional_properties = d

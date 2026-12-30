@@ -30,6 +30,7 @@ from cayu._validation import (
 )
 from cayu.artifacts.attachments import file_attachment_from_payload
 from cayu.budgets.billing import BillingIdentity
+from cayu.budgets.request_charges import PendingRequestCharge, RequestCharge
 from cayu.connections.models import MODEL_SLOT_PATTERN
 from cayu.context.thinking import ThinkingConfig
 from cayu.deadlines import current_execution_deadline
@@ -1269,16 +1270,23 @@ class ModelStreamEvent(BaseModel):
         name: str,
         arguments: dict[str, Any],
         id: str | None = None,
+        arguments_state: Literal["finalized", "unavailable"] = "finalized",
         recovery_metadata: ProviderOperationRecoveryMetadata | dict[str, Any] | None = None,
     ) -> ModelStreamEvent:
         if not isinstance(arguments, dict):
             raise ValueError("`arguments` must be a dictionary.")
+        if arguments_state not in {"finalized", "unavailable"}:
+            raise ValueError("`arguments_state` must be 'finalized' or 'unavailable'.")
+        if arguments_state == "unavailable" and arguments:
+            raise ValueError("Unavailable tool-call arguments must be empty.")
         payload: dict[str, Any] = {
             "name": require_clean_nonblank(name, "name"),
             "arguments": copy_json_value(arguments, "arguments"),
         }
         if id is not None:
             payload["id"] = require_clean_nonblank(id, "id")
+        if arguments_state == "unavailable":
+            payload["arguments_state"] = "unavailable"
         return cls(
             type=ModelStreamEventType.TOOL_CALL,
             payload=payload,
@@ -1396,6 +1404,21 @@ def copy_model_stream_event(event: ModelStreamEvent) -> ModelStreamEvent:
         ),
         provider_operation_status=event.provider_operation_status,
     )
+
+
+def _decode_json_object_arguments(
+    raw_arguments: str,
+    *,
+    field_name: str = "arguments",
+) -> dict[str, Any] | None:
+    """Decode a JSON object argument string, or return None when undecodable or non-object."""
+    try:
+        decoded = json.loads(raw_arguments)
+        if type(decoded) is dict:
+            return copy_json_value(decoded, field_name)
+    except (ValueError, RecursionError):
+        return None
+    return None
 
 
 def copy_model_completion(completion: ModelCompletion | None) -> ModelCompletion | None:
@@ -1589,13 +1612,28 @@ class ModelProvider(ABC):
     ``request_charge``. A budget limit that settles at the reported charge
     (``BudgetReservation(settle="reported")``) refuses a provider without it. Set it on
     the configured instance, since the same service may report for one key and not for
-    another. Each call whose answer has no charge is charged its whole reservation.
+    another. Each call whose answer has no charge is charged its whole reservation. Where
+    the service settles a request after its answer, the event carries
+    ``PendingRequestCharge(...).payload()`` instead, and ``read_request_charge`` reads it.
     """
     serves_model_limits: bool = False
     """Whether ``served_model_catalog()`` can give model limits. A context policy that
     finds no bundled limits for this provider's model waits for that read, on the
     model's first request, rather than refusing the model when it is built.
     """
+
+    async def read_request_charge(
+        self, request_id: str
+    ) -> RequestCharge | PendingRequestCharge | None:
+        """Read what the service charged for a request whose charge was still pending.
+
+        A budget calls it when a new call would be refused for lack of room.
+        ``PendingRequestCharge`` means not yet, and ``None`` never: the call then keeps
+        counting at its whole reservation. Raise when there is no answer, as for a
+        timeout or a refused key: nothing is settled then, and a later call asks again.
+        """
+
+        raise NotImplementedError(f"{type(self).__name__} doesn't read request charges.")
 
     def output_token_option_path(self) -> tuple[str, ...] | None:
         """Where this adapter reads a request's output-token cap in ``options``.
@@ -1961,6 +1999,8 @@ class ModelProvider(ABC):
 
 
 _TERMINAL_PRESERVING_PROVIDER_STREAM = "__cayu_terminal_preserving_provider_stream__"
+# Longer than _http._HTTP_CLOSE_GRACE_S, the inner cleanup that it waits for.
+_STREAM_CLOSE_GRACE_S = 0.1
 
 
 def _terminal_preserving_provider_stream(
@@ -2036,7 +2076,9 @@ async def _guard_normalized_provider_stream(
             retain_cleanup=controller.retain_dispatched_operation,
             # Bundled transports join interrupted reads before closing sockets.
             # Allow that bounded inner cleanup to report its actual outcome.
-            cancellation_grace_s=0.1 if preserves_terminal_on_cancellation else 0.0,
+            cancellation_grace_s=(
+                _STREAM_CLOSE_GRACE_S if preserves_terminal_on_cancellation else 0.0
+            ),
         ) as raw_guarded:
             guarded = cast("AsyncIterator[ModelStreamEvent]", raw_guarded)
             try:

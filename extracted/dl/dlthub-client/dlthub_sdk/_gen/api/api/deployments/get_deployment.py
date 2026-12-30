@@ -1,8 +1,10 @@
+# Python internals
 from http import HTTPStatus
 from typing import Any
 from urllib.parse import quote
 from uuid import UUID
 
+# Other libraries
 import httpx
 
 from ... import errors
@@ -16,6 +18,7 @@ def _get_kwargs(
     workspace_id: UUID,
     deployment_id: UUID,
 ) -> dict[str, Any]:
+
     _kwargs: dict[str, Any] = {
         "method": "get",
         "url": "/api/v1/workspaces/{workspace_id}/deployments/{deployment_id}".format(
@@ -87,8 +90,6 @@ def sync_detailed(
 
     Gets a deployment for a workspace by its ID. Find one by version number with `list_deployments`.
 
-    Requires the viewer role (or higher) in the workspace.
-
     Args:
         workspace_id (UUID):
         deployment_id (UUID):
@@ -122,8 +123,6 @@ def sync(
 
     Gets a deployment for a workspace by its ID. Find one by version number with `list_deployments`.
 
-    Requires the viewer role (or higher) in the workspace.
-
     Args:
         workspace_id (UUID):
         deployment_id (UUID):
@@ -151,8 +150,6 @@ async def asyncio_detailed(
     """GetDeployment
 
     Gets a deployment for a workspace by its ID. Find one by version number with `list_deployments`.
-
-    Requires the viewer role (or higher) in the workspace.
 
     Args:
         workspace_id (UUID):
@@ -184,8 +181,6 @@ async def asyncio(
     """GetDeployment
 
     Gets a deployment for a workspace by its ID. Find one by version number with `list_deployments`.
-
-    Requires the viewer role (or higher) in the workspace.
 
     Args:
         workspace_id (UUID):

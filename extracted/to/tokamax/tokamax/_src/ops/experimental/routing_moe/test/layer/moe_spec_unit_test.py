@@ -33,10 +33,14 @@ def _quant_from_scale_shape(
   if scale_shape is None:
     return None
   if len(scale_shape) == 3:
-    return tensor_spec.BlockScaledQuantSpec(scale_rows=scale_shape[1])
+    return tensor_spec.BlockScaledQuantSpec(
+        scale_rows=scale_shape[1], decontiguize=False
+    )
   if len(scale_shape) == 4:
     return tensor_spec.SubchannelQuantSpec(
-        block_size=in_size // scale_shape[1], is_replicated_scale=False
+        block_size=in_size // scale_shape[1],
+        is_replicated_scale=False,
+        scale_dtype=jnp.dtype(jnp.float32),
     )
   raise ValueError(f"Unexpected scale_shape {scale_shape}.")
 
@@ -72,6 +76,7 @@ def _make_spec(
       dtype=w_dtype,
       quant=w1_quant,
       has_bias=False,
+      has_global_scale=False,
       fused_gate_up=True,
   )
   w2 = tensor_spec.WeightSpec(
@@ -81,6 +86,7 @@ def _make_spec(
       dtype=w_dtype,
       quant=w2_quant,
       has_bias=False,
+      has_global_scale=False,
       fused_gate_up=False,
   )
   return moe_spec_lib.RoutingMoESpec.create(
@@ -305,6 +311,40 @@ class RoutingMoESpecTest(parameterized.TestCase):
     self.assertEqual(spec.w1_scale_pspec, expected_w1)
     self.assertEqual(spec.w2_scale_pspec, expected_w2)
 
+  def test_e4m3_subchannel_scale_and_global_scale_pspecs(self):
+    quant = tensor_spec.SubchannelQuantSpec(
+        block_size=16,
+        is_replicated_scale=False,
+        scale_dtype=jnp.dtype(jnp.float8_e4m3fn),
+    )
+    spec = _make_spec(
+        w1_quant=quant, w2_quant=quant, w_dtype=jnp.dtype(jnp.float4_e2m1fn)
+    )
+    # Packed [G, nb // 4, 4, N] block scales: shard like the weight they scale.
+    self.assertEqual(spec.w1_scale_pspec, P("ep", None, None, "tp"))
+    self.assertEqual(spec.w2_scale_pspec, P("ep", "tp", None, None))
+    # [G, 1, N] global scales: shard like the bias.
+    self.assertEqual(spec.w1_global_scale_pspec, spec.w1_bias_pspec)
+    self.assertEqual(spec.w2_global_scale_pspec, spec.w2_bias_pspec)
+
+  def test_rejects_packed_e4m3_w2_scale_not_divisible_across_tp(self):
+    # 128 / 32 = 4 blocks = 1 packed word, which can't be split across tp=2.
+    with self.assertRaisesRegex(ValueError, r"\(1\).*tp_size \(2\)"):
+      _make_spec(
+          intermediate_size=128,
+          w1_quant=tensor_spec.SubchannelQuantSpec(
+              block_size=16,
+              is_replicated_scale=False,
+              scale_dtype=jnp.dtype(jnp.float8_e4m3fn),
+          ),
+          w2_quant=tensor_spec.SubchannelQuantSpec(
+              block_size=32,
+              is_replicated_scale=False,
+              scale_dtype=jnp.dtype(jnp.float8_e4m3fn),
+          ),
+          w_dtype=jnp.dtype(jnp.float4_e2m1fn),
+      )
+
   @parameterized.named_parameters(
       dict(
           testcase_name="bad_w1_scale_rank",
@@ -404,7 +444,9 @@ class RoutingMoESpecTest(parameterized.TestCase):
               mesh_shape=(2, 2),
               axis_names=("tp0", "tp1"),
               w2_quant=tensor_spec.SubchannelQuantSpec(
-                  block_size=64, is_replicated_scale=False
+                  block_size=64,
+                  is_replicated_scale=False,
+                  scale_dtype=jnp.dtype(jnp.float32),
               ),
           ),
           exc=ValueError,
@@ -419,7 +461,9 @@ class RoutingMoESpecTest(parameterized.TestCase):
               mesh_shape=(2, 2),
               axis_names=("tp0", "tp1"),
               w_dtype=jnp.dtype(jnp.float8_e4m3fn),
-              w2_quant=tensor_spec.BlockScaledQuantSpec(scale_rows=6),
+              w2_quant=tensor_spec.BlockScaledQuantSpec(
+                  scale_rows=6, decontiguize=False
+              ),
           ),
           exc=ValueError,
           regex="w2 block scale_rows .* must divide evenly across tp_size",
@@ -453,7 +497,9 @@ class RoutingMoESpecTest(parameterized.TestCase):
           x=dataclasses.replace(
               spec.x,
               quant=tensor_spec.SubchannelQuantSpec(
-                  block_size=128, is_replicated_scale=False
+                  block_size=128,
+                  is_replicated_scale=False,
+                  scale_dtype=jnp.dtype(jnp.float32),
               ),
           ),
       )

@@ -5,7 +5,7 @@
 export declare const CLIENT_VERSION: "1"
 /** Exact server contract version this module was released with. */
 export declare const CONTRACT_VERSION: string
-/** Minimum spacing between watch refreshes (`watchSessions`, `watchTasks`, `watchInbox`). It cannot be lowered. */
+/** Minimum spacing between watch refreshes (`watchSessions`, `watchTasks`, `watchInbox`, `watchJson`). It cannot be lowered. */
 export declare const MIN_WATCH_INTERVAL_MS: 15000
 
 export type SessionStatus =
@@ -271,6 +271,7 @@ export type InboxDecision =
   | "approve"
   | "deny"
   | "answer"
+  | "recover"
   | "dismiss"
   | "keep"
   | "drop"
@@ -297,6 +298,8 @@ export interface InboxItem {
   kind: InboxItemKind
   attention_id: string | null
   session_id: string | null
+  /** The title of the session an approval, question or recovery item waits in, if it has one. */
+  session_title?: string | null
   agent_name: string | null
   created_at: string
   title: string
@@ -326,8 +329,16 @@ export interface InboxItem {
      */
     calls?: {
       tool_name: string | null
-      on_grant: "eligible" | "denied" | "withheld"
+      on_grant: "eligible" | "denied" | "withheld" | "refused" | "unchecked"
       reason: string | null
+      /** The runs its tool will make in other places if it runs. Absent when it planned none. */
+      planned_runs?: {
+        tool_name: string
+        place: string
+        /** Whether this run is one that needs a person; approving the call covers it. */
+        needs_approval: boolean
+        reason: string | null
+      }[]
     }[]
   } | null
   /**
@@ -343,10 +354,85 @@ export interface InboxItem {
   } | null
   question: string | null
   options: string[]
-  knowledge: { entry_id: string; revision: number; kind: string } | null
+  /**
+   * Every call of the step a session's question is part of, in the model's order. Answering
+   * lets the "eligible" ones run, and the call that asks is one of them. `tool_name` is null
+   * for a withheld one. Absent for other kinds, and when they aren't known: say so, since
+   * answering may run others.
+   */
+  question_calls?: {
+    tool_name: string | null
+    on_grant: "eligible" | "denied" | "withheld" | "refused" | "unchecked"
+    reason: string | null
+    /** The runs its tool will make in other places if it runs. Absent when it planned none. */
+    planned_runs?: {
+      tool_name: string
+      place: string
+      /** Always false here: a call that needs a person is asked about before the question. */
+      needs_approval: boolean
+      reason: string | null
+    }[]
+  }[]
+  knowledge: {
+    entry_id: string
+    revision: number
+    kind: string
+    /** The notes a proposed merge was made from. Null in the list and for other proposals. */
+    merges?: {
+      entry_id: string
+      /** The revision that was merged. */
+      revision: number
+      /** What keeping the merge does to the note: archives it, or leaves it as it is. */
+      kept: "archives" | "leaves"
+      /** Changed or deleted after the merge was proposed, which then can't be kept. */
+      changed: boolean
+      /** The note is there, but you may not read it as it is now. The merge can be dropped. */
+      withheld: boolean
+      /** The revision shown here. This and what follows are null when it is gone or withheld. */
+      current_revision: number | null
+      status: string | null
+      kind: string | null
+      title: string | null
+      text: string | null
+    }[] | null
+    /** Set when a reviewer dropped this entry and it was proposed again. */
+    dropped_before?: {
+      revision: number
+      decided_by: string | null
+      decided_at: string
+      reason: string | null
+    } | null
+  } | null
   notice: InboxNotice | null
-  /** What the item accepts; empty for recovery items, settled in the Developer dashboard. */
+  /** What the item accepts; empty when it is settled elsewhere. */
   decisions: InboxDecision[]
+  /**
+   * What recovering a recovery item takes, always with a `reason`. "lookup": no evidence, or
+   * `structured`; "structured": `structured`; "outcome": `outcome` and `message`. Null for
+   * other kinds, and when the item can only be dismissed.
+   */
+  recovery?: {
+    evidence: "lookup" | "structured" | "outcome"
+    /** The JSON Schema `structured` must match; null for "outcome". */
+    evidence_schema: Record<string, unknown> | null
+    /** Send the question's `answer` too. */
+    answer_required: boolean
+  } | null
+  /** A recovery item's runner commands, without their arguments. Only with `getInboxItem`. */
+  command_summary?: {
+    programs: string[]
+    effect_class: "read_only" | "local_write" | "network" | "push" | "unknown"
+    /** Some program names aren't shown. */
+    programs_withheld: boolean
+  } | null
+  /** The paused session's deadline, for approvals and questions; null when it has none. */
+  execution_deadline?: {
+    expires_at: string
+    source: string
+    origin: "explicit" | "run_default" | "enclosing" | null
+    /** False when settling gives the session back the time it had left when it paused. */
+    waiting_counts: boolean
+  } | null
 }
 
 /** An application notice. An older server leaves out `role` and what follows it. */
@@ -409,6 +495,10 @@ export interface InboxItemState {
    * knowledge the call rests on and how it stands now. Null for other items.
    */
   knowledge_relied_on?: InboxKnowledgeReliance | null
+  /** For a notice read on its own that no longer waits: what it said and asked. */
+  past_item?: InboxItem | null
+  /** For a notice read on its own: the item of the occurrence before it. */
+  previous_id?: string | null
 }
 
 export interface InboxKnowledgeRevision {
@@ -433,6 +523,8 @@ export interface InboxKnowledgeReliance {
   incomplete_because: string[]
   /** Some of it isn't shown to this caller; nothing else is said about that part. */
   withheld: boolean
+  /** Names all of the above. Send it as `knowledge_seen` when approving. */
+  digest: string
 }
 
 export interface InboxIssue {
@@ -452,21 +544,40 @@ export interface InboxPage {
 /** The body of `POST /api/inbox/{id}/settle`. */
 export interface InboxSettleRequest {
   decision: InboxDecision
-  /** Optional durable rationale for every decision. */
+  /**
+   * Durable rationale. Required for `recover` and `dismiss`, and never blank. Optional for
+   * the others; only the answer to a notice's question doesn't take one.
+   */
   reason?: string
   /** For `approve`: the changed arguments the tool runs with. */
   arguments?: Record<string, unknown>
   /** For `approve`: an edit the application stored itself, named by digests. */
   approval_revision?: { proposed_digest: string; approved_digest: string }
-  /** For `answer`. */
+  /** For `answer`, and for `recover` when the item's `recovery.answer_required`. */
   answer?: string
-  /** Required when the application configures a human-review policy. */
+  /** For `recover`: the evidence that names the effect; with `outcome`, the call's result. */
+  structured?: Record<string, unknown>
+  /** For `recover` with the evidence "outcome": what happened. It and `message` go together. */
+  outcome?: "completed" | "failed"
+  message?: string
+  /**
+   * Required for an approval or a session's question when the application configures a
+   * human-review policy. It can't go with `arguments`.
+   */
   review_reference?: Record<string, unknown>
   /** Exact task continuation authority for a worker-owned approval or question. */
   task_worker_id?: string
   /** An elected interrupted handoff; requires task_worker_id. */
   task_handoff_id?: string
   task_continuation?: "claim"
+  /**
+   * For an approval refused with "profile_changed": adopt the application's current profile.
+   * Use a new `idempotency_key` for each adoption. `requested_by` is only for a server
+   * without authentication; otherwise it is refused.
+   */
+  profile_adoption?: { idempotency_key: string; reason: string; requested_by?: string }
+  /** For `approve`: the `digest` of the `knowledge_relied_on` the person was shown. */
+  knowledge_seen?: string
 }
 
 export type InboxSettleResult =
@@ -485,6 +596,10 @@ export type InboxSettleResult =
         | "unavailable"
         | "not_settleable"
         | "conflict"
+        | "profile_changed"
+        | "knowledge_changed"
+        | "evidence_rejected"
+        | "outcome_still_unknown"
       message: string
       item: InboxItemState | null
     }
@@ -583,7 +698,9 @@ export interface HumanReviewView {
   calls?: {
     tool_call_id: string
     tool_name: string
-    on_grant: "eligible" | "denied" | "withheld"
+    on_grant: "eligible" | "denied" | "withheld" | "refused" | "unchecked"
+    /** The runs its tool planned in other places. Their arguments are in `fields`. */
+    planned_runs?: { tool_name: string; place: string }[]
   }[]
   display_format?: "html_escaped_text"
 }
@@ -665,5 +782,43 @@ export interface CayuClient {
   watchTasks(filter?: WatchTasksFilter, options?: WatchTasksOptions): () => void
 }
 
+export interface WatchJsonOptions<T = unknown> {
+  /** Called with the parsed JSON body whenever it changes. */
+  onChange?: (value: T) => void
+  /** Called once with the non-retryable error that stopped the watch. */
+  onError?: (error: CayuClientError) => void
+  /** Called once when the watch stops. */
+  onStop?: (reason: Exclude<WatchStopReason, "idle">) => void
+  /** Refresh interval. Values below 15000 ms are raised to 15000 ms. */
+  intervalMs?: number
+  /** Ceiling for the backoff applied while nothing changes. Defaults to 120000 ms. */
+  maxIntervalMs?: number
+  /** Extra request headers, for example an `Authorization` header. */
+  headers?: Record<string, string>
+  /** Fetch credentials mode. Defaults to `"same-origin"`. */
+  credentials?: RequestCredentials
+  /**
+   * Load the page again when a sign-in proxy in front of the server answers 401
+   * with `X-Cayu-Sign-In: required`, which signs the person in again; once until a signed-in
+   * answer. The request still fails with `kind` `auth`. Defaults to `true`.
+   */
+  renewSignIn?: boolean
+  /** Fetch implementation. Defaults to `globalThis.fetch`. */
+  fetch?: typeof fetch
+  signal?: AbortSignal
+}
+
 /** Read `/api/contract`, check its version, and return a client. */
 export declare function connect(options?: ConnectOptions): Promise<CayuClient>
+
+/**
+ * Watch any JSON route of the application without connecting to Cayu's API.
+ * `url` is any same-origin or absolute address, relative to the page. Keeps the
+ * 15-second floor, backs off while nothing changes, pauses while hidden, and
+ * sends `If-None-Match` when the last answer had an `ETag` (a `304` counts as
+ * unchanged). Never stops as idle; returns a function that stops the watch.
+ */
+export declare function watchJson<T = unknown>(
+  url: string | URL,
+  options?: WatchJsonOptions<T>,
+): () => void

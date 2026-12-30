@@ -1,8 +1,10 @@
+# Python internals
 from http import HTTPStatus
 from typing import Any
 from urllib.parse import quote
 from uuid import UUID
 
+# Other libraries
 import httpx
 
 from ... import errors
@@ -16,6 +18,7 @@ def _get_kwargs(
     workspace_id: UUID,
     job_id: UUID,
 ) -> dict[str, Any]:
+
     _kwargs: dict[str, Any] = {
         "method": "post",
         "url": "/api/v1/workspaces/{workspace_id}/jobs/{job_id}/-archive".format(
@@ -96,8 +99,6 @@ def sync_detailed(
     controlled job's runs are refused too, so it stops running on its external runner until it is
     unarchived or a deploy lists it again. Idempotent.
 
-    Requires the developer role (or higher) in the workspace.
-
     Args:
         workspace_id (UUID):
         job_id (UUID):
@@ -135,8 +136,6 @@ def sync(
     controlled job's runs are refused too, so it stops running on its external runner until it is
     unarchived or a deploy lists it again. Idempotent.
 
-    Requires the developer role (or higher) in the workspace.
-
     Args:
         workspace_id (UUID):
         job_id (UUID):
@@ -168,8 +167,6 @@ async def asyncio_detailed(
     and pause, and its public URL stops working until it is unarchived. An archived externally
     controlled job's runs are refused too, so it stops running on its external runner until it is
     unarchived or a deploy lists it again. Idempotent.
-
-    Requires the developer role (or higher) in the workspace.
 
     Args:
         workspace_id (UUID):
@@ -205,8 +202,6 @@ async def asyncio(
     and pause, and its public URL stops working until it is unarchived. An archived externally
     controlled job's runs are refused too, so it stops running on its external runner until it is
     unarchived or a deploy lists it again. Idempotent.
-
-    Requires the developer role (or higher) in the workspace.
 
     Args:
         workspace_id (UUID):

@@ -130,7 +130,7 @@ def _set_session_state_locked(session_id: str, state: str, now: "float | None", 
     was_default = not explicit and state_source(session_id) == SOURCE_DEFAULT
     if opens and not _publish_budget_marker(session_id, state, budget, now):
         return None
-    if not _set_state_unlocked(session_id, stored):
+    if not _set_state_unlocked(session_id, stored, now):
         if opens:
             _restore_inline_text(session_id, previous)
         return None
@@ -161,11 +161,115 @@ def lower_session_state(session_id: str, state: str) -> "bool | None":
         return _set_session_state_locked(session_id, state, None, explicit=True) is not None and session_state(session_id) == state
 
 
-def _set_state_unlocked(session_id: str, state: str) -> bool:
+def _set_state_unlocked(session_id: str, state: str, now: "float | None" = None) -> bool:
+    is_first = session_state(session_id) is None and _log_first_state(session_id, state)
+    if not is_first:
+        _save_missed_move(session_id)
     if not _publish_atomically(state_path(session_id), state + "\n"):
         return False
+    if not is_first:
+        at = _get_moved_at(session_id) if now is None else now
+        _log_state_move(session_id, state, time.time() if at is None else at)
     _write_compat_tracking(session_id, state)
     return True
+
+
+#: The log of the switch's moves, one `{"at", "state"}` line each: by it the daemon knows which lines of the chat were
+#: said under which state, whenever it reads them. `.state` alone says only when it was last written.
+STATE_LOG_SUFFIX = ".state-log"
+
+
+def get_state_log_path(session_id: str) -> Path:
+    return state_path(session_id).with_suffix(STATE_LOG_SUFFIX)
+
+
+def _get_moved_at(session_id: str) -> "float | None":
+    try:
+        return state_path(session_id).stat().st_mtime
+    except OSError:
+        return None
+
+
+def _log_state_move(session_id: str, state: str, at: float) -> None:
+    """After the switch is written: `load_state_moves` finds a move that did not land here. A leading newline, as
+    `_log_inline_interval`'s. A log that takes no more lines is written anew."""
+    data = "\n" + json.dumps({"at": at, "state": state}) + "\n"
+    path = get_state_log_path(session_id)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(str(path), os.O_CREAT | os.O_WRONLY | os.O_APPEND, 0o600)
+        try:
+            if os.write(fd, data.encode("utf-8")) == len(data):
+                return
+        finally:
+            os.close(fd)
+    except OSError:
+        pass
+    kept = "".join(json.dumps({"at": then, "state": was}) + "\n" for then, was in _load_logged_moves(session_id))
+    _publish_atomically(path, kept + data)
+
+
+def _log_first_state(session_id: str, state: str) -> bool:
+    """Log the chat's first state, `at` 0: no other came before it. BEFORE the switch is written, so that nobody takes it
+    for a move of a chat that had another. False when the log knows a later move; a first state whose writer was stopped
+    before the switch was written gives way."""
+    if any(at for at, _was in _load_logged_moves(session_id)):
+        return False
+    _log_state_move(session_id, state, 0.0)
+    return True
+
+
+def _load_logged_moves(session_id: str) -> "list[tuple[float, str]]":
+    """The log's `(at, state)` lines, in the order they were written."""
+    moves: "list[tuple[float, str]]" = []
+    try:
+        lines = get_state_log_path(session_id).read_text(encoding="utf-8").splitlines()
+    except (OSError, ValueError):
+        return moves
+    for line in lines:
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        at = _finite(row.get("at")) if isinstance(row, dict) else None
+        if at is not None and row.get("state") in STATES:
+            moves.append((at, row["state"]))
+    return moves
+
+
+def _get_missed_move(session_id: str, logged: "list[tuple[float, str]]") -> "tuple[float, str] | None":
+    """The move that left `.state` as it is, when `logged` (read before it) does not end with it: its writer was an older
+    client, or was stopped between its two writes. It counts from when the switch was written."""
+    try:
+        with open(state_path(session_id), encoding="utf-8") as handle:  # one file for both: a move replaces it
+            at, state = os.fstat(handle.fileno()).st_mtime, handle.read().strip().lower()
+    except (OSError, ValueError):
+        return None
+    if state not in STATES or (logged and logged[-1][1] == state):
+        return None
+    return at, state
+
+
+def _save_missed_move(session_id: str) -> None:
+    """Log the switch's last move when its writer did not. With the chat's `_StateLock` held."""
+    missed = _get_missed_move(session_id, _load_logged_moves(session_id))
+    if missed is not None:
+        _log_state_move(session_id, missed[1], missed[0])
+
+
+def load_state_moves(session_id: str) -> "list[tuple[float, str]]":
+    """Every move of the switch this machine knows of, `(at, state)`, in the order they were made: a clock set back
+    leaves a later move with an earlier `at`. A move nobody logged is logged now, before the next one hides it."""
+    if not valid_session_id(session_id):
+        return []
+    logged = _load_logged_moves(session_id)
+    if _get_missed_move(session_id, logged) is None:
+        return logged
+    with _StateLock(session_id):
+        _save_missed_move(session_id)
+        logged = _load_logged_moves(session_id)
+        missed = _get_missed_move(session_id, logged)
+    return logged if missed is None else [*logged, missed]
 
 
 def daemon_session(session_id: str, source: "str | None" = None) -> bool:
@@ -183,7 +287,9 @@ def is_daemon_mode(session_id: str, state: "str | None" = None) -> bool:
     `read-only` in a chat the lean plugin started (`<sid>.profile`) that is not
     inline (its reader runs). The service starts a daemon worker for nothing else
     (`tap/companion_supervisor.wanted`), so every other chat that reads or records
-    is the agent's own: inline, whatever `recorder` says for new chats."""
+    is the agent's own: inline, whatever `recorder` says for new chats. None runs for a read-only seat."""
+    if is_read_only_seat():
+        return False
     if state is None:
         state = session_state(session_id)
     if state == STATE_DAEMON:
@@ -609,6 +715,17 @@ def claim_run_note(session_id: str) -> "str | None":
     if state not in (STATE_OFF, STATE_READ_ONLY) or not _claim_once(session_id, RUN_NOTED_SUFFIX):
         return None
     return state_label(state)
+
+
+#: `probe exec` said this folder's Python has an old Probe SDK (`claim_old_sdk_line`); the folder's hash follows.
+OLD_SDK_SUFFIX = ".old-sdk-"
+
+
+def claim_old_sdk_line(session_id: str, folder: str) -> bool:
+    """True once per chat and folder: `probe exec` may say its Python has an old Probe SDK."""
+    import hashlib
+
+    return _claim_once(session_id, OLD_SDK_SUFFIX + hashlib.sha256(os.fsencode(folder)).hexdigest()[:12])
 
 
 def set_state_by_agent(session_id: str, state: str, *, is_directed: bool) -> "tuple[bool, bool]":

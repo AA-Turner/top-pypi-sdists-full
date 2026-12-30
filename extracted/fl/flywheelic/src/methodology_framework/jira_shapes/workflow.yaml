@@ -64,6 +64,10 @@ statuses:
         transition_id: 5
         target: "Waiting"
         allowed_actors: ["sync-workflow", "operator"]
+      - name: "Done"
+        transition_id: 41
+        target: "Done"
+        allowed_actors: ["jira_close_on_merge", "operator"]
 
   - name: "In Review"
     description: >-
@@ -75,7 +79,7 @@ statuses:
       - name: "Done"
         transition_id: 41
         target: "Done"
-        allowed_actors: ["jira-automation", "operator"]
+        allowed_actors: ["jira_close_on_merge", "operator"]
       - name: "In Progress"
         transition_id: 21
         target: "In Progress"
@@ -113,6 +117,10 @@ statuses:
     status_id: 10103
     statusCategory: "IN_PROGRESS"
     transitions:
+      - name: "Done"
+        transition_id: 41
+        target: "Done"
+        allowed_actors: ["jira_close_on_merge", "operator"]
       - name: "Ready for AI agent"
         transition_id: 2
         target: "Ready for AI agent"
@@ -128,8 +136,8 @@ statuses:
 
   - name: "Done"
     description: >-
-      Terminal success state. Reached via Jira automation rule on PR merge
-      (gated by pullRequest.title contains issue.key).
+      Terminal success state. The merge closer uses the merged agent PR's
+      router branch, not its title, to identify the ticket.
     status_id: 10003
     statusCategory: "DONE"
     transitions: []

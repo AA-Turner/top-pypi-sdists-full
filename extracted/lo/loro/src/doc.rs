@@ -6,6 +6,7 @@ use pyo3::{
 };
 use std::{borrow::Cow, collections::HashSet, fmt::Display, ops::ControlFlow, sync::Arc};
 
+use crate::gil::{core, quick, try_core, Callback, Handle};
 use crate::{
     container::{
         Container, Cursor, LoroCounter, LoroList, LoroMap, LoroMovableList, LoroText, LoroTree,
@@ -25,6 +26,7 @@ pub fn register_class(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<ImportBlobOutcome>()?;
     m.add_class::<ImportBatchDetail>()?;
     m.add_class::<PosQueryResult>()?;
+    m.add_class::<AbsolutePosition>()?;
     m.add_class::<EncodedBlobMode>()?;
     m.add_class::<ImportBlobMetadata>()?;
     m.add_class::<StyleConfigMap>()?;
@@ -45,13 +47,13 @@ pub fn register_class(m: &Bound<'_, PyModule>) -> PyResult<()> {
 /// of the bytes exported by Loro in a manner suitable for their specific environment.
 #[pyclass(frozen)]
 pub struct LoroDoc {
-    pub(crate) doc: LoroDocInner,
+    pub(crate) doc: Handle<LoroDocInner>,
 }
 
 impl Default for LoroDoc {
     fn default() -> Self {
         let doc = LoroDocInner::new();
-        Self { doc }
+        Self { doc: doc.into() }
     }
 }
 
@@ -70,17 +72,19 @@ impl LoroDoc {
     /// When called in detached mode, it will fork at the current state frontiers.
     /// It will have the same effect as `fork_at(&self.state_frontiers())`.
     #[inline]
-    pub fn fork(&self) -> Self {
-        let doc = self.doc.fork();
-        Self { doc }
+    pub fn fork(&self) -> PyResult<Self> {
+        let doc = core(|| self.doc.fork())?;
+        Ok(Self { doc: doc.into() })
     }
 
     /// Fork the document at the given frontiers.
     ///
     /// The created doc will only contain the history before the specified frontiers.
     pub fn fork_at(&self, frontiers: &Frontiers) -> PyLoroResult<Self> {
-        let new_doc = self.doc.fork_at(&frontiers.into())?;
-        Ok(Self { doc: new_doc })
+        let new_doc = try_core(|| self.doc.fork_at(&frontiers.into()))?;
+        Ok(Self {
+            doc: new_doc.into(),
+        })
     }
 
     /// Create a new `LoroDoc` from a snapshot exported with `ExportMode.Snapshot()`.
@@ -90,14 +94,14 @@ impl LoroDoc {
         bytes: Bound<'_, PyBytes>,
     ) -> PyLoroResult<Self> {
         let doc = LoroDocInner::from_snapshot(bytes.as_bytes())?;
-        Ok(Self { doc })
+        Ok(Self { doc: doc.into() })
     }
 
     /// Get the configurations of the document.
     #[inline]
     #[getter]
-    pub fn config(&self) -> Configure {
-        self.doc.config().clone().into()
+    pub fn config(&self) -> PyResult<Configure> {
+        Ok(core(|| self.doc.config())?.clone().into())
     }
 
     /// Get `Change` at the given id.
@@ -113,8 +117,8 @@ impl LoroDoc {
     /// - The second op's lamport is `change.lamport + 1`
     ///
     /// The length of the `Change` is how many operations it contains
-    pub fn get_change(&self, id: ID) -> Option<ChangeMeta> {
-        self.doc.get_change(id.into()).map(|meta| meta.into())
+    pub fn get_change(&self, id: ID) -> PyResult<Option<ChangeMeta>> {
+        Ok(core(|| self.doc.get_change(id.into()))?.map(|meta| meta.into()))
     }
 
     /// Decodes the metadata for an imported blob from the provided bytes.
@@ -137,8 +141,9 @@ impl LoroDoc {
     /// NOTE: Timestamps are forced to be in ascending order.
     /// If you commit a new change with a timestamp that is less than the existing one,
     /// the largest existing timestamp will be used instead.
-    pub fn set_record_timestamp(&self, record: bool) {
-        self.doc.set_record_timestamp(record);
+    pub fn set_record_timestamp(&self, record: bool) -> PyResult<()> {
+        core(|| self.doc.set_record_timestamp(record))?;
+        Ok(())
     }
 
     /// Enables editing in detached mode, which is disabled by default.
@@ -152,8 +157,9 @@ impl LoroDoc {
     /// - Importing does not affect the document's state or version; changes are
     ///   recorded in the [OpLog] only. Call `checkout` to apply changes.
     #[inline]
-    pub fn set_detached_editing(&self, enable: bool) {
-        self.doc.set_detached_editing(enable);
+    pub fn set_detached_editing(&self, enable: bool) -> PyResult<()> {
+        core(|| self.doc.set_detached_editing(enable))?;
+        Ok(())
     }
 
     /// Whether editing the doc in detached mode is allowed, which is disabled by
@@ -170,7 +176,7 @@ impl LoroDoc {
     #[inline]
     #[getter]
     pub fn is_detached_editing_enabled(&self) -> bool {
-        self.doc.is_detached_editing_enabled()
+        quick(|| self.doc.is_detached_editing_enabled())
     }
 
     /// Set the interval of mergeable changes, **in seconds**.
@@ -181,8 +187,9 @@ impl LoroDoc {
     /// By default, we record timestamps in seconds for each change. So if the merge interval is 1, and changes A and B
     /// have timestamps of 3 and 4 respectively, then they will be merged into one change
     #[inline]
-    pub fn set_change_merge_interval(&self, interval: i64) {
-        self.doc.set_change_merge_interval(interval);
+    pub fn set_change_merge_interval(&self, interval: i64) -> PyResult<()> {
+        core(|| self.doc.set_change_merge_interval(interval))?;
+        Ok(())
     }
 
     /// Set the rich text format configuration of the document.
@@ -193,8 +200,9 @@ impl LoroDoc {
     /// Expand is used to specify the behavior of expanding when new text is inserted at the
     /// beginning or end of the style.
     #[inline]
-    pub fn config_text_style(&self, text_style: StyleConfigMap) {
-        self.doc.config_text_style(text_style.0)
+    pub fn config_text_style(&self, text_style: StyleConfigMap) -> PyResult<()> {
+        core(|| self.doc.config_text_style(text_style.0))?;
+        Ok(())
     }
 
     /// Configures the default text style for the document.
@@ -206,9 +214,13 @@ impl LoroDoc {
     ///
     /// - `text_style`: The style configuration to set as the default. `None` to reset.
     #[pyo3(signature = (text_style=None))]
-    pub fn config_default_text_style(&self, text_style: Option<ExpandType>) {
-        self.doc
-            .config_default_text_style(text_style.map(|c| loro::StyleConfig { expand: c.into() }));
+    pub fn config_default_text_style(&self, text_style: Option<ExpandType>) -> PyResult<()> {
+        core(|| {
+            self.doc.config_default_text_style(
+                text_style.map(|c| loro::StyleConfig { expand: c.into() }),
+            )
+        })?;
+        Ok(())
     }
 
     /// Attach the document state to the latest known version.
@@ -219,7 +231,7 @@ impl LoroDoc {
     /// > recorded in the `OpLog` without being applied to the `DocState`.
     #[inline]
     pub fn attach(&self) -> PyLoroResult<()> {
-        Ok(self.doc.try_attach()?)
+        Ok(try_core(|| self.doc.try_attach())?)
     }
 
     /// Checkout the `DocState` to a specific version.
@@ -232,7 +244,7 @@ impl LoroDoc {
     /// You should call `attach` to attach the `DocState` to the latest version of `OpLog`.
     #[inline]
     pub fn checkout(&self, frontiers: &Frontiers) -> PyLoroResult<()> {
-        self.doc.checkout(&frontiers.into())?;
+        try_core(|| self.doc.checkout(&frontiers.into()))?;
         Ok(())
     }
 
@@ -246,15 +258,15 @@ impl LoroDoc {
     /// This has the same effect as `attach`.
     #[inline]
     pub fn checkout_to_latest(&self) -> PyLoroResult<()> {
-        Ok(self.doc.try_checkout_to_latest()?)
+        Ok(try_core(|| self.doc.try_checkout_to_latest())?)
     }
 
     /// Compare the frontiers with the current OpLog's version.
     ///
     /// If `other` contains any version that's not contained in the current OpLog, return [Ordering::Less].
     #[inline]
-    pub fn cmp_with_frontiers(&self, other: &Frontiers) -> Ordering {
-        self.doc.cmp_with_frontiers(&other.into()).into()
+    pub fn cmp_with_frontiers(&self, other: &Frontiers) -> PyResult<Ordering> {
+        Ok(core(|| self.doc.cmp_with_frontiers(&other.into()))?.into())
     }
 
     /// Compare two frontiers.
@@ -262,9 +274,7 @@ impl LoroDoc {
     /// If the frontiers are not included in the document, return [`FrontiersNotIncluded`].
     #[inline]
     pub fn cmp_frontiers(&self, a: &Frontiers, b: &Frontiers) -> PyResult<Option<Ordering>> {
-        let ans = self
-            .doc
-            .cmp_frontiers(&a.into(), &b.into())
+        let ans = core(|| self.doc.cmp_frontiers(&a.into(), &b.into()))?
             .map_err(|e| PyValueError::new_err(e.to_string()))?
             .map(|o| o.into());
         Ok(ans)
@@ -276,8 +286,9 @@ impl LoroDoc {
     ///
     /// Learn more at https://loro.dev/docs/advanced/doc_state_and_oplog#attacheddetached-status
     #[inline]
-    pub fn detach(&self) {
-        self.doc.detach()
+    pub fn detach(&self) -> PyResult<()> {
+        core(|| self.doc.detach())?;
+        Ok(())
     }
 
     // /// Import a batch of updates/snapshot.
@@ -286,7 +297,7 @@ impl LoroDoc {
     #[inline]
     pub fn import_batch(&self, bytes: Vec<Bound<'_, PyBytes>>) -> PyLoroResult<ImportStatus> {
         let vec_bytes: Vec<Vec<u8>> = bytes.into_iter().map(|b| b.as_bytes().to_vec()).collect();
-        let status = self.doc.import_batch(&vec_bytes)?;
+        let status = try_core(|| self.doc.import_batch(&vec_bytes))?;
         Ok(ImportStatus::from(status))
     }
 
@@ -300,7 +311,7 @@ impl LoroDoc {
         bytes: Vec<Bound<'_, PyBytes>>,
     ) -> PyLoroResult<ImportBatchDetail> {
         let vec_bytes: Vec<Vec<u8>> = bytes.into_iter().map(|b| b.as_bytes().to_vec()).collect();
-        Ok(self.doc.import_batch_detailed(&vec_bytes)?.into())
+        Ok(try_core(|| self.doc.import_batch_detailed(&vec_bytes))?.into())
     }
 
     /// Get a [LoroMovableList] by container id.
@@ -309,7 +320,9 @@ impl LoroDoc {
     #[inline]
     pub fn get_movable_list(&self, obj: &Bound<'_, PyAny>) -> PyResult<LoroMovableList> {
         let container_id = pyobject_to_container_id(obj, ContainerType::MovableList {})?;
-        Ok(LoroMovableList(self.doc.get_movable_list(container_id)))
+        Ok(LoroMovableList::from(quick(|| {
+            self.doc.get_movable_list(container_id)
+        })))
     }
 
     /// Try to get a [LoroMovableList] by container id.
@@ -321,10 +334,7 @@ impl LoroDoc {
         obj: &Bound<'_, PyAny>,
     ) -> PyResult<Option<LoroMovableList>> {
         let container_id = pyobject_to_container_id(obj, ContainerType::MovableList {})?;
-        Ok(self
-            .doc
-            .try_get_movable_list(container_id)
-            .map(LoroMovableList))
+        Ok(quick(|| self.doc.try_get_movable_list(container_id)).map(LoroMovableList::from))
     }
 
     /// Get a [LoroList] by container id.
@@ -333,7 +343,7 @@ impl LoroDoc {
     #[inline]
     pub fn get_list(&self, obj: &Bound<'_, PyAny>) -> PyResult<LoroList> {
         let container_id = pyobject_to_container_id(obj, ContainerType::List {})?;
-        Ok(LoroList(self.doc.get_list(container_id)))
+        Ok(LoroList::from(quick(|| self.doc.get_list(container_id))))
     }
 
     /// Try to get a [LoroList] by container id.
@@ -342,7 +352,7 @@ impl LoroDoc {
     #[inline]
     pub fn try_get_list(&self, obj: &Bound<'_, PyAny>) -> PyResult<Option<LoroList>> {
         let container_id = pyobject_to_container_id(obj, ContainerType::List {})?;
-        Ok(self.doc.try_get_list(container_id).map(LoroList))
+        Ok(quick(|| self.doc.try_get_list(container_id)).map(LoroList::from))
     }
 
     /// Get a [LoroMap] by container id.
@@ -351,7 +361,7 @@ impl LoroDoc {
     #[inline]
     pub fn get_map(&self, obj: &Bound<'_, PyAny>) -> PyResult<LoroMap> {
         let container_id = pyobject_to_container_id(obj, ContainerType::Map {})?;
-        Ok(LoroMap(self.doc.get_map(container_id)))
+        Ok(LoroMap::from(quick(|| self.doc.get_map(container_id))))
     }
 
     /// Try to get a [LoroMap] by container id.
@@ -360,7 +370,7 @@ impl LoroDoc {
     #[inline]
     pub fn try_get_map(&self, obj: &Bound<'_, PyAny>) -> PyResult<Option<LoroMap>> {
         let container_id = pyobject_to_container_id(obj, ContainerType::Map {})?;
-        Ok(self.doc.try_get_map(container_id).map(LoroMap))
+        Ok(quick(|| self.doc.try_get_map(container_id)).map(LoroMap::from))
     }
 
     /// Get a [LoroText] by container id.
@@ -369,7 +379,7 @@ impl LoroDoc {
     #[inline]
     pub fn get_text(&self, obj: &Bound<'_, PyAny>) -> PyResult<LoroText> {
         let container_id = pyobject_to_container_id(obj, ContainerType::Text {})?;
-        Ok(LoroText(self.doc.get_text(container_id)))
+        Ok(LoroText::from(quick(|| self.doc.get_text(container_id))))
     }
 
     /// Try to get a [LoroText] by container id.
@@ -378,7 +388,7 @@ impl LoroDoc {
     #[inline]
     pub fn try_get_text(&self, obj: &Bound<'_, PyAny>) -> PyResult<Option<LoroText>> {
         let container_id = pyobject_to_container_id(obj, ContainerType::Text {})?;
-        Ok(self.doc.try_get_text(container_id).map(LoroText))
+        Ok(quick(|| self.doc.try_get_text(container_id)).map(LoroText::from))
     }
 
     /// Get a [LoroTree] by container id.
@@ -387,7 +397,7 @@ impl LoroDoc {
     #[inline]
     pub fn get_tree(&self, obj: &Bound<'_, PyAny>) -> PyResult<LoroTree> {
         let container_id = pyobject_to_container_id(obj, ContainerType::Tree {})?;
-        Ok(LoroTree(self.doc.get_tree(container_id)))
+        Ok(LoroTree::from(quick(|| self.doc.get_tree(container_id))))
     }
 
     /// Try to get a [LoroTree] by container id.
@@ -396,7 +406,7 @@ impl LoroDoc {
     #[inline]
     pub fn try_get_tree(&self, obj: &Bound<'_, PyAny>) -> PyResult<Option<LoroTree>> {
         let container_id = pyobject_to_container_id(obj, ContainerType::Tree {})?;
-        Ok(self.doc.try_get_tree(container_id).map(LoroTree))
+        Ok(quick(|| self.doc.try_get_tree(container_id)).map(LoroTree::from))
     }
 
     /// Get a [LoroCounter] by container id.
@@ -405,7 +415,9 @@ impl LoroDoc {
     #[inline]
     pub fn get_counter(&self, obj: &Bound<'_, PyAny>) -> PyResult<LoroCounter> {
         let container_id = pyobject_to_container_id(obj, ContainerType::Counter {})?;
-        Ok(LoroCounter(self.doc.get_counter(container_id)))
+        Ok(LoroCounter::from(quick(|| {
+            self.doc.get_counter(container_id)
+        })))
     }
 
     /// Try to get a [LoroCounter] by container id.
@@ -414,7 +426,7 @@ impl LoroDoc {
     #[inline]
     pub fn try_get_counter(&self, obj: &Bound<'_, PyAny>) -> PyResult<Option<LoroCounter>> {
         let container_id = pyobject_to_container_id(obj, ContainerType::Counter {})?;
-        Ok(self.doc.try_get_counter(container_id).map(LoroCounter))
+        Ok(quick(|| self.doc.try_get_counter(container_id)).map(LoroCounter::from))
     }
 
     /// Commit the cumulative auto commit transaction.
@@ -427,8 +439,9 @@ impl LoroDoc {
     /// - `doc.import(data)` is called.
     /// - `doc.checkout(version)` is called.
     #[inline]
-    pub fn commit(&self) {
-        self.doc.commit()
+    pub fn commit(&self) -> PyResult<()> {
+        core(|| self.doc.commit())?;
+        Ok(())
     }
 
     /// Commit the cumulative auto commit transaction with custom configure.
@@ -444,27 +457,30 @@ impl LoroDoc {
         timestamp: Option<i64>,
         immediate_renew: Option<bool>,
         commit_msg: Option<&str>,
-    ) {
-        self.doc.commit_with(loro::CommitOptions {
-            origin: origin.map(|s| s.into()),
-            immediate_renew: immediate_renew.unwrap_or(true),
-            timestamp,
-            commit_msg: commit_msg.map(|s| s.into()),
-        })
+    ) -> PyResult<()> {
+        core(|| {
+            self.doc.commit_with(loro::CommitOptions {
+                origin: origin.map(|s| s.into()),
+                immediate_renew: immediate_renew.unwrap_or(true),
+                timestamp,
+                commit_msg: commit_msg.map(|s| s.into()),
+            })
+        })?;
+        Ok(())
     }
 
     /// Set commit message for the current uncommitted changes
     ///
     /// It will be persisted.
     pub fn set_next_commit_message(&self, msg: &str) {
-        self.doc.set_next_commit_message(msg)
+        quick(|| self.doc.set_next_commit_message(msg))
     }
 
     /// Set `origin` for the current uncommitted changes, it can be used to track the source of changes in an event.
     ///
     /// It will NOT be persisted.
     pub fn set_next_commit_origin(&self, origin: &str) {
-        self.doc.set_next_commit_origin(origin)
+        quick(|| self.doc.set_next_commit_origin(origin))
     }
 
     /// Set the timestamp of the next commit.
@@ -472,7 +488,7 @@ impl LoroDoc {
     /// It will be persisted and stored in the `OpLog`.
     /// You can get the timestamp from the [`Change`] type.
     pub fn set_next_commit_timestamp(&self, timestamp: i64) {
-        self.doc.set_next_commit_timestamp(timestamp)
+        quick(|| self.doc.set_next_commit_timestamp(timestamp))
     }
 
     /// Set the options of the next commit.
@@ -486,31 +502,34 @@ impl LoroDoc {
         immediate_renew: Option<bool>,
         commit_msg: Option<&str>,
     ) {
-        self.doc.set_next_commit_options(loro::CommitOptions {
-            origin: origin.map(|s| s.into()),
-            immediate_renew: immediate_renew.unwrap_or(true),
-            timestamp,
-            commit_msg: commit_msg.map(|s| s.into()),
+        quick(|| {
+            self.doc.set_next_commit_options(loro::CommitOptions {
+                origin: origin.map(|s| s.into()),
+                immediate_renew: immediate_renew.unwrap_or(true),
+                timestamp,
+                commit_msg: commit_msg.map(|s| s.into()),
+            })
         })
     }
 
     /// Clear the options of the next commit.
     pub fn clear_next_commit_options(&self) {
-        self.doc.clear_next_commit_options()
+        quick(|| self.doc.clear_next_commit_options())
     }
 
     /// Whether the document is in detached mode, where the [loro_internal::DocState] is not
     /// synchronized with the latest version of the [loro_internal::OpLog].
     #[inline]
     pub fn is_detached(&self) -> bool {
-        self.doc.is_detached()
+        quick(|| self.doc.is_detached())
     }
 
     /// Import updates/snapshot exported by [`LoroDoc::export_snapshot`] or [`LoroDoc::export_from`].
     #[pyo3(name = "import_")]
     #[inline]
     pub fn import(&self, bytes: Bound<'_, PyBytes>) -> PyLoroResult<ImportStatus> {
-        let status = self.doc.import(bytes.as_bytes())?;
+        let bytes = bytes.as_bytes();
+        let status = try_core(|| self.doc.import(bytes))?;
         Ok(ImportStatus::from(status))
     }
 
@@ -524,7 +543,8 @@ impl LoroDoc {
         bytes: Bound<'_, PyBytes>,
         origin: &str,
     ) -> PyLoroResult<ImportStatus> {
-        let status = self.doc.import_with(bytes.as_bytes(), origin)?;
+        let bytes = bytes.as_bytes();
+        let status = try_core(|| self.doc.import_with(bytes, origin))?;
         Ok(ImportStatus::from(status))
     }
 
@@ -533,7 +553,7 @@ impl LoroDoc {
     /// only supports backward compatibility but not forward compatibility.
     #[inline]
     pub fn import_json_updates(&self, json: String) -> PyLoroResult<ImportStatus> {
-        let status = self.doc.import_json_updates(json)?;
+        let status = try_core(|| self.doc.import_json_updates(json))?;
         Ok(ImportStatus::from(status))
     }
 
@@ -545,9 +565,10 @@ impl LoroDoc {
         start_vv: VersionVector,
         end_vv: VersionVector,
     ) -> PyLoroResult<String> {
-        let json = self
-            .doc
-            .export_json_updates(&start_vv.into(), &end_vv.into())?;
+        let json = try_core(|| {
+            self.doc
+                .export_json_updates(&start_vv.into(), &end_vv.into())
+        })?;
         serde_json::to_string(&json).map_err(|error| PyLoroError::Error(error.to_string()))
     }
 
@@ -559,17 +580,15 @@ impl LoroDoc {
     /// This method can also export pending changes from the uncommitted transaction that have not yet been applied to the OpLog.
     ///
     /// This method will NOT trigger a new commit implicitly.
-    pub fn export_json_in_id_span(&self, id_span: IdSpan) -> String {
-        let json = self.doc.export_json_in_id_span(id_span.into());
-        serde_json::to_string(&json).unwrap()
+    pub fn export_json_in_id_span(&self, id_span: IdSpan) -> PyResult<String> {
+        let json = core(|| self.doc.export_json_in_id_span(id_span.into()))?;
+        Ok(serde_json::to_string(&json).unwrap())
     }
 
     /// Convert `Frontiers` into `VersionVector`
     #[inline]
-    pub fn frontiers_to_vv(&self, frontiers: &Frontiers) -> Option<VersionVector> {
-        self.doc
-            .frontiers_to_vv(&frontiers.into())
-            .map(|vv| vv.into())
+    pub fn frontiers_to_vv(&self, frontiers: &Frontiers) -> PyResult<Option<VersionVector>> {
+        Ok(core(|| self.doc.frontiers_to_vv(&frontiers.into()))?.map(|vv| vv.into()))
     }
 
     // /// Minimize the frontiers by removing the unnecessary entries.
@@ -579,8 +598,8 @@ impl LoroDoc {
 
     /// Convert `VersionVector` into `Frontiers`
     #[inline]
-    pub fn vv_to_frontiers(&self, vv: VersionVector) -> Frontiers {
-        self.doc.vv_to_frontiers(&vv.into()).into()
+    pub fn vv_to_frontiers(&self, vv: VersionVector) -> PyResult<Frontiers> {
+        Ok(core(|| self.doc.vv_to_frontiers(&vv.into()))?.into())
     }
 
     // /// Access the `OpLog`.
@@ -605,14 +624,14 @@ impl LoroDoc {
     #[inline]
     #[getter]
     pub fn oplog_vv(&self) -> VersionVector {
-        self.doc.oplog_vv().into()
+        quick(|| self.doc.oplog_vv()).into()
     }
 
     /// Get the `VersionVector` version of `DocState`
     #[inline]
     #[getter]
     pub fn state_vv(&self) -> VersionVector {
-        self.doc.state_vv().into()
+        quick(|| self.doc.state_vv()).into()
     }
 
     /// The doc only contains the history since this version
@@ -622,8 +641,8 @@ impl LoroDoc {
     /// The ops included by the shallow history start version vector are not in the doc.
     #[inline]
     #[getter]
-    pub fn shallow_since_vv(&self) -> VersionVector {
-        loro::VersionVector::from_im_vv(&self.doc.shallow_since_vv()).into()
+    pub fn shallow_since_vv(&self) -> PyResult<VersionVector> {
+        Ok(loro::VersionVector::from_im_vv(&core(|| self.doc.shallow_since_vv())?).into())
     }
 
     /// The doc only contains the history since this version
@@ -633,47 +652,47 @@ impl LoroDoc {
     /// The ops included by the shallow history start frontiers are not in the doc.
     #[inline]
     #[getter]
-    pub fn shallow_since_frontiers(&self) -> Frontiers {
-        self.doc.shallow_since_frontiers().into()
+    pub fn shallow_since_frontiers(&self) -> PyResult<Frontiers> {
+        Ok(core(|| self.doc.shallow_since_frontiers())?.into())
     }
 
     /// Get the total number of operations in the `OpLog`
     #[inline]
     #[getter]
     pub fn len_ops(&self) -> usize {
-        self.doc.len_ops()
+        quick(|| self.doc.len_ops())
     }
 
     /// Get the total number of changes in the `OpLog`
     #[inline]
     #[getter]
     pub fn len_changes(&self) -> usize {
-        self.doc.len_changes()
+        quick(|| self.doc.len_changes())
     }
 
     /// Get the shallow value of the document.
     #[inline]
     pub fn get_value(&self) -> LoroValue {
-        self.doc.get_value().into()
+        quick(|| self.doc.get_value()).into()
     }
 
     /// Get the entire state of the current DocState
     #[inline]
     pub fn get_deep_value(&self) -> LoroValue {
-        self.doc.get_deep_value().into()
+        quick(|| self.doc.get_deep_value()).into()
     }
 
     /// Get the entire state of the current DocState with container id
     #[inline]
-    pub fn get_deep_value_with_id(&self) -> LoroValue {
-        self.doc.get_deep_value_with_id().into()
+    pub fn get_deep_value_with_id(&self) -> PyResult<LoroValue> {
+        Ok(core(|| self.doc.get_deep_value_with_id())?.into())
     }
 
     /// Get the `Frontiers` version of `OpLog`
     #[getter]
     #[inline]
     pub fn oplog_frontiers(&self) -> Frontiers {
-        self.doc.oplog_frontiers().into()
+        quick(|| self.doc.oplog_frontiers()).into()
     }
 
     /// Get the `Frontiers` version of `DocState`
@@ -682,14 +701,14 @@ impl LoroDoc {
     #[getter]
     #[inline]
     pub fn state_frontiers(&self) -> Frontiers {
-        self.doc.state_frontiers().into()
+        quick(|| self.doc.state_frontiers()).into()
     }
 
     /// Get the PeerID
     #[getter]
     #[inline]
     pub fn peer_id(&self) -> PeerID {
-        self.doc.peer_id()
+        quick(|| self.doc.peer_id())
     }
 
     /// Change the PeerID
@@ -700,7 +719,7 @@ impl LoroDoc {
     #[inline]
     #[pyo3(name = "peer_id")]
     pub fn set_peer_id(&self, peer: PeerID) -> PyLoroResult<()> {
-        self.doc.set_peer_id(peer)?;
+        try_core(|| self.doc.set_peer_id(peer))?;
         Ok(())
     }
 
@@ -749,16 +768,21 @@ impl LoroDoc {
     /// sub.unsubscribe();
     /// ```
     #[inline]
-    pub fn subscribe(&self, container_id: &ContainerID, callback: Py<PyAny>) -> Subscription {
-        let subscription = self.doc.subscribe(
-            &container_id.into(),
-            Arc::new(move |e| {
-                Python::attach(|py| {
-                    callback.call1(py, (DiffEvent::from(e),)).unwrap();
-                });
-            }),
-        );
-        subscription.into()
+    pub fn subscribe(
+        &self,
+        container_id: &ContainerID,
+        callback: Py<PyAny>,
+    ) -> PyResult<Subscription> {
+        let callback = Callback::new(callback);
+        let subscription = core(|| {
+            self.doc.subscribe(
+                &container_id.into(),
+                Arc::new(move |e| {
+                    callback.call(|| (DiffEvent::from(e),), |_| Ok(()));
+                }),
+            )
+        })?;
+        Ok(subscription.into())
     }
 
     /// Subscribe all the events.
@@ -773,35 +797,40 @@ impl LoroDoc {
     /// - `doc.import(data)` is called.
     /// - `doc.checkout(version)` is called.
     #[inline]
-    pub fn subscribe_root(&self, callback: Py<PyAny>) -> Subscription {
-        let subscription = self.doc.subscribe_root(Arc::new(move |e| {
-            Python::attach(|py| {
-                callback.call1(py, (DiffEvent::from(e),)).unwrap();
-            });
-        }));
-        subscription.into()
+    pub fn subscribe_root(&self, callback: Py<PyAny>) -> PyResult<Subscription> {
+        let callback = Callback::new(callback);
+        let subscription = core(|| {
+            self.doc.subscribe_root(Arc::new(move |e| {
+                callback.call(|| (DiffEvent::from(e),), |_| Ok(()));
+            }))
+        })?;
+        Ok(subscription.into())
     }
 
     /// Subscribe the local update of the document.
-    pub fn subscribe_local_update(&self, callback: Py<PyAny>) -> Subscription {
-        let subscription = self.doc.subscribe_local_update(Box::new(move |updates| {
-            Python::attach(|py| {
-                let b = callback.call1(py, (updates,)).unwrap();
-                b.extract::<bool>(py).unwrap()
-            })
-        }));
-        subscription.into()
+    pub fn subscribe_local_update(&self, callback: Py<PyAny>) -> PyResult<Subscription> {
+        let callback = Callback::new(callback);
+        let subscription = core(|| {
+            self.doc.subscribe_local_update(Box::new(move |updates| {
+                callback
+                    .call(|| (updates,), |b| b.extract::<bool>())
+                    .unwrap_or(true)
+            }))
+        })?;
+        Ok(subscription.into())
     }
 
     /// Subscribe the peer id change of the document.
-    pub fn subscribe_peer_id_change(&self, callback: Py<PyAny>) -> Subscription {
-        let subscription = self.doc.subscribe_peer_id_change(Box::new(move |id| {
-            Python::attach(|py| {
-                let b = callback.call1(py, (ID::from(*id),)).unwrap();
-                b.extract::<bool>(py).unwrap()
-            })
-        }));
-        subscription.into()
+    pub fn subscribe_peer_id_change(&self, callback: Py<PyAny>) -> PyResult<Subscription> {
+        let callback = Callback::new(callback);
+        let subscription = core(|| {
+            self.doc.subscribe_peer_id_change(Box::new(move |id| {
+                callback
+                    .call(|| (ID::from(*id),), |b| b.extract::<bool>())
+                    .unwrap_or(true)
+            }))
+        })?;
+        Ok(subscription.into())
     }
 
     // /// Estimate the size of the document states in memory.
@@ -819,21 +848,23 @@ impl LoroDoc {
 
     /// Get the handler by the path.
     #[inline]
-    pub fn get_by_path(&self, path: Vec<Index>) -> Option<ValueOrContainer> {
-        self.doc
-            .get_by_path(&path.iter().map(|x| x.into()).collect::<Vec<_>>())
-            .map(ValueOrContainer::from)
+    pub fn get_by_path(&self, path: Vec<Index>) -> PyResult<Option<ValueOrContainer>> {
+        Ok(core(|| {
+            self.doc
+                .get_by_path(&path.iter().map(|x| x.into()).collect::<Vec<_>>())
+        })?
+        .map(ValueOrContainer::from))
     }
 
     /// Get the handler by the string path.
     #[inline]
-    pub fn get_by_str_path(&self, path: &str) -> Option<ValueOrContainer> {
-        self.doc.get_by_str_path(path).map(ValueOrContainer::from)
+    pub fn get_by_str_path(&self, path: &str) -> PyResult<Option<ValueOrContainer>> {
+        Ok(core(|| self.doc.get_by_str_path(path))?.map(ValueOrContainer::from))
     }
 
     /// Get a container by its ContainerID.
-    pub fn get_container(&self, id: &ContainerID) -> Option<Container> {
-        self.doc.get_container(id.into()).map(|c| c.into())
+    pub fn get_container(&self, id: &ContainerID) -> PyResult<Option<Container>> {
+        Ok(core(|| self.doc.get_container(id.into()))?.map(|c| c.into()))
     }
 
     /// Get the absolute position of the given cursor.
@@ -856,7 +887,7 @@ impl LoroDoc {
     /// ```
     #[inline]
     pub fn get_cursor_pos(&self, cursor: Cursor) -> PyLoroResult<PosQueryResult> {
-        let result = self.doc.get_cursor_pos(&cursor.into())?;
+        let result = try_core(|| self.doc.get_cursor_pos(&cursor.into()))?;
         Ok(result.into())
     }
 
@@ -869,8 +900,8 @@ impl LoroDoc {
     /// Whether the history cache is built.
     #[inline]
     #[getter]
-    pub fn has_history_cache(&self) -> bool {
-        self.doc.has_history_cache()
+    pub fn has_history_cache(&self) -> PyResult<bool> {
+        core(|| self.doc.has_history_cache())
     }
 
     /// Free the history cache that is used for making checkout faster.
@@ -878,27 +909,30 @@ impl LoroDoc {
     /// If you use checkout that switching to an old/concurrent version, the history cache will be built.
     /// You can free it by calling this method.
     #[inline]
-    pub fn free_history_cache(&self) {
-        self.doc.free_history_cache()
+    pub fn free_history_cache(&self) -> PyResult<()> {
+        core(|| self.doc.free_history_cache())?;
+        Ok(())
     }
 
     /// Free the cached diff calculator that is used for checkout.
     #[inline]
-    pub fn free_diff_calculator(&self) {
-        self.doc.free_diff_calculator()
+    pub fn free_diff_calculator(&self) -> PyResult<()> {
+        core(|| self.doc.free_diff_calculator())?;
+        Ok(())
     }
 
     /// Encoded all ops and history cache to bytes and store them in the kv store.
     ///
     /// This will free up the memory that used by parsed ops
     #[inline]
-    pub fn compact_change_store(&self) {
-        self.doc.compact_change_store()
+    pub fn compact_change_store(&self) -> PyResult<()> {
+        core(|| self.doc.compact_change_store())?;
+        Ok(())
     }
 
     /// Export the document in the given mode.
     pub fn export(&self, mode: ExportMode) -> PyLoroResult<Cow<'_, [u8]>> {
-        let ans = self.doc.export(mode.into())?;
+        let ans = try_core(|| self.doc.export(mode.into()))?;
         Ok(Cow::Owned(ans))
     }
 
@@ -908,7 +942,7 @@ impl LoroDoc {
     /// consistent snapshot, then restore the snapshot before importing these bytes.
     /// This does not commit local edits or consume pending updates.
     pub fn export_pending_updates(&self) -> PyLoroResult<Option<Cow<'_, [u8]>>> {
-        Ok(self.doc.export_pending_updates()?.map(Cow::Owned))
+        Ok(try_core(|| self.doc.export_pending_updates())?.map(Cow::Owned))
     }
 
     // /// Analyze the container info of the doc
@@ -920,12 +954,17 @@ impl LoroDoc {
     // // }
 
     /// Get the path from the root to the container
-    pub fn get_path_to_container(&self, id: &ContainerID) -> Option<Vec<(ContainerID, Index)>> {
-        self.doc.get_path_to_container(&id.into()).map(|v| {
-            v.into_iter()
-                .map(|(id, index)| (ContainerID::from(id), (&index).into()))
-                .collect()
-        })
+    pub fn get_path_to_container(
+        &self,
+        id: &ContainerID,
+    ) -> PyResult<Option<Vec<(ContainerID, Index)>>> {
+        Ok(
+            core(|| self.doc.get_path_to_container(&id.into()))?.map(|v| {
+                v.into_iter()
+                    .map(|(id, index)| (ContainerID::from(id), (&index).into()))
+                    .collect()
+            }),
+        )
     }
 
     /// Evaluate a JSONPath expression on the document and return matching values or handlers.
@@ -960,8 +999,7 @@ impl LoroDoc {
     /// ```
     #[inline]
     pub fn jsonpath(&self, path: &str) -> PyResult<Vec<ValueOrContainer>> {
-        self.doc
-            .jsonpath(path)
+        core(|| self.doc.jsonpath(path))?
             .map(|vec| vec.into_iter().map(|v| v.into()).collect())
             .map_err(|e| PyValueError::new_err(e.to_string()))
     }
@@ -975,14 +1013,15 @@ impl LoroDoc {
         path: &str,
         callback: Py<PyAny>,
     ) -> PyLoroResult<Subscription> {
-        let subscription = self.doc.subscribe_jsonpath(
-            path,
-            Arc::new(move || {
-                Python::attach(|py| {
-                    callback.call0(py).unwrap();
-                });
-            }),
-        )?;
+        let callback = Callback::new(callback);
+        let subscription = try_core(|| {
+            self.doc.subscribe_jsonpath(
+                path,
+                Arc::new(move || {
+                    callback.call(|| (), |_| Ok(()));
+                }),
+            )
+        })?;
         Ok(subscription.into())
     }
 
@@ -991,7 +1030,7 @@ impl LoroDoc {
     /// The pending transaction is the one that is not committed yet. It will be committed
     /// after calling `doc.commit()`, `doc.export(mode)` or `doc.checkout(version)`.
     pub fn get_pending_txn_len(&self) -> usize {
-        self.doc.get_pending_txn_len()
+        quick(|| self.doc.get_pending_txn_len())
     }
 
     /// Traverses the ancestors of the Change containing the given ID, including itself.
@@ -1004,28 +1043,26 @@ impl LoroDoc {
     /// * `ids` - The IDs of the Change to start the traversal from.
     /// * `cb` - A callback function that is called for each ancestor. It can return `True` to stop the traversal.
     pub fn travel_change_ancestors(&self, ids: Vec<ID>, cb: Py<PyAny>) -> PyLoroResult<()> {
-        self.doc.travel_change_ancestors(
-            &ids.into_iter().map(|id| id.into()).collect::<Vec<_>>(),
-            &mut |meta| {
-                let b = Python::attach(|py| {
-                    cb.call1(py, (ChangeMeta::from(meta),))
-                        .unwrap()
-                        .extract::<bool>(py)
-                        .unwrap()
-                });
-                if b {
+        let cb = Callback::new(cb);
+        let ids: Vec<loro::ID> = ids.into_iter().map(|id| id.into()).collect();
+        try_core(|| {
+            self.doc.travel_change_ancestors(&ids, &mut |meta| {
+                let stop = cb
+                    .call(|| (ChangeMeta::from(meta),), |b| b.extract::<bool>())
+                    .unwrap_or(true);
+                if stop {
                     ControlFlow::Break(())
                 } else {
                     ControlFlow::Continue(())
                 }
-            },
-        )?;
+            })
+        })?;
         Ok(())
     }
 
     /// Check if the doc contains the full history.
-    pub fn is_shallow(&self) -> bool {
-        self.doc.is_shallow()
+    pub fn is_shallow(&self) -> PyResult<bool> {
+        core(|| self.doc.is_shallow())
     }
 
     /// Gets container IDs modified in the given ID range.
@@ -1039,12 +1076,11 @@ impl LoroDoc {
     ///
     /// * `id` - The starting ID of the change range
     /// * `len` - The length of the change range to check
-    pub fn get_changed_containers_in(&self, id: ID, len: usize) -> HashSet<ContainerID> {
-        self.doc
-            .get_changed_containers_in(id.into(), len)
+    pub fn get_changed_containers_in(&self, id: ID, len: usize) -> PyResult<HashSet<ContainerID>> {
+        Ok(core(|| self.doc.get_changed_containers_in(id.into(), len))?
             .into_iter()
             .map(ContainerID::from)
-            .collect()
+            .collect())
     }
 
     /// Revert the current document state back to the target version
@@ -1054,7 +1090,7 @@ impl LoroDoc {
     /// state and the target state, and apply the diff to the current state.
     #[inline]
     pub fn revert_to(&self, version: &Frontiers) -> PyLoroResult<()> {
-        self.doc.revert_to(&version.into())?;
+        try_core(|| self.doc.revert_to(&version.into()))?;
         Ok(())
     }
 
@@ -1063,14 +1099,14 @@ impl LoroDoc {
     /// Internally, it will apply the diff to the current state.
     #[inline]
     pub fn apply_diff(&self, diff: DiffBatch) -> PyLoroResult<()> {
-        self.doc.apply_diff(diff.into())?;
+        try_core(|| self.doc.apply_diff(diff.into()))?;
         Ok(())
     }
 
     /// Calculate the diff between two versions
     #[inline]
     pub fn diff(&self, a: &Frontiers, b: &Frontiers) -> PyLoroResult<DiffBatch> {
-        let ans = self.doc.diff(&a.into(), &b.into())?;
+        let ans = try_core(|| self.doc.diff(&a.into(), &b.into()))?;
         Ok(ans.into())
     }
 
@@ -1079,7 +1115,7 @@ impl LoroDoc {
     /// A root container always exists, while a normal container exists
     /// if it has ever been created on the doc.
     pub fn has_container(&self, id: &ContainerID) -> bool {
-        self.doc.has_container(&id.into())
+        quick(|| self.doc.has_container(&id.into()))
     }
 
     /// Find the operation id spans that between the `from` version and the `to` version.
@@ -1088,9 +1124,7 @@ impl LoroDoc {
         from: &Frontiers,
         to: &Frontiers,
     ) -> PyLoroResult<VersionVectorDiff> {
-        let diff = self
-            .doc
-            .try_find_id_spans_between(&from.into(), &to.into())?;
+        let diff = try_core(|| self.doc.try_find_id_spans_between(&from.into(), &to.into()))?;
         Ok(diff.into())
     }
 
@@ -1099,41 +1133,44 @@ impl LoroDoc {
     ///
     /// This is useful for managing the relationship between `PeerID` and user information.
     /// For example, you could store user names in a `LoroMap` using `PeerID` as the key and the `UserID` as the value.
-    pub fn subscribe_first_commit_from_peer(&self, callback: Py<PyAny>) -> Subscription {
-        let subscription = self
-            .doc
-            .subscribe_first_commit_from_peer(Box::new(move |payload| {
-                Python::attach(|py| {
-                    let b = callback
-                        .call1(py, (FirstCommitFromPeerPayload { peer: payload.peer },))
-                        .unwrap();
-                    b.extract::<bool>(py).unwrap()
-                })
-            }));
-        subscription.into()
+    pub fn subscribe_first_commit_from_peer(&self, callback: Py<PyAny>) -> PyResult<Subscription> {
+        let callback = Callback::new(callback);
+        let subscription = core(|| {
+            self.doc
+                .subscribe_first_commit_from_peer(Box::new(move |payload| {
+                    let payload = || (FirstCommitFromPeerPayload { peer: payload.peer },);
+                    callback
+                        .call(payload, |b| b.extract::<bool>())
+                        .unwrap_or(true)
+                }))
+        })?;
+        Ok(subscription.into())
     }
 
     /// Subscribe to the pre-commit event.
     ///
     /// The callback will be called when the changes are committed but not yet applied to the OpLog.
     /// You can modify the commit message and timestamp in the callback by [`ChangeModifier`].
-    pub fn subscribe_pre_commit(&self, callback: Py<PyAny>) -> Subscription {
-        let subscription = self.doc.subscribe_pre_commit(Box::new(move |payload| {
-            Python::attach(|py| {
-                let b = callback
-                    .call1(
-                        py,
-                        (PreCommitCallbackPayload {
-                            change_meta: payload.change_meta.clone().into(),
-                            origin: payload.origin.clone(),
-                            modifier: ChangeModifier(payload.modifier.clone()),
-                        },),
-                    )
-                    .unwrap();
-                b.extract::<bool>(py).unwrap()
-            })
-        }));
-        subscription.into()
+    ///
+    /// The document is locked while the callback runs. It must not use the document, and must
+    /// not wait for a thread that does or for a lock that such a thread holds.
+    pub fn subscribe_pre_commit(&self, callback: Py<PyAny>) -> PyResult<Subscription> {
+        let callback = Callback::new(callback);
+        let subscription = core(|| {
+            self.doc.subscribe_pre_commit(Box::new(move |payload| {
+                let payload = || {
+                    (PreCommitCallbackPayload {
+                        change_meta: payload.change_meta.clone().into(),
+                        origin: payload.origin.clone(),
+                        modifier: ChangeModifier(payload.modifier.clone()),
+                    },)
+                };
+                callback
+                    .call(payload, |b| b.extract::<bool>())
+                    .unwrap_or(true)
+            }))
+        })?;
+        Ok(subscription.into())
     }
 
     /// Set whether to hide empty root containers.
@@ -1148,8 +1185,9 @@ impl LoroDoc {
     /// doc.set_hide_empty_root_containers(true);
     /// dbg!(doc.get_deep_value()); // {}
     /// ```
-    pub fn set_hide_empty_root_containers(&self, hide: bool) {
-        self.doc.set_hide_empty_root_containers(hide);
+    pub fn set_hide_empty_root_containers(&self, hide: bool) -> PyResult<()> {
+        core(|| self.doc.set_hide_empty_root_containers(hide))?;
+        Ok(())
     }
 
     /// Delete all content from a root container and hide it from the document.
@@ -1159,8 +1197,9 @@ impl LoroDoc {
     /// - It won't be included in document snapshots
     ///
     /// Only works on root containers (containers without parents).
-    pub fn delete_root_container(&self, cid: ContainerID) {
-        self.doc.delete_root_container(cid.into());
+    pub fn delete_root_container(&self, cid: ContainerID) -> PyResult<()> {
+        core(|| self.doc.delete_root_container(cid.into()))?;
+        Ok(())
     }
 
     /// Delete the visible content of a root container and of every container nested in it,
@@ -1170,7 +1209,7 @@ impl LoroDoc {
     /// The deletions are ordinary operations that sync to other peers; hiding the root is
     /// local to this document. The history keeps the original operations.
     pub fn try_delete_root_container(&self, cid: ContainerID) -> PyLoroResult<()> {
-        Ok(self.doc.try_delete_root_container(cid.into())?)
+        Ok(try_core(|| self.doc.try_delete_root_container(cid.into()))?)
     }
 
     /// Redacts sensitive content in JSON updates within the specified version range.
@@ -1210,7 +1249,7 @@ pub struct PreCommitCallbackPayload {
     pub modifier: ChangeModifier,
 }
 
-#[pyclass]
+#[pyclass(from_py_object)]
 #[derive(Debug, Clone)]
 pub struct ChangeModifier(loro::ChangeModifier);
 
@@ -1270,7 +1309,7 @@ impl Configure {
     }
 }
 
-#[pyclass(get_all, set_all, str)]
+#[pyclass(get_all, set_all, str, from_py_object)]
 #[derive(Debug, Clone)]
 pub struct ImportStatus {
     pub success: VersionRange,
@@ -1294,7 +1333,7 @@ impl Display for ImportStatus {
 }
 
 /// What happened to one blob of `LoroDoc.import_batch_detailed`.
-#[pyclass(str)]
+#[pyclass(str, from_py_object)]
 #[derive(Debug, Clone)]
 pub enum ImportBlobOutcome {
     /// The blob was imported.
@@ -1326,7 +1365,7 @@ impl Display for ImportBlobOutcome {
 }
 
 /// The result of `LoroDoc.import_batch_detailed`.
-#[pyclass(get_all, str)]
+#[pyclass(get_all, str, from_py_object)]
 #[derive(Debug, Clone)]
 pub struct ImportBatchDetail {
     /// One outcome per blob, in the order the blobs were passed.
@@ -1353,7 +1392,7 @@ impl Display for ImportBatchDetail {
     }
 }
 
-#[pyclass(get_all, str)]
+#[pyclass(get_all, str, from_py_object)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PosQueryResult {
     pub update: Option<Cursor>,
@@ -1366,12 +1405,20 @@ impl Display for PosQueryResult {
     }
 }
 
-#[pyclass(get_all, str)]
+#[pyclass(get_all, str, from_py_object)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AbsolutePosition {
     pub pos: usize,
     /// The target position is at the left, middle, or right of the given pos.
     pub side: Side,
+}
+
+#[pymethods]
+impl AbsolutePosition {
+    #[new]
+    pub fn new(pos: usize, side: Side) -> Self {
+        Self { pos, side }
+    }
 }
 
 impl Display for AbsolutePosition {
@@ -1380,7 +1427,7 @@ impl Display for AbsolutePosition {
     }
 }
 
-#[pyclass]
+#[pyclass(from_py_object)]
 #[derive(Debug, Clone)]
 pub enum ExportMode {
     Snapshot {},
@@ -1393,7 +1440,7 @@ pub enum ExportMode {
 
 /// This struct supports reverse repr: [CounterSpan]'s from can be less than to. But we should use it conservatively.
 /// We need this because it'll make merging deletions easier.
-#[pyclass(get_all, str)]
+#[pyclass(get_all, str, from_py_object)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct IdSpan {
     pub peer: PeerID,
@@ -1419,7 +1466,7 @@ impl IdSpan {
 ///
 /// But we should use it behavior conservatively.
 /// If it is not necessary to be reverse, it should not.
-#[pyclass(get_all, str)]
+#[pyclass(get_all, str, from_py_object)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CounterSpan {
     pub start: Counter,
@@ -1440,7 +1487,7 @@ impl Display for CounterSpan {
     }
 }
 
-#[pyclass(get_all, str)]
+#[pyclass(get_all, str, from_py_object)]
 #[derive(Debug, Clone)]
 pub struct ChangeMeta {
     /// Lamport timestamp of the Change
@@ -1464,7 +1511,7 @@ impl Display for ChangeMeta {
     }
 }
 
-#[pyclass(get_all, str)]
+#[pyclass(get_all, str, from_py_object)]
 #[derive(Debug, Clone)]
 pub struct ImportBlobMetadata {
     /// The partial start version vector.
@@ -1492,7 +1539,7 @@ impl Display for ImportBlobMetadata {
     }
 }
 
-#[pyclass(eq, eq_int)]
+#[pyclass(eq, eq_int, from_py_object)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum EncodedBlobMode {
     Snapshot,
@@ -1502,7 +1549,7 @@ pub enum EncodedBlobMode {
     Updates,
 }
 
-#[pyclass(str)]
+#[pyclass(str, from_py_object)]
 #[derive(Debug, Clone, Default)]
 pub struct StyleConfigMap(loro::StyleConfigMap);
 
@@ -1548,7 +1595,7 @@ impl Display for StyleConfigMap {
 /// - After: when inserting new text after this style, the new text should inherit this style.
 /// - Both: when inserting new text before or after this style, the new text should inherit this style.
 /// - Null: when inserting new text before or after this style, the new text should **not** inherit this style.
-#[pyclass(eq, eq_int)]
+#[pyclass(eq, eq_int, from_py_object)]
 #[derive(Clone, Copy, Eq, PartialEq, Debug, Hash)]
 pub enum ExpandType {
     Before,

@@ -1,17 +1,19 @@
 //! The classes of a project with their members, to match a member read from an object of a class, and
 //! the TypedDicts and enums among them.
 
+use std::hash::{Hash, Hasher};
 use std::sync::OnceLock;
 
 use rayon::prelude::*;
 use ruff_python_ast::name::Name;
 use rustc_hash::{FxHashMap, FxHashSet};
+use twox_hash::XxHash3_64;
 
 use crate::classes::ClassHierarchy;
 use crate::definitions::{Definition, Kind, property_name};
 use crate::resolver::join;
 
-use super::{DefinitionId, Project};
+use super::{DefinitionId, FileId, Project};
 
 /// `Protocol`, as `typing` and `typing_extensions` give it out, whose members a class has without
 /// inheriting from it.
@@ -22,8 +24,52 @@ const TYPED_DICTS: [&str; 2] = ["typing.TypedDict", "typing_extensions.TypedDict
 /// `Enum`, which `IntEnum`, `StrEnum`, `Flag` and the other enums of `enum` inherit from.
 const ENUMS: [&str; 1] = ["enum.Enum"];
 
+/// The key of a class, as `Classes::lineage_keys` gives it.
+pub(super) type ClassKey = (u64, bool, bool, Vec<u64>);
+
 /// A class of the project, by its index among the classes.
-pub(super) type ClassId = usize;
+pub(super) use super::ids::{ClassId, MemberId};
+
+/// The members of the classes by their name. Each name has an id, so that code that reads the same
+/// names many times finds each by its name once.
+#[derive(Default)]
+pub(super) struct Members {
+    ids: FxHashMap<Name, MemberId>,
+    /// The members of each name, each with its class.
+    members: Vec<Vec<(ClassId, DefinitionId)>>,
+}
+
+impl Members {
+    /// Get the id of a name, which gets one without any member if it has none.
+    pub(super) fn add(&mut self, name: &Name) -> MemberId {
+        if let Some(id) = self.id(name) {
+            return id;
+        }
+        let id = MemberId::new(self.members.len());
+        self.ids.insert(name.clone(), id);
+        self.members.push(Vec::new());
+        id
+    }
+
+    /// Get the id of a name, or None if it has none.
+    pub(super) fn id(&self, name: &str) -> Option<MemberId> {
+        self.ids.get(name).copied()
+    }
+
+    /// The number of names.
+    pub(super) fn len(&self) -> usize {
+        self.members.len()
+    }
+
+    /// Get the members of a name, each with its class.
+    pub(super) fn of(&self, id: MemberId) -> &[(ClassId, DefinitionId)] {
+        &self.members[id.get()]
+    }
+
+    fn get(&self, name: &str) -> Option<&[(ClassId, DefinitionId)]> {
+        self.id(name).map(|id| self.of(id))
+    }
+}
 
 /// The classes of the project, with their members, so that a member read from an object whose class
 /// is plain is matched in the classes that the object can be an instance of.
@@ -32,9 +78,9 @@ pub(super) type ClassId = usize;
 /// are all used by a read of the enum as a whole, so the attributes of those classes are kept too.
 pub(super) struct Classes<'a> {
     pub(super) hierarchy: &'a ClassHierarchy,
-    /// The class of each definition of a class, by its id, or `NONE` for another definition. Classes
+    /// The class of each definition of a class, by its id, or `None` for another definition. Classes
     /// of one name in a module are one class.
-    ids: Vec<u32>,
+    ids: Vec<Option<ClassId>>,
     /// The definition of each class, the first of its name in its module.
     pub(super) definitions: Vec<DefinitionId>,
     /// The classes by their dotted names, such as `package.module.Class`.
@@ -56,17 +102,18 @@ pub(super) struct Classes<'a> {
     lineages: Vec<[OnceLock<Vec<ClassId>>; 2]>,
     /// The members of the classes, by their name and then their class. A field of a `TypedDict` is
     /// read as a key instead.
-    by_member: FxHashMap<Name, Vec<(ClassId, DefinitionId)>>,
+    by_member: Members,
     /// The members, by their name, of the classes that any member read can stand for: the
     /// protocols, which a class matches without inheriting from them, and the classes that inherit
     /// from a base class that is not known, such as a call or a variable, and the classes that
     /// inherit from those.
     loose: FxHashMap<Name, Vec<DefinitionId>>,
+    is_loose: Vec<bool>,
 }
 
 /// The classes of the project and what they inherit from, which their members are added to.
 pub(super) struct Inheritance {
-    ids: Vec<u32>,
+    ids: Vec<Option<ClassId>>,
     definitions: Vec<DefinitionId>,
     by_dotted: FxHashMap<String, Vec<ClassId>>,
     protocols: Vec<bool>,
@@ -79,7 +126,7 @@ pub(super) struct Inheritance {
 impl Inheritance {
     /// Find what the classes of the project inherit from, on every thread.
     pub(super) fn new(project: &Project, hierarchy: &ClassHierarchy) -> Self {
-        let mut ids = vec![Classes::NONE; project.definitions.len()];
+        let mut ids = vec![None; project.definitions.len()];
         let mut definitions = Vec::new();
         let mut by_dotted: FxHashMap<String, Vec<ClassId>> = FxHashMap::default();
         for (definition_id, file, definition) in project.definitions_by_file() {
@@ -88,19 +135,19 @@ impl Inheritance {
             }
             // A class merged into one before it has the id of that one.
             if let Some(first) = definition.merged_into {
-                ids[definition_id] = ids[project.id(file, first)];
+                ids[definition_id.get()] = ids[project.id(file, first).get()];
                 continue;
             }
-            let id = definitions.len();
-            ids[definition_id] = u32::try_from(id).expect("fewer classes than u32::MAX");
+            let id = ClassId::new(definitions.len());
+            ids[definition_id.get()] = Some(id);
             definitions.push(definition_id);
-            let dotted = join(&project.names[file].name, &definition.qualified_name);
+            let dotted = join(&project.names[file.get()].name, &definition.qualified_name);
             by_dotted.entry(dotted).or_default().push(id);
         }
         let mut protocols = vec![false; definitions.len()];
         let mut unknown_bases = vec![false; definitions.len()];
         // The base classes of each class are resolved on their own, which takes most of the time.
-        let class_definitions: Vec<(DefinitionId, usize, &Definition)> = project
+        let class_definitions: Vec<(DefinitionId, FileId, &Definition)> = project
             .definitions_by_file()
             .filter(|(_, _, definition)| definition.kind == Kind::Class)
             .collect();
@@ -111,7 +158,7 @@ impl Inheritance {
                 let mut is_protocol = false;
                 let mut is_unknown = definition.other_bases;
                 for base in &definition.bases {
-                    let names = hierarchy.resolve_in(file, name, base);
+                    let names = hierarchy.resolve_in(file.get(), name, base);
                     is_protocol |= PROTOCOLS.iter().any(|protocol| names.contains(*protocol));
                     is_unknown |= is_unknown_class(project, &by_dotted, file, base, &names);
                 }
@@ -122,16 +169,18 @@ impl Inheritance {
             class_definitions.iter().zip(bases)
         {
             // The loop above gave an id to every class.
-            let id = ids[definition_id] as usize;
-            protocols[id] |= is_protocol;
-            unknown_bases[id] |= is_unknown;
+            let id = ids[definition_id.get()].expect("definition is a class");
+            protocols[id.get()] |= is_protocol;
+            unknown_bases[id.get()] |= is_unknown;
         }
         let inherited: Vec<(bool, bool, bool, Vec<ClassId>)> = definitions
             .par_iter()
             .map(|&definition_id| {
-                let file = project.definition_files[definition_id];
-                let dotted =
-                    hierarchy.ancestors(file, &project.definitions[definition_id].qualified_name);
+                let file = project.definition_files[definition_id.get()];
+                let dotted = hierarchy.ancestors(
+                    file.get(),
+                    &project.definitions[definition_id.get()].qualified_name,
+                );
                 let mut found: Vec<ClassId> = dotted
                     .iter()
                     .flat_map(|ancestor| by_dotted.get(ancestor).into_iter().flatten().copied())
@@ -158,8 +207,6 @@ impl Inheritance {
 }
 
 impl<'a> Classes<'a> {
-    const NONE: u32 = u32::MAX;
-
     /// Find the members of the classes, on one thread.
     pub(super) fn new(
         project: &Project,
@@ -186,9 +233,10 @@ impl<'a> Classes<'a> {
         }
         let mut descendants = vec![Vec::new(); definitions.len()];
         for (id, found) in ancestors.iter().enumerate() {
+            let id = ClassId::new(id);
             for &ancestor in found {
                 if ancestor != id {
-                    descendants[ancestor].push(id);
+                    descendants[ancestor.get()].push(id);
                 }
             }
         }
@@ -199,39 +247,44 @@ impl<'a> Classes<'a> {
             .iter()
             .enumerate()
             .map(|(id, found)| {
-                protocols[id]
+                let id = ClassId::new(id);
+                protocols[id.get()]
                     || std::iter::once(&id)
                         .chain(found)
-                        .any(|&class| unknown_bases[class])
+                        .any(|&class| unknown_bases[class.get()])
             })
             .collect();
-        let mut by_member: FxHashMap<Name, Vec<(ClassId, DefinitionId)>> = FxHashMap::default();
+        let mut by_member = Members::default();
         let mut loose: FxHashMap<Name, Vec<DefinitionId>> = FxHashMap::default();
         let mut attributes = vec![Vec::new(); definitions.len()];
         for (id, definition) in project.definitions.iter().enumerate() {
+            let id = DefinitionId::new(id);
             if let Some(class) = project.class_of(id) {
-                let class = ids[class] as usize;
-                if definition.kind == Kind::Attribute && (typed_dicts[class] || enums[class]) {
-                    attributes[class].push(id);
+                let class = ids[class.get()].expect("definition is a class");
+                if definition.kind == Kind::Attribute
+                    && (typed_dicts[class.get()] || enums[class.get()])
+                {
+                    attributes[class.get()].push(id);
                     // A field of a TypedDict is read as a key instead.
-                    if typed_dicts[class] {
+                    if typed_dicts[class.get()] {
                         continue;
                     }
                 }
                 for name in definition.member_names() {
-                    if is_loose[class] {
+                    if is_loose[class.get()] {
                         loose.entry(name.clone()).or_default().push(id);
                     }
-                    by_member
-                        .entry(name)
-                        .or_insert_with(|| Vec::with_capacity(1))
-                        .push((class, id));
+                    let name = by_member.add(&name);
+                    let members = &mut by_member.members[name.get()];
+                    // Most names have one member.
+                    members.reserve_exact(usize::from(members.is_empty()));
+                    members.push((class, id));
                 }
             }
         }
         // Most names occur in only one class. Keep one list per name instead of a map
         // of classes with a list for each. Nested and merged classes can occur out of order.
-        for members in by_member.values_mut() {
+        for members in &mut by_member.members {
             members.sort_unstable();
         }
         Self {
@@ -250,16 +303,73 @@ impl<'a> Classes<'a> {
             attributes,
             by_member,
             loose,
+            is_loose,
         }
     }
 
     /// Once all reads through classes have been resolved, the graph needs the same members
     /// by name alone. Restore definition order so that reveal comments follow the same reads first.
-    pub(super) fn into_attributes(mut self) -> FxHashMap<Name, Vec<(ClassId, DefinitionId)>> {
-        for members in self.by_member.values_mut() {
+    pub(super) fn into_members(mut self) -> Members {
+        for members in &mut self.by_member.members {
             members.sort_unstable_by_key(|&(_, id)| id);
         }
         self.by_member
+    }
+
+    /// What the reads through each class depend on: the hash of its dotted name, whether it is a metaclass
+    /// or matched by name only, and the hashes of the dotted names of its base classes, sorted.
+    pub(super) fn lineage_keys(&self, project: &Project) -> Vec<ClassKey> {
+        let hashes: Vec<u64> = self
+            .definitions
+            .par_iter()
+            .map(|&id| {
+                let mut hash = XxHash3_64::new();
+                project.definition_files[id.get()].hash(&mut hash);
+                project.definitions[id.get()].qualified_name.hash(&mut hash);
+                hash.finish()
+            })
+            .collect();
+        let mut keys: Vec<ClassKey> = (0..self.definitions.len())
+            .map(|class| {
+                (
+                    hashes[class],
+                    self.metaclasses[class],
+                    self.is_loose[class],
+                    self.ancestors[class]
+                        .iter()
+                        .map(|&id| hashes[id.get()])
+                        .collect(),
+                )
+            })
+            .collect();
+        keys.sort_unstable();
+        keys
+    }
+
+    /// Get the names of the members of some classes, by the hashes of `lineage_keys`.
+    pub(super) fn names_in(
+        &self,
+        project: &Project,
+        classes: &FxHashSet<u64>,
+    ) -> FxHashSet<String> {
+        let mut found = FxHashSet::default();
+        for (id, definition) in project.definitions.iter().enumerate() {
+            let id = DefinitionId::new(id);
+            let Some(class) = project.class_of(id) else {
+                continue;
+            };
+            let class =
+                self.definitions[self.ids[class.get()].expect("definition is a class").get()];
+            let mut hash = XxHash3_64::new();
+            project.definition_files[class.get()].hash(&mut hash);
+            project.definitions[class.get()]
+                .qualified_name
+                .hash(&mut hash);
+            if classes.contains(&hash.finish()) {
+                found.insert(definition.name.clone());
+            }
+        }
+        found
     }
 
     /// Get the TypedDicts that have fields, each with its definition and its fields.
@@ -278,8 +388,8 @@ impl<'a> Classes<'a> {
             .get(dotted)
             .into_iter()
             .flatten()
-            .filter(|&&class| self.typed_dicts[class])
-            .flat_map(|&class| self.attributes[class].iter().copied())
+            .filter(|&&class| self.typed_dicts[class.get()])
+            .flat_map(|&class| self.attributes[class.get()].iter().copied())
     }
 
     /// Get the classes of a kind that have attributes, each with its definition and its attributes.
@@ -372,7 +482,9 @@ impl<'a> Classes<'a> {
             .flat_map(|dotted| self.by_dotted.get(dotted).into_iter().flatten().copied())
             .collect();
         !classes.is_empty()
-            && names.iter().any(|dotted| !project.holds(dotted))
+            && names
+                .iter()
+                .any(|dotted| !project.files_by_name.holds(dotted))
             && self.members(classes, name).is_none()
     }
 
@@ -391,19 +503,19 @@ impl<'a> Classes<'a> {
         name: &str,
         skip_own: bool,
     ) -> Option<Vec<DefinitionId>> {
-        let id = self.ids[class] as usize;
-        if self.metaclasses[id] || !self.by_member.contains_key(name) {
+        let id = self.ids[class.get()].expect("definition is a class");
+        if self.metaclasses[id.get()] || self.by_member.id(name).is_none() {
             return None;
         }
-        let lineage = self.lineages[id][usize::from(skip_own)].get_or_init(|| {
+        let lineage = self.lineages[id.get()][usize::from(skip_own)].get_or_init(|| {
             let mut lineage: FxHashSet<ClassId> = FxHashSet::default();
-            for &instance in std::iter::once(&id).chain(&self.descendants[id]) {
+            for &instance in std::iter::once(&id).chain(&self.descendants[id.get()]) {
                 lineage.insert(instance);
-                lineage.extend(&self.ancestors[instance]);
+                lineage.extend(&self.ancestors[instance.get()]);
             }
             if skip_own {
                 lineage.remove(&id);
-                for descendant in &self.descendants[id] {
+                for descendant in &self.descendants[id.get()] {
                     lineage.remove(descendant);
                 }
             }
@@ -420,12 +532,12 @@ impl<'a> Classes<'a> {
         class: DefinitionId,
         name: &str,
     ) -> Vec<DefinitionId> {
-        let id = self.ids[class] as usize;
+        let id = self.ids[class.get()].expect("definition is a class");
         self.by_member
             .get(name)
             .into_iter()
             .flat_map(|members| members_of(members, id))
-            .filter(|&member| project.definitions[member].kind == Kind::Attribute)
+            .filter(|&member| project.definitions[member.get()].kind == Kind::Attribute)
             .collect()
     }
 
@@ -435,35 +547,33 @@ impl<'a> Classes<'a> {
         &self,
         project: &Project,
     ) -> FxHashMap<DefinitionId, Vec<(DefinitionId, DefinitionId)>> {
-        let mut implementations = FxHashMap::default();
-        for (id, file, definition) in project.definitions_by_file() {
-            let Some(class) = project.class_of(id) else {
-                continue;
-            };
-            if !definition.kind.is_function() || definition.decorators.is_empty() {
-                continue;
-            }
-            let Some(by_class) = self.by_member.get(definition.name.as_str()) else {
-                continue;
-            };
-            let class = self.ids[class] as usize;
-            let found: Vec<(DefinitionId, DefinitionId)> = self.descendants[class]
-                .iter()
-                .flat_map(|&subclass| {
-                    members_of(by_class, subclass)
-                        .map(move |member| (self.definitions[subclass], member))
-                })
-                .collect();
-            if !found.is_empty()
-                && definition.decorators.iter().any(|decorator| {
-                    self.hierarchy
-                        .resolves_to(file, decorator, &[ABSTRACT_METHOD])
-                })
-            {
-                implementations.insert(id, found);
-            }
-        }
-        implementations
+        // Most definitions are left out before a decorator is resolved, which takes most of the time.
+        (0..project.definitions.len())
+            .into_par_iter()
+            .filter_map(|index| {
+                let id = DefinitionId::new(index);
+                let definition = &project.definitions[index];
+                if !definition.kind.is_function() || definition.decorators.is_empty() {
+                    return None;
+                }
+                let class = self.ids[project.class_of(id)?.get()].expect("definition is a class");
+                let by_class = self.by_member.get(definition.name.as_str())?;
+                let found: Vec<(DefinitionId, DefinitionId)> = self.descendants[class.get()]
+                    .iter()
+                    .flat_map(|&subclass| {
+                        members_of(by_class, subclass)
+                            .map(move |member| (self.definitions[subclass.get()], member))
+                    })
+                    .collect();
+                let file = project.definition_files[index].get();
+                let is_abstract = |decorator: &String| {
+                    let names = &[ABSTRACT_METHOD];
+                    self.hierarchy.resolves_to(file, decorator, names)
+                };
+                (!found.is_empty() && definition.decorators.iter().any(is_abstract))
+                    .then_some((id, found))
+            })
+            .collect()
     }
 }
 
@@ -486,7 +596,7 @@ fn members_of(
 fn is_unknown_class(
     project: &Project,
     by_dotted: &FxHashMap<String, Vec<ClassId>>,
-    file: usize,
+    file: FileId,
     written: &str,
     names: &FxHashSet<String>,
 ) -> bool {
@@ -503,6 +613,6 @@ fn is_unknown_class(
                     && definition.name == written
             });
         }
-        project.holds(name)
+        project.files_by_name.holds(name)
     })
 }

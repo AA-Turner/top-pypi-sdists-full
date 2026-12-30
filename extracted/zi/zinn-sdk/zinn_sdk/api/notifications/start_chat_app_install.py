@@ -91,16 +91,16 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
 ) -> Response[Error | StartChatAppInstallResponse200 | StartChatAppInstallResponse409]:
-    """Start "Add to Slack" or "Add to Discord" for the organisation.
+    """Start "Add to Slack" for the organisation.
 
-     Returns the vendor's install URL for the Zinn Digital® Slack or Discord app (scope `incoming-
-    webhook` / `webhook.incoming` only: post into the one channel the person picks). A signed, 10-minute
-    `state` carries the organisation and the person. After consent the vendor returns the browser to the
-    callback, which saves the channel as an organisation `slack` or `discord` notification connection
-    (the same row a pasted webhook makes), sends a real test message to prove it and redirects to the
-    dashboard's `/notification-channels?tab=add&chat_app=<outcome>&provider=<provider>`. 409
-    `notConfigured` while our app for the vendor is not set up (the paste-a-webhook form still works).
-    Any member of the organisation may connect, as with `createNotificationConnection`.
+     Returns the vendor's install URL for the Zinn Digital® Slack app (scope `incoming-webhook` only:
+    post into the one channel the person picks). A signed, 10-minute `state` carries the organisation
+    and the person. After consent the vendor returns the browser to the callback, which saves the
+    channel as an organisation `slack` notification connection (the same row a pasted webhook makes),
+    sends a real test message to prove it and redirects to the dashboard's `/notification-
+    channels?tab=add&chat_app=<outcome>&provider=<provider>`. 409 `notConfigured` while our app for the
+    vendor is not set up (the paste-a-webhook form still works). Any member of the organisation may
+    connect, as with `createNotificationConnection`.
 
     Args:
         provider (StartChatAppInstallProvider):
@@ -132,16 +132,16 @@ def sync(
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
 ) -> Error | StartChatAppInstallResponse200 | StartChatAppInstallResponse409 | None:
-    """Start "Add to Slack" or "Add to Discord" for the organisation.
+    """Start "Add to Slack" for the organisation.
 
-     Returns the vendor's install URL for the Zinn Digital® Slack or Discord app (scope `incoming-
-    webhook` / `webhook.incoming` only: post into the one channel the person picks). A signed, 10-minute
-    `state` carries the organisation and the person. After consent the vendor returns the browser to the
-    callback, which saves the channel as an organisation `slack` or `discord` notification connection
-    (the same row a pasted webhook makes), sends a real test message to prove it and redirects to the
-    dashboard's `/notification-channels?tab=add&chat_app=<outcome>&provider=<provider>`. 409
-    `notConfigured` while our app for the vendor is not set up (the paste-a-webhook form still works).
-    Any member of the organisation may connect, as with `createNotificationConnection`.
+     Returns the vendor's install URL for the Zinn Digital® Slack app (scope `incoming-webhook` only:
+    post into the one channel the person picks). A signed, 10-minute `state` carries the organisation
+    and the person. After consent the vendor returns the browser to the callback, which saves the
+    channel as an organisation `slack` notification connection (the same row a pasted webhook makes),
+    sends a real test message to prove it and redirects to the dashboard's `/notification-
+    channels?tab=add&chat_app=<outcome>&provider=<provider>`. 409 `notConfigured` while our app for the
+    vendor is not set up (the paste-a-webhook form still works). Any member of the organisation may
+    connect, as with `createNotificationConnection`.
 
     Args:
         provider (StartChatAppInstallProvider):
@@ -168,16 +168,16 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
 ) -> Response[Error | StartChatAppInstallResponse200 | StartChatAppInstallResponse409]:
-    """Start "Add to Slack" or "Add to Discord" for the organisation.
+    """Start "Add to Slack" for the organisation.
 
-     Returns the vendor's install URL for the Zinn Digital® Slack or Discord app (scope `incoming-
-    webhook` / `webhook.incoming` only: post into the one channel the person picks). A signed, 10-minute
-    `state` carries the organisation and the person. After consent the vendor returns the browser to the
-    callback, which saves the channel as an organisation `slack` or `discord` notification connection
-    (the same row a pasted webhook makes), sends a real test message to prove it and redirects to the
-    dashboard's `/notification-channels?tab=add&chat_app=<outcome>&provider=<provider>`. 409
-    `notConfigured` while our app for the vendor is not set up (the paste-a-webhook form still works).
-    Any member of the organisation may connect, as with `createNotificationConnection`.
+     Returns the vendor's install URL for the Zinn Digital® Slack app (scope `incoming-webhook` only:
+    post into the one channel the person picks). A signed, 10-minute `state` carries the organisation
+    and the person. After consent the vendor returns the browser to the callback, which saves the
+    channel as an organisation `slack` notification connection (the same row a pasted webhook makes),
+    sends a real test message to prove it and redirects to the dashboard's `/notification-
+    channels?tab=add&chat_app=<outcome>&provider=<provider>`. 409 `notConfigured` while our app for the
+    vendor is not set up (the paste-a-webhook form still works). Any member of the organisation may
+    connect, as with `createNotificationConnection`.
 
     Args:
         provider (StartChatAppInstallProvider):
@@ -207,16 +207,16 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
 ) -> Error | StartChatAppInstallResponse200 | StartChatAppInstallResponse409 | None:
-    """Start "Add to Slack" or "Add to Discord" for the organisation.
+    """Start "Add to Slack" for the organisation.
 
-     Returns the vendor's install URL for the Zinn Digital® Slack or Discord app (scope `incoming-
-    webhook` / `webhook.incoming` only: post into the one channel the person picks). A signed, 10-minute
-    `state` carries the organisation and the person. After consent the vendor returns the browser to the
-    callback, which saves the channel as an organisation `slack` or `discord` notification connection
-    (the same row a pasted webhook makes), sends a real test message to prove it and redirects to the
-    dashboard's `/notification-channels?tab=add&chat_app=<outcome>&provider=<provider>`. 409
-    `notConfigured` while our app for the vendor is not set up (the paste-a-webhook form still works).
-    Any member of the organisation may connect, as with `createNotificationConnection`.
+     Returns the vendor's install URL for the Zinn Digital® Slack app (scope `incoming-webhook` only:
+    post into the one channel the person picks). A signed, 10-minute `state` carries the organisation
+    and the person. After consent the vendor returns the browser to the callback, which saves the
+    channel as an organisation `slack` notification connection (the same row a pasted webhook makes),
+    sends a real test message to prove it and redirects to the dashboard's `/notification-
+    channels?tab=add&chat_app=<outcome>&provider=<provider>`. 409 `notConfigured` while our app for the
+    vendor is not set up (the paste-a-webhook form still works). Any member of the organisation may
+    connect, as with `createNotificationConnection`.
 
     Args:
         provider (StartChatAppInstallProvider):

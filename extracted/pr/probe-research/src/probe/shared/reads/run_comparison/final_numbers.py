@@ -63,7 +63,7 @@ def compare_numbers(client: Any, runs: list[ComparedRun]) -> tuple[list[Compared
         if not logged[run.id] and not saved[run.id] and run.id not in unread:
             notes.append(f"{run.label} has no numbers recorded.")
         if run.status in _NOT_ENDED:
-            notes.append(f"{run.label} has not ended ({run.status}): its numbers are the latest so far.")
+            notes.append(f"{run.label} has not ended ({run.status_label}): its numbers are the latest so far.")
     return sorted(rows, key=lambda row: (row.name, row.detail or "")), notes
 
 

@@ -12,7 +12,6 @@ use crate::StreamData;
 use crate::builtins::atomic_write::{AtomicFailpoints, atomic_replace};
 use crate::error::Result;
 use crate::interpreter::ExecResult;
-use crate::limits::ExecutionLimits;
 
 const MAX_DEPTH: usize = 100;
 const MAX_DOCUMENTS: usize = 4096;
@@ -56,7 +55,17 @@ struct Args {
     indent: u8,
 }
 
-pub struct Yq;
+#[derive(Clone, Copy, Default)]
+pub struct Yq {
+    jq: Jq,
+}
+
+impl Yq {
+    /// yq that runs its filters with `jq`.
+    pub fn with_jq(jq: Jq) -> Self {
+        Self { jq }
+    }
+}
 
 #[async_trait]
 impl Builtin for Yq {
@@ -137,12 +146,7 @@ impl Builtin for Yq {
         }
         jq_args.push(args.filter.clone());
 
-        let max_output = match ctx.execution_extension::<ExecutionLimits>() {
-            Some(limits) => limits
-                .try_with(|limits| limits.max_stdout_bytes)
-                .map_err(|_| crate::Error::Cancelled)?,
-            None => ExecutionLimits::default().max_stdout_bytes,
-        };
+        let max_output = ctx.render_limit();
         let fs = ctx.fs.clone();
         let cwd = ctx.cwd.clone();
         let inplace_path = if args.inplace {
@@ -151,7 +155,8 @@ impl Builtin for Yq {
             None
         };
 
-        let jq_result = Jq
+        let jq_result = self
+            .jq
             .execute(Context {
                 args: &jq_args,
                 env: ctx.env,
@@ -224,6 +229,13 @@ impl Builtin for Yq {
 }
 
 type ArgResult<T> = std::result::Result<T, Box<ExecResult>>;
+
+/// Whether `yq args` reads stdin.
+pub(crate) fn reads_stdin(args: &[String]) -> bool {
+    parse_args(args).is_ok_and(|args| {
+        !args.null_input && (args.files.is_empty() || args.files.iter().any(|f| f == "-"))
+    })
+}
 
 fn parse_args(raw: &[String]) -> ArgResult<Args> {
     let mut args = Args {

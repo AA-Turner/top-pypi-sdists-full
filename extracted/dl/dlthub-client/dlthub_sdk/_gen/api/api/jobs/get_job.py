@@ -1,8 +1,10 @@
+# Python internals
 from http import HTTPStatus
 from typing import Any
 from urllib.parse import quote
 from uuid import UUID
 
+# Other libraries
 import httpx
 
 from ... import errors
@@ -18,6 +20,7 @@ def _get_kwargs(
     *,
     recent_job_runs_limit: int | None | Unset = UNSET,
 ) -> dict[str, Any]:
+
     params: dict[str, Any] = {}
 
     json_recent_job_runs_limit: int | None | Unset
@@ -102,8 +105,6 @@ def sync_detailed(
 
     Gets a job for a workspace by its ID. Find a job by its ref with `list_jobs`.
 
-    Requires the viewer role (or higher) in the workspace.
-
     Args:
         workspace_id (UUID):
         job_id (UUID):
@@ -141,8 +142,6 @@ def sync(
 
     Gets a job for a workspace by its ID. Find a job by its ref with `list_jobs`.
 
-    Requires the viewer role (or higher) in the workspace.
-
     Args:
         workspace_id (UUID):
         job_id (UUID):
@@ -174,8 +173,6 @@ async def asyncio_detailed(
     """GetJob
 
     Gets a job for a workspace by its ID. Find a job by its ref with `list_jobs`.
-
-    Requires the viewer role (or higher) in the workspace.
 
     Args:
         workspace_id (UUID):
@@ -211,8 +208,6 @@ async def asyncio(
     """GetJob
 
     Gets a job for a workspace by its ID. Find a job by its ref with `list_jobs`.
-
-    Requires the viewer role (or higher) in the workspace.
 
     Args:
         workspace_id (UUID):

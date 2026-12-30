@@ -7,13 +7,15 @@ from openpyxl.worksheet.filters import FilterColumn
 from openpyxl.worksheet.formula import ArrayFormula
 from openpyxl.worksheet.worksheet import Worksheet
 
-from excel_mcp.calc.parser import Call, Node, Ref, children
+from excel_mcp.calc.functions.helpers import flat
+from excel_mcp.calc.parser import Call, Literal, Node, Ref, children
 from excel_mcp.calc.registry import FUNCTIONS, function
 from excel_mcp.calc.values import (
     VALUE,
     ExcelError,
     FormulaError,
     Grid,
+    RefGrid,
     Scalar,
     UncalculableError,
     Value,
@@ -61,6 +63,8 @@ def _cells(
     ``hidden`` is "skip" to leave out hidden rows, "keep" to include them and "manual" to
     leave out only the rows a filter hid, which is all of them on a sheet with an active filter.
     """
+    if node == Literal(None):
+        raise FormulaError(VALUE)
     if not isinstance(node, Ref):
         raise UncalculableError("SUBTOTAL or AGGREGATE of something other than a reference")
     found: list[Scalar] = []
@@ -93,6 +97,14 @@ def _cells(
                     continue
                 found.append(value)
     return found
+
+
+def _array(engine: "Engine", node: Node, skip_errors: bool) -> list[Scalar]:
+    """The values of a calculated array, where Excel skips no hidden rows or nested subtotals."""
+    value = engine.eval(node, array=True)
+    if isinstance(value, RefGrid) or not isinstance(value, Grid):
+        raise UncalculableError("AGGREGATE of something other than a reference or an array")
+    return [item for item in flat([value]) if not (skip_errors and isinstance(item, ExcelError))]
 
 
 def _has_criteria(column: FilterColumn) -> bool:
@@ -159,7 +171,10 @@ def aggregate(engine: "Engine", function_num: Node, options: Node, *rest: Node) 
     if code in _WITH_K:
         if len(rest) != 2:
             raise FormulaError(VALUE)
-        values = _cells(engine, rest[0], hidden, skip_nested, skip_errors)
+        if isinstance(rest[0], Ref) or rest[0] == Literal(None):
+            values = _cells(engine, rest[0], hidden, skip_nested, skip_errors)
+        else:
+            values = _array(engine, rest[0], skip_errors)
         return _apply(_WITH_K[code], values, (engine.scalar(rest[1]),))
     if not rest:
         raise FormulaError(VALUE)

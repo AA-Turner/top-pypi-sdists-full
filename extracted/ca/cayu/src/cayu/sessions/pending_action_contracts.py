@@ -27,7 +27,7 @@ from cayu._validation import (
 )
 from cayu._validation import require_durable_clean_nonblank as require_clean_nonblank
 from cayu._validation import require_durable_nonblank as require_nonblank
-from cayu.approvals.tools import ApprovalContext, ToolPolicyEvidence
+from cayu.approvals.tools import ApprovalContext, ToolApprovalDecision, ToolPolicyEvidence
 from cayu.sessions import records as session_record_rules
 from cayu.sessions.records import (
     EventRecord,
@@ -265,14 +265,48 @@ class _PendingActionSourceLinkage(BaseModel):
         )
 
 
+class PendingApprovalRun(BaseModel):
+    """A run an approved call will make in another place (``Tool.planned_runs``)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
+
+    tool_name: str
+    place: str
+    needs_approval: bool
+    reason: str | None = None
+
+
+class PendingActionDecision(BaseModel):
+    """A stored decision whose call hasn't run: its process was lost or is at work."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
+
+    decision: ToolApprovalDecision
+    #: The subject of who decided; ``None`` when nobody was named.
+    decided_by: str | None = None
+    decided_at: datetime | None = None
+
+    @field_validator("decided_at")
+    @classmethod
+    def validate_decided_at(cls, value: datetime | None) -> datetime | None:
+        if value is None:
+            return None
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("decided_at must be timezone-aware.")
+        return value.astimezone(UTC)
+
+
 class PendingApprovalCall(BaseModel):
-    """One of the calls a decision on a tool approval settles, as people are shown it."""
+    """One of the calls a decision on an approval or a question settles, as people see it."""
 
     model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
 
     tool_name: str | None
     on_grant: Literal["eligible", "denied", "withheld"]
     reason: str | None = None
+    planned_runs: tuple[PendingApprovalRun, ...] = Field(
+        default=(), exclude_if=lambda value: not value
+    )
 
 
 class PendingActionRecord(BaseModel):
@@ -310,10 +344,19 @@ class PendingActionRecord(BaseModel):
     approval_context: ApprovalContext | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
+    # A tool approval that a person has decided already. Nobody is asked again: a process
+    # finishes it, or ``CayuApp.finish_tool_approval`` says why it can't be finished.
+    decision: PendingActionDecision | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     # Every call a decision on this approval settles; None when they can't be read. The
     # inbox shows them, so serialized reads stay as they are.
     approval_calls: tuple[PendingApprovalCall, ...] | None = Field(
+        default=None, exclude=True, repr=False
+    )
+    # The same for a question: every call that goes on when it is answered.
+    question_calls: tuple[PendingApprovalCall, ...] | None = Field(
         default=None, exclude=True, repr=False
     )
 

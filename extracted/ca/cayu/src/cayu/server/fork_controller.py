@@ -19,9 +19,15 @@ from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
-from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, ValidationError
+
+from cayu.server._extra import reraise_missing_server_extra
+
+try:
+    from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
+    from fastapi.responses import StreamingResponse
+except ModuleNotFoundError as exc:
+    reraise_missing_server_extra(exc)
 
 from cayu._validation import (
     MAX_DURABLE_JSON_INTEGER,
@@ -93,6 +99,7 @@ from cayu.sessions.records import (
     EventRecord,
     SessionApprovalCheckpointPending,
     SessionInputCheckpointPending,
+    SessionInterruptionCascadePending,
     SessionStatus,
     SessionStatusConflict,
     SessionToolEffectPending,
@@ -400,6 +407,12 @@ def _answer(error: Exception) -> HTTPException | None:
             "session_awaiting_settlement",
             "The fork waits on an approval, an answer, a wake or a tool call of unknown "
             "outcome; it can be resumed once that is settled. No work was admitted.",
+        )
+    if isinstance(error, SessionInterruptionCascadePending):
+        return _conflict(
+            "interruption_cascade_pending",
+            "The fork has an incomplete background interruption cascade; retry the "
+            "interruption before resuming. No work was admitted.",
         )
     if isinstance(error, ForkWorkspaceUnavailable):
         return _conflict(

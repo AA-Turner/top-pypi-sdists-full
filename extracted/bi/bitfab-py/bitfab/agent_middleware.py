@@ -14,7 +14,7 @@ if TYPE_CHECKING:
 
 
 class BitfabAgentMiddleware(AgentMiddleware):
-    """LangChain agent middleware that records each tool call as a replayable span.
+    """LangChain agent middleware that records each tool call as a runnable span.
 
     Get it from ``integration.middleware`` and pass it to ``create_agent`` or
     ``create_deep_agent`` through ``middleware=[...]``.

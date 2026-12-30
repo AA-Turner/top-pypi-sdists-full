@@ -10,7 +10,6 @@ from __future__ import annotations
 # Python internals
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Optional
 
 # Current package
 from dlthub_dlt_shim import Annotated
@@ -142,7 +141,7 @@ def dlthub_list_variables(
 @with_mcp_tool_telemetry()
 @tool
 def dlthub_get_configuration_files(
-    version: Optional[int] = None, environment: TEnvironmentArgument = None
+    version: int | None = None, environment: TEnvironmentArgument = None
 ) -> Annotated[ConfigurationFiles, CONTEXT_READ]:
     """Get one configuration version with its profiles and its file list.
 

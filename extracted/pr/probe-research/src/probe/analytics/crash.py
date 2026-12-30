@@ -116,7 +116,7 @@ def report_crash(
     try:
         if base_url is None:
             try:
-                base_url = core.effective_base_url(core.read_cli_config())
+                base_url = core.get_telemetry_base_url(core.read_cli_config())
             except Exception:
                 return  # unknown backend: fail CLOSED, never guess hosted
         context = TelemetryContext.start(via=Via.NONE, interactive=False, base_url=base_url, surface=surface)

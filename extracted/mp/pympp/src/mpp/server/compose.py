@@ -21,7 +21,16 @@ from typing import TYPE_CHECKING, Any, Literal, TypeAlias, cast
 import anyio
 from pydantic import ValidationError
 
-from mpp import PAYMENT_AUTHORIZATION_HEADER, Challenge, Credential, Receipt, _body_digest, _https
+from mpp import (
+    PAYMENT_AUTHORIZATION_HEADER,
+    Challenge,
+    Credential,
+    Receipt,
+    _body_digest,
+    _credential_expiry,
+    _https,
+    _x402,
+)
 from mpp._parsing import (
     ParseError,
     _b64_decode,
@@ -30,6 +39,7 @@ from mpp._parsing import (
 )
 from mpp._typing import is_dict, is_mapping
 from mpp._validation import Validation
+from mpp._x402 import PAYMENT_REQUIRED_HEADER, PAYMENT_SIGNATURE_HEADER, SIWX_HEADER, X402Input
 from mpp.errors import (
     BadRequestError,
     CredentialReplayedError,
@@ -47,8 +57,7 @@ from mpp.errors import (
 from mpp.events import PAYMENT_FAILED, PAYMENT_SUCCESS
 from mpp.identity import _EMPTY_ROUTE, PaymentCheck, PaymentCheckInput, Rejected, Results, Route
 from mpp.identity import _requirements as identity_requirements
-from mpp.server import _payment_replay
-from mpp.server._accept_payment import negotiate
+from mpp.server import _payment_replay, accept_payment
 from mpp.server._identity import (
     PAYER_MISMATCH,
     PAYER_UNKNOWN,
@@ -84,26 +93,12 @@ from mpp.server.verify import (
     _requests_match,
     _verify_or_challenge,
 )
-from mpp.x402 import siwx
-from mpp.x402._header import InvalidHeaderError, decode_payment_signature
-from mpp.x402._server import (
-    X402Input,
-    _contains_extensions,
-    challenges_payment_required_header,
-    route_extensions,
-)
-from mpp.x402._types import (
-    PAYMENT_REQUIRED_HEADER,
-    PAYMENT_SIGNATURE_HEADER,
-    PaymentPayload,
-    PaymentRequirements,
-    requirements_match,
-)
 
 if TYPE_CHECKING:
     import httpx
 
     from mpp.server.mpp import Mpp
+    from mpp.x402._types import PaymentPayload, PaymentRequirements
     from mpp.x402.siwx import SiwxOptions
 
 BodyType = str | bytes | dict[str, Any]
@@ -324,6 +319,7 @@ class _MethodIntent:
         self._method = method
         self._credential_grace = method._credential_grace
         self._issue_expiry_grace = method._issue_expiry_grace
+        self._credential_grace_ms = method.credential_grace_ms
         self._input = input
         self._http_request = http_request
         # The route's identity payment check, run after authentication and before settlement.
@@ -1411,14 +1407,19 @@ class ComposedHandler:
                 for challenge in (challenges if x402_challenges is None else x402_challenges)
                 if await _x402_offers_network(call, challenge)
             ]
-            x402 = challenges_payment_required_header(
-                offered,
-                lambda challenge: _x402_accepts(call, challenge),
-                request.url,
-                request.method,
-                str(error) if error is not None else None,
-                lambda challenge: _x402_siwx(call, challenge, request.url),
-                lambda challenge: _x402_extensions(call, challenge),
+            # Without an x402 offer there is no PAYMENT-REQUIRED to build, so x402 stays unloaded.
+            x402 = (
+                _x402.server.challenges_payment_required_header(
+                    offered,
+                    lambda challenge: _x402_accepts(call, challenge),
+                    request.url,
+                    request.method,
+                    str(error) if error is not None else None,
+                    lambda challenge: _x402_siwx(call, challenge, request.url),
+                    lambda challenge: _x402_extensions(call, challenge),
+                )
+                if any(_offers_x402(prepared) for prepared in _issuers(call, offered))
+                else None
             )
             if x402 is not None:
                 headers.append((PAYMENT_REQUIRED_HEADER, x402))
@@ -1525,11 +1526,7 @@ class ComposedHandler:
         issued = tuple(challenges)
         if self._composed:
             # Like mppx's compose, offers follow the client's Accept-Payment preferences.
-            challenges = negotiate(
-                request.headers.get("Accept-Payment"),
-                challenges,
-                lambda challenge: (challenge.method, challenge.intent),
-            )
+            challenges = accept_payment.negotiate(challenges, request)
         if siwx_error is not None and challenges:
             # Report the rejected proof like a rejected Payment credential, as mppx does.
             reporter = next(offer for offer in advertised if _siwx_offer(offer) is not None)
@@ -1565,7 +1562,7 @@ class ComposedHandler:
         without a proof or one ``grant`` refuses (it gets the route's 402), and the error
         for an invalid proof, whose 402 carries the spec's code.
         """
-        header = request.headers.get(siwx.HEADER)
+        header = request.headers.get(SIWX_HEADER)
         if not header or request.url.startswith(MCP_URL_PREFIX):
             return None
         offers = [
@@ -1576,8 +1573,8 @@ class ComposedHandler:
         if not offers:
             return None
         try:
-            payload = siwx.decode(header)
-        except siwx.InvalidProofError as error:
+            payload = _x402.siwx.decode(header)
+        except _x402.siwx.InvalidProofError as error:
             return VerificationFailedError(error.code)
         # Every offer on the proof's chain checks it with its own options, in order: its
         # verifier and origin, then its nonce store, then its grant, so a later offer's
@@ -1586,15 +1583,15 @@ class ComposedHandler:
         candidates = [
             entry for entry in offers if payload["chainId"] == f"eip155:{entry[1][1]}"
         ] or offers[:1]
-        rejection: siwx.InvalidProofError | None = None
+        rejection: _x402.siwx.InvalidProofError | None = None
         verified = False
-        granted_offer: tuple[_PreparedOffer, siwx.VerifiedProof] | None = None
+        granted_offer: tuple[_PreparedOffer, _x402.siwx.VerifiedProof] | None = None
         # Stores this request already claimed the nonce in: offers sharing a store share the
         # claim, so a later offer can still grant the wallet, and no claim is ever released.
         claimed: list[object] = []
         for candidate, (options, chain_id) in candidates:
             try:
-                proof = await siwx.verify(
+                proof = await _x402.siwx.verify(
                     chain_id=chain_id,
                     origin=options.origin,
                     store=options.store,
@@ -1605,9 +1602,9 @@ class ComposedHandler:
                 verified = True
                 # Reserve the nonce before grant, so a replayed proof never reaches grant.
                 if not any(store is options.store for store in claimed):
-                    await siwx.claim(store=options.store, payload=payload)
+                    await _x402.siwx.claim(store=options.store, payload=payload)
                     claimed.append(options.store)
-            except siwx.InvalidProofError as error:
+            except _x402.siwx.InvalidProofError as error:
                 if error.code == "invalid_siwx_nonce" and verified:
                     return VerificationFailedError(error.code)
                 rejection = rejection or error
@@ -1692,8 +1689,8 @@ class ComposedHandler:
         advertised = await self._advertised(prepared, request, call)
         error: Exception
         try:
-            payment = decode_payment_signature(x402.payment_signature)
-        except InvalidHeaderError as decode_error:
+            payment = _x402.header.decode_payment_signature(x402.payment_signature)
+        except _x402.header.InvalidHeaderError as decode_error:
             error = MalformedCredentialError(
                 f"invalid {PAYMENT_SIGNATURE_HEADER} header: {decode_error}"
             )
@@ -1704,7 +1701,7 @@ class ComposedHandler:
                 offer
                 for offer in x402_offers
                 if any(offer is candidate for candidate in advertised)
-                and requirements_match(
+                and _x402.types.requirements_match(
                     payment["accepted"],
                     cast(_X402MethodIntent, offer.intent).x402_requirements(offer.request),
                 )
@@ -1819,7 +1816,19 @@ class ComposedHandler:
             # unambiguous.
             bound = [offer for offer in authenticated_matches if offer.body is not None]
             authenticated_matches = bound or authenticated_matches
+
+        def prefer_grace(alike: list[_PreparedOffer]) -> list[_PreparedOffer]:
+            # Only between offers with the same terms, which nothing else tells apart.
+            return _credential_expiry.prefer_grace(
+                alike, credential, lambda offer: offer.offer.method
+            )
+
         if len(authenticated_matches) > 1:
+            exact = [
+                offer
+                for offer in authenticated_matches
+                if _requests_match(echoed_request, offer.request, None)
+            ]
             # Like mppx, offers matched by stable binding (reusable challenges) may differ only
             # in unbound fields such as the quoted amount: the first configured one pays.
             if all(
@@ -1827,12 +1836,17 @@ class ComposedHandler:
             ):
                 # The offer whose request the client signed pays at that price; a reusable
                 # challenge quoting a since-changed price falls back to the first.
-                exact = [
+                first = authenticated_matches[0]
+                same_terms = exact or [
                     offer
                     for offer in authenticated_matches
-                    if _requests_match(echoed_request, offer.request, None)
+                    if _requests_match(first.request, offer.request, None)
                 ]
-                return (exact or authenticated_matches)[0]
+                return prefer_grace(same_terms)[0]
+            if len(exact) == len(authenticated_matches):
+                preferred = prefer_grace(exact)
+                if len(preferred) == 1:
+                    return preferred[0]
             raise _AmbiguousOffersError(authenticated_matches)
         if authenticated_matches:
             return authenticated_matches[0]
@@ -1917,13 +1931,13 @@ async def _issue(
 def _x402_binds(payment: PaymentPayload, prepared: _PreparedOffer, x402: X402Input) -> bool:
     """Whether an x402 payment echoes the route binding this offer advertises."""
     body = prepared.body
-    expected = route_extensions(
+    expected = _x402.server.route_extensions(
         http_method=x402.http_method,
         scope=prepared.request.get("_mppx_scope"),
         digest=_body_digest.canonical(_body_digest.compute(body)) if body is not None else None,
         meta=prepared.offer.meta,
     )
-    return _contains_extensions(payment.get("extensions"), expected)
+    return _x402.server._contains_extensions(payment.get("extensions"), expected)
 
 
 def _offers_x402(prepared: _PreparedOffer) -> bool:
@@ -2022,13 +2036,13 @@ def _siwx_offer(offer: _PreparedOffer) -> tuple[SiwxOptions, int] | None:
     return options, chain_id
 
 
-def _x402_siwx(call: _Call, challenge: Challenge, url: str) -> siwx.Extension | None:
+def _x402_siwx(call: _Call, challenge: Challenge, url: str) -> _x402.siwx.Extension | None:
     """Return the x402 ``sign-in-with-x`` extension of the offer that issued a challenge."""
     for prepared in _issued_by(call, challenge):
         accepted = _siwx_offer(prepared)
         if accepted is not None:
             options, chain_id = accepted
-            return siwx.create_extension(chain_id=chain_id, origin=options.origin, url=url)
+            return _x402.siwx.create_extension(chain_id=chain_id, origin=options.origin, url=url)
     return None
 
 

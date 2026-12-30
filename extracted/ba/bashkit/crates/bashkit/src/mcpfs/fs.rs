@@ -29,7 +29,7 @@ use crate::fs::{
     DirEntry, FileSystem, FileSystemExt, FileType, Metadata, ReadCharge, charge_dir_entry,
     charge_read,
 };
-use crate::time_compat::{Instant, SystemTime};
+use crate::time_compat::{Instant, SystemTime, WallClock};
 
 /// The helper the generated scripts `exec`: the `mcpfs` builtin.
 pub(crate) const HELPER: &str = "mcpfs";
@@ -60,6 +60,8 @@ pub(crate) struct McpFs {
     servers: Vec<ServerSpec>,
     named: bool,
     limits: McpLimits,
+    /// Dates the entries. A shared catalog keeps the clock of the first `Bash`.
+    clock: WallClock,
     /// Replaced by `refresh`; in-flight users keep the old catalog.
     state: Mutex<Arc<tokio::sync::OnceCell<Arc<Mounted>>>>,
 }
@@ -78,11 +80,17 @@ fn not_dir() -> crate::Error {
 }
 
 impl McpFs {
-    pub(crate) fn new(servers: Vec<ServerSpec>, named: bool, limits: McpLimits) -> Self {
+    pub(crate) fn new(
+        servers: Vec<ServerSpec>,
+        named: bool,
+        limits: McpLimits,
+        clock: WallClock,
+    ) -> Self {
         Self {
             servers,
             named,
             limits,
+            clock,
             state: Mutex::new(Arc::new(tokio::sync::OnceCell::new())),
         }
     }
@@ -169,7 +177,7 @@ impl McpFs {
         Ok(Mounted {
             tree,
             backends,
-            mounted: SystemTime::now(),
+            mounted: self.clock.system_now(),
             resource_timeout: self.limits.resource_timeout,
             observed: Mutex::default(),
         })
@@ -206,6 +214,8 @@ impl Mounted {
             Kind::Directory => (FileType::Directory, 0o555, 0),
             Kind::Tool(tool) => (FileType::File, 0o555, tool.script.len() as u64),
             Kind::Search(script) => (FileType::File, 0o555, script.len() as u64),
+            Kind::Text(text) => (FileType::File, 0o444, text.len() as u64),
+            Kind::Subscribe(event) => (FileType::File, 0o555, event.script.len() as u64),
             Kind::Resource(_) => {
                 let observed = self.observed.lock().unwrap_or_else(|p| p.into_inner());
                 (
@@ -232,7 +242,8 @@ impl Mounted {
                 return Err(IoError::new(ErrorKind::IsADirectory, "Is a directory").into());
             }
             Kind::Tool(tool) => tool.script.clone(),
-            Kind::Search(script) => script.clone(),
+            Kind::Search(bytes) | Kind::Text(bytes) => bytes.clone(),
+            Kind::Subscribe(event) => event.script.clone(),
             Kind::Resource(resource) => {
                 let backend = &self.backends[node.server];
                 let cached = backend

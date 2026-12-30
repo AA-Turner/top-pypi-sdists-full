@@ -1638,6 +1638,11 @@ class Instance:
             return Net(self.pathIDs, net)
         return None
 
+    def get_bit_net(self, name: str) -> Optional[Net]:
+        """Return a scalar net or an indexed bus bit, or None if missing."""
+        net = operations.get_bit_net(self.__get_snl_model(), name)
+        return Net(self.pathIDs, net) if net is not None else None
+
     def is_primitive(self) -> bool:
         """
         :return: True if this is a primitive.
@@ -1703,6 +1708,11 @@ class Instance:
         if term is not None:
             return Term(self.pathIDs, self.__get_snl_model().getTerm(name))
         return None
+
+    def get_bit_term(self, name: str) -> Optional[Term]:
+        """Return a scalar term or an indexed bus bit, or None if missing."""
+        term = operations.get_bit_term(self.__get_snl_model(), name)
+        return Term(self.pathIDs, term) if term is not None else None
 
     def get_input_terms(self):
         """Iterate over all scalar input terms and bus input terms
@@ -2657,7 +2667,8 @@ def load_vhdl(file: Union[str, os.PathLike, List[Union[str, os.PathLike]]],
               top: Optional[str] = None, *,
               diagnostics_report_path: Optional[Union[str, os.PathLike]] =
               "naja_vhdl_diagnostics.log", library: str = "DESIGN", progress=None,
-              blackbox_unknown_components: bool = False) -> Instance:
+              blackbox_unknown_components: bool = False,
+              generics: Optional[Dict[str, str]] = None) -> Instance:
     """Load VHDL source files into the top design, in any order.
 
     VHDL loading is experimental and currently supports the bounded ``bit`` and
@@ -2671,6 +2682,8 @@ def load_vhdl(file: Union[str, os.PathLike, List[Union[str, os.PathLike]]],
         as keyword arguments on the loading thread; False cancels the load.
     :param file: one VHDL source path or a list of paths, in any order.
     :param top: optional top entity name for structural hierarchy.
+    :param generics: case-insensitive names of top entity generics mapped to
+        VHDL expressions. String generics also accept plain text.
     :param blackbox_unknown_components: create black boxes for declared components
         with no matching entity or primitive. Defaults to False.
     :param diagnostics_report_path: report for all warning occurrences, overwritten
@@ -2733,7 +2746,7 @@ def load_vhdl(file: Union[str, os.PathLike, List[Union[str, os.PathLike]]],
     __get_top_db().loadVHDL(
         paths if batch else paths[0], top=top,
         diagnostics_report_path=diagnostics_report_path, library=library, progress=progress,
-        blackbox_unknown_components=blackbox_unknown_components)
+        blackbox_unknown_components=blackbox_unknown_components, generics=generics)
     execution_time = time.time() - start_time
     loaded_top = get_top()
     logger.info(

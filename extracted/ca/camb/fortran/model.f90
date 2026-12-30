@@ -17,9 +17,8 @@
     integer, parameter :: Nu_int = 0, Nu_trunc = 1, Nu_approx = 2, Nu_best = 3
     ! For CAMBparams%MassiveNuMethod
     ! Nu_int: always integrate distribution function
-    ! Nu_trunc: switch to expansion in velocity once non-relativistic
-    ! Nu_approx: approximate scheme - good for CMB, but not formally correct and no good for matter power
-    ! Nu_best: automatically use mixture which is fastest and most accurate
+    ! Nu_best: switch to a fluid with the correct free-streaming response inside the horizon at late times
+    ! Nu_trunc, Nu_approx: the same as Nu_best (kept for compatibility)
 
     integer, parameter :: max_nu = 5 ! Maximum number of neutrino species
     integer, parameter :: max_transfer_redshifts = 256
@@ -183,7 +182,10 @@
 
         logical :: Evolve_delta_xe = .false. ! Include ionization fraction perturbations
 
-        logical :: Evolve_delta_Ts = .false. ! Equilibrium result agrees to sub-percent level
+        logical :: Evolve_delta_Ts = .false.
+        ! Only for checking: stiff (slow) evolution of Delta_{T_s}, not used by the 21cm sources. These use the
+        ! equilibrium result (Get21cm_source2). They agree to about 1e-4 for the same terms, but the evolution
+        ! equation neglects 21cm optical depth (up to 5% of Delta_{T_s} around z=50) and x_e perturbation terms.
 
         logical :: Do21cm = .false.
         logical :: transfer_21cm_cl = .false.
@@ -204,6 +206,7 @@
     procedure :: PrimordialPower => CAMBparams_PrimordialPower
     procedure :: SetCustomSourcesFunc => CAMBParams_SetCustomSourcesFunc
     procedure :: N_eff => CAMBparams_N_eff
+    procedure :: WantLateTimeSources => CAMBparams_WantLateTimeSources
     end type CAMBParams
 
     contains
@@ -304,6 +307,7 @@
                 if (mnu > mnu_min_normal + 1e-4_dl) then
                     ! Two eigenstate approximation.
                     m1 = Newton_Raphson2(0._dl, mnu, sum_mnu_for_m1, mnu, 1._dl)
+                    m3 = sqrt(m1**2 + delta_mnu31)
                     this%Num_Nu_massive = 3
                 else
                     ! One eigenstate
@@ -313,7 +317,6 @@
                 if (mnu > sqrt(delta_mnu31) + sqrt(delta_mnu31 + delta_mnu21) + 1e-4_dl) then
                     ! Valid case, two eigenstates
                     m3 = Newton_Raphson2(0._dl, mnu, sum_mnu_for_m3, mnu, 0._dl)
-                    m1 = sqrt(m3**2 + delta_mnu31)
                     this%Num_Nu_massive = 3
                 else
                     ! Unphysical low mass case: take one (2-degenerate) eigenstate
@@ -330,11 +333,11 @@
                 neff_massive_standard = nnu
             end if
             if (this%Num_Nu_massive == 3) then
-                ! two with mass m1, one with m3
+                ! two with the average of the two close masses, one with m3
                 this%Nu_mass_eigenstates = 2
                 this%Nu_mass_degeneracies(1) = neff_massive_standard*2/3._dl
                 this%Nu_mass_degeneracies(2) = neff_massive_standard*1/3._dl
-                m3 = mnu - 2*m1
+                m1 = (mnu - m3)/2
                 this%Nu_mass_fractions(1) = 2*m1/mnu*normal_frac
                 this%Nu_mass_fractions(2) = m3/mnu*normal_frac
                 this%Nu_mass_numbers(1) = 2
@@ -429,7 +432,7 @@
         write(*, *) '  Warning: Tcmb has units of K.  Your have:', this%TCMB
     end if
 
-    if (this%Yhe < 0.2d0 .or. this%Yhe > 0.8d0) then
+    if (this%Yhe < 0 .or. this%Yhe > 0.8d0) then
         OK = .false.
         write(*, *) &
             '  Warning: YHe is the Helium fraction of baryons.', &
@@ -462,8 +465,13 @@
         write(*, *) 'You need Max_eta_k larger than Max_l to get good results'
     end if
 
-    call this%Reion%Validate(OK)
-    call this%Recomb%Validate(OK)
+    if (allocated(this%Reion) .and. allocated(this%Recomb)) then
+        call this%Reion%Validate(OK)
+        call this%Recomb%Validate(OK)
+    else
+        OK = .false.
+        write(*, *) 'Reion and Recomb must be set'
+    end if
 
     if (this%WantTransfer) then
         if (this%Transfer%PK_num_redshifts > max_transfer_redshifts .or. this%Transfer%PK_num_redshifts < 1) then
@@ -496,6 +504,19 @@
     end if
 
     end subroutine CAMBParams_SetCustomSourcesFunc
+
+    function CAMBparams_WantLateTimeSources(this) result(res)
+    ! Whether late-time scalar sources (CMB lensing, source windows or custom sources) are calculated.
+    ! With NonLinear_lens or NonLinear_both these get the non-linear scaling, which needs the transfer functions.
+    class(CAMBParams), intent(in) :: this
+    logical res
+
+    res = this%DoLensing .or. this%CustomSources%num_custom_sources > 0
+    ! Source windows are only used for scalar C_l
+    if (allocated(this%SourceWindows) .and. this%WantScalars .and. this%WantCls) &
+        res = res .or. size(this%SourceWindows) > 0
+
+    end function CAMBparams_WantLateTimeSources
 
     function CAMBparams_PrimordialPower(this, k, powers, n, i) result(err)
     class(CAMBParams) :: this

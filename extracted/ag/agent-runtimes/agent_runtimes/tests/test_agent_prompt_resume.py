@@ -1,9 +1,11 @@
 # Copyright (c) 2025-2026 Datalayer, Inc.
 # Distributed under the terms of the Modified BSD License.
 
-"""``agent --resume <address> --prompt …`` and ``agent --continue --prompt …``: the
-lines go on with the session named, where it lives, its agent started; what
-``--prompt`` cannot go on with is refused in one sentence.
+"""``agent --resume <address> --prompt …`` (paused), ``agent --connect <address>
+--prompt …`` (open) and ``agent --continue --prompt …``: the lines go on with
+the session named, where it lives, its agent started; what ``--prompt`` cannot
+go on with is refused in one sentence, and so is each flag on the other's
+sessions.
 """
 
 from __future__ import annotations
@@ -30,7 +32,7 @@ def _row(session_uid: str, **fields: Any) -> Paused:
         "agent_uid": CLOUD_AGENT,
         "kind": "runtime-agent",
         "agent": "default",
-        "title": "A conversation",
+        "name": "A conversation",
         "where": ON_DATALAYER,
         "started_at": "2026-11-11T09:00:00+00:00",
         "agentspec_uid": "agent:assistant",
@@ -71,6 +73,9 @@ def called(monkeypatch: pytest.MonkeyPatch) -> List[tuple]:
         lambda token, named: [
             row for row in ROWS if named in (row.uid, row.session_address)
         ],
+    )
+    monkeypatch.setattr(
+        sessions_command, "shared_session_named", lambda token, address: None
     )
     return recorded
 
@@ -195,10 +200,10 @@ def test_the_session_is_resumed_before_the_lines_and_a_refusal_stops_them(
     assert ran == [f"/resume {LOCAL}", "Which word?"]
 
 
-def test_resume_takes_an_agent_s_ulid_for_a_new_session_on_it(
+def test_connect_takes_an_agent_s_ulid_for_a_new_session_on_it(
     called: List[tuple], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`agent --resume <agent-ulid>`: a new session on that agent, where it runs;
+    """`agent --connect <agent-ulid>`: a new session on that agent, where it runs;
     `<agent-ulid>:<session-ulid>` goes on with that session."""
     from agent_runtimes.sessions import agents as local_agents
 
@@ -210,7 +215,7 @@ def test_resume_takes_an_agent_s_ulid_for_a_new_session_on_it(
         lambda token: [_row(CLOUD, state="open", runs_on="runtime", runs_on_id="rt-1")],
     )
     monkeypatch.setattr(cli, "_joined_runtime", lambda row: "rt-1")
-    result = runner.invoke(cli.app, ["--resume", CLOUD_AGENT, "--prompt", "Go on"])
+    result = runner.invoke(cli.app, ["--connect", CLOUD_AGENT, "--prompt", "Go on"])
     assert result.exit_code == 0, result.output
     options = called[-1][1]
     assert options["runtime"] == "rt-1" and options["resume"] is None
@@ -218,31 +223,31 @@ def test_resume_takes_an_agent_s_ulid_for_a_new_session_on_it(
 
     # Paused: resumed with one of its sessions, which the refusal names.
     monkeypatch.setattr(sessions_command, "every_session", lambda token: list(ROWS))
-    paused = runner.invoke(cli.app, ["--resume", CLOUD_AGENT, "--prompt", "x"])
+    paused = runner.invoke(cli.app, ["--connect", CLOUD_AGENT, "--prompt", "x"])
     assert paused.exit_code == 1
-    assert f"`agent --resume {CLOUD_AGENT}:{CLOUD}` resumes it" in paused.output
+    assert f"`agent --resume {CLOUD_AGENT}:{CLOUD}` brings it back" in paused.output
 
     # Of this machine: started here, a new session on it.
     monkeypatch.setattr(
         local_agents, "local_agent_uids", lambda: {"marketer": LOCAL_AGENT}
     )
-    here = runner.invoke(cli.app, ["--resume", LOCAL_AGENT, "--prompt", "Hi"])
+    here = runner.invoke(cli.app, ["--connect", LOCAL_AGENT, "--prompt", "Hi"])
     assert here.exit_code == 0, here.output
     options = called[-1][1]
     assert options["agent_id"] == "marketer" and options["local"]
     assert options["resume"] is None
 
-    missing = runner.invoke(cli.app, ["--resume", "01nonexistent", "--prompt", "x"])
+    missing = runner.invoke(cli.app, ["--connect", "01nonexistent", "--prompt", "x"])
     assert missing.exit_code == 1
     assert "There is no agent 01NONEXISTENT" in missing.output
     # A session's ULID alone names no agent: the address is asked for.
     assert "<agent-ulid>:<session-ulid>" in missing.output
 
 
-def test_resume_with_prompt_reattaches_to_the_runtime_the_session_is_open_on(
+def test_connect_with_prompt_reattaches_to_the_runtime_the_session_is_open_on(
     called: List[tuple], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """With the runtime running and the session open, ``agent --resume <a>:<s>
+    """With the runtime running and the session open, ``agent --connect <a>:<s>
     -q …`` launched a new runtime and agent, whose answer was "No session …
     is kept here": the lines now go on there, its agent left as it is."""
     from agent_runtimes.agent import launch
@@ -253,7 +258,7 @@ def test_resume_with_prompt_reattaches_to_the_runtime_the_session_is_open_on(
     )
     monkeypatch.setattr(launch, "running_runtimes", lambda client=None: ["rt-1"])
     result = CliRunner().invoke(
-        cli.app, ["--resume", f"{CLOUD_AGENT}:{CLOUD}", "-q", "Which word?"]
+        cli.app, ["--connect", f"{CLOUD_AGENT}:{CLOUD}", "-q", "Which word?"]
     )
     assert result.exit_code == 0, result.output
     _, options = called[-1]
@@ -290,6 +295,48 @@ def test_resume_with_prompt_resumes_the_runtime_a_session_paused_with(
     assert options["runtime"] is None and options["agent_id"] == "assistant"
 
 
+def test_each_flag_refuses_the_other_s_sessions_in_a_sentence(
+    called: List[tuple], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--resume` brings back a paused session only: on an open one, or on an
+    agent, it names `agent --connect …`; `--connect` on a paused one names
+    `agent --resume …`. Exit 2, nothing run, decided from the row in hand."""
+    runner = CliRunner()
+    open_row = _row(CLOUD, state="open", runs_on="runtime", runs_on_id="rt-1")
+    named: List[str] = []
+
+    def sessions_named(token: str, uid: str) -> List[Paused]:
+        named.append(uid)
+        return [open_row]
+
+    monkeypatch.setattr(sessions_command, "sessions_named", sessions_named)
+    address = f"{CLOUD_AGENT}:{CLOUD}"
+    for argv in (["--prompt", "Hi"], []):
+        opened = runner.invoke(cli.app, ["--resume", address, *argv])
+        assert opened.exit_code == 2, opened.output
+        assert (
+            f"Session {address} is open: `agent --connect {address}`" in opened.output
+        )
+    # One read of the session, no listing of runtimes, before the refusal.
+    assert named == [address, address]
+
+    agent = runner.invoke(cli.app, ["--resume", CLOUD_AGENT, "--prompt", "Hi"])
+    assert agent.exit_code == 2
+    assert f"`agent --connect {CLOUD_AGENT}` opens a new session" in agent.output
+
+    monkeypatch.setattr(
+        sessions_command, "sessions_named", lambda token, uid: [_row(CLOUD)]
+    )
+    paused = runner.invoke(cli.app, ["--connect", address, "--prompt", "Hi"])
+    assert paused.exit_code == 2
+    assert f"Session {address} is paused: `agent --resume {address}`" in paused.output
+
+    both = runner.invoke(cli.app, ["--connect", address, "--resume", address])
+    assert both.exit_code == 2
+    assert "give one" in both.output
+    assert called == []
+
+
 def test_the_runtime_a_paused_session_paused_with() -> None:
     from agent_runtimes.agent.paused import paused_runtime
 
@@ -311,17 +358,17 @@ def test_the_runtime_a_paused_session_paused_with() -> None:
     )
 
 
-def test_resume_finds_an_agent_with_no_session_on_its_runtime(
+def test_connect_finds_an_agent_with_no_session_on_its_runtime(
     called: List[tuple], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The exit of a runtime left before its first message says `agent --resume
+    """The exit of a runtime left before its first message says `agent --connect
     <agent-ulid>`: with no session to find it by, the agent is found on the
     runtime the Operator records it on."""
     from agent_runtimes.agent import launch
 
     monkeypatch.setattr(sessions_command, "every_session", lambda token: [])
     monkeypatch.setattr(launch, "runtime_of_agent", lambda agent_uid: "rt-1")
-    result = CliRunner().invoke(cli.app, ["--resume", CLOUD_AGENT, "-q", "Hi"])
+    result = CliRunner().invoke(cli.app, ["--connect", CLOUD_AGENT, "-q", "Hi"])
     assert result.exit_code == 0, result.output
     options = called[-1][1]
     assert options["runtime"] == "rt-1" and options["cloud"]
@@ -330,7 +377,7 @@ def test_resume_finds_an_agent_with_no_session_on_its_runtime(
         raise launch.CloudRefused("Datalayer did not list your runtimes: timed out")
 
     monkeypatch.setattr(launch, "runtime_of_agent", down)
-    refused = CliRunner().invoke(cli.app, ["--resume", CLOUD_AGENT, "-q", "Hi"])
+    refused = CliRunner().invoke(cli.app, ["--connect", CLOUD_AGENT, "-q", "Hi"])
     assert refused.exit_code == 1
     assert "could not be listed to find agent" in refused.output
 
@@ -352,3 +399,69 @@ def test_a_listing_that_fails_launches_no_runtime_for_a_paused_session(
     assert result.exit_code == 1
     assert "could not be listed to resume it" in result.output
     assert called == []
+
+
+#: Another person's session, shared with the account signed in here (a team of its).
+SHARED_AGENT, SHARED = uid("shared-agent"), uid("shared-session")
+
+
+def test_resume_of_a_session_shared_with_the_account_joins_it(
+    called: List[tuple], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The web app offers `agent --resume <address>` to the person signed in
+    there; a terminal signed in as another account the session is shared
+    with (an organization's user) found nothing — the Operator answers its
+    owner's sessions only — and said "There is no session". It joins it.
+    """
+    address = f"{SHARED_AGENT}:{SHARED}"
+    asked: List[str] = []
+
+    def shared(token: str, named: str) -> Any:
+        asked.append(named)
+        return {"address": address, "state": "open", "shared": True}
+
+    monkeypatch.setattr(sessions_command, "shared_session_named", shared)
+    execs: List[List[str]] = []
+
+    def execvp(program: str, arguments: List[str]) -> None:
+        execs.append(arguments)
+        raise SystemExit(0)
+
+    monkeypatch.setattr(cli.os, "execvp", execvp)
+    monkeypatch.setattr(sessions_command, "agent_program", lambda: "agent")
+    with pytest.raises(SystemExit):
+        cli._session_named(address.lower(), False, None, local=False, cloud=False)
+    assert asked == [address.lower()]
+    assert execs == [["agent", "sessions", "join", address]]
+
+    # --prompt goes on with one's own sessions only: the join is said.
+    result = CliRunner().invoke(cli.app, ["--resume", address, "--prompt", "Hi"])
+    assert result.exit_code == 2
+    assert f"`agent sessions join {address} --say <message>`" in result.output
+    assert called == []
+
+
+def test_shared_session_named_reads_the_agents_shared_sessions_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One bounded GET, of the agent the address names; a bare uid names no agent."""
+    from agent_runtimes.agent import cloud_sessions
+
+    asked: List[str] = []
+
+    async def shared_sessions(token: str, agent_uid: str = "") -> List[dict]:
+        asked.append(agent_uid)
+        return [
+            {"address": f"{SHARED_AGENT}:{uid('another')}"},
+            {"agent_uid": SHARED_AGENT.lower(), "uid": SHARED.lower()},
+        ]
+
+    monkeypatch.setattr(cloud_sessions, "shared_sessions", shared_sessions)
+    found = sessions_command.shared_session_named(
+        "the-token", f"{SHARED_AGENT}:{SHARED}".lower()
+    )
+    assert found is not None and found["uid"] == SHARED.lower()
+    assert asked == [SHARED_AGENT]
+    assert sessions_command.shared_session_named("the-token", SHARED) is None
+    assert sessions_command.shared_session_named("", f"{SHARED_AGENT}:{SHARED}") is None
+    assert asked == [SHARED_AGENT]

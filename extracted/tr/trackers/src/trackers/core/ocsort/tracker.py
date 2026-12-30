@@ -5,6 +5,7 @@
 # ------------------------------------------------------------------------
 
 import warnings
+from collections.abc import Callable
 from typing import ClassVar, cast
 
 import numpy as np
@@ -23,6 +24,32 @@ from trackers.utils.state_representations import (
     BaseStateEstimator,
     XCYCSRStateEstimator,
 )
+
+
+def _score_by_box_dtype(
+    boxes: list[np.ndarray], n_columns: int, score: Callable[[np.ndarray, list[int]], np.ndarray]
+) -> np.ndarray:
+    """Score stored track boxes in one batch per dtype.
+
+    Tracks last matched in different updates can hold boxes of different dtypes. Stacking those would round 64-bit
+    integer corners to float64.
+
+    Args:
+        boxes: One xyxy box per row of the result.
+        n_columns: Number of columns of the result.
+        score: Takes the stacked boxes of one dtype and their row numbers, and returns their rows of the result.
+
+    Returns:
+        Matrix of shape `(len(boxes), n_columns)`.
+    """
+    rows_by_dtype: dict[np.dtype, list[int]] = {}
+    for row, box in enumerate(boxes):
+        rows_by_dtype.setdefault(box.dtype, []).append(row)
+    parts = [(rows, score(np.stack([boxes[row] for row in rows]), rows)) for rows in rows_by_dtype.values()]
+    matrix = np.zeros((len(boxes), n_columns), dtype=np.result_type(np.float32, *(part for _, part in parts)))
+    for rows, part in parts:
+        matrix[rows] = part
+    return matrix
 
 
 class OCSORTTracker(BaseTracker):
@@ -52,7 +79,10 @@ class OCSORTTracker(BaseTracker):
             tracking across different frame rates.
         minimum_consecutive_frames: `int` specifying number of consecutive
             frames before a track is considered valid. Before reaching this
-            threshold, tracks are assigned `tracker_id` of `-1`.
+            threshold, tracks are assigned `tracker_id` of `-1`. At the start of
+            a sequence, in the first `minimum_consecutive_frames + 1` updates
+            (empty frames count), a track gets its ID on its first match after
+            the frame that created it.
         minimum_iou_threshold: `float` specifying IoU threshold for associating
             detections to existing tracks. Higher values require more overlap.
         direction_consistency_weight: `float` specifying weight for direction
@@ -263,6 +293,7 @@ class OCSORTTracker(BaseTracker):
             return self._detections_for_skipped_update(detections)
 
         if len(self.tracks) == 0 and len(detections) == 0:
+            self.frame_count += 1
             return self._empty_result(detections)
 
         detection_boxes_full = detections.xyxy if len(detections) > 0 else np.empty((0, 4))
@@ -306,8 +337,7 @@ class OCSORTTracker(BaseTracker):
         # Ghost-ID prevention: only prune before association in variable-FPS mode.
         # At fixed frame rate the same frame-count check runs post-association, so
         # tracks keep their last-frame re-association opportunity.
-        if self._lost_track_time_budget(timing, self.maximum_time_without_update) is not None:
-            self.tracks = self._prune_expired_tracklets(timing)
+        self._prune_lost_tracks(timing)
 
         cmc_applied = self._compensate_camera_motion(frame, high_boxes)
 
@@ -348,13 +378,14 @@ class OCSORTTracker(BaseTracker):
 
         # 2nd chance association (OCR)
         if len(unmatched_detections) > 0 and len(unmatched_tracks) > 0:
-            last_observation_of_tracks = np.array([self.tracks[t].last_observation for t in unmatched_tracks])
             # OCR uses standard IoU per the OC-SORT paper (configured variant applies to the primary OCM pass only).
-            ocr_iou_matrix = IoU().compute(
-                last_observation_of_tracks,
-                high_boxes[unmatched_detections],
+            unmatched_boxes = high_boxes[unmatched_detections]
+            ocr_iou_matrix = _score_by_box_dtype(
+                [self.tracks[t].last_observation for t in unmatched_tracks],
+                len(unmatched_boxes),
+                lambda boxes, _: IoU().compute(boxes, unmatched_boxes),
             )
-            ocr_matched, _ocr_unmatched_tracks, ocr_unmatched_dets = self._get_associated_indices(
+            ocr_matched, ocr_unmatched_tracks, ocr_unmatched_dets = self._get_associated_indices(
                 ocr_iou_matrix, np.zeros_like(ocr_iou_matrix)
             )
 
@@ -370,6 +401,7 @@ class OCSORTTracker(BaseTracker):
                 out_det_indices.append(int(high_indices[det_idx]))
                 out_tracker_ids.append(tid)
 
+            unmatched_tracks = [unmatched_tracks[i] for i in ocr_unmatched_tracks]
             remaining_indices = [unmatched_detections[i] for i in ocr_unmatched_dets]
             self._spawn_new_tracklets(high_boxes[remaining_indices])
             for det_idx in remaining_indices:
@@ -380,6 +412,9 @@ class OCSORTTracker(BaseTracker):
             for det_idx in unmatched_detections:
                 out_det_indices.append(int(high_indices[det_idx]))
                 out_tracker_ids.append(-1)
+
+        for track_idx in unmatched_tracks:
+            self.tracks[track_idx].mark_missed()
 
         # Low-confidence detections never entered association or spawning above, but
         # the output must still include one row per input detection (matching the
@@ -478,21 +513,23 @@ class OCSORTTracker(BaseTracker):
         tracklet_velocities = np.array(
             [t.velocity if t.velocity is not None else np.array([0.0, 0.0]) for t in self.tracks]
         )
-        reference_boxes = np.array(
-            [
-                previous_obs if (previous_obs := t.get_k_previous_obs()) is not None else t.last_observation
-                for t in self.tracks
-            ]
-        )
+        reference_boxes = [
+            previous_obs if (previous_obs := t.get_k_previous_obs()) is not None else t.last_observation
+            for t in self.tracks
+        ]
         velocity_mask = np.array(
             [t.velocity is not None for t in self.tracks],
             dtype=np.float32,
         )[:, np.newaxis]
-        matrix = _build_direction_consistency_matrix_batch(
-            tracklet_velocities=tracklet_velocities,
-            reference_boxes=reference_boxes,
-            detection_boxes=detection_boxes,
-            velocity_mask=velocity_mask,
+        matrix = _score_by_box_dtype(
+            reference_boxes,
+            len(detection_boxes),
+            lambda boxes, rows: _build_direction_consistency_matrix_batch(
+                tracklet_velocities=tracklet_velocities[rows],
+                reference_boxes=boxes,
+                detection_boxes=detection_boxes,
+                velocity_mask=velocity_mask[rows],
+            ),
         )
         matrix *= confidences[np.newaxis, :]
         return matrix

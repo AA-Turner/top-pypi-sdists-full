@@ -20,9 +20,11 @@ One `qsa_attention` call:
 2. Writes newly completed compressed keys to the index pool and recent raw
    keys to the per-request raw-key ring.
 3. Selects up to `topk_blocks` completed blocks per query token.
-4. Builds a unified dense + sparse virtual page table, in which every query
-   token is an independent `q_len = 1` row over `compress_ratio`-token virtual
-   pages of the main pool.
+4. Builds a unified dense + sparse virtual page table over
+   `compress_ratio`-token virtual pages of the main pool. Every query token is
+   an independent `q_len = 1` row. When a request brings several tokens, up to
+   `prefill_group_size` consecutive tokens instead share one row that lists
+   the union of their blocks, with a per-page query bitmask.
 5. Runs Batched RPA with `skip_kv_update=True` over the virtual page view.
 """
 
@@ -30,11 +32,14 @@ import functools
 
 import jax
 import jax.numpy as jnp
+from tokamax._src.ops.batched_rpa.kernel import configs as rpa_configs
 from tokamax._src.ops.batched_rpa.kernel import wrapper as rpa_wrapper
 from tokamax._src.ops.experimental.qsa.common import batch as batch_lib
 from tokamax._src.ops.experimental.qsa.common import config as config_lib
+from tokamax._src.ops.experimental.qsa.group_union import pallas_tc as group_union_lib
 from tokamax._src.ops.experimental.qsa.index_cache import update as index_lib
 from tokamax._src.ops.experimental.qsa.page_table import virtual_pages
+from tokamax._src.ops.lightning_indexer import api as lightning_indexer_api
 
 
 def _quantize(x: jax.Array, scale: float, dtype: jnp.dtype) -> jax.Array:
@@ -183,15 +188,14 @@ def select_blocks(
   `sum_h w[h] * relu(rope(index_q[h], L - 1) . compressed_k[b])` and the
   `topk_blocks` best are returned, breaking ties towards lower block IDs.
 
-  The pure-JAX scoring and `lax.top_k` below are a correctness-only v1
-  placeholder. They are meant to be replaced by a fused `lightning_indexer`
-  kernel, without changing this signature. `index_pool` already uses that
-  kernel's `HEAD_ALONG_SUBLANE` bfloat16 key layout (`[num_index_pages,
-  blocks_per_page // 2, 2, index_head_dim]`), so such a backend consumes it as
-  is, together with the per-request `(seq_lens, query_start_loc,
-  block_tables.reshape(-1), distribution)`, `index_q` with RoPE applied,
-  `page_size = blocks_per_page`, `complete_blocks_only=True` and
-  `sorted=False`.
+  The pure-JAX fallback runs only when `lightning_indexer` is not a direct
+  match (`bfloat16` `index_q` and pool, `index_head_dim % 128 == 0`, positive
+  `default_index_scale` when `index_weights is None`). Otherwise this calls
+  `lightning_indexer` with `complete_blocks_only=True` and `sorted=False`
+  over `index_pool`'s `HEAD_ALONG_SUBLANE` layout. Returned block IDs have
+  unspecified order, and callers must keep index page IDs for active completed
+  blocks in range because `lightning_indexer` clamps out-of-range page IDs
+  instead of masking them.
 
   Args:
     index_q: `[num_tokens, index_num_heads, index_head_dim]` indexer queries
@@ -201,10 +205,11 @@ def select_blocks(
     seq_lens: `int32[max_num_seqs]` total KV length of each request.
     query_start_loc: `int32[max_num_seqs + 1]` cumulative query lengths.
     block_tables: `int32` index page tables, `[max_num_seqs,
-      index_pages_per_seq]` or flattened.
+      index_pages_per_seq]` or flattened. Active entries covering completed
+      blocks must be in `[0, num_index_pages)` on the `lightning_indexer` path.
     tokens: Per-token metadata of this step.
     distribution: Optional `int32[3]` Batched RPA distribution, for fused
-      backends. The v1 placeholder ignores it, so `None` is accepted.
+      backends. Defaults to all requests when `None`.
     config: Static `QsaConfig`.
     index_weights: Optional `[num_tokens, index_num_heads]` per-head weights.
       `None` uses `config.default_index_scale` for every head.
@@ -212,9 +217,6 @@ def select_blocks(
   Returns:
     `int32[num_tokens, topk_blocks]` block IDs, `-1` padded.
   """
-  # Per-request metadata is consumed by fused backends; the v1 placeholder
-  # works on per-token rows.
-  del query_start_loc, distribution
   tables = batch_lib.reshape_block_tables(block_tables, seq_lens.shape[0])
   lengths = jnp.maximum(tokens.query_lengths, 0)
   cr = config.compress_ratio
@@ -226,6 +228,45 @@ def select_blocks(
   num_blocks = tables.shape[1] * 2 * index_pool.shape[1]
   if num_blocks <= topk:
     return dense
+
+  def fused(_) -> jax.Array:
+    max_num_seqs = seq_lens.shape[0]
+    raw_n_active = max_num_seqs if distribution is None else distribution[2]
+    n_active = jnp.clip(jnp.asarray(raw_n_active, jnp.int32), 0, max_num_seqs)
+    seq_idx = jnp.arange(max_num_seqs, dtype=jnp.int32)
+    q_lens = query_start_loc[1:] - query_start_loc[:-1]
+    # `lightning_indexer` runs `[0, distribution[0])` through `static_q_len=1`
+    # decode, so stop the decode prefix before any multi-token verify window.
+    is_unit_decode = (seq_idx < n_active) & (q_lens == 1)
+    n_unit = jnp.min(jnp.where(is_unit_decode, n_active, seq_idx))
+    li_dist = jnp.array([n_unit, n_unit, n_active], jnp.int32)
+    q_rot = index_lib.apply_rope(
+        index_q,
+        jnp.maximum(lengths - 1, 0)[:, None],
+        rope_dim=config.rope_dim,
+        theta=config.rope_theta,
+    ).astype(index_q.dtype)
+    weights = (
+        None if index_weights is None else index_weights.astype(jnp.float32)
+    )
+    out = lightning_indexer_api.lightning_indexer(
+        q=q_rot,
+        indexer_weights=weights,
+        cache_kv=index_pool,
+        seq_lens=seq_lens,
+        page_indices=tables.reshape(-1),
+        cu_q_lens=query_start_loc,
+        distribution=li_dist,
+        k=topk,
+        compression_ratio=cr,
+        kv_layout="head_along_sublane",
+        uniform_q_len=None,
+        complete_blocks_only=True,
+        sorted=False,
+    )
+    assert isinstance(out, jax.Array)
+    out = jnp.where(tokens.valid[:, None], out, -1)
+    return jnp.where((complete <= topk)[:, None], dense, out)
 
   def score_row(
       req_keys: jax.Array,
@@ -276,8 +317,15 @@ def select_blocks(
     )
     return jnp.where((complete <= topk)[:, None], dense, sparse)
 
+  use_lightning_indexer = (
+      index_q.dtype == jnp.bfloat16
+      and index_pool.dtype == jnp.bfloat16
+      and config.index_head_dim % 128 == 0
+      and (index_weights is not None or config.default_index_scale > 0)
+  )
+  select_fn = fused if use_lightning_indexer else scored
   return jax.lax.cond(
-      jnp.all(complete <= topk), lambda _: dense, scored, None
+      jnp.all(complete <= topk), lambda _: dense, select_fn, None
   )
 
 
@@ -378,7 +426,7 @@ def _attend(
         has_kv[:, None], jnp.clip(pages_c, 0, num_virtual_pages - 1), 0
     )
     distribution = jnp.array([n_active, n_active, n_active], jnp.int32)
-    out_c, cache = rpa_wrapper.ragged_paged_attention(
+    out_c, cache = rpa_wrapper.ragged_paged_attention(  # pyrefly: ignore[bad-unpacking] # https://github.com/jax-ml/jax/pull/14688
         q_c,
         dummy_kv,
         dummy_kv,
@@ -393,7 +441,7 @@ def _attend(
         v_scale=v_scale,
         quantize_p=quantize_p,
         decode_block_sizes=config.decode_block_sizes,
-        prefill_block_sizes=config.prefill_block_sizes,
+        prefill_block_sizes=config.effective_prefill_block_sizes,
         skip_kv_update=True,
         decode_only=True,
         kv_layout=config.kv_layout,
@@ -418,6 +466,185 @@ def _attend(
     )
     out = out.reshape(num_chunks * rows, num_q_heads, head_dim)
   return out[:num_tokens], virtual_cache.reshape(main_pool.shape)
+
+
+@jax.named_scope("qsa_attend_grouped")
+def _attend_grouped(
+    q: jax.Array,
+    page_indices: jax.Array,
+    page_bitmask: jax.Array,
+    kv_lens: jax.Array,
+    groups: batch_lib.GroupMetadata,
+    num_active_tokens: jax.Array,
+    main_pool: jax.Array,
+    *,
+    config: config_lib.QsaConfig,
+    k_scale: float | None,
+    v_scale: float | None,
+    q_scale: float | None = None,
+    quantize_p: bool = False,
+) -> tuple[jax.Array, jax.Array]:
+  """Runs Batched RPA over grouped union virtual pages with `page_bitmask`.
+
+  Every group is one `RpaCase.MIXED` sequence under `page_bitmask` and causal
+  masking. When `num_groups` exceeds `config.effective_prefill_chunk_groups`,
+  groups are chunked along the group axis without moving or reordering `q`.
+
+  Args:
+    q: `[num_tokens, num_q_heads, head_dim]` queries.
+    page_indices: `int32[num_groups, W]` virtual page of each union block.
+    page_bitmask: `int32[num_groups, W]` query bitmask of each union block.
+    kv_lens: `int32[num_groups]` virtual KV length of each group.
+    groups: Per-group metadata from `batch.group_metadata`.
+    num_active_tokens: `int32[]` count of real query tokens.
+    main_pool: Main KV pool.
+    config: Static `QsaConfig` with `prefill_group_size > 1`.
+    k_scale: Per-tensor key scale (8-bit pools only).
+    v_scale: Per-tensor value scale (8-bit pools only).
+    q_scale: Optional per-tensor query scale.
+    quantize_p: Whether to cast attention probabilities to the KV dtype.
+
+  Returns:
+    `(out, main_pool)` with padding rows of `out` zeroed.
+  """
+  num_tokens, num_q_heads, head_dim = q.shape
+  num_groups = groups.q_lens.shape[0]
+  chunk_groups = min(num_groups, config.effective_prefill_chunk_groups)
+  num_chunks = config_lib.cdiv(num_groups, chunk_groups)
+  virtual_cache = main_pool.reshape(
+      -1, config.compress_ratio, *main_pool.shape[2:]
+  )
+  num_virtual_pages = virtual_cache.shape[0]
+  prefill_blocks = config.effective_prefill_block_sizes
+  # Every group runs under `RpaCase.MIXED` (`distribution[0] == 0`), so the
+  # compiled `RpaCase.DECODE` pass is unused. Give it `batch_size=1` and the
+  # prefill `bkv_sz` to keep its schedule chunk small inside 1 MiB SMEM.
+  # TODO: Skip the DECODE pass once Batched RPA supports it.
+  unused_decode_blocks = rpa_configs.BlockSizes(
+      bq_sz=1,
+      bq_c_sz=1,
+      bkv_sz=prefill_blocks.bkv_sz,
+      batch_size=1,
+  )
+
+  def run_call(
+      cache: jax.Array,
+      q_c: jax.Array,
+      pages_c: jax.Array,
+      bitmask_c: jax.Array,
+      kv_lens_c: jax.Array,
+      cu_q_lens_c: jax.Array,
+      n_active: jax.Array,
+  ) -> tuple[jax.Array, jax.Array]:
+    q_lens_c = cu_q_lens_c[1:] - cu_q_lens_c[:-1]
+    dummy_kv = jnp.zeros(
+        (q_c.shape[0], config.num_kv_heads, config.head_dim), main_pool.dtype
+    )
+    out_c, cache = rpa_wrapper.ragged_paged_attention(  # pyrefly: ignore[bad-unpacking] # https://github.com/jax-ml/jax/pull/14688
+        q_c,
+        dummy_kv,
+        dummy_kv,
+        cache,
+        # The kernel needs `kv_len >= q_len` and does not bounds-check pages.
+        jnp.maximum(kv_lens_c, q_lens_c),
+        jnp.clip(pages_c, 0, num_virtual_pages - 1).reshape(-1),
+        cu_q_lens_c,
+        # No decode sequences: every group runs under `RpaCase.MIXED`.
+        jnp.array([0, 0, n_active], jnp.int32),
+        sm_scale=config.sm_scale,
+        q_scale=q_scale,
+        k_scale=k_scale,
+        v_scale=v_scale,
+        quantize_p=quantize_p,
+        decode_block_sizes=unused_decode_blocks,
+        prefill_block_sizes=prefill_blocks,
+        use_causal_mask=True,
+        skip_kv_update=True,
+        decode_only=False,
+        kv_layout=config.kv_layout,
+        page_bitmask=bitmask_c.reshape(-1),
+    )
+    return cache, out_c
+
+  if num_chunks == 1:
+    virtual_cache, out = run_call(
+        virtual_cache,
+        q,
+        page_indices,
+        page_bitmask,
+        kv_lens,
+        groups.cu_q_lens,
+        groups.num_active,
+    )
+  else:
+    pad_g = num_chunks * chunk_groups - num_groups
+    if pad_g:
+      pages_p = jnp.pad(page_indices, ((0, pad_g), (0, 0)))
+      bitmask_p = jnp.pad(page_bitmask, ((0, pad_g), (0, 0)))
+      kv_lens_p = jnp.pad(kv_lens, (0, pad_g))
+      q_lens_p = jnp.pad(groups.q_lens, (0, pad_g))
+    else:
+      pages_p, bitmask_p, kv_lens_p, q_lens_p = (
+          page_indices,
+          page_bitmask,
+          kv_lens,
+          groups.q_lens,
+      )
+
+    q_lens_chunks = q_lens_p.reshape(num_chunks, chunk_groups)
+    cu_q_chunks = jnp.concatenate(
+        [
+            jnp.zeros((num_chunks, 1), jnp.int32),
+            jnp.cumsum(q_lens_chunks, axis=1, dtype=jnp.int32),
+        ],
+        axis=1,
+    )
+    chunk_starts = jnp.arange(num_chunks, dtype=jnp.int32) * chunk_groups
+    tok_starts = groups.cu_q_lens[chunk_starts]
+    active_chunks = chunk_num_active(
+        groups.num_active, num_chunks, chunk_groups
+    )
+
+    chunk_tokens = min(num_tokens, chunk_groups * config.prefill_group_size)
+    q_padded = jnp.pad(q, ((0, chunk_tokens), (0, 0), (0, 0)))
+    out_padded = jnp.zeros(
+        (num_tokens + chunk_tokens, num_q_heads, head_dim), q.dtype
+    )
+
+    @jax.named_scope("run_grouped_chunk")
+    def run_chunk(
+        carry: tuple[jax.Array, jax.Array],
+        xs: tuple[jax.Array, ...],
+    ) -> tuple[tuple[jax.Array, jax.Array], None]:
+      cache, out_acc = carry
+      pages_c, bitmask_c, kv_lens_c, cu_q_c, tok_start, n_active = xs
+      q_c = jax.lax.dynamic_slice(
+          q_padded, (tok_start, 0, 0), (chunk_tokens, num_q_heads, head_dim)
+      )
+      cache, out_c = run_call(
+          cache, q_c, pages_c, bitmask_c, kv_lens_c, cu_q_c, n_active
+      )
+      # Rows past its tokens are rewritten by later chunks or zeroed below.
+      out_acc = jax.lax.dynamic_update_slice(out_acc, out_c, (tok_start, 0, 0))
+      return (cache, out_acc), None
+
+    (virtual_cache, out_padded), _ = jax.lax.scan(
+        run_chunk,
+        (virtual_cache, out_padded),
+        (
+            pages_p.reshape(num_chunks, chunk_groups, -1),
+            bitmask_p.reshape(num_chunks, chunk_groups, -1),
+            kv_lens_p.reshape(num_chunks, chunk_groups),
+            cu_q_chunks,
+            tok_starts,
+            active_chunks,
+        ),
+    )
+    out = out_padded[:num_tokens]
+
+  active_tok = jnp.arange(num_tokens, dtype=jnp.int32) < num_active_tokens
+  out = jnp.where(active_tok[:, None, None], out, 0)
+  return out, virtual_cache.reshape(main_pool.shape)
 
 
 @functools.partial(
@@ -568,25 +795,74 @@ def qsa_attention(
       config=config,
       index_weights=index_weights,
   )
-  req_tables = tables[tokens.req_ids]
-  query_lengths = tokens.query_lengths
-  page_indices, kv_lens = virtual_pages.build_virtual_page_table(
-      blocks,
-      query_lengths,
-      req_tables,
-      config=config,
-      page_size=main_pool.shape[1],
-  )
-  out, main_pool = _attend(
-      q,
-      page_indices,
-      kv_lens,
-      tokens.num_active,
-      main_pool,
-      config=config,
-      k_scale=k_scale,
-      v_scale=v_scale,
-      q_scale=q_scale,
-      quantize_p=quantize_p,
-  )
+
+  def run_decode(pool: jax.Array) -> tuple[jax.Array, jax.Array]:
+    req_tables = tables[tokens.req_ids]
+    page_indices, kv_lens = virtual_pages.build_virtual_page_table(
+        blocks,
+        tokens.query_lengths,
+        req_tables,
+        config=config,
+        page_size=main_pool.shape[1],
+    )
+    return _attend(
+        q,
+        page_indices,
+        kv_lens,
+        tokens.num_active,
+        pool,
+        config=config,
+        k_scale=k_scale,
+        v_scale=v_scale,
+        q_scale=q_scale,
+        quantize_p=quantize_p,
+    )
+
+  if config.prefill_group_size == 1 or q.shape[0] == 1:
+    out, main_pool = run_decode(main_pool)
+  else:
+    groups = batch_lib.group_metadata(
+        query_start_loc,
+        seq_lens,
+        q.shape[0],
+        num_seqs,
+        group_size=config.prefill_group_size,
+    )
+
+    def run_grouped(pool: jax.Array) -> tuple[jax.Array, jax.Array]:
+      # Selected blocks of each group's tokens: `[num_groups, BQ, topk_blocks]`.
+      offsets = jnp.arange(config.prefill_group_size, dtype=jnp.int32)
+      rows = jnp.clip(groups.cu_q_lens[:-1, None] + offsets, 0, q.shape[0] - 1)
+      in_group = offsets < groups.q_lens[:, None]
+      union = group_union_lib.group_union_pallas_tc(
+          jnp.where(in_group[:, :, None], blocks[rows], -1),
+          groups.first_positions,
+          groups.q_lens,
+          compress_ratio=config.compress_ratio,
+          max_union_blocks=config.effective_max_union_blocks,
+      )
+      page_indices = virtual_pages.logical_blocks_to_virtual_pages(
+          union.union_blocks,
+          tables[groups.req_ids],
+          page_size=main_pool.shape[1],
+          compress_ratio=config.compress_ratio,
+      )
+      return _attend_grouped(
+          q,
+          page_indices,
+          union.page_bitmask,
+          union.kv_lens,
+          groups,
+          tokens.num_active,
+          pool,
+          config=config,
+          k_scale=k_scale,
+          v_scale=v_scale,
+          q_scale=q_scale,
+          quantize_p=quantize_p,
+      )
+
+    out, main_pool = jax.lax.cond(
+        groups.all_decode, run_decode, run_grouped, main_pool
+    )
   return out, main_pool, index_pool, raw_ring

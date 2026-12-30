@@ -1,8 +1,10 @@
+# Python internals
 from http import HTTPStatus
 from typing import Any
 from urllib.parse import quote
 from uuid import UUID
 
+# Other libraries
 import httpx
 
 from ... import errors
@@ -15,6 +17,7 @@ from ...types import Response
 def _get_kwargs(
     workspace_id: UUID,
 ) -> dict[str, Any]:
+
     _kwargs: dict[str, Any] = {
         "method": "post",
         "url": "/api/v1/workspaces/{workspace_id}/-archive".format(
@@ -91,8 +94,6 @@ def sync_detailed(
     Answers 409 if the workspace is already archived or any run is still active, 400 for a
     playground.
 
-    Requires the workspace owner role.
-
     Args:
         workspace_id (UUID):
 
@@ -125,8 +126,6 @@ def sync(
     Answers 409 if the workspace is already archived or any run is still active, 400 for a
     playground.
 
-    Requires the workspace owner role.
-
     Args:
         workspace_id (UUID):
 
@@ -153,8 +152,6 @@ async def asyncio_detailed(
     Archives a workspace: clears schedules and rejects further changes until unarchived.
     Answers 409 if the workspace is already archived or any run is still active, 400 for a
     playground.
-
-    Requires the workspace owner role.
 
     Args:
         workspace_id (UUID):
@@ -185,8 +182,6 @@ async def asyncio(
     Archives a workspace: clears schedules and rejects further changes until unarchived.
     Answers 409 if the workspace is already archived or any run is still active, 400 for a
     playground.
-
-    Requires the workspace owner role.
 
     Args:
         workspace_id (UUID):

@@ -1,6 +1,7 @@
 //! `mars unlink <target>...` — remove Mars-owned content from managed targets.
 
 use crate::error::MarsError;
+use crate::lock::SharedLock;
 use crate::target_sync::pending_targets::PendingTargets;
 use crate::target_sync::removal::{remove_empty_ancestors, remove_served};
 
@@ -38,8 +39,9 @@ pub fn run(args: &UnlinkArgs, ctx: &super::MarsContext, json: bool) -> Result<i3
 
     let mut config = crate::config::load(&ctx.layout)?;
     let mut local = crate::config::load_local(&ctx.layout)?;
-    let mut lock = crate::sync::recovery::load_lock(&ctx.layout)?;
+    let (mut lock, mut shared) = crate::sync::recovery::load_lock(&ctx.layout, &config)?;
     let mut pending = PendingTargets::load(&ctx.layout)?;
+    let saves = crate::conflict_saves::ConflictSaves::new(&ctx.layout, false);
     let mut diagnostics = Vec::new();
     let mut unlinked = Vec::new();
 
@@ -52,16 +54,30 @@ pub fn run(args: &UnlinkArgs, ctx: &super::MarsContext, json: bool) -> Result<i3
         // A kill before unlink's lock write leaves a claim in the lock that no settings file
         // lists; the lock is what `unlink` has to clean up.
         let was_managed = !project_keeps
-            && (settings_updated || local_updated || super::target::lock_claims(&lock, &target));
+            && (settings_updated
+                || local_updated
+                || super::target::lock_claims(&lock.installed, &target));
 
         let mut removed_outputs = 0;
         let mut removed_dir = false;
         if was_managed {
             let target_dir = ctx.layout.target(&target);
             let had_dir = target_dir.exists();
-            let (kept, served) = lock.split_targets(|other| other != target);
-            lock = kept;
-            let removed = remove_served(&ctx.layout, &mut lock, served, &mut pending, false)?;
+            let (kept, served) = (lock.installed).split_targets(|other| other != target);
+            lock.installed = kept;
+            if let SharedLock::Records(records) = &mut shared {
+                **records = std::mem::take(&mut **records)
+                    .split_targets(|other| other != target)
+                    .0;
+            }
+            let removed = remove_served(
+                &ctx.layout,
+                &mut lock.installed,
+                served,
+                &mut pending,
+                &saves,
+                false,
+            )?;
             removed_outputs = removed.outputs.len();
             diagnostics.extend(removed.diagnostics);
             remove_empty_ancestors(&target_dir, &target_dir);
@@ -92,6 +108,7 @@ pub fn run(args: &UnlinkArgs, ctx: &super::MarsContext, json: bool) -> Result<i3
         let published = crate::sync::recovery::publish(
             &ctx.layout,
             &lock,
+            &shared,
             &crate::config::targets::project_targets(&config),
             &[],
             false,

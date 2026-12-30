@@ -11,8 +11,9 @@ import stat
 import time
 from dataclasses import dataclass, field
 
-from probe.foundation.service_api.env import MAX_HOOK_ENV, MAX_HOOK_ENV_VALUE, runtime_env_name
+from probe.foundation.service_api.env import MAX_HOOK_ENV, MAX_HOOK_ENV_VALUE, get_max_value, runtime_env_name
 from probe.foundation.service_api.wire import invalid_params
+from probe.foundation.tls.server_ca import CA_BUNDLE_ENV, CA_HOSTS_ENV
 
 METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"})
 #: Headers a hop does not pass on (RFC 9110 7.6.1): the relay's own connection says them.
@@ -37,7 +38,8 @@ MAX_DEADLINE_S = 24 * 3600.0
 #: downloads), M3.
 LANES = frozenset({"small", "bulk"})
 #: The network settings a call may name: proxies and CAs, by `runtime_env_name`.
-NETWORK_PREFIXES = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "SSL_", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE")
+NETWORK_PREFIXES = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "SSL_", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE",
+                    CA_BUNDLE_ENV, CA_HOSTS_ENV)
 
 
 @dataclass
@@ -210,7 +212,8 @@ def _need_network_env(value: object) -> dict:
     for name, item in value.items():
         if not isinstance(name, str) or not runtime_env_name(name) or not name.upper().startswith(NETWORK_PREFIXES):
             raise invalid_params(f"env may name only proxies and CAs, not {name!r}")
-        if not isinstance(item, str) or len(item) > MAX_HOOK_ENV_VALUE or "\0" in item:
-            raise invalid_params(f"env.{name} must be a string of at most {MAX_HOOK_ENV_VALUE} characters")
+        longest = get_max_value(name, MAX_HOOK_ENV_VALUE)
+        if not isinstance(item, str) or len(item) > longest or "\0" in item:
+            raise invalid_params(f"env.{name} must be a string of at most {longest} characters")
         env[name] = item
     return env

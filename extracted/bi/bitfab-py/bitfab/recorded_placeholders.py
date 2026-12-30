@@ -68,6 +68,6 @@ def recorded_placeholder_hint(
     )
     return (
         f"Bitfab: {named}, the text the SDK stores for a value it cannot record, "
-        "such as a function. Replay passed that text back in. Set it in this "
+        "such as a function. The scenario run passed that text back in. Set it in this "
         "registry entry's input adapter (adapt_inputs)."
     )

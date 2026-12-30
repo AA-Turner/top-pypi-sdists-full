@@ -707,6 +707,7 @@ class ListQueriesOutputTypeDef(TypedDict):
 
 class CreateGraphInputTypeDef(TypedDict):
     graphName: str
+    computeConfiguration: ComputeConfigurationTypeDef
     tags: NotRequired[Mapping[str, str]]
     publicConnectivity: NotRequired[bool]
     kmsKeyIdentifier: NotRequired[str]
@@ -714,7 +715,6 @@ class CreateGraphInputTypeDef(TypedDict):
     replicaCount: NotRequired[int]
     deletionProtection: NotRequired[bool]
     provisionedMemory: NotRequired[int]
-    computeConfiguration: NotRequired[ComputeConfigurationTypeDef]
 
 
 CreateGraphOutputTypeDef = TypedDict(
@@ -789,6 +789,7 @@ GraphSummaryTypeDef = TypedDict(
         "id": str,
         "name": str,
         "arn": str,
+        "computeConfiguration": ComputeConfigurationTypeDef,
         "status": NotRequired[GraphStatusType],
         "provisionedMemory": NotRequired[int],
         "publicConnectivity": NotRequired[bool],
@@ -796,7 +797,6 @@ GraphSummaryTypeDef = TypedDict(
         "replicaCount": NotRequired[int],
         "kmsKeyIdentifier": NotRequired[str],
         "deletionProtection": NotRequired[bool],
-        "computeConfiguration": NotRequired[ComputeConfigurationTypeDef],
     },
 )
 ResetGraphOutputTypeDef = TypedDict(
@@ -826,8 +826,8 @@ ResetGraphOutputTypeDef = TypedDict(
 class RestoreGraphFromSnapshotInputTypeDef(TypedDict):
     snapshotIdentifier: str
     graphName: str
+    computeConfiguration: ComputeConfigurationTypeDef
     provisionedMemory: NotRequired[int]
-    computeConfiguration: NotRequired[ComputeConfigurationTypeDef]
     deletionProtection: NotRequired[bool]
     tags: NotRequired[Mapping[str, str]]
     replicaCount: NotRequired[int]
@@ -908,6 +908,7 @@ class UpdateGraphInputTypeDef(TypedDict):
     provisionedMemory: NotRequired[int]
     computeConfiguration: NotRequired[ComputeConfigurationTypeDef]
     deletionProtection: NotRequired[bool]
+    replicaCount: NotRequired[int]
 
 
 UpdateGraphOutputTypeDef = TypedDict(

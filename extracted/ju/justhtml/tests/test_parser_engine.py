@@ -155,6 +155,19 @@ class TestDocumentShellScaling(unittest.TestCase):
 
 
 class TestForeignContentScaling(unittest.TestCase):
+    def test_failed_foreign_lookahead_does_not_rescan_nested_ranges(self) -> None:
+        for ending in ("", "tail", "<p>text</p><svg></svg>", "</table><math></math>"):
+            source = "<math><mi><a>" * 48 + ending
+            expected = JustHTML(source, transforms=[Sanitize()]).to_html(pretty=False)
+            with (
+                self.subTest(ending=ending),
+                patch.object(
+                    ParseEngine, "_skip_subtree", autospec=True, side_effect=ParseEngine._skip_subtree
+                ) as scan,
+            ):
+                assert JustHTML(source).to_html(pretty=False) == expected
+                assert scan.call_count == (2 if ending.startswith("<") else 1)
+
     def test_deep_foreign_end_tag_searches_scale_linearly(self) -> None:
         assert_scales_linearly(
             lambda size: "<div><svg><foreignObject><svg>" + "<g>" * size + "</div>" * size,
@@ -1507,6 +1520,23 @@ class TestParserFragmentsAndTextModes(_ParserEngineTestCase):
 
 
 class TestParserPolicyProjection(_ParserEngineTestCase):
+    def test_ignored_tokens_preserve_recovery_across_sanitization_paths(self) -> None:
+        for source in (
+            "</head></br>x",
+            "</head><head>\n",
+            "<pre><!--c-->\nx",
+            "<template><frame><th></template>x",
+            "<template><td><body><th></template>x",
+            "<table><b><col>\n",
+            "<table> </",
+            "<p><b></p><p>\0",
+            "<p><a><plaintext>",
+            "<svg><title><image>",
+        ):
+            with self.subTest(source=source):
+                expected = JustHTML(source, transforms=[Sanitize()]).to_html(pretty=False)
+                assert JustHTML(source).to_html(pretty=False) == expected
+
     def test_only_cached_default_policies_use_the_constructor_fast_path(self) -> None:
         assert can_compile_engine_plan(DEFAULT_POLICY, fragment=True)
         assert can_compile_engine_plan(DEFAULT_DOCUMENT_POLICY, fragment=False)

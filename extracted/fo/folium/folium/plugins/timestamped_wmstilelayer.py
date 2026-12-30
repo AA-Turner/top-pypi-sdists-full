@@ -1,6 +1,9 @@
+from collections.abc import Sequence
+from typing import Any, Literal
+
 from branca.element import MacroElement
 
-from folium.elements import JSCSSMixin
+from folium.elements import JSCSSMixin, ShowColorMapWithLayer
 from folium.raster_layers import WmsTileLayer
 from folium.template import Template
 from folium.utilities import remove_empty
@@ -13,7 +16,7 @@ class TimestampedWmsTileLayers(JSCSSMixin, MacroElement):
 
     Parameters
     ----------
-    data: WmsTileLayer.
+    data: WmsTileLayer or list of WmsTileLayer.
         The WmsTileLayer that you want to add time support to.
         Must  be created like a typical WmsTileLayer and added to the map
         before being passed to this class.
@@ -31,6 +34,9 @@ class TimestampedWmsTileLayers(JSCSSMixin, MacroElement):
         from the first available time. Format: ISO8601 Duration
         ex: 'P1M' -> 1/month, 'P1D' -> 1/day, 'PT1H' -> 1/hour, and 'PT1M' -> 1/minute
         Note: this seems to be overridden by the WMS Tile Layer GetCapabilities.
+    time_interval: str or False, default False
+        Used to construct the first and last available time.
+        Format: ISO8601 Time interval, ex: '2014-09-30/2014-10-30'
 
     Examples
     --------
@@ -76,13 +82,38 @@ class TimestampedWmsTileLayers(JSCSSMixin, MacroElement):
             );
 
             {% for layer in this.layers %}
-            var {{ layer.get_name() }} = L.timeDimension.layer.wms(
-                {{ layer.get_name() }},
+            {%- set name = layer.get_name() %}
+            {%- set parent = layer._parent.get_name() %}
+            {
+                // The time layer takes the place of the original layer. It only
+                // shows the original for the default time of the server.
+                const original = {{ name }};
+                {{ parent }}.removeLayer(original);
+                original.on({
+                    add: function() {
+                        // Hide it if it is loaded ahead of its time.
+                        const dimension = {{ this._parent.get_name() }}.timeDimension;
+                        const time = dimension.getCurrentTime();
+                        if ({{ name }}._getLayerForTime(time) !== original) {
+                            original.hide();
+                        }
+                    },
+                    remove: function() {
+                        original.show();
+                        original.setLoaded(false);
+                    },
+                });
+            }
+            var {{ name }} = L.timeDimension.layer.wms(
+                {{ name }},
                 {
                     updateTimeDimension: false,
                     wmsVersion: {{ layer.options['version']|tojson }},
                 }
-            ).addTo({{ this._parent.get_name() }});
+            );
+            {%- if layer.show %}
+            {{ name }}.addTo({{ parent }});
+            {%- endif %}
             {% endfor %}
         {% endmacro %}
         """)
@@ -116,14 +147,18 @@ class TimestampedWmsTileLayers(JSCSSMixin, MacroElement):
         ),
     ]
 
+    options: dict[str, Any]
+    options_control: dict[str, Any]
+    layers: Sequence[WmsTileLayer]
+
     def __init__(
         self,
-        data,
-        transition_time=200,
-        loop=False,
-        auto_play=False,
-        period="P1D",
-        time_interval=False,
+        data: WmsTileLayer | Sequence[WmsTileLayer],
+        transition_time: int = 200,
+        loop: bool = False,
+        auto_play: bool = False,
+        period: str = "P1D",
+        time_interval: str | Literal[False] = False,
     ):
         super().__init__()
         self._name = "TimestampedWmsTileLayers"
@@ -143,3 +178,11 @@ class TimestampedWmsTileLayers(JSCSSMixin, MacroElement):
             self.layers = [data]
         else:
             self.layers = data  # Assume iterable
+
+    def render(self, **kwargs: Any) -> None:  # type: ignore[override]
+        super().render(**kwargs)
+        # Render the legends of the layers again, so they follow the time layers.
+        for layer in self.layers:
+            for child in layer._children.values():
+                if isinstance(child, ShowColorMapWithLayer):
+                    child.render()

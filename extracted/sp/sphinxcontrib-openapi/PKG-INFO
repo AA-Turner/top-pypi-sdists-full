@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: sphinxcontrib-openapi
-Version: 0.11.0
+Version: 0.12.0
 Summary: OpenAPI (fka Swagger) spec renderer for Sphinx
 Author-email: Ihor Kalnytskyi <ihor@kalnytskyi.com>
 Maintainer-email: Stephen Finucane <stephen@that.guru>

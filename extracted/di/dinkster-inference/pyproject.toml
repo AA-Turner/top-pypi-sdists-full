@@ -4,19 +4,18 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "dinkster-inference"
-version = "0.1.21"
+version = "0.1.22"
 description = "Dinkster-owned inference library forked from ComfyUI"
 readme = "README.md"
 license = { file = "LICENSE" }
-requires-python = ">=3.10"
+requires-python = ">=3.12"
 dependencies = [
-  "transformers>=4.50.3",
   "torch",
   "torchsde",
   "torchvision",
   "numpy>=1.25.0",
   "einops",
-  "tokenizers>=0.13.3",
+  "tokenizers>=0.22.2",
   "sentencepiece",
   "protobuf",
   "gguf>=0.13.0",
@@ -26,8 +25,8 @@ dependencies = [
   "scipy",
   "tqdm",
   "psutil",
-  "comfy-kitchen==0.2.43",
-  "comfy-aimdo==0.6.2",
+  "comfy-kitchen==0.2.45",
+  "dinkster-aimdo==0.6.2",
   "trimesh",
 ]
 

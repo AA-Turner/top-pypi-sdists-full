@@ -10,7 +10,8 @@ because the import loads the MCP server context of dlt.
 import functools
 import importlib
 import inspect
-from typing import Any, Callable, Optional, TypeVar, cast
+from collections.abc import Callable
+from typing import Any, TypeVar, cast
 
 # Current package
 from dlthub_dlt_shim import HAS_ENVIRONMENTS
@@ -28,7 +29,7 @@ else:
     # Other libraries
     from dlt.common.exceptions import MissingDependencyException
 
-    _with_dlt_tool_telemetry: Optional[Callable[..., Callable[[Any], Any]]]
+    _with_dlt_tool_telemetry: Callable[..., Callable[[Any], Any]] | None
     try:
         # Other libraries
         from dlt._workspace.mcp.context import (
@@ -39,8 +40,8 @@ else:
         _with_dlt_tool_telemetry = None
 
     # the docstring of a tool describes the argument
-    TEnvironmentArgument = Optional[str]
-    TProfileArgument = Optional[str]
+    TEnvironmentArgument = str | None
+    TProfileArgument = str | None
 
     def with_mcp_tool_telemetry(**extra_props: Any) -> Callable[[TFun], TFun]:
         """Return the telemetry decorator of dlt, for dlt before 1.33.

@@ -11,10 +11,12 @@ import functools
 import os
 import re
 import socket
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
 from probe.foundation.compat.compat import StrEnum
+from probe.foundation.identity.pod import SERVICE_HOST_ENV, KubeletFacts, is_in_pod, read_kubelet_facts
 
 
 class ContainerRuntime(StrEnum):
@@ -65,8 +67,13 @@ class Environment:
     container: ContainerRuntime | None
     container_signal: ContainerSignal | None
     scheduler: Scheduler | None
-    #: `slurm-<job id>-<node>` or `pod-<pod name>`, file-name safe; "" outside a job.
+    #: `slurm-<job id>-<node>` or `pod-<pod name>`, file-name safe; "" outside a job, and in a pod only the kubelet's
+    #: files show: it names queue folders, and a resume sends first only what waits in the folder of the same name.
     job_name: str
+    #: The container shows by its runtime's own marks (a file, `$container`, a cgroup word, the pod's variable), the
+    #: only ones the launcher and the hooks read too. Whether a machine id may be trusted asks this, not
+    #: `is_container`: two answers would give one machine two device ids.
+    has_runtime_mark: bool = False
 
     @property
     def is_container(self) -> bool:
@@ -87,6 +94,7 @@ class _FileFacts:
     has_dockerenv: bool
     has_containerenv: bool
     cgroups: str
+    kubelet: KubeletFacts = KubeletFacts()
 
 
 def _read(path: Path) -> str:
@@ -104,12 +112,20 @@ def _read_file_facts(root: str) -> _FileFacts:
         has_dockerenv=os.path.exists(base / ".dockerenv"),
         has_containerenv=os.path.exists(base / "run" / ".containerenv"),
         cgroups=_read(base / "proc" / "self" / "cgroup") + "\n" + _read(base / "proc" / "1" / "cgroup"),
+        kubelet=read_kubelet_facts(root),
     )
 
 
 def _find_container(environ, facts: _FileFacts) -> tuple[ContainerRuntime | None, ContainerSignal | None]:
-    if environ.get("KUBERNETES_SERVICE_HOST"):
+    if is_in_pod(environ, facts.kubelet):  # first: CRI-O leaves Podman's file in a pod's container
         return ContainerRuntime.KUBERNETES, ContainerSignal.KUBERNETES
+    return _find_marked_container(environ, facts)
+
+
+def _find_marked_container(
+    environ: Mapping[str, str], facts: _FileFacts
+) -> tuple[ContainerRuntime | None, ContainerSignal | None]:
+    """The container by what its runtime leaves, whoever started it."""
     if facts.has_containerenv:
         return ContainerRuntime.PODMAN, ContainerSignal.CONTAINERENV
     if facts.has_dockerenv:
@@ -140,13 +156,14 @@ def read_environment(environ=None, root: str = "/") -> Environment:
     container, signal = _find_container(env, facts)
     if env.get("SLURM_JOB_ID") or _SLURM_CGROUP.search(facts.cgroups):
         scheduler = Scheduler.SLURM
-    elif env.get("KUBERNETES_SERVICE_HOST") or env.get("POD_NAME"):
-        scheduler = Scheduler.KUBERNETES
-    elif container is ContainerRuntime.KUBERNETES:
+    elif env.get("POD_NAME") or container is ContainerRuntime.KUBERNETES:
         scheduler = Scheduler.KUBERNETES
     else:
         scheduler = None
-    return Environment(container, signal, scheduler, _make_job_name(env, scheduler))
+    marked = ContainerRuntime.KUBERNETES if env.get(SERVICE_HOST_ENV) else _find_marked_container(env, facts)[0]
+    is_named = scheduler is Scheduler.SLURM or bool(env.get("POD_NAME")) or marked is ContainerRuntime.KUBERNETES
+    job_name = _make_job_name(env, scheduler) if is_named else ""
+    return Environment(container, signal, scheduler, job_name, has_runtime_mark=marked is not None)
 
 
 def get_environment() -> Environment:

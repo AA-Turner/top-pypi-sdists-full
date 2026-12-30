@@ -159,6 +159,7 @@ def _durable_assistant_step_result(
                 id=call.id,
                 name=call.name,
                 arguments=projected_arguments,
+                arguments_state=call.arguments_state,
                 targeted_tool_grant_id=targeted_tool_grant_id,
                 # A marker that redaction left unchanged is one the application
                 # quoted (the request keeps the flag only while the arguments
@@ -211,6 +212,12 @@ def _non_turn_model_completion_event(
         "reason": reason,
     }
     payload["transcript_cursor"] = transcript_cursor
+    return copy_event(event).model_copy(update={"payload": payload}, deep=True)
+
+
+def _model_completion_event_with_stream_cleanup_failed(event: Event) -> Event:
+    payload = copy_durable_json_object(event.payload, "model_completion_payload")
+    payload["stream_cleanup_failed"] = True
     return copy_event(event).model_copy(update={"payload": payload}, deep=True)
 
 

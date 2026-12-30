@@ -46,6 +46,17 @@ _PAGER_MAX_CONSUMED_TOKEN_BYTES = 1 << 20
 _OWNER_REPLICA_HEADER = "x-openshell-owner"
 _OWNER_REQUEST_HEADER = "x-openshell-want-owner"
 _ROUTE_REPLICA_HEADER = "x-openshell-replica"
+# Notice a connection that died without a FIN or RST, so that calls fail and the
+# channel reconnects. The interval and timeout match the Go SDK. The gateway
+# pings every 20 seconds, which resets this timer on a healthy connection.
+_CHANNEL_OPTIONS = (
+    ("grpc.keepalive_time_ms", 30_000),
+    ("grpc.keepalive_timeout_ms", 10_000),
+    # gRPC waits a minute for a ping reply by default.
+    ("grpc.http2.ping_timeout_ms", 10_000),
+    # Otherwise a ping that comes due between two calls is skipped.
+    ("grpc.keepalive_permit_without_calls", 1),
+)
 T = TypeVar("T")
 
 
@@ -802,7 +813,7 @@ class SandboxClient:
         self._cluster_name = cluster_name
         self._bearer_close = _bearer_close
         if tls is None:
-            self._channel = grpc.insecure_channel(endpoint)
+            self._channel = grpc.insecure_channel(endpoint, options=_CHANNEL_OPTIONS)
         else:
             # Build credentials from whatever subset of mTLS material the
             # caller supplied. None for `root_certificates` makes gRPC use
@@ -815,7 +826,9 @@ class SandboxClient:
                     tls.cert_path.read_bytes() if tls.cert_path else None
                 ),
             )
-            self._channel = grpc.secure_channel(endpoint, credentials)
+            self._channel = grpc.secure_channel(
+                endpoint, credentials, options=_CHANNEL_OPTIONS
+            )
         if provider is not None:
             self._channel = grpc.intercept_channel(
                 self._channel,

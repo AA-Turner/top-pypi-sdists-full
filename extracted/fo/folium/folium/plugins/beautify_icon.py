@@ -1,11 +1,12 @@
-from branca.element import MacroElement
+from typing import Any
 
 from folium.elements import JSCSSMixin
+from folium.map import Icon
 from folium.template import Template
-from folium.utilities import remove_empty
+from folium.utilities import TypeJsonValue, remove_empty
 
 
-class BeautifyIcon(JSCSSMixin, MacroElement):
+class BeautifyIcon(JSCSSMixin, Icon):
     """
     Create a BeautifyIcon that can be added to a Marker
 
@@ -57,8 +58,7 @@ class BeautifyIcon(JSCSSMixin, MacroElement):
         {% macro script(this, kwargs) %}
             var {{ this.get_name() }} = new L.BeautifyIcon.icon(
                 {{ this.options|tojavascript }}
-            )
-            {{ this._parent.get_name() }}.setIcon({{ this.get_name() }});
+            );
         {% endmacro %}
         """)
     ICON_SHAPE_TYPES = [
@@ -73,30 +73,32 @@ class BeautifyIcon(JSCSSMixin, MacroElement):
     default_js = [
         (
             "beautify_icon_js",
-            "https://cdn.jsdelivr.net/gh/marslan390/BeautifyMarker/leaflet-beautify-marker-icon.min.js",
+            "https://cdn.jsdelivr.net/gh/marslan390/BeautifyMarker@55e0436a7fbbfc7d72dcad722a9b3058e0459f9d/leaflet-beautify-marker-icon.min.js",
         )
     ]
     default_css = [
         (
             "beautify_icon_css",
-            "https://cdn.jsdelivr.net/gh/marslan390/BeautifyMarker/leaflet-beautify-marker-icon.min.css",
+            "https://cdn.jsdelivr.net/gh/marslan390/BeautifyMarker@55e0436a7fbbfc7d72dcad722a9b3058e0459f9d/leaflet-beautify-marker-icon.min.css",
         )
     ]
 
+    options: dict[str, Any]
+
     def __init__(
         self,
-        icon=None,
-        icon_shape=None,
-        border_width=3,
-        border_color="#000",
-        text_color="#000",
-        background_color="#FFF",
-        inner_icon_style="",
-        spin=False,
-        number=None,
-        **kwargs,
+        icon: str | None = None,
+        icon_shape: str | None = None,
+        border_width: int = 3,
+        border_color: str = "#000",
+        text_color: str = "#000",
+        background_color: str = "#FFF",
+        inner_icon_style: str = "",
+        spin: bool = False,
+        number: int | None = None,
+        **kwargs: TypeJsonValue,
     ):
-        super().__init__()
+        super(Icon, self).__init__()
         self._name = "BeautifyIcon"
 
         self.options = remove_empty(

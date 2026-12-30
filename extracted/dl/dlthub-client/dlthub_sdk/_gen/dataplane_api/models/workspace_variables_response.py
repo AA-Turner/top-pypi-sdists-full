@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+# Python internals
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any, Self, TypeVar
 
-from attrs import define as _attrs_define
-from attrs import field as _attrs_field
+# Other libraries
+from attrs import define as _attrs_define, field as _attrs_field
 
 if TYPE_CHECKING:
     from ..models.scope_variables_response import ScopeVariablesResponse
@@ -41,10 +42,8 @@ class WorkspaceVariablesResponse:
         return field_dict
 
     @classmethod
-    def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.scope_variables_response import (
-            ScopeVariablesResponse,  # noqa: PLC0415
-        )
+    def from_dict(cls, src_dict: Mapping[str, Any]) -> Self:
+        from ..models.scope_variables_response import ScopeVariablesResponse  # noqa: PLC0415
 
         d = dict(src_dict)
         scopes = []

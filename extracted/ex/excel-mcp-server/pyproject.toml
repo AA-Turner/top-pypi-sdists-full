@@ -1,6 +1,6 @@
 [project]
 name = "excel-mcp-server"
-version = "2.6.4"
+version = "2.6.5"
 description = "MCP server for creating, reading and editing Excel workbooks without Microsoft Excel"
 readme = "README.md"
 license = "MIT"
@@ -117,6 +117,7 @@ addopts = [
 filterwarnings = [
     "error",
     "ignore:.* extension is not supported and will be removed:UserWarning",
+    "ignore:wmf image format is not supported so the image is being dropped:UserWarning",
 ]
 faulthandler_timeout = 60
 timeout = 120

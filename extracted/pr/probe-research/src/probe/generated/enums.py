@@ -9,6 +9,7 @@ class Role(StrEnum):
     owner = 'owner'
     admin = 'admin'
     member = 'member'
+    read_only = 'read_only'
 
 
 class Kind(StrEnum):
@@ -120,11 +121,61 @@ class Action1(StrEnum):
 
 class Trigger(StrEnum):
     schedule = 'schedule'
-    signal = 'signal'
+    alert = 'alert'
     message = 'message'
     timer = 'timer'
     rule = 'rule'
     answer = 'answer'
+
+
+class AlertKind(StrEnum):
+    run_failed = 'run_failed'
+    run_interrupted = 'run_interrupted'
+    run_finished = 'run_finished'
+    nan_inf = 'nan_inf'
+    out_of_range = 'out_of_range'
+    loss_spike = 'loss_spike'
+    loss_plateau = 'loss_plateau'
+    train_eval_divergence = 'train_eval_divergence'
+    lr_glitch = 'lr_glitch'
+    grad_norm_explosion = 'grad_norm_explosion'
+    step_time_regression = 'step_time_regression'
+    silent_gap = 'silent_gap'
+    gpu_thermal = 'gpu_thermal'
+    gpu_cold = 'gpu_cold'
+    gpu_memory_creep = 'gpu_memory_creep'
+    host_memory_pressure = 'host_memory_pressure'
+    gpu_idle = 'gpu_idle'
+    memory_limit = 'memory_limit'
+    oom_kill = 'oom_kill'
+    disk_filling = 'disk_filling'
+    killed_by_signal = 'killed_by_signal'
+    progress_stalled = 'progress_stalled'
+    writer_lost = 'writer_lost'
+    uploads_signed_out = 'uploads_signed_out'
+    uploads_access_ending = 'uploads_access_ending'
+    samples_hung = 'samples_hung'
+    unlinked_job = 'unlinked_job'
+    files_withheld = 'files_withheld'
+    code_not_tracked = 'code_not_tracked'
+    node_silent = 'node_silent'
+    node_restarted = 'node_restarted'
+    node_gpu_lost = 'node_gpu_lost'
+    node_disk_low = 'node_disk_low'
+    node_oom_kill = 'node_oom_kill'
+    node_job_ended = 'node_job_ended'
+    node_idle = 'node_idle'
+    gpus_idle = 'gpus_idle'
+    burst_node_idle = 'burst_node_idle'
+    gpus_stalled = 'gpus_stalled'
+    session_idle = 'session_idle'
+    session_crashed = 'session_crashed'
+    credits_100 = 'credits_100'
+    extra_limit = 'extra_limit'
+    storage_100 = 'storage_100'
+    payment_failed = 'payment_failed'
+    plan_ending = 'plan_ending'
+    storage_locked = 'storage_locked'
 
 
 class Scope(StrEnum):
@@ -134,22 +185,60 @@ class Scope(StrEnum):
     release_node = 'release_node'
 
 
-class Signal(StrEnum):
-    run_crashed = 'run_crashed'
+class Template(StrEnum):
+    night_shift = 'night_shift'
+    run_doctor = 'run_doctor'
+    custom = 'custom'
+
+
+class AlertKinds1Enum(StrEnum):
+    run_failed = 'run_failed'
+    run_interrupted = 'run_interrupted'
     run_finished = 'run_finished'
+    nan_inf = 'nan_inf'
+    out_of_range = 'out_of_range'
+    loss_spike = 'loss_spike'
+    loss_plateau = 'loss_plateau'
+    train_eval_divergence = 'train_eval_divergence'
+    lr_glitch = 'lr_glitch'
+    grad_norm_explosion = 'grad_norm_explosion'
+    step_time_regression = 'step_time_regression'
+    silent_gap = 'silent_gap'
+    gpu_thermal = 'gpu_thermal'
+    gpu_cold = 'gpu_cold'
+    gpu_memory_creep = 'gpu_memory_creep'
+    host_memory_pressure = 'host_memory_pressure'
+    gpu_idle = 'gpu_idle'
+    memory_limit = 'memory_limit'
+    oom_kill = 'oom_kill'
+    disk_filling = 'disk_filling'
+    killed_by_signal = 'killed_by_signal'
+    progress_stalled = 'progress_stalled'
+    writer_lost = 'writer_lost'
+    uploads_signed_out = 'uploads_signed_out'
+    uploads_access_ending = 'uploads_access_ending'
+    samples_hung = 'samples_hung'
+    unlinked_job = 'unlinked_job'
+    files_withheld = 'files_withheld'
+    code_not_tracked = 'code_not_tracked'
     node_silent = 'node_silent'
+    node_restarted = 'node_restarted'
+    node_gpu_lost = 'node_gpu_lost'
+    node_disk_low = 'node_disk_low'
+    node_oom_kill = 'node_oom_kill'
+    node_job_ended = 'node_job_ended'
     node_idle = 'node_idle'
     gpus_idle = 'gpus_idle'
     burst_node_idle = 'burst_node_idle'
     gpus_stalled = 'gpus_stalled'
     session_idle = 'session_idle'
     session_crashed = 'session_crashed'
-
-
-class Template(StrEnum):
-    night_shift = 'night_shift'
-    run_doctor = 'run_doctor'
-    custom = 'custom'
+    credits_100 = 'credits_100'
+    extra_limit = 'extra_limit'
+    storage_100 = 'storage_100'
+    payment_failed = 'payment_failed'
+    plan_ending = 'plan_ending'
+    storage_locked = 'storage_locked'
 
 
 class Scopes1Enum(StrEnum):
@@ -157,18 +246,6 @@ class Scopes1Enum(StrEnum):
     resume_session = 'resume_session'
     submit_job = 'submit_job'
     release_node = 'release_node'
-
-
-class Signals1Enum(StrEnum):
-    run_crashed = 'run_crashed'
-    run_finished = 'run_finished'
-    node_silent = 'node_silent'
-    node_idle = 'node_idle'
-    gpus_idle = 'gpus_idle'
-    burst_node_idle = 'burst_node_idle'
-    gpus_stalled = 'gpus_stalled'
-    session_idle = 'session_idle'
-    session_crashed = 'session_crashed'
 
 
 class Id(StrEnum):
@@ -182,6 +259,60 @@ class Id1(StrEnum):
     gpus_idle = 'gpus_idle'
     gpus_stalled = 'gpus_stalled'
     machine_offline = 'machine_offline'
+
+
+class AlertKindModel(StrEnum):
+    """
+    What happened. The one list: detectors, rules, emails, agents and subscriptions all name a kind from here.
+    """
+
+    run_failed = 'run_failed'
+    run_interrupted = 'run_interrupted'
+    run_finished = 'run_finished'
+    nan_inf = 'nan_inf'
+    out_of_range = 'out_of_range'
+    loss_spike = 'loss_spike'
+    loss_plateau = 'loss_plateau'
+    train_eval_divergence = 'train_eval_divergence'
+    lr_glitch = 'lr_glitch'
+    grad_norm_explosion = 'grad_norm_explosion'
+    step_time_regression = 'step_time_regression'
+    silent_gap = 'silent_gap'
+    gpu_thermal = 'gpu_thermal'
+    gpu_cold = 'gpu_cold'
+    gpu_memory_creep = 'gpu_memory_creep'
+    host_memory_pressure = 'host_memory_pressure'
+    gpu_idle = 'gpu_idle'
+    memory_limit = 'memory_limit'
+    oom_kill = 'oom_kill'
+    disk_filling = 'disk_filling'
+    killed_by_signal = 'killed_by_signal'
+    progress_stalled = 'progress_stalled'
+    writer_lost = 'writer_lost'
+    uploads_signed_out = 'uploads_signed_out'
+    uploads_access_ending = 'uploads_access_ending'
+    samples_hung = 'samples_hung'
+    unlinked_job = 'unlinked_job'
+    files_withheld = 'files_withheld'
+    code_not_tracked = 'code_not_tracked'
+    node_silent = 'node_silent'
+    node_restarted = 'node_restarted'
+    node_gpu_lost = 'node_gpu_lost'
+    node_disk_low = 'node_disk_low'
+    node_oom_kill = 'node_oom_kill'
+    node_job_ended = 'node_job_ended'
+    node_idle = 'node_idle'
+    gpus_idle = 'gpus_idle'
+    burst_node_idle = 'burst_node_idle'
+    gpus_stalled = 'gpus_stalled'
+    session_idle = 'session_idle'
+    session_crashed = 'session_crashed'
+    credits_100 = 'credits_100'
+    extra_limit = 'extra_limit'
+    storage_100 = 'storage_100'
+    payment_failed = 'payment_failed'
+    plan_ending = 'plan_ending'
+    storage_locked = 'storage_locked'
 
 
 class AnchorLevel(StrEnum):
@@ -391,7 +522,7 @@ class BranchState(StrEnum):
 
 class BreakCode(StrEnum):
     """
-    Why an episode broke (D11): a closed list, how a length limit was hit, a drop, then every `SampleErrorReason`.
+    Why an episode broke: a closed list, how a length limit was hit, a drop, then every `SampleErrorReason`.
     """
 
     context = 'context'
@@ -430,12 +561,6 @@ class BundleInclude(StrEnum):
 class BundleKind(StrEnum):
     logs = 'logs'
     tokens = 'tokens'
-
-
-class Cadence(StrEnum):
-    weekdays = 'weekdays'
-    mwf = 'mwf'
-    weekly = 'weekly'
 
 
 class CanvasEndType(StrEnum):
@@ -841,6 +966,7 @@ class CompanionErrorCode(StrEnum):
 
     companion_disabled = 'companion_disabled'
     companion_credential_required = 'companion_credential_required'
+    read_only_seat = 'read_only_seat'
     gateway_rejected = 'gateway_rejected'
     budget_exhausted = 'budget_exhausted'
     rate_limited = 'rate_limited'
@@ -1117,7 +1243,8 @@ class DocsState(StrEnum):
     """
     How fresh the answer is. `ok`: the copy is current. `stale`: the last
     good copy, because the latest refresh failed. `unavailable`: no copy has
-    loaded yet, so there are no sections.
+    loaded yet, or this server searches no docs (`DocsAnswer.message`), so
+    there are no sections.
     """
 
     ok = 'ok'
@@ -1501,6 +1628,16 @@ class FieldSource(StrEnum):
     human = 'human'
 
 
+class FileStorage(StrEnum):
+    """
+    Where a run's files are kept: their bytes in Probe, or only a link to the team's own storage. One choice for
+    a team, a run and its checkpoints; unset reads `upload`.
+    """
+
+    upload = 'upload'
+    reference = 'reference'
+
+
 class Key(StrEnum):
     entity_types = 'entity_types'
     statuses = 'statuses'
@@ -1750,6 +1887,7 @@ class IntentEntity(StrEnum):
 class Role4(StrEnum):
     admin = 'admin'
     member = 'member'
+    read_only = 'read_only'
 
 
 class InviteBatchStatus(StrEnum):
@@ -2496,6 +2634,15 @@ class OnboardingStep(StrEnum):
     complete = 'complete'
 
 
+class Operator(StrEnum):
+    """
+    Who runs a server: us, or a customer.
+    """
+
+    hosted = 'hosted'
+    self_hosted = 'self_hosted'
+
+
 class OriginType(StrEnum):
     """
     What a node's origin is. Not `LineageEntityType`: an origin can be a
@@ -2805,6 +2952,15 @@ class ParentRelation(StrEnum):
     resume = 'resume'
     retry = 'retry'
     branch = 'branch'
+
+
+class ParentVia(StrEnum):
+    """
+    How we know which experiment another one came from.
+    """
+
+    recorded = 'recorded'
+    runs = 'runs'
 
 
 class PartRole(StrEnum):
@@ -3558,7 +3714,7 @@ class Fn3(StrEnum):
 
 class SchedulerKind(StrEnum):
     """
-    The scheduler whose queue a report reads. Each has one variant in `app/compute/queues/schedulers/`.
+    The scheduler whose queue a report reads.
     """
 
     slurm = 'slurm'
@@ -3684,10 +3840,10 @@ class SessionOrder(StrEnum):
 
     `oldest`: by `first_seen_at` ascending -- when each session first touched
     THIS entity, so at run level the first row is the session the run
-    originated in. The order every list has always had, and the default.
+    originated in. The order the detail reads list their sessions in.
 
-    `newest`: by `last_seen_at` descending -- the session most recently active
-    first, which is what a recorder catching up on an entity reads. The key
+    `newest`, the default: by `last_seen_at` descending -- the session most recently
+    active first, so a first page holds today's work. The key
     MOVES while a session runs, so a walk through a live entity can show a
     session twice or skip the one that just woke; a page is a snapshot, not a
     ledger.
@@ -3718,22 +3874,6 @@ class ShownSplit(StrEnum):
     eval = 'eval'
     sft = 'sft'
     unknown = 'unknown'
-
-
-class SignalModel(StrEnum):
-    """
-    The conditions the evaluator computes, all from data Probe already collects.
-    """
-
-    run_crashed = 'run_crashed'
-    run_finished = 'run_finished'
-    node_silent = 'node_silent'
-    node_idle = 'node_idle'
-    gpus_idle = 'gpus_idle'
-    burst_node_idle = 'burst_node_idle'
-    gpus_stalled = 'gpus_stalled'
-    session_idle = 'session_idle'
-    session_crashed = 'session_crashed'
 
 
 class SlowAgainst(StrEnum):
@@ -3819,10 +3959,15 @@ class StoredState(StrEnum):
 
 
 class SubjectKind(StrEnum):
+    """
+    What an alert is about; it decides who may read it.
+    """
+
     run = 'run'
     node = 'node'
     session = 'session'
     project = 'project'
+    team = 'team'
 
 
 class SummaryDetail(StrEnum):
@@ -3929,17 +4074,20 @@ class Role9(StrEnum):
     owner = 'owner'
     admin = 'admin'
     member = 'member'
+    read_only = 'read_only'
 
 
 class Role10(StrEnum):
     admin = 'admin'
     member = 'member'
+    read_only = 'read_only'
 
 
 class Role11(StrEnum):
     owner = 'owner'
     admin = 'admin'
     member = 'member'
+    read_only = 'read_only'
 
 
 class TemplateModel(StrEnum):
@@ -4047,6 +4195,15 @@ class TimelineState(StrEnum):
     unavailable = 'unavailable'
 
 
+class TokenCount(StrEnum):
+    """
+    What a producer's `response_tokens` count. None: it never said (an older SDK), so they may include text a tool
+    returned.
+    """
+
+    generated = 'generated'
+
+
 class TokenEndResult(StrEnum):
     """
     What `POST .../tokens/end` did. Anything but `revoked` leaves the token to the 30-day silence limit.
@@ -4103,7 +4260,7 @@ class TriggerOutput(StrEnum):
     """
 
     schedule = 'schedule'
-    signal = 'signal'
+    alert = 'alert'
     message = 'message'
     timer = 'timer'
     rule = 'rule'
@@ -4252,6 +4409,15 @@ class UseProvenance(StrEnum):
     human = 'human'
     inferred = 'inferred'
     declared = 'declared'
+
+
+class ValueSource(StrEnum):
+    """
+    Where a run's number came from. Served beside it as `value_source`.
+    """
+
+    last_logged = 'last_logged'
+    saved = 'saved'
 
 
 class SourceReadContract2Enum(StrEnum):

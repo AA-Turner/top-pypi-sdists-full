@@ -1,11 +1,13 @@
+from collections.abc import Sequence
+
 from folium.elements import JSCSSMixin
-from folium.map import Marker
+from folium.map import Popup, Tooltip
 from folium.template import Template
-from folium.utilities import remove_empty
-from folium.vector_layers import path_options
+from folium.utilities import TypePathOptions, remove_empty
+from folium.vector_layers import Circle
 
 
-class SemiCircle(JSCSSMixin, Marker):
+class SemiCircle(JSCSSMixin, Circle):
     """Add a marker in the shape of a semicircle, similar to the Circle class.
 
     Use (direction and arc) or (start_angle and stop_angle), not both.
@@ -55,31 +57,28 @@ class SemiCircle(JSCSSMixin, Marker):
         )
     ]
 
+    direction: tuple[int, int] | None
+
     def __init__(
         self,
-        location,
-        radius,
-        direction=None,
-        arc=None,
-        start_angle=None,
-        stop_angle=None,
-        popup=None,
-        tooltip=None,
-        **kwargs,
+        location: Sequence[float],
+        radius: float,
+        direction: int | None = None,
+        arc: int | None = None,
+        start_angle: int | None = None,
+        stop_angle: int | None = None,
+        popup: Popup | str | None = None,
+        tooltip: Tooltip | str | None = None,
+        **kwargs: TypePathOptions,
     ):
-        super().__init__(location, popup=popup, tooltip=tooltip)
+        super().__init__(location, radius, popup=popup, tooltip=tooltip, **kwargs)
         self._name = "SemiCircle"
         self.direction = (
             (direction, arc) if direction is not None and arc is not None else None
         )
-        self.options = path_options(line=False, radius=radius, **kwargs)
-        self.options.update(
-            dict(
-                start_angle=start_angle,
-                stop_angle=stop_angle,
-            )
+        self.options = remove_empty(
+            **self.options, start_angle=start_angle, stop_angle=stop_angle
         )
-        self.options = remove_empty(**self.options)
 
         if not (
             (direction is None and arc is None)

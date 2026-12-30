@@ -1472,7 +1472,7 @@ def _mutate(walk: _Walk, field_node: Field) -> Any:
             LinearCallRefusedError(
                 f"The Linear sandbox does not know the {field_node.name} mutation, "
                 "so it refused the call instead of sending it to Linear. Answer it "
-                "with your own sandbox in replay's sandboxes, or mock the function "
+                "with your own sandbox in run_scenarios()'s sandboxes, or mock the function "
                 "that makes the call."
             )
         )
@@ -1594,7 +1594,7 @@ def _answer_field(
 def _not_in_store(what: str) -> _FieldError:
     return _FieldError(
         f"Entity not found: {what}. The Linear sandbox store holds no copy of it, "
-        f'and in mode="{READ_WHOLE_OBJECT}" a replay never reads from Linear.'
+        f'and in mode="{READ_WHOLE_OBJECT}" a scenario run never reads from Linear.'
     )
 
 
@@ -1615,7 +1615,7 @@ def _unanswered(
     if started_empty(state):
         return _FieldError(
             f"Entity not found: {what}. The original trace has no "
-            "Linear recording, and this replay starts from an empty one."
+            "Linear recording, and this run starts from an empty one."
         )
     if not whole_only:
         _refuse_not_recorded(what, operation)
@@ -1883,7 +1883,7 @@ def _loaded_state(value: Any, mode: str) -> dict[str, Any]:
 def load_linear_state(ctx: SandboxStartCtx, value: Any) -> dict[str, Any]:
     """Builds the Linear sandbox's state from a sandbox store entry or ``start``'s return.
 
-    Takes the state a replay saved, or a seed such as
+    Takes the state a scenario run saved, or a seed such as
     ``{"viewer": {...}, "teams": [...], "workflowStates": [...], "issues": [...],
     "comments": [...], "users": [...], "projects": [...], "issueLabels": [...]}``,
     each a list of objects shaped as Linear's GraphQL API returns them. A

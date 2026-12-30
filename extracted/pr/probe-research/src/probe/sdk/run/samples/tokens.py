@@ -6,11 +6,15 @@ from __future__ import annotations
 import hashlib
 import math
 import os
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
 #: `on` (default), `off`, or `sample:<fraction>` (keep that share; error samples always kept).
 PER_TOKEN_ENV = "PROBE_SAMPLES_PER_TOKEN"
+
+#: The server feature that stores a plan's `token_count` (`TokenCount`); any other server drops it with a 2xx.
+TOKEN_COUNT_FEATURE = "samples_token_count"
+TOKEN_COUNT = "token_count"
 
 #: The arrays a per-token record may carry, by name. Trainer-side arrays come from the trainer
 #: producer and inference arrays from the rollout producer; the server merges them onto one sample.
@@ -28,6 +32,27 @@ TOKEN_ARRAYS = (
     "top_k_ids",
     "top_k_logprobs",
 )
+
+
+def count_tokens(response_length: int, loss_mask: Sequence[object] | None, *,
+                 prompt_length: int | None = None) -> dict[str, int]:
+    """A sample's `response_tokens` and `prompt_tokens`: what the model wrote (mask 1), and what it was given (the
+    prompt and every tool or environment token, mask 0). With no mask, one of another length, or one all zero (a
+    trainer zeroes a rollout it leaves out), nothing says who wrote what: the whole response is the model's."""
+    written = sum(bool(bit) for bit in loss_mask) if loss_mask is not None and len(loss_mask) == response_length else 0
+    counts = {"response_tokens": written or response_length}
+    if prompt_length is not None:
+        counts["prompt_tokens"] = prompt_length + response_length - counts["response_tokens"]
+    return counts
+
+
+def gate_token_count(body: dict, is_declared: Callable[[], bool]) -> dict:
+    """``body`` as it is when its plan states no `token_count`, or the server declares `samples_token_count`
+    (``is_declared``, asked only then; a failed ask raises, so the batch waits). Else it comes off a copy."""
+    plan = body.get("plan")
+    if not isinstance(plan, Mapping) or TOKEN_COUNT not in plan or is_declared():
+        return body
+    return {**body, "plan": {name: value for name, value in plan.items() if name != TOKEN_COUNT}}
 
 
 @dataclass(frozen=True)

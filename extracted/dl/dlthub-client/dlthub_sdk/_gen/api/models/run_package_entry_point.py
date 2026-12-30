@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+# Python internals
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, TypeVar, cast
+from typing import TYPE_CHECKING, Any, Self, TypeVar, cast
 
-from attrs import define as _attrs_define
-from attrs import field as _attrs_field
+# Other libraries
+from attrs import define as _attrs_define, field as _attrs_field
 
 from ..models.run_package_entry_point_auto_refresh_pipeline_mode_type_0 import (
     RunPackageEntryPointAutoRefreshPipelineModeType0,
@@ -204,13 +205,9 @@ class RunPackageEntryPoint:
         return field_dict
 
     @classmethod
-    def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.dlthub_directives_dict import (
-            DlthubDirectivesDict,  # noqa: PLC0415
-        )
-        from ..models.run_package_entry_point_config import (
-            RunPackageEntryPointConfig,  # noqa: PLC0415
-        )
+    def from_dict(cls, src_dict: Mapping[str, Any]) -> Self:
+        from ..models.dlthub_directives_dict import DlthubDirectivesDict  # noqa: PLC0415
+        from ..models.run_package_entry_point_config import RunPackageEntryPointConfig  # noqa: PLC0415
         from ..models.t_run_args import TRunArgs  # noqa: PLC0415
         from ..models.t_timeout_spec import TTimeoutSpec  # noqa: PLC0415
 

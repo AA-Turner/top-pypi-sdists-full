@@ -1,6 +1,14 @@
+from collections.abc import Mapping
+from typing import Any
+
 from folium.plugins.marker_cluster import MarkerCluster
 from folium.template import Template
-from folium.utilities import if_pandas_df_convert_to_numpy, validate_location
+from folium.utilities import (
+    JsCode,
+    get_bounds,
+    if_pandas_df_convert_to_numpy,
+    validate_location,
+)
 
 
 class FastMarkerCluster(MarkerCluster):
@@ -33,7 +41,7 @@ class FastMarkerCluster(MarkerCluster):
         Whether the Layer will be included in LayerControls.
     show: bool, default True
         Whether the layer will be shown on opening.
-    icon_create_function : string, default None
+    icon_create_function : string or JsCode, default None
         Override the default behaviour, making possible to customize
         markers colors and sizes.
     **kwargs
@@ -60,22 +68,24 @@ class FastMarkerCluster(MarkerCluster):
                     marker.addTo(cluster);
                 }
 
-                cluster.addTo({{ this._parent.get_name() }});
                 return cluster;
             })();
         {% endmacro %}""")
 
+    data: list[list[Any]]
+    callback: str
+
     def __init__(
         self,
-        data,
-        callback=None,
-        options=None,
-        name=None,
-        overlay=True,
-        control=True,
-        show=True,
-        icon_create_function=None,
-        **kwargs,
+        data: Any,
+        callback: str | None = None,
+        options: Mapping[str, Any] | None = None,
+        name: str | None = None,
+        overlay: bool = True,
+        control: bool = True,
+        show: bool = True,
+        icon_create_function: str | JsCode | None = None,
+        **kwargs: Any,
     ):
         if options is not None:
             kwargs.update(options)  # options argument is legacy
@@ -103,3 +113,11 @@ class FastMarkerCluster(MarkerCluster):
                 };"""
         else:
             self.callback = f"var callback = {callback};"
+
+    def _get_self_bounds(self) -> list[list[float | None]]:
+        """
+        Computes the bounds of the object itself (not including it's children)
+        in the form [[lat_min, lon_min], [lat_max, lon_max]].
+
+        """
+        return get_bounds([row[:2] for row in self.data])

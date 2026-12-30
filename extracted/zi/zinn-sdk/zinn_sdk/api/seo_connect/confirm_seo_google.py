@@ -60,7 +60,9 @@ def sync_detailed(
 
      Anonymous: posted by that page's own form. The ticket is signed, lives five minutes and works once.
     Only `answer=yes` stores the grant in Vault. The page that follows goes back to the WordPress page
-    the consent started from, with `zseo_google=connected|cancelled|scope|failed`.
+    the consent started from, with `zseo_google=connected|cancelled|scope|failed`. If the start carried
+    a `finish_hash`, a yes stores nothing: the way back carries `zseo_google=finish` and a `zseo_ticket`
+    for `finishSeoGoogle`.
 
     Args:
         body (ConfirmSeoGoogleBody):
@@ -93,7 +95,9 @@ def sync(
 
      Anonymous: posted by that page's own form. The ticket is signed, lives five minutes and works once.
     Only `answer=yes` stores the grant in Vault. The page that follows goes back to the WordPress page
-    the consent started from, with `zseo_google=connected|cancelled|scope|failed`.
+    the consent started from, with `zseo_google=connected|cancelled|scope|failed`. If the start carried
+    a `finish_hash`, a yes stores nothing: the way back carries `zseo_google=finish` and a `zseo_ticket`
+    for `finishSeoGoogle`.
 
     Args:
         body (ConfirmSeoGoogleBody):
@@ -121,7 +125,9 @@ async def asyncio_detailed(
 
      Anonymous: posted by that page's own form. The ticket is signed, lives five minutes and works once.
     Only `answer=yes` stores the grant in Vault. The page that follows goes back to the WordPress page
-    the consent started from, with `zseo_google=connected|cancelled|scope|failed`.
+    the consent started from, with `zseo_google=connected|cancelled|scope|failed`. If the start carried
+    a `finish_hash`, a yes stores nothing: the way back carries `zseo_google=finish` and a `zseo_ticket`
+    for `finishSeoGoogle`.
 
     Args:
         body (ConfirmSeoGoogleBody):
@@ -152,7 +158,9 @@ async def asyncio(
 
      Anonymous: posted by that page's own form. The ticket is signed, lives five minutes and works once.
     Only `answer=yes` stores the grant in Vault. The page that follows goes back to the WordPress page
-    the consent started from, with `zseo_google=connected|cancelled|scope|failed`.
+    the consent started from, with `zseo_google=connected|cancelled|scope|failed`. If the start carried
+    a `finish_hash`, a yes stores nothing: the way back carries `zseo_google=finish` and a `zseo_ticket`
+    for `finishSeoGoogle`.
 
     Args:
         body (ConfirmSeoGoogleBody):

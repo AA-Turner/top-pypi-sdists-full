@@ -62,11 +62,13 @@ from cayu.knowledge.at_use import (
 )
 from cayu.knowledge.at_use import (
     KnowledgeUseNotes,
+    _withholding_hidden_check_proposals,
+    _withholding_unverified_read,
     current_knowledge_flag_store,
     knowledge_flag_lines,
     knowledge_use_notes,
 )
-from cayu.knowledge.base import KnowledgeStore
+from cayu.knowledge.base import KnowledgeStore, current_knowledge_entries
 from cayu.knowledge.checks import KnowledgeCheckSubject, current_knowledge_checks
 from cayu.knowledge.corroboration import (
     MAX_KNOWLEDGE_CORROBORATION_REASON_CHARS,
@@ -359,6 +361,9 @@ class RememberKnowledgePolicy(BaseModel):
     #: label the session doesn't carry is left off. Notes that differ only in these labels
     #: are separate entries.
     copy_session_labels: tuple[str, ...] = ()
+    #: Refuse all writes, including corroborations, in sessions matching every
+    #: supplied label. An empty mapping leaves remembering enabled everywhere.
+    refuse_session_labels: dict[str, str] = Field(default_factory=dict)
     #: Whether ``same_as`` may name a kept (active) entry. A pending entry can always be
     #: corroborated; a kept one only when this is set, since recording a source appends a
     #: revision to kept knowledge (with the same text and status). It also decides whether
@@ -429,6 +434,11 @@ class RememberKnowledgePolicy(BaseModel):
     def copy_required_labels(cls, value) -> dict[str, str]:
         return copy_label_map(value, "require_labels")
 
+    @field_validator("refuse_session_labels", mode="before")
+    @classmethod
+    def copy_refused_labels(cls, value) -> dict[str, str]:
+        return copy_label_map(value, "refuse_session_labels")
+
     @field_validator("copy_session_labels", mode="before")
     @classmethod
     def validate_copied_label_keys(cls, value) -> tuple[str, ...]:
@@ -474,6 +484,16 @@ class RememberKnowledgePolicy(BaseModel):
             key: session_labels[key] for key in self.copy_session_labels if key in session_labels
         }
         return {**copied, **self.require_labels}, copied
+
+
+def _session_write_refusal(policy: RememberKnowledgePolicy, ctx: ToolContext) -> ToolResult | None:
+    refused = policy.refuse_session_labels
+    if refused and all(ctx.session_labels.get(k) == v for k, v in refused.items()):
+        return ToolResult(
+            content="This conversation cannot contribute to shared knowledge.",
+            is_error=True,
+        )
+    return None
 
 
 def _policy_for_running_agent(policy: RememberKnowledgePolicy) -> RememberKnowledgePolicy:
@@ -554,6 +574,7 @@ def _copy_remember_knowledge_policy(
             # contract instead of leaking a helper-level ValueError.
             require_labels=policy.require_labels,
             copy_session_labels=policy.copy_session_labels,
+            refuse_session_labels=policy.refuse_session_labels,
             corroborate_kept=policy.corroborate_kept,
             require_basis=policy.require_basis,
             refuse_similar=policy.refuse_similar,
@@ -863,6 +884,8 @@ class SearchKnowledgeTool(Tool):
             flags=_flag_store(self._flags),
             **_check_arguments(self._run_checks, self._flags, store, ctx),
         )
+        if self._run_checks:
+            notes = _withholding_hidden_check_proposals(notes, [hit.entry for hit in filtered_hits])
         hits = [
             _knowledge_hit_payload(
                 hit,
@@ -1269,6 +1292,8 @@ class RememberKnowledgeTool(Tool):
             return _knowledge_not_admitted_result()
         with tool_argument_validation():
             policy = _policy_for_running_agent(_copy_remember_knowledge_policy(self._policy))
+            if (refusal := _session_write_refusal(policy, ctx)) is not None:
+                return refusal
             same_as = _optional_entry_id(args, "same_as")
             reason = _optional_arg_string(args, "reason")
             if reason is not None and same_as is None:
@@ -3876,6 +3901,10 @@ class ListKnowledgeTool(Tool):
             flags=_flag_store(self._flags),
             **_check_arguments(self._run_checks, self._flags, store, ctx),
         )
+        if self._run_checks:
+            notes = _withholding_hidden_check_proposals(
+                notes, [item.entry for item in exposed_entries]
+            )
         entries = [
             _knowledge_list_item_payload(
                 item,
@@ -4104,6 +4133,18 @@ class ReadKnowledgeTool(Tool):
             if read_ref is None or check == "withheld"
             else await _read_validity(store, read_ref)
         )
+        if self._run_checks and read_ref is not None and check != "withheld":
+            if read is not None:
+                notes = _withholding_hidden_check_proposals(notes, [read[0]])
+            elif (
+                (binding := current_knowledge_checks()) is not None
+                and binding.checks.checks
+                and not binding.checks.show_proposed
+            ):
+                notes = _withholding_unverified_read(notes, read_ref)
+            check = notes.check_state(read_ref)
+            if check == "withheld":
+                read = None
         validity = None if read is None else read[1]
         evidence = (
             None
@@ -4277,6 +4318,10 @@ class _ScopedKnowledgeStoreHandle:
             **kwargs,
         )
 
+    async def get_entries(self, entry_ids):
+        scope = {} if self._scope_is_store_bound else {"access_scope": self._access_scope}
+        return await current_knowledge_entries(self._store, entry_ids, **scope)
+
     async def confirm_entry(self, entry_id, **kwargs):
         confirm = getattr(self._store, "confirm_entry", None)
         if not callable(confirm):
@@ -4317,11 +4362,20 @@ class _ScopedKnowledgeStoreHandle:
         return await self._store.create_entry(entry, chunks, **extra)
 
     async def append_entry_revision(
-        self, entry, chunks=None, *, expected_revision, evidence=None, access_scope=None
+        self,
+        entry,
+        chunks=None,
+        *,
+        expected_revision,
+        expected_sha256=None,
+        evidence=None,
+        access_scope=None,
     ):
-        # Only a correction or change published without review is written this way, and
-        # always in the tool's own scope, whatever ``access_scope`` says.
+        # Only a correction or change is written this way, and always in the tool's own
+        # scope, whatever ``access_scope`` says.
         extra = {} if evidence is None else {"evidence": evidence}
+        if expected_sha256 is not None:
+            extra["expected_sha256"] = expected_sha256
         if not self._scope_is_store_bound:
             extra["access_scope"] = self._access_scope
         return await self._store.append_entry_revision(

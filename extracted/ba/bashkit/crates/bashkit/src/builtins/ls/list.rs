@@ -15,6 +15,7 @@ use std::path::Path;
 
 use crate::builtins::clap_env::apply_env_defaults;
 use crate::builtins::generated::ls_args::LS_ENV_DEFAULTS;
+use crate::builtins::limits::cap_exceeded;
 use crate::builtins::walk_cache::WalkCache;
 use crate::builtins::{Builtin, Context, resolve_path};
 use crate::error::Result;
@@ -37,6 +38,9 @@ const LS_SUPPORTED_IDS: &[&str] = &[
     "1",              // -1
     "recursive",      // -R
     "t",              // -t
+    "S",              // -S
+    "X",              // -X
+    "reverse",        // -r
     "classify",       // -F / --classify
     "C",              // -C
     "directory",      // -d / --directory
@@ -49,6 +53,35 @@ const LS_SUPPORTED_IDS: &[&str] = &[
     "help",
 ];
 
+/// Options that set the unit of sizes. The last one on the command line wins,
+/// and clap reports all of them, so one that `-h` overrides is no error.
+const SIZE_MODES: &[&str] = &["human-readable", "si", "block-size"];
+
+/// Whether the last size option is `-h` or `--block-size=human-readable`.
+fn human_readable_wins(matches: &clap::ArgMatches) -> bool {
+    let last = SIZE_MODES
+        .iter()
+        .filter(|id| matches.value_source(id) == Some(clap::parser::ValueSource::CommandLine))
+        .max_by_key(|id| matches.indices_of(id).and_then(Iterator::max));
+    match last {
+        Some(&"human-readable") => true,
+        Some(&"block-size") => matches
+            .get_many::<String>("block-size")
+            .and_then(Iterator::last)
+            .is_some_and(|size| size == "human-readable"),
+        _ => false,
+    }
+}
+
+/// Sort key; clap keeps the last of `-t`, `-S` and `-X`.
+#[derive(Clone, Copy)]
+pub(super) enum SortKey {
+    Name,
+    Time,
+    Size,
+    Extension,
+}
+
 /// Options for ls command
 pub(super) struct LsOptions {
     pub(super) long: bool,
@@ -56,20 +89,41 @@ pub(super) struct LsOptions {
     pub(super) human: bool,
     pub(super) one_per_line: bool,
     pub(super) recursive: bool,
-    pub(super) sort_by_time: bool,
+    pub(super) sort: SortKey,
+    pub(super) reverse: bool,
     pub(super) classify: bool,
     pub(super) columns: bool,
     pub(super) directory: bool,
     pub(super) quoting: QuotingStyle,
-    /// Stop generating once output passes this (`max_stdout_bytes` + 1):
-    /// the rest would be cut anyway, so `ls -R` over millions of files holds
-    /// at most this much (TM-DOS-140).
+    /// Stop generating once output passes this, so `ls -R` over millions of
+    /// files holds at most this much (TM-DOS-140), and report the cut.
     pub(super) output_limit: usize,
+}
+
+impl LsOptions {
+    /// Listing order of two entries: newest, largest or by extension first,
+    /// then by name. `-r` reverses all of it.
+    fn compare(
+        &self,
+        a: (&str, &crate::fs::Metadata),
+        b: (&str, &crate::fs::Metadata),
+    ) -> std::cmp::Ordering {
+        // From the last dot on, so names without one come first.
+        let extension = |name: &str| name.rfind('.').map(|dot| name[dot..].to_string());
+        let by_key = match self.sort {
+            SortKey::Name => std::cmp::Ordering::Equal,
+            SortKey::Time => b.1.modified.cmp(&a.1.modified),
+            SortKey::Size => b.1.size.cmp(&a.1.size),
+            SortKey::Extension => extension(a.0).cmp(&extension(b.0)),
+        };
+        let order = by_key.then_with(|| a.0.cmp(b.0));
+        if self.reverse { order.reverse() } else { order }
+    }
 }
 
 /// The ls builtin - list directory contents.
 ///
-/// Usage: ls [-l] [-a] [-h] [-1] [-R] [-t] [-F] [-C] [-d] [PATH...]
+/// Usage: ls [-l] [-a] [-h] [-1] [-R] [-t] [-S] [-X] [-r] [-F] [-C] [-d] [PATH...]
 ///
 /// Options:
 ///   -l   Use long listing format
@@ -79,6 +133,9 @@ pub(super) struct LsOptions {
 ///   -1   One entry per line
 ///   -R   List subdirectories recursively
 ///   -t   Sort by modification time, newest first
+///   -S   Sort by size, largest first
+///   -X   Sort by extension
+///   -r   Reverse the order
 ///   -F   Append indicator (/ for dirs, * for executables, @ for symlinks, | for FIFOs)
 ///   -C   List entries in columns (multi-column output)
 ///   -d   List directories themselves, not their contents
@@ -106,6 +163,8 @@ impl Builtin for Ls {
             Err(e) => return Ok(crate::builtins::coreutils_usage_error("ls", e, 2)),
         };
 
+        let human = human_readable_wins(&matches);
+
         // Reject any uu_ls flag bashkit hasn't implemented yet. Reporting
         // them up front beats silently parsing them and producing GNU-
         // incompatible output. Same pattern as `tac -b/-r/-s`.
@@ -114,6 +173,7 @@ impl Builtin for Ls {
             .filter(|id| {
                 let name = id.as_str();
                 !LS_SUPPORTED_IDS.contains(&name)
+                    && !(human && SIZE_MODES.contains(&name))
                     && matches.value_source(name) != Some(clap::parser::ValueSource::DefaultValue)
             })
             .map(|id| id.as_str().to_string())
@@ -161,19 +221,24 @@ impl Builtin for Ls {
         let opts = LsOptions {
             long: matches.get_flag("long"),
             all: matches.get_flag("all") || matches.get_flag("almost-all"),
-            human: matches.get_flag("human-readable"),
+            human,
             one_per_line: matches.get_flag("1"),
             recursive: matches.get_flag("recursive"),
-            sort_by_time: matches.get_flag("t"),
+            sort: if matches.get_flag("t") {
+                SortKey::Time
+            } else if matches.get_flag("S") {
+                SortKey::Size
+            } else if matches.get_flag("X") {
+                SortKey::Extension
+            } else {
+                SortKey::Name
+            },
+            reverse: matches.get_flag("reverse"),
             classify,
             columns: matches.get_flag("C"),
             directory: matches.get_flag("directory"),
             quoting,
-            output_limit: ctx
-                .execution_extension::<crate::limits::ExecutionLimits>()
-                .and_then(|limits| limits.try_with(|limits| limits.max_stdout_bytes).ok())
-                .unwrap_or_else(|| crate::limits::ExecutionLimits::default().max_stdout_bytes)
-                .saturating_add(1),
+            output_limit: ctx.render_limit(),
         };
 
         // PATHS holds OsString values; convert to owned strings for the
@@ -195,9 +260,9 @@ impl Builtin for Ls {
 
         // Separate file and directory arguments (like real ls)
         let mut file_args: Vec<(&str, std::path::PathBuf, crate::fs::Metadata)> = Vec::new();
-        let mut dir_args: Vec<(usize, &str, std::path::PathBuf)> = Vec::new();
+        let mut dir_args: Vec<(&str, std::path::PathBuf, crate::fs::Metadata)> = Vec::new();
 
-        for (i, path_str) in paths.iter().enumerate() {
+        for path_str in &paths {
             let path = resolve_path(ctx.cwd, path_str);
 
             // lstat: a dangling link still lists as itself.
@@ -243,14 +308,13 @@ impl Builtin for Ls {
             if !metadata.file_type.is_dir() || opts.directory {
                 file_args.push((path_str, path, metadata));
             } else {
-                dir_args.push((i, path_str, path));
+                dir_args.push((path_str, path, metadata));
             }
         }
 
-        // Sort file arguments by time if -t, preserving original paths
-        if opts.sort_by_time {
-            file_args.sort_by_key(|entry| std::cmp::Reverse(entry.2.modified));
-        }
+        // Operands are listed in sort order too, not as given
+        file_args.sort_by(|a, b| opts.compare((a.0, &a.2), (b.0, &b.2)));
+        dir_args.sort_by(|a, b| opts.compare((a.0, &a.2), (b.0, &b.2)));
 
         // Output file arguments first (preserving path as given by user)
         if opts.long {
@@ -258,8 +322,12 @@ impl Builtin for Ls {
                 if output.len() > opts.output_limit {
                     break;
                 }
-                let mut entry =
-                    format_long_entry(&quote_name(path_str, opts.quoting), metadata, opts.human);
+                let mut entry = format_long_entry(
+                    &quote_name(path_str, opts.quoting),
+                    metadata,
+                    opts.human,
+                    ctx.env.get("TZ"),
+                );
                 push_link_target(&ctx, path, metadata, &mut entry).await;
                 if opts.classify {
                     // Insert suffix before the trailing newline
@@ -296,7 +364,7 @@ impl Builtin for Ls {
 
         // Then output directory listings
         let mut listings = WalkCache::new(opts.recursive).skip_hidden(!opts.all);
-        for (i, (_, path_str, path)) in dir_args.iter().enumerate() {
+        for (i, (path_str, path, _)) in dir_args.iter().enumerate() {
             if let Err(e) = list_directory(
                 &ctx,
                 &mut listings,
@@ -319,6 +387,7 @@ impl Builtin for Ls {
                 end -= 1;
             }
             output.truncate(end);
+            return Ok(errors.finish(cap_exceeded("ls", output, "output byte", opts.output_limit)));
         }
         Ok(errors.finish(ExecResult::ok(output)))
     }
@@ -359,13 +428,7 @@ async fn list_directory(
 
     // Sort entries
     let mut sorted_entries = entries;
-    if opts.sort_by_time {
-        // Sort by modification time, newest first
-        sorted_entries.sort_by_key(|entry| std::cmp::Reverse(entry.metadata.modified));
-    } else {
-        // Sort alphabetically
-        sorted_entries.sort_by(|a, b| a.name.cmp(&b.name));
-    }
+    sorted_entries.sort_by(|a, b| opts.compare((&a.name, &a.metadata), (&b.name, &b.metadata)));
 
     // Filter hidden files unless -a
     let filtered: Vec<_> = sorted_entries
@@ -387,6 +450,7 @@ async fn list_directory(
                 &quote_name(&entry.name, opts.quoting),
                 &entry.metadata,
                 opts.human,
+                ctx.env.get("TZ"),
             );
             push_link_target(
                 ctx,
@@ -542,7 +606,12 @@ pub(super) fn format_columns(entries: &[String], terminal_width: usize) -> Strin
     output
 }
 
-pub(super) fn format_long_entry(name: &str, metadata: &crate::fs::Metadata, human: bool) -> String {
+pub(super) fn format_long_entry(
+    name: &str,
+    metadata: &crate::fs::Metadata,
+    human: bool,
+    tz: Option<&String>,
+) -> String {
     let file_type = match metadata.file_type {
         FileType::Directory => 'd',
         FileType::Symlink => 'l',
@@ -550,19 +619,7 @@ pub(super) fn format_long_entry(name: &str, metadata: &crate::fs::Metadata, huma
         FileType::File => '-',
     };
 
-    let mode = metadata.mode;
-    let perms = format!(
-        "{}{}{}{}{}{}{}{}{}",
-        if mode & 0o400 != 0 { 'r' } else { '-' },
-        if mode & 0o200 != 0 { 'w' } else { '-' },
-        if mode & 0o100 != 0 { 'x' } else { '-' },
-        if mode & 0o040 != 0 { 'r' } else { '-' },
-        if mode & 0o020 != 0 { 'w' } else { '-' },
-        if mode & 0o010 != 0 { 'x' } else { '-' },
-        if mode & 0o004 != 0 { 'r' } else { '-' },
-        if mode & 0o002 != 0 { 'w' } else { '-' },
-        if mode & 0o001 != 0 { 'x' } else { '-' },
-    );
+    let perms = crate::builtins::chmod::permission_text(metadata.mode);
 
     let size = if human {
         human_readable_size(metadata.size)
@@ -570,10 +627,12 @@ pub(super) fn format_long_entry(name: &str, metadata: &crate::fs::Metadata, huma
         format!("{:>8}", metadata.size)
     };
 
-    // Format modified time as UTC in long-iso style (YYYY-MM-DD HH:MM)
-    let modified = crate::time_compat::to_chrono_utc(metadata.modified)
-        .format("%Y-%m-%d %H:%M")
-        .to_string();
+    // Modified time in the sandbox `TZ`, long-iso style (YYYY-MM-DD HH:MM).
+    let at = crate::time_compat::to_chrono_utc(metadata.modified);
+    let style = "%Y-%m-%d %H:%M";
+    let modified = crate::builtins::Date::default()
+        .strftime(tz, Some(at.timestamp()), style)
+        .unwrap_or_else(|_| at.format(style).to_string());
 
     format!("{}{} {} {} {}\n", file_type, perms, size, modified, name)
 }

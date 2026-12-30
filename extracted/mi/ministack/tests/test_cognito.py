@@ -13,6 +13,7 @@ import json
 import os
 import re
 import secrets
+import struct
 import time
 import urllib.error
 import urllib.request
@@ -24,8 +25,10 @@ from urllib.parse import parse_qs as _parse_qs
 from urllib.parse import urlencode as _urlencode
 from urllib.parse import urlparse
 
+import cbor2
 import pytest
 from botocore.exceptions import ClientError
+from cryptography.hazmat.primitives.asymmetric import ec, rsa
 
 from ministack.core import persistence
 
@@ -2328,7 +2331,7 @@ def _idp_in_process(monkeypatch, auth):
         status, _, body = asyncio.run(mod._dispatch_idp(action, data))
         result = json.loads(body) if body else {}
         if status != 200:
-            return result["__type"].split("#")[-1], result["message"]
+            return result["__type"].split("#")[-1], result.get("message") or result["Message"]
         return result
 
     return mod, call
@@ -5017,31 +5020,6 @@ def test_user_auth_force_change_password_reaches_new_password_form():
     assert 'name="new_password"' in html
     assert 'name="confirm_password"' in html
     assert 'np_token' in html
-
-
-def test_user_auth_single_email_otp_factor_skips_challenge_selection():
-    cognito_idp = make_client('cognito-idp')
-    pool_id, client = _setup_pool_with_user(
-        cognito_idp,
-        explicit_auth_flows=['ALLOW_USER_AUTH', 'ALLOW_REFRESH_TOKEN_AUTH'],
-        allowed_first_auth_factors=['EMAIL_OTP'],
-    )
-    client_id = client['ClientId']
-
-    status, headers, body = _post_form(f'{ENDPOINT}/login', {
-        'auth_flow': 'USER_AUTH',
-        'username': 'testuser',
-        'client_id': client_id,
-        'redirect_uri': 'http://localhost:3000/callback',
-        'scope': 'openid',
-        'state': 'xyz',
-        'response_type': 'code',
-    })
-    assert status == 200
-    html = body.decode('utf-8')
-    assert 'name="challenge"' not in html
-    assert 'name="code"' in html
-    assert 'name="password"' not in html
 
 
 def test_user_auth_multiple_factors_shows_both_challenge_options():
@@ -11508,6 +11486,12 @@ def _srp_responses(pool_id, params, password, a, big_a, timestamp=None):
     }
 
 
+def _srp_answer(pid, cid, started, a, big_a, password, timestamp=None):
+    """The PASSWORD_VERIFIER answer to a started SRP sign-in."""
+    return {"ClientId": cid, "ChallengeName": "PASSWORD_VERIFIER",
+            "ChallengeResponses": _srp_responses(pid, started["ChallengeParameters"], password, a, big_a, timestamp)}
+
+
 def _srp_sign_in(cognito_idp, pid, cid, username, password, admin=False, overrides=None):
     """USER_SRP_AUTH end to end; an override of None drops that response key, a TIMESTAMP one is signed."""
     a, big_a = _srp_a()
@@ -11517,14 +11501,12 @@ def _srp_sign_in(cognito_idp, pid, cid, username, password, admin=False, overrid
                else cognito_idp.initiate_auth(**auth))
     assert started["ChallengeName"] == "PASSWORD_VERIFIER"
     assert "Session" not in started
-    responses = _srp_responses(pid, started["ChallengeParameters"], password, a, big_a,
-                               (overrides or {}).get("TIMESTAMP"))
+    respond = _srp_answer(pid, cid, started, a, big_a, password, (overrides or {}).get("TIMESTAMP"))
     for key, value in (overrides or {}).items():
         if value is None:
-            responses.pop(key)
+            respond["ChallengeResponses"].pop(key)
         else:
-            responses[key] = value
-    respond = {"ClientId": cid, "ChallengeName": "PASSWORD_VERIFIER", "ChallengeResponses": responses}
+            respond["ChallengeResponses"][key] = value
     if admin:
         return started, cognito_idp.admin_respond_to_auth_challenge(UserPoolId=pid, **respond)
     return started, cognito_idp.respond_to_auth_challenge(**respond)
@@ -13662,13 +13644,16 @@ def test_custom_email_sender_gets_the_email_otp(lam, sqs, kms_client):
     name, queue_url, key_arn, config = _custom_email_sender(lam, sqs, kms_client)
     pool_id, client = _setup_pool_with_user(
         cognito_idp, lambda_config=config, user_email=f"{name}@example.com",
-        explicit_auth_flows=["ALLOW_USER_AUTH", "ALLOW_REFRESH_TOKEN_AUTH"], allowed_first_auth_factors=["EMAIL_OTP"],
+        explicit_auth_flows=["ALLOW_USER_AUTH", "ALLOW_REFRESH_TOKEN_AUTH"], allowed_first_auth_factors=["PASSWORD", "EMAIL_OTP"],
     )
     try:
-        status, _headers, _body = _post_form(f"{ENDPOINT}/login", {
+        status, _headers, body = _post_form(f"{ENDPOINT}/login", {
             "auth_flow": "USER_AUTH", "username": "testuser", "client_id": client["ClientId"],
             "redirect_uri": "http://localhost:3000/callback", "scope": "openid", "state": "xyz", "response_type": "code",
         })
+        assert status == 200
+        status, _headers, _body = _post_form(f"{ENDPOINT}/login", {
+            "ua_token": _extract_ua_token(body.decode()), "challenge": "EMAIL_OTP"})
         assert status == 200
         (event,) = [e for e in _sender_events(sqs, queue_url, expect=2)
                     if e["triggerSource"] != "CustomEmailSender_AdminCreateUser"]
@@ -15865,3 +15850,1849 @@ def test_cognito_user_auth_factors_and_webauthn_credentials(cognito_idp):
     with pytest.raises(ClientError) as exc:
         cognito_idp.admin_get_user_auth_factors(UserPoolId=pid, Username="nobody")
     assert exc.value.response["Error"]["Code"] == "UserNotFoundException"
+
+
+# ---------------------------------------------------------------------------
+# Tests — client ID metadata documents (CIMD)
+# ---------------------------------------------------------------------------
+# Expected answers were recorded on AWS, eu-west-2, 2026-12-28.
+
+_CIMD_RESOURCE = "https://mcp.example.com/mcp"
+_CIMD_CALLBACK = "https://app.example.com/cb"
+
+
+class _MetadataSite:
+    """An https site on this machine that answers client metadata documents, for the made-up host docs.example.com."""
+
+    def __init__(self, port):
+        self.base = f"https://docs.example.com:{port}"
+        self.answers = {}
+        self.fetched = []
+
+    def url(self, path, **changes):
+        """The address of a document that is valid but for ``changes``; a member set to ... is left out."""
+        address = f"{self.base}{path}"
+        document = {"client_id": address, "client_name": "Test", "token_endpoint_auth_method": "none",
+                    "redirect_uris": [_CIMD_CALLBACK, "http://localhost/callback", "http://127.0.0.1/callback"],
+                    "grant_types": ["authorization_code", "refresh_token"], "response_types": ["code"], **changes}
+        self.answer(path, json.dumps({k: v for k, v in document.items() if v is not ...}))
+        return address
+
+    def answer(self, path, body, status=200, **headers):
+        self.answers[path] = (status, {"Content-Type": "application/json", **headers}, body.encode())
+
+
+@pytest.fixture
+def metadata_site(monkeypatch, tmp_path):
+    import http.server
+    import socket
+    import ssl
+    import threading
+
+    from ministack.core.x509_utils import generate_ca, sign_leaf_certificate
+
+    ca_pem, ca_key_pem = generate_ca()
+    cert_pem, key_pem = sign_leaf_certificate(ca_pem, ca_key_pem, common_name="docs.example.com",
+                                              san_dns=["docs.example.com"])[:2]
+    ca, pem = tmp_path / "ca.pem", tmp_path / "site.pem"
+    ca.write_text(ca_pem)
+    pem.write_text(cert_pem + key_pem)
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            site.fetched.append(self.path)
+            status, headers, body = site.answers.get(self.path, (404, {}, b""))
+            pieces = int(headers.get("X-Pieces", 1))
+            if pieces == 1:
+                time.sleep(float(headers.get("X-Delay", 0)))
+            self.send_response(status)
+            for header, value in headers.items():
+                self.send_header(header, value)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            size = len(body) // pieces + 1
+            with contextlib.suppress(OSError):
+                for i in range(pieces):
+                    time.sleep(float(headers.get("X-Delay", 0)) if i else 0)
+                    self.wfile.write(body[i * size:(i + 1) * size])
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(pem)
+    server.socket = context.wrap_socket(server.socket, server_side=True, do_handshake_on_connect=False)
+    site = _MetadataSite(server.server_port)
+    real_getaddrinfo = socket.getaddrinfo
+
+    def getaddrinfo(host, port, *args, **kwargs):
+        if host == "docs.example.com":
+            return real_getaddrinfo("127.0.0.1", port, *args, **kwargs)
+        if str(host).endswith("example.com"):
+            raise socket.gaierror(socket.EAI_NONAME, "no such host")
+        return real_getaddrinfo(host, port, *args, **kwargs)
+
+    monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
+    monkeypatch.setenv("SSL_CERT_FILE", str(ca))
+    monkeypatch.setenv("NO_PROXY", "*")
+    # The opener reads the certificates to trust when it is built.
+    from ministack.services import eventbridge
+    monkeypatch.setattr(eventbridge, "_api_dest_opener",
+                        urllib.request.build_opener(eventbridge._NoFollowRedirect()))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield site
+    server.shutdown()
+    server.server_close()
+
+
+class _CimdPool:
+    """A pool with managed login, a signed-in user and an app client, driven in process."""
+
+    def __init__(self, monkeypatch, auth=False, **client):
+        self.mod, self.call = _idp_in_process(monkeypatch, auth=auth)
+        self.id = self.call("CreateUserPool", PoolName="cimd")["UserPool"]["Id"]
+        self.call("CreateResourceServer", UserPoolId=self.id, Identifier=_CIMD_RESOURCE, Name="mcp",
+                  Scopes=[{"ScopeName": "read", "ScopeDescription": "read"}])
+        self.domain = f"cimd-{_uuid_mod.uuid4().hex[:8]}"
+        self.call("CreateUserPoolDomain", UserPoolId=self.id, Domain=self.domain, ManagedLoginVersion=2)
+        self.client = self.add_client(**client)
+        self.call("AdminCreateUser", UserPoolId=self.id, Username="alice", MessageAction="SUPPRESS")
+        self.call("AdminSetUserPassword", UserPoolId=self.id, Username="alice", Password="Passw0rd!", Permanent=True)
+        self.host = f"{self.domain}.auth.us-east-1.amazoncognito.com"
+
+    def add_client(self, **options):
+        return self.call("CreateUserPoolClient", **{
+            "UserPoolId": self.id, "ClientName": "app", "AllowedOAuthFlowsUserPoolClient": True,
+            "AllowedOAuthFlows": ["code"], "AllowedOAuthScopes": ["openid", "email", f"{_CIMD_RESOURCE}/read"],
+            "CallbackURLs": ["https://base.example.com/cb"], "SupportedIdentityProviders": ["COGNITO"],
+            "ExplicitAuthFlows": ["ALLOW_USER_SRP_AUTH"],
+            "RefreshTokenRotation": {"Feature": "ENABLED", "RetryGracePeriodSeconds": 0},
+            "AccessTokenValidity": 5, "IdTokenValidity": 10,
+            "TokenValidityUnits": {"AccessToken": "minutes", "IdToken": "minutes"}, **options,
+        })["UserPoolClient"]["ClientId"]
+
+    def policy(self, *patterns, client=None, **options):
+        return self.call("CreateCIMDPolicy", UserPoolId=self.id, ClientId=client or self.client, PolicyName="p",
+                         URLPatterns=list(patterns), **options)["CIMDPolicy"]["CIMDPolicyId"]
+
+    def authorize(self, client_id, host=None, **extra):
+        """(outcome, code verifier): "sign-in", "error: <the error page's text>", or the redirect's address."""
+        verifier = secrets.token_urlsafe(48)
+        query = {"response_type": "code", "client_id": client_id, "redirect_uri": _CIMD_CALLBACK, "scope": "openid",
+                 "state": "st", "code_challenge": _b64url(hashlib.sha256(verifier.encode()).digest()),
+                 "code_challenge_method": "S256", **extra}
+        self.query = {k: v for k, v in query.items() if v is not None}
+        status, headers, body = self.mod.handle_oauth2_authorize(
+            "GET", "/oauth2/authorize", {"host": host or self.host}, self.query)
+        if status == 302 and headers["Location"].startswith("/error?"):
+            error_page = _parse_qs(urlparse(headers["Location"]).query)
+            assert error_page["client_id"] == [client_id]
+            return f"error: {error_page['error'][0]}", verifier
+        if status == 302:
+            return headers["Location"], verifier
+        error = re.search(r'class="error">([^<]*)', body.decode())
+        return (f"error: {html.unescape(error[1])}" if error else "sign-in"), verifier
+
+    def code(self, client_id, **extra):
+        """A token request for a code the user's sign-in got."""
+        outcome, verifier = self.authorize(client_id, **extra)
+        assert outcome == "sign-in", outcome
+        status, headers, _ = self.mod.handle_login_submit("POST", "/login", {"host": self.host}, _urlencode(
+            {**self.query, "username": "alice", "password": "Passw0rd!"}).encode(), {})
+        assert status == 302, status
+        code = _parse_qs(urlparse(headers["Location"]).query)["code"][0]
+        assert headers["Location"].startswith(self.query["redirect_uri"])
+        return {"grant_type": "authorization_code", "code": code, "client_id": client_id,
+                "redirect_uri": self.query["redirect_uri"], "code_verifier": verifier}
+
+    def token(self, form, **headers):
+        body = _urlencode({k: v for k, v in form.items() if v is not None}).encode()
+        status, _, out = self.mod._run_oauth2_token({}, {}, body, {"host": self.host, **headers})
+        return status, json.loads(out)
+
+    def refresh(self, client_id, token, **extra):
+        return self.token({"grant_type": "refresh_token", "client_id": client_id, "refresh_token": token, **extra})
+
+    def revoke(self, client_id, token, **extra):
+        form = {k: v for k, v in {"client_id": client_id, "token": token, **extra}.items() if v is not None}
+        status, _, _ = self.mod._oauth2_revoke("POST", {
+            "host": self.host, "content-type": "application/x-www-form-urlencoded"}, _urlencode(form).encode())
+        return status
+
+    def sign_in(self, client_id, **extra):
+        status, tokens = self.token(self.code(client_id, **extra))
+        assert status == 200, tokens
+        return tokens
+
+    def cached(self, policy_id):
+        listed = self.call("ListClientMetadataURLs", UserPoolId=self.id, CIMDPolicyId=policy_id)
+        return {u["URL"]: u["ExpirationDate"] for u in listed["ClientMetadataURLs"]}
+
+
+@pytest.fixture
+def cimd_client():
+    """boto3 without its own parameter checks, so the server's answer is what a test sees."""
+    return make_client("cognito-idp", {"parameter_validation": False})
+
+
+@pytest.fixture
+def cimd_pool(cimd_client):
+    """(pool id, app client id) on the running server, deleted afterwards."""
+    pid = cimd_client.create_user_pool(PoolName=f"cimd-{_uuid_mod.uuid4().hex[:8]}")["UserPool"]["Id"]
+    yield pid, cimd_client.create_user_pool_client(UserPoolId=pid, ClientName="app")["UserPoolClient"]["ClientId"]
+    cimd_client.delete_user_pool(UserPoolId=pid)
+
+
+def test_cimd_policy_lifecycle(cimd_client, cimd_pool):
+    pid, cid = cimd_pool
+    patterns = ["https://b.example.com/*", "https://a.example.com/client.json"]
+    created = cimd_client.create_cimd_policy(
+        UserPoolId=pid, ClientId=cid, PolicyName="p", URLPatterns=patterns)["CIMDPolicy"]
+    policy_id = created["CIMDPolicyId"]
+    assert re.fullmatch(r"[0-9a-f]{32}", policy_id)
+    assert created["CreationDate"] == created["LastModifiedDate"]
+    assert {k: created[k] for k in ("UserPoolId", "ClientId", "PolicyName", "CacheDuration")} == {
+        "UserPoolId": pid, "ClientId": cid, "PolicyName": "p", "CacheDuration": 86400}
+    names = {"UserPoolId": pid, "CIMDPolicyId": policy_id}
+    described = cimd_client.describe_cimd_policy(**names)["CIMDPolicy"]
+    assert described == {**created, "URLPatterns": sorted(patterns)}
+
+    # An update keeps the name and cache duration it leaves out.
+    cimd_client.update_cimd_policy(**names, ClientId=cid, URLPatterns=patterns, PolicyName="q", CacheDuration=100000)
+    updated = cimd_client.update_cimd_policy(**names, ClientId=cid, URLPatterns=patterns[:1])["CIMDPolicy"]
+    assert (updated["PolicyName"], updated["CacheDuration"], updated["URLPatterns"]) == ("q", 100000, patterns[:1])
+    assert updated["CreationDate"] == created["CreationDate"]
+
+    summary = {k: v for k, v in updated.items() if k not in ("UserPoolId", "URLPatterns")}
+    assert cimd_client.list_cimd_policies(UserPoolId=pid)["CIMDPolicies"] == [summary]
+    assert cimd_client.list_client_metadata_urls(**names)["ClientMetadataURLs"] == []
+
+    # The policy outlives its app client and then has no ClientId.
+    cimd_client.delete_user_pool_client(UserPoolId=pid, ClientId=cid)
+    assert "ClientId" not in cimd_client.describe_cimd_policy(**names)["CIMDPolicy"]
+    assert "ClientId" not in cimd_client.list_cimd_policies(UserPoolId=pid)["CIMDPolicies"][0]
+
+    cimd_client.delete_cimd_policy(**names)
+    missing = ("ResourceNotFoundException", f"CIMD policy {policy_id} does not exist in user pool {pid}.")
+    for call in (cimd_client.describe_cimd_policy, cimd_client.delete_cimd_policy,
+                 cimd_client.list_client_metadata_urls):
+        assert _error(call, **names) == missing
+
+
+def test_cimd_policies_are_listed_in_pages_and_limited_to_ten(cimd_client, cimd_pool):
+    pid, cid = cimd_pool
+
+    def create(n):
+        return cimd_client.create_cimd_policy(UserPoolId=pid, ClientId=cid, PolicyName="same name",
+                                              URLPatterns=[f"https://l{n}.example.com/a.json"])
+
+    ids = sorted(create(n)["CIMDPolicy"]["CIMDPolicyId"] for n in range(10))
+    assert _error(create, n=10) == ("LimitExceededException", "The limit for cimd-policies is: 10.")
+    first = cimd_client.list_cimd_policies(UserPoolId=pid, MaxResults=7)
+    rest = cimd_client.list_cimd_policies(UserPoolId=pid, MaxResults=7, NextToken=first["NextToken"])
+    assert [p["CIMDPolicyId"] for p in first["CIMDPolicies"] + rest["CIMDPolicies"]] == ids
+    assert "NextToken" not in rest
+    assert _error(cimd_client.list_cimd_policies, UserPoolId=pid, NextToken="zzz") == (
+        "InvalidParameterException", "Invalid pagination token provided")
+
+
+def test_cimd_policy_request_validation(cimd_client, cimd_pool):
+    pid, cid = cimd_pool
+    good = {"UserPoolId": pid, "ClientId": cid, "PolicyName": "p", "URLPatterns": ["https://x.example.com/a.json"]}
+    one = "1 validation error detected: Value "
+
+    def refused(**changes):
+        code, message = _error(cimd_client.create_cimd_policy,
+                               **{k: v for k, v in {**good, **changes}.items() if v is not None})
+        assert code == "InvalidParameterException"
+        return message
+
+    assert refused(UserPoolId=None, ClientId=None) == "UserPoolId must not be null"
+    assert refused(ClientId=None) == f"{one}null at 'clientId' failed to satisfy constraint: Member must not be null"
+    assert refused(URLPatterns=None) == (
+        f"{one}null at 'uRLPatterns' failed to satisfy constraint: Member must not be null")
+    assert refused(PolicyName="n" * 33) == (f"{one}'{'n' * 33}' at 'policyName' failed to satisfy constraint: "
+                                            "Member must have length less than or equal to 32")
+    assert refused(CacheDuration=86399) == (f"{one}'86399' at 'cacheDuration' failed to satisfy constraint: "
+                                            "Member must have value greater than or equal to 86400")
+    assert refused(CacheDuration=31556953) == (f"{one}'31556953' at 'cacheDuration' failed to satisfy constraint: "
+                                               "Member must have value less than or equal to 31556952")
+    assert refused(URLPatterns=[]) == (f"{one}'[]' at 'uRLPatterns' failed to satisfy constraint: "
+                                       "Member must have length greater than or equal to 1")
+    assert refused(URLPatterns=["http://x.example.com/a.json"]) == (
+        f"{one}'[http://x.example.com/a.json]' at 'uRLPatterns' failed to satisfy constraint: Member must satisfy "
+        "constraint: [Member must have length less than or equal to 256, Member must have length greater than or "
+        r"equal to 12, Member must satisfy regular expression pattern: ^https://[!$-;=@-\[\]_a-z~]+$]")
+    assert refused(ClientId="", PolicyName="", URLPatterns=[], CacheDuration=1).startswith(
+        "6 validation errors detected: Value '' at 'clientId'")
+    assert refused(URLPatterns=good["URLPatterns"] * 2) == (
+        "Duplicate URL pattern in request: 'https://x.example.com/a.json'")
+
+    unknown = "a" * 26
+    assert _error(cimd_client.create_cimd_policy, **{**good, "ClientId": unknown}) == (
+        "ResourceNotFoundException", f"User pool client {unknown} does not exist.")
+    # The client is looked up before the patterns are read.
+    assert _error(cimd_client.create_cimd_policy, **{
+        **good, "ClientId": unknown, "URLPatterns": ["https://x.example.com/a*"]})[0] == "ResourceNotFoundException"
+    confidential = cimd_client.create_user_pool_client(
+        UserPoolId=pid, ClientName="secret", GenerateSecret=True)["UserPoolClient"]["ClientId"]
+    assert refused(ClientId=confidential) == (
+        f"User pool client {confidential} has a client secret. A CIMD policy can only be assigned to a public client.")
+
+    cimd_client.create_cimd_policy(**good)
+    assert refused(PolicyName="q", URLPatterns=["https://new.example.com/a.json", *good["URLPatterns"]]) == (
+        "One or more metadata URLs are already registered to another CIMD policy for this tenant.")
+
+
+def test_cimd_policy_needs_the_essentials_plan(cimd_client, cimd_pool):
+    essentials, cid = cimd_pool
+    pid = cimd_client.create_user_pool(PoolName="cimd-lite", UserPoolTier="LITE")["UserPool"]["Id"]
+    try:
+        assert _error(cimd_client.create_cimd_policy, UserPoolId=pid, ClientId="a" * 26, PolicyName="p",
+                      URLPatterns=["https://x.example.com/a.json"]) == (
+            "FeatureUnavailableInTierException",
+            "The following feature is not available for the LITE pricing tier configured: Client ID Metadata Document")
+        assert cimd_client.list_cimd_policies(UserPoolId=pid)["CIMDPolicies"] == []
+    finally:
+        cimd_client.delete_user_pool(UserPoolId=pid)
+    cimd_client.create_cimd_policy(UserPoolId=essentials, ClientId=cid, PolicyName="p",
+                                   URLPatterns=["https://x.example.com/a.json"])
+    assert _error(cimd_client.update_user_pool, UserPoolId=essentials, UserPoolTier="LITE")[0] == (
+        "TierChangeNotAllowedException")
+
+
+@pytest.mark.parametrize("pattern, accepted", [
+    ("https://*.example.com/client.json", True), ("https://x.example.com/cimd/*", True), ("https://a.bc", True),
+    ("https://x.example.com/a/*/b", True), ("https://a.*.example.com/x", True), ("https://*/a.json", True),
+    ("https://x.example.com:8443/a.json", True), ("https://8.8.8.8/a.json", True), ("https://x.local/a.json", True),
+    ("https://localhost.example.com/a", True), ("https://x.example.com/a%20b", True), ("https://x.example.com/%5B", True),
+    ("https://*.example.com/*", False), ("https://example.com/**", False), ("https://foo*.example.com/a", False),
+    ("https://x.example.com/*.json", False), ("https://localhost/a.json", False), ("https://foo.localhost/a.json", False),
+    ("https://127.0.0.1/a.json", False), ("https://10.0.0.1/a.json", False), ("https://169.254.169.254/a", False),
+    ("https://2130706433/a", False), ("https://127.1/a.json", False), ("https://224.0.0.1/a", False),
+    ("https://192.88.99.1/a", False), ("https://[::1]/a.json", False), ("https://[::ffff:8.8.8.8]/a", False),
+    ("https://[64:ff9b::1]/a", False), ("https://u:p@x.example.com/a.json", False), ("https://x.example.com//a", False),
+    ("https://x.example.com/a/../b", False), ("https://x.example.com/./b", False), ("https://x.example.com/a%2e", False),
+    ("https://x.example.com/a%2Fb", False), ("https://x.example.com/a%25b", False), ("https://x.example.com/a%0ab", False),
+    ("https://x.example.com/a[b", False), ("https://x.example.com./a", False), ("https://x.example.com:0/a", False),
+    ("https://x.example.com:/a", False), ("https://x.example.com:99999/a", False),
+])
+def test_cimd_policy_url_patterns(cimd_client, cimd_pool, pattern, accepted):
+    pid, cid = cimd_pool
+    call = {"UserPoolId": pid, "ClientId": cid, "PolicyName": "p", "URLPatterns": [pattern]}
+    if accepted:
+        assert cimd_client.create_cimd_policy(**call)["CIMDPolicy"]["URLPatterns"] == [pattern]
+    else:
+        assert _error(cimd_client.create_cimd_policy, **call) == (
+            "InvalidParameterException", f"'{pattern}' is not a valid CIMD policy URL pattern")
+
+
+def test_cimd_in_the_discovery_document(cimd_client, cimd_pool):
+    pid, cid = cimd_pool
+
+    def discovery():
+        return json.loads(_get(f"{ENDPOINT}/{pid}/.well-known/openid-configuration")[2])
+
+    before = discovery()
+    assert before["token_endpoint_auth_methods_supported"] == ["client_secret_basic", "client_secret_post", "none"]
+    assert "client_id_metadata_document_supported" not in before
+    policy = cimd_client.create_cimd_policy(UserPoolId=pid, ClientId=cid, PolicyName="p",
+                                            URLPatterns=["https://x.example.com/a.json"])["CIMDPolicy"]
+    assert discovery() == {**before, "client_id_metadata_document_supported": True}
+    cimd_client.delete_cimd_policy(UserPoolId=pid, CIMDPolicyId=policy["CIMDPolicyId"])
+    assert discovery() == before
+
+
+def test_cimd_sign_in_refresh_and_revoke(monkeypatch, metadata_site):
+    """The address is the access token's client_id and the ID token's aud, before and after a refresh; the lifetimes,
+    scopes and rotation are the policy's app client's."""
+    pool = _CimdPool(monkeypatch)
+    pool.policy(f"{metadata_site.base}/*")
+    url = metadata_site.url("/client.json")
+
+    tokens = pool.sign_in(url, scope=f"openid {_CIMD_RESOURCE}/read", redirect_uri="http://localhost:54321/callback")
+    status, refreshed = pool.refresh(url, tokens["refresh_token"])
+    assert status == 200
+    for answer in (tokens, refreshed):
+        access, identity = (_decode_jwt_claims(answer[k]) for k in ("access_token", "id_token"))
+        assert access["client_id"] == identity["aud"] == url
+        assert "aud" not in access and set(access["scope"].split()) == {"openid", f"{_CIMD_RESOURCE}/read"}
+        assert (answer["expires_in"], access["exp"] - access["iat"], identity["exp"] - identity["iat"]) == (300, 300, 600)
+    assert refreshed["refresh_token"] != tokens["refresh_token"]
+    assert pool.refresh(url, tokens["refresh_token"]) == (400, {"error": "invalid_grant"})
+    assert metadata_site.fetched == ["/client.json"]
+
+    assert pool.revoke(url, refreshed["refresh_token"]) == 200
+    assert pool.refresh(url, refreshed["refresh_token"]) == (400, {"error": "invalid_grant"})
+
+    # Only a refresh token can be revoked, and its session outlives the attempt.
+    again = pool.sign_in(url)
+    for token, client_id, answer in ((again["access_token"], url, 400), (again["id_token"], url, 400),
+                                     (again["access_token"], pool.client, 401)):
+        assert pool.revoke(client_id, token) == answer
+    assert pool.refresh(url, again["refresh_token"])[0] == 200
+
+    # Without a scope, all the app client's scopes are granted.
+    every = pool.sign_in(url, scope=None)
+    assert set(_decode_jwt_claims(every["access_token"])["scope"].split()) == {
+        "openid", "email", f"{_CIMD_RESOURCE}/read"}
+
+
+def test_cimd_resource_is_the_access_token_audience(monkeypatch, metadata_site):
+    pool = _CimdPool(monkeypatch)
+    pool.policy(f"{metadata_site.base}/*")
+    url = metadata_site.url("/client.json")
+    tokens = pool.sign_in(url, resource=_CIMD_RESOURCE)
+    _, refreshed = pool.refresh(url, tokens["refresh_token"])
+    for answer in (tokens, refreshed):
+        access = _decode_jwt_claims(answer["access_token"])
+        assert (access["client_id"], access["aud"]) == (url, _CIMD_RESOURCE)
+        assert _decode_jwt_claims(answer["id_token"])["aud"] == url
+    assert pool.token(pool.code(url, resource="https://other.example.com")) == (400, {"error": "invalid_grant"})
+
+
+def test_cimd_refresh_token_is_bound_to_the_address_and_the_app_client(monkeypatch, metadata_site):
+    pool = _CimdPool(monkeypatch)
+    other = pool.add_client()
+    policy = pool.policy(f"{metadata_site.base}/*")
+    url, second = metadata_site.url("/client.json"), metadata_site.url("/second.json")
+    token = pool.sign_in(url)["refresh_token"]
+
+    for client_id, error in ((pool.client, "invalid_grant"), (other, "invalid_grant"), (second, "invalid_grant"),
+                             ("https://no.example.com/a.json", "invalid_client"), (None, "invalid_client")):
+        assert pool.refresh(client_id, token) == (400, {"error": error}), client_id
+        assert pool.revoke(client_id, token) == 401, client_id
+    assert pool.refresh(url, token, client_secret="x") == (400, {"error": "invalid_client"})
+    assert pool.revoke(url, token, client_secret="x") == 401
+    # The API takes neither the token nor the address.
+    assert pool.call("RevokeToken", ClientId=pool.client, Token=token) == (
+        "UnauthorizedException", "Invalid client or secret")
+    assert pool.call("GetTokensFromRefreshToken", ClientId=pool.client, RefreshToken=token) == (
+        "NotAuthorizedException", "Invalid Refresh Token")
+    for action, members in (("RevokeToken", {"Token": token}), ("GetTokensFromRefreshToken", {"RefreshToken": token}),
+                            ("InitiateAuth", {"AuthFlow": "REFRESH_TOKEN_AUTH",
+                                              "AuthParameters": {"REFRESH_TOKEN": token}})):
+        assert pool.call(action, ClientId=url, **members) == ("InvalidParameterException", (
+            f"1 validation error detected: Value '{url}' at 'clientId' failed to satisfy constraint: "
+            r"Member must satisfy regular expression pattern: [\w+-]+"))
+    assert pool.refresh(url, "garbage") == (400, {"error": "invalid_grant"})
+    assert pool.revoke(url, "garbage") == 200
+
+    # Moving the policy to another app client ends the sessions of the first; moving it back restores them.
+    def assign(client):
+        pool.call("UpdateCIMDPolicy", UserPoolId=pool.id, CIMDPolicyId=policy, ClientId=client,
+                  URLPatterns=[f"{metadata_site.base}/*"])
+
+    assign(other)
+    assert pool.refresh(url, token) == (400, {"error": "invalid_grant"})
+    assert pool.revoke(url, token) == 401
+    assign(pool.client)
+    status, tokens = pool.refresh(url, token)
+    assert status == 200
+
+    pool.call("DeleteCIMDPolicy", UserPoolId=pool.id, CIMDPolicyId=policy)
+    assert pool.refresh(url, tokens["refresh_token"]) == (400, {"error": "invalid_client"})
+    assert pool.revoke(url, tokens["refresh_token"]) == 401
+    assert pool.authorize(url)[0] == "error: invalid_request"
+
+
+def test_cimd_token_request_mismatches(monkeypatch, metadata_site):
+    """Another client, redirect URI or verifier spends the code; a request that names no client leaves it."""
+    pool = _CimdPool(monkeypatch)
+    pool.policy(f"{metadata_site.base}/*")
+    url, second = metadata_site.url("/client.json"), metadata_site.url("/second.json")
+    mismatch = {"error": "unauthorized_client", "error_description": "invalid_client"}
+    for change, answer in (
+        ({"client_id": pool.client}, mismatch), ({"client_id": second}, mismatch),
+        ({"redirect_uri": "http://localhost/callback"},
+         {"error": "unauthorized_client", "error_description": "invalid_redirect"}),
+        ({"code_verifier": "x" * 43}, {"error": "invalid_request"}),
+        ({"code_verifier": None}, {"error": "invalid_request", "error_description": "invalid_code_verifier"}),
+    ):
+        form = pool.code(url)
+        assert pool.token({**form, **change}) == (400, answer), change
+        assert pool.token(form) == (400, {"error": "invalid_grant"}), change
+
+    form = pool.code(url)
+    for change in ({"client_id": None}, {"client_id": "https://no.example.com/a.json"}, {"client_secret": "x"}):
+        assert pool.token({**form, **change}) == (400, {"error": "invalid_client"}), change
+    basic = base64.b64encode(f"{urllib.parse.quote(url, safe='')}:".encode()).decode()
+    assert pool.token({**form, "client_id": None}, authorization=f"Basic {basic}") == (400, {"error": "invalid_client"})
+    assert pool.token({**form, "redirect_uri": None}) == (
+        400, {"error": "invalid_request", "error_description": "invalid_redirect"})
+    assert pool.token(form)[0] == 200
+    assert pool.token({"grant_type": "client_credentials", "client_id": url}) == (400, {"error": "unauthorized_client"})
+
+
+def test_cimd_authorize_errors(monkeypatch, metadata_site):
+    pool = _CimdPool(monkeypatch)
+    pool.policy(f"{metadata_site.base}/*")
+    no_flow = pool.add_client(AllowedOAuthFlowsUserPoolClient=False, AllowedOAuthFlows=[], AllowedOAuthScopes=[],
+                              CallbackURLs=[])
+    pool.policy(f"{metadata_site.base}/noflow/*", client=no_flow)
+    url = metadata_site.url("/client.json")
+    for extra, outcome in (
+        ({}, "sign-in"), ({"code_challenge": None, "code_challenge_method": None}, "sign-in"),
+        ({"redirect_uri": "http://127.0.0.1:9/callback"}, "sign-in"),
+        ({"redirect_uri": "http://localhost:8765/other"}, "error: redirect_mismatch"),
+        ({"redirect_uri": "https://localhost:8765/callback"}, "error: redirect_mismatch"),
+        ({"redirect_uri": "https://app.example.com:8443/cb"}, "error: redirect_mismatch"),
+        ({"redirect_uri": "https://base.example.com/cb"}, "error: redirect_mismatch"),
+        ({"redirect_uri": None}, "error: redirect_mismatch"),
+        ({"response_type": None}, "error: Required parameters missing"),
+        ({"response_type": "token"}, "error: unauthorized_client"),
+        ({"response_type": "zzz"}, "error: invalid_request"),
+        ({"scope": "openid phone"}, f"{_CIMD_CALLBACK}?error_description=invalid_scope&state=st&error=invalid_scope"),
+        ({"code_challenge_method": "plain"},
+         f"{_CIMD_CALLBACK}?error_description=unsupported_code_challenge_method&state=st&error=invalid_request"),
+        ({"code_challenge_method": None},
+         f"{_CIMD_CALLBACK}?error_description=missing_required_code_challenge_parameter&state=st&error=invalid_request"),
+    ):
+        assert pool.authorize(url, **extra)[0] == outcome, extra
+    assert pool.authorize(metadata_site.url("/noflow/a.json"))[0] == (
+        f"{_CIMD_CALLBACK}?error_description=unauthorized_client&state=st&error=invalid_request")
+
+
+def test_cimd_address_is_matched_to_a_policy_before_anything_is_fetched(monkeypatch, metadata_site):
+    pool = _CimdPool(monkeypatch)
+    pool.policy(f"{metadata_site.base}/a/*")
+    for path in ("/b/client.json", "/A/client.json", "/a/", "/a//client.json", "/a/../b/client.json",
+                 "/a/%63lient.json", "/a/client.json?x=1", "/a/client.json#x"):
+        address = metadata_site.url(path)
+        assert pool.authorize(address)[0] == "error: invalid_request", path
+        assert pool.refresh(address, "x") == (400, {"error": "invalid_client"}), path
+    assert pool.authorize(metadata_site.url("/a/client.json").replace("https:", "http:"))[0] == "error: invalid_request"
+    assert metadata_site.fetched == []
+    assert pool.authorize(metadata_site.url("/a/b/client.json"))[0] == "sign-in"
+
+
+@pytest.mark.parametrize("closer, wider, path", [
+    ("{site}/q/ok.json", "{site}/q/*", "/q/ok.json"),
+    ("{site}/q/*", "{wild}/q/ok.json", "/q/ok.json"),
+    ("{site}/q/a/*", "{site}/q/*", "/q/a/ok.json"),
+    ("{site}/q/*/ok.json", "{site}/q/*", "/q/a/ok.json"),
+    ("{site}/q/a/*", "{site}/q/*/b/c/ok.json", "/q/a/b/c/ok.json"),
+    ("{wild}/q/ok.json", "{wider}/q/ok.json", "/q/ok.json"),
+    ("{wild}/q/ok.json", "{middle}/q/ok.json", "/q/ok.json"),
+])
+def test_cimd_closest_policy_wins(monkeypatch, metadata_site, closer, wider, path):
+    pool = _CimdPool(monkeypatch)
+    port = metadata_site.base.rsplit(":", 1)[1]
+    names = {"site": metadata_site.base, "wild": f"https://*.example.com:{port}", "wider": f"https://*.com:{port}",
+             "middle": f"https://docs.*.com:{port}"}
+    url = metadata_site.url(path)
+    openid_only = pool.add_client(AllowedOAuthScopes=["openid"])
+    for policies in ([(closer, pool.client), (wider, openid_only)], [(wider, openid_only), (closer, pool.client)]):
+        ids = [pool.policy(pattern.format(**names), client=client) for pattern, client in policies]
+        assert pool.authorize(url, scope="openid email")[0] == "sign-in"
+        for policy_id in ids:
+            pool.call("DeleteCIMDPolicy", UserPoolId=pool.id, CIMDPolicyId=policy_id)
+
+
+@pytest.mark.parametrize("changes, outcome", [
+    ({"client_name": ..., "response_types": ..., "scope": 5}, "sign-in"),
+    ({"client_id": ...}, "error: invalid_request"),
+    ({"client_id": "https://other.example.com/x.json"}, "error: invalid_request"),
+    ({"redirect_uris": ...}, "error: invalid_request"), ({"redirect_uris": []}, "error: invalid_request"),
+    ({"redirect_uris": _CIMD_CALLBACK}, "error: invalid_request"),
+    ({"token_endpoint_auth_method": ...}, "error: invalid_request"),
+    ({"token_endpoint_auth_method": "private_key_jwt"}, "error: invalid_request"),
+    ({"client_secret": "x"}, "error: invalid_request"), ({"response_types": "code"}, "error: invalid_request"),
+    ({"grant_types": "authorization_code"}, "error: invalid_request"),
+    ({"grant_types": ["refresh_token"]}, "error: unauthorized_client"),
+    ({"grant_types": ["implicit"]}, "error: unauthorized_client"),
+])
+def test_cimd_document_members(monkeypatch, metadata_site, changes, outcome):
+    pool = _CimdPool(monkeypatch)
+    pool.policy(f"{metadata_site.base}/*")
+    assert pool.authorize(metadata_site.url("/client.json", **changes))[0] == outcome
+
+
+@pytest.mark.parametrize("uri, accepted", [
+    ("com.example.app:/cb", True), ("com.example.app://cb", True), ("http://[::1]:3000/cb", True),
+    ("http://localhost:3000/callback", True), ("https://app.example.com/cb?a=b", True), ("HTTPS://app.example.com/cb", True),
+    ("http://app.example.com/cb", False), ("http://127.0.0.2/cb", False), ("http://localhost.example.com/cb", False),
+    ("https://app.example.com/cb#x", False), ("https://u:p@app.example.com/cb", False), ("myapp://cb", False),
+    ("javascript:a@example.com", False), ("data:text/html,x", False), ("file:///etc/x", False),
+    ("vbscript://x/y", False), ("notauri", False), (5, False), (None, False),
+])
+def test_cimd_document_redirect_uris(monkeypatch, metadata_site, uri, accepted):
+    pool = _CimdPool(monkeypatch)
+    pool.policy(f"{metadata_site.base}/*")
+    url = metadata_site.url("/client.json", redirect_uris=[uri, _CIMD_CALLBACK])
+    assert pool.authorize(url)[0] == ("sign-in" if accepted else "error: invalid_request")
+
+
+@pytest.mark.parametrize("grants, refreshes", [
+    (["authorization_code", "refresh_token", "urn:ietf:params:oauth:grant-type:jwt-bearer"], True),
+    (["authorization_code"], False), ([], False), (..., False), (["client_credentials"], False),
+])
+def test_cimd_document_without_the_refresh_grant_gets_no_refresh_token(monkeypatch, metadata_site, grants, refreshes):
+    pool = _CimdPool(monkeypatch)
+    pool.policy(f"{metadata_site.base}/*")
+    assert ("refresh_token" in pool.sign_in(metadata_site.url("/client.json", grant_types=grants))) is refreshes
+
+
+@pytest.mark.parametrize("answer, accepted", [
+    ({"pad": 5120}, True), ({"pad": 5121}, False), ({"status": 201}, False), ({"status": 404}, False),
+    ({"status": 302, "Location": "/client.json"}, False), ({"X-Delay": "1.5"}, False), ({"body": "<html>"}, False),
+    ({"X-Delay": "0.3", "X-Pieces": "2"}, True), ({"X-Delay": "0.8", "X-Pieces": "3"}, False),
+    ({"body": "[]"}, False), ({"Content-Type": "text/plain"}, False), ({"Content-Type": "text/json"}, False),
+    ({"Content-Type": "application/json; charset=utf-8"}, True), ({"Content-Type": "image/foo+json"}, True),
+])
+def test_cimd_document_responses(monkeypatch, metadata_site, answer, accepted):
+    pool = _CimdPool(monkeypatch)
+    policy = pool.policy(f"{metadata_site.base}/*")
+    metadata_site.url("/client.json")
+    url = metadata_site.url("/tested.json", pad="")
+    status, body = answer.pop("status", 200), metadata_site.answers["/tested.json"][2].decode()
+    if "pad" in answer:
+        body = body.replace('"pad": ""', f'"pad": "{"x" * (answer.pop("pad") - len(body))}"')
+    metadata_site.answer("/tested.json", answer.pop("body", body), status, **answer)
+    assert pool.authorize(url)[0] == ("sign-in" if accepted else "error: invalid_request")
+    # One request, no redirect followed, and only a valid document is cached.
+    assert metadata_site.fetched[0] == "/tested.json" and "/client.json" not in metadata_site.fetched
+    assert list(pool.cached(policy)) == ([url] if accepted else [])
+
+
+def test_cimd_document_cache(monkeypatch, metadata_site):
+    pool = _CimdPool(monkeypatch)
+    policy = pool.policy(f"{metadata_site.base}/*", CacheDuration=200000)
+    now = int(time.time())
+    for header, seconds in ((None, 200000), ("public, max-age=90000", 90000), ("max-age=60", 200000),
+                            ("max-age=31536000", 31536000), ("max-age=31536001", 200000), ("no-store", 200000),
+                            ("max-age=100000, s-maxage=300000", 100000)):
+        url = metadata_site.url("/client.json")
+        if header:
+            metadata_site.answer("/client.json", metadata_site.answers["/client.json"][2].decode(),
+                                 **{"Cache-Control": header})
+        assert pool.authorize(url)[0] == "sign-in"
+        assert 0 <= pool.cached(policy)[url] - now - seconds < 30, header
+        state = {"UserPoolId": pool.id, "CIMDPolicyId": policy, "URL": url}
+        pool.call("UpdateClientMetadataURLState", **state, Action="INVALIDATE")
+        assert pool.cached(policy) == {}
+
+    assert pool.call("UpdateClientMetadataURLState", **state, Action="REFRESH") == (
+        "CachedCIMDURLDoesNotExistException", f"URL {url} is not cached for user pool {pool.id}.")
+    assert pool.authorize(url)[0] == "sign-in"
+    metadata_site.answer("/client.json", "", 500)
+    # The cached document serves on, also after a refresh that fails.
+    assert pool.call("UpdateClientMetadataURLState", **state, Action="REFRESH") == (
+        "InvalidParameterException", f"Unable to retrieve a valid client metadata document from {url}")
+    assert pool.authorize(url)[0] == "sign-in"
+    pool.call("UpdateClientMetadataURLState", **state, Action="INVALIDATE")
+    assert pool.authorize(url)[0] == "error: invalid_request"
+    assert pool.call("UpdateClientMetadataURLState", **{**state, "URL": "https://zz.example.com/a.json"},
+                     Action="REFRESH") == ("ResourceNotFoundException", (
+                         f"CIMD policy {policy} does not exist in user pool {pool.id}, "
+                         "or URL https://zz.example.com/a.json matches no CIMD policy in it."))
+
+
+def test_cimd_policy_fetches_the_documents_it_names_and_survives_unreachable_ones(monkeypatch, metadata_site):
+    pool = _CimdPool(monkeypatch)
+    url = metadata_site.url("/client.json")
+    policy = pool.policy("https://unreachable.example.com/a.json", url, f"{metadata_site.base}/other/*")
+    deadline = time.time() + 10
+    while not pool.cached(policy) and time.time() < deadline:
+        time.sleep(0.05)
+    assert list(pool.cached(policy)) == [url]
+    assert pool.authorize("https://unreachable.example.com/a.json")[0] == "error: invalid_request"
+    assert pool.authorize(url)[0] == "sign-in"
+    assert metadata_site.fetched == ["/client.json"]
+
+
+def test_cimd_pool_is_the_one_whose_domain_is_asked(monkeypatch, metadata_site):
+    """Two pools may accept the same address; the domain in the request says which signs in."""
+    first = _CimdPool(monkeypatch)
+    url = metadata_site.url("/client.json")
+    first.policy(url)
+    second = _CimdPool.__new__(_CimdPool)
+    second.mod, second.call = first.mod, first.call
+    second.id = second.call("CreateUserPool", PoolName="second")["UserPool"]["Id"]
+    second.call("CreateUserPoolDomain", UserPoolId=second.id, Domain="cimd-second", ManagedLoginVersion=2)
+    second.client = second.add_client(AllowedOAuthScopes=["openid"])
+    second.policy(f"{metadata_site.base}/*")
+    assert first.authorize(url, scope="openid email")[0] == "sign-in"
+    assert "error=invalid_scope" in first.authorize(
+        url, scope="openid email", host="cimd-second.auth.us-east-1.amazoncognito.com")[0]
+    assert _decode_jwt_claims(first.sign_in(url)["access_token"])["iss"].endswith(first.id)
+    # The same prefix in another region names neither pool, so the closest match signs in.
+    assert first.authorize(url, scope="openid email", host="cimd-second.auth.eu-west-1.amazoncognito.com")[0] == "sign-in"
+
+
+def test_cimd_federated_sign_in_and_logout(monkeypatch, metadata_site):
+    pool = _CimdPool(monkeypatch)
+    pool.call("CreateIdentityProvider", UserPoolId=pool.id, ProviderName="Idp", ProviderType="OIDC", ProviderDetails={
+        "client_id": "x", "client_secret": "y", "oidc_issuer": "https://idp.example.com", "authorize_scopes": "openid",
+        "attributes_request_method": "GET", "authorize_url": "https://idp.example.com/authorize",
+        "token_url": "https://idp.example.com/token", "attributes_url": "https://idp.example.com/userinfo",
+        "jwks_uri": "https://idp.example.com/jwks"})
+    pool.policy(f"{metadata_site.base}/*", client=pool.add_client(SupportedIdentityProviders=["Idp"]))
+    url = metadata_site.url("/client.json")
+    assert pool.authorize(url)[0].startswith("https://idp.example.com/authorize?")
+    assert pool.authorize(url, redirect_uri="https://bad.example.com/x")[0] == "error: redirect_mismatch"
+
+    # A logout_uri is not followed for these clients: AWS redirects to its own /login with the query as sent.
+    status, headers, _ = pool.mod.handle_logout("GET", "/logout", {"host": pool.host}, {
+        "client_id": url, "logout_uri": "https://base.example.com/out"})
+    assert (status, headers["Location"]) == (302, f"/login?client_id={url}&logout_uri=https://base.example.com/out")
+    assert "Set-Cookie" not in headers
+    _, headers, _ = pool.mod.handle_logout("GET", "/logout", {"host": pool.host, "cookie": "cognito=x"}, {"client_id": url})
+    assert headers["Set-Cookie"].startswith('cognito="";')
+
+
+def test_cimd_logout_ends_the_session_beside_an_unparsable_cookie(monkeypatch, metadata_site):
+    pool = _CimdPool(monkeypatch)
+    pool.policy(f"{metadata_site.base}/*")
+    url = metadata_site.url("/client.json")
+    pool.authorize(url)
+    _, headers, _ = pool.mod.handle_login_submit("POST", "/login", {"host": pool.host}, _urlencode(
+        {**pool.query, "username": "alice", "password": "Passw0rd!"}).encode(), {})
+    cookie = 'prefs={"a":1}; cognito=stale; ' + headers["Set-Cookie"].split(";")[0]
+
+    def authorize():
+        return pool.mod.handle_oauth2_authorize("GET", "/oauth2/authorize", {"host": pool.host, "cookie": cookie}, pool.query)[0]
+
+    assert authorize() == 302
+    _, headers, _ = pool.mod.handle_logout("GET", "/logout", {"host": pool.host, "cookie": cookie}, {"client_id": url})
+    assert headers["Set-Cookie"].startswith('cognito="";')
+    assert authorize() == 200
+
+
+def test_cimd_code_is_bound_to_the_app_client(monkeypatch, metadata_site):
+    """A code got before the policy moved to another app client is refused, also once it moved back."""
+    pool = _CimdPool(monkeypatch)
+    policy = pool.policy(f"{metadata_site.base}/*")
+    form = pool.code(metadata_site.url("/client.json"))
+    for client, answer in ((pool.add_client(), {"error": "unauthorized_client", "error_description": "invalid_client"}),
+                           (pool.client, {"error": "invalid_grant"})):
+        pool.call("UpdateCIMDPolicy", UserPoolId=pool.id, CIMDPolicyId=policy, ClientId=client,
+                  URLPatterns=[f"{metadata_site.base}/*"])
+        assert pool.token(form) == (400, answer)
+
+
+def test_cimd_federated_tokens(monkeypatch, metadata_site):
+    """A sign-in through an external provider keeps the PKCE challenge, and its tokens refresh in their own pool
+    where another accepts the same address."""
+    pool = _CimdPool(monkeypatch)
+    pool.call("CreateIdentityProvider", UserPoolId=pool.id, ProviderName="Saml", ProviderType="SAML",
+              ProviderDetails={"IDPSSOEndpoint": "https://idp.example.com/sso", "MetadataURL": "https://idp.example.com/m"},
+              AttributeMapping={"email": "email"})
+    pool.policy(f"{metadata_site.base}/*", client=pool.add_client(SupportedIdentityProviders=["Saml"]))
+    url = metadata_site.url("/client.json")
+    rival = pool.call("CreateUserPool", PoolName="rival")["UserPool"]["Id"]
+    rival_client = pool.call("CreateUserPoolClient", UserPoolId=rival, ClientName="app")["UserPoolClient"]["ClientId"]
+    pool.call("CreateCIMDPolicy", UserPoolId=rival, ClientId=rival_client, PolicyName="p", URLPatterns=[url])
+
+    def code():
+        location, verifier = pool.authorize(url)
+        relay = _parse_qs(urlparse(location).query)["RelayState"][0]
+        _, headers, _ = pool.mod._saml2_idp_response(_urlencode({
+            "RelayState": relay, "SAMLResponse": _build_mock_saml_response("bob@example.com", {})}).encode(), {})
+        return {"grant_type": "authorization_code", "client_id": url, "redirect_uri": _CIMD_CALLBACK,
+                "code": _parse_qs(urlparse(headers["Location"]).query)["code"][0], "code_verifier": verifier}
+
+    assert pool.token({**code(), "code_verifier": None}) == (
+        400, {"error": "invalid_request", "error_description": "invalid_code_verifier"})
+    assert pool.token({**code(), "code_verifier": "x" * 43}) == (400, {"error": "invalid_request"})
+    status, tokens = pool.token(code())
+    assert status == 200
+    pool.host = "localhost:4566"
+    for _ in range(2):
+        status, tokens = pool.refresh(url, tokens["refresh_token"])
+        assert (status, tokens.get("expires_in")) == (200, 300)
+        assert _decode_jwt_claims(tokens["access_token"])["iss"].endswith(pool.id)
+
+
+def test_cimd_pool_with_a_deleted_app_client_gives_way(monkeypatch, metadata_site):
+    pool = _CimdPool(monkeypatch)
+    url = metadata_site.url("/client.json")
+    orphan = pool.call("CreateUserPool", PoolName="orphan")["UserPool"]["Id"]
+    gone = pool.call("CreateUserPoolClient", UserPoolId=orphan, ClientName="app")["UserPoolClient"]["ClientId"]
+    pool.call("CreateCIMDPolicy", UserPoolId=orphan, ClientId=gone, PolicyName="p", URLPatterns=[url])
+    pool.call("DeleteUserPoolClient", UserPoolId=orphan, ClientId=gone)
+    pool.policy(f"{metadata_site.base}/*")
+    assert pool.authorize(url, host="localhost:4566")[0] == "sign-in"
+
+
+def test_oauth2_refresh_checks_the_secret_of_another_pools_client(monkeypatch):
+    """A refresh token sent with a confidential client of another pool and a wrong secret is refused."""
+    pool = _CimdPool(monkeypatch)
+    token = pool.sign_in(pool.client, redirect_uri="https://base.example.com/cb")["refresh_token"]
+    other = pool.call("CreateUserPool", PoolName="other")["UserPool"]["Id"]
+    secret = pool.call("CreateUserPoolClient", UserPoolId=other, ClientName="app",
+                       GenerateSecret=True)["UserPoolClient"]["ClientId"]
+    assert pool.refresh(secret, token, client_secret="wrong")[1]["error"] == "invalid_client"
+
+
+def test_cimd_user_info_refuses_the_access_token(monkeypatch, metadata_site):
+    """AWS refuses the token at /oauth2/userInfo, where a plain client's is answered."""
+    pool = _CimdPool(monkeypatch)
+    pool.policy(f"{metadata_site.base}/*")
+    token = pool.sign_in(metadata_site.url("/client.json"))["access_token"]
+    status, _, body = pool.mod.handle_oauth2_userinfo("GET", "/oauth2/userInfo", {"authorization": f"Bearer {token}"}, b"", {})
+    assert (status, json.loads(body)) == (
+        401, {"error": "invalid_token", "error_description": "Access token format is not valid"})
+
+
+@pytest.mark.parametrize("value, message", [
+    ("86400", "STRING_VALUE can not be converted to an Integer"),
+    (True, "TRUE_VALUE can not be converted to an Integer"),
+])
+def test_cimd_policy_cache_duration_of_the_wrong_type(monkeypatch, value, message):
+    pool = _CimdPool(monkeypatch)
+    assert pool.call("CreateCIMDPolicy", UserPoolId=pool.id, ClientId=pool.client, PolicyName="p",
+                     URLPatterns=["https://x.example.com/a.json"], CacheDuration=value) == (
+                         "SerializationException", message)
+
+
+def test_cimd_state_survives_a_restart(_enable_persistence, monkeypatch, metadata_site):
+    pool = _CimdPool(monkeypatch)
+    pool.policy(f"{metadata_site.base}/*")
+    url = metadata_site.url("/client.json")
+    token = pool.sign_in(url)["refresh_token"]
+    _cognito_round_trip(pool.mod)
+    metadata_site.answers.clear()
+    assert pool.refresh(url, token)[0] == 200
+
+
+def test_cimd_classic_hosted_ui_refuses_the_address(monkeypatch, metadata_site):
+    """A classic hosted UI domain refuses a metadata address (eu-north-1, 2026-12-29)."""
+    pool = _CimdPool(monkeypatch)
+    pool.call("UpdateUserPoolDomain", UserPoolId=pool.id, Domain=pool.domain, ManagedLoginVersion=1)
+    pool.policy(f"{metadata_site.base}/*")
+    assert pool.authorize(metadata_site.url("/client.json"))[0] == "error: invalid_request"
+    assert pool.authorize(pool.client, redirect_uri="https://base.example.com/cb")[0] == "sign-in"
+
+
+def test_cimd_document_is_fetched_as_idp_config(monkeypatch, metadata_site):
+    """AWS fetches the document with the User-Agent Amazon/IdPConfig (eu-north-1, 2026-12-29)."""
+    agents = []
+    real = urllib.request.Request
+
+    def request(url, *args, headers=None, **kwargs):
+        agents.append((headers or {}).get("User-Agent"))
+        return real(url, *args, headers=headers or {}, **kwargs)
+
+    pool = _CimdPool(monkeypatch)
+    pool.policy(f"{metadata_site.base}/*")
+    monkeypatch.setattr(urllib.request, "Request", request)
+    assert pool.authorize(metadata_site.url("/client.json"))[0] == "sign-in"
+    assert agents == ["Amazon/IdPConfig"]
+
+
+def test_cimd_error_and_login_pages_on_the_server():
+    """/error and /login answer on the gateway for a client_id, and stay S3 paths without one."""
+    status, _, body = _get(f"{ENDPOINT}/error?error=redirect_mismatch&client_id=https%3A%2F%2Fx.example.com%2Fa.json")
+    assert status == 400 and "redirect_mismatch" in body.decode()
+    status, headers, _ = _get(f"{ENDPOINT}/login?client_id=https://x.example.com/a.json&response_type=code",
+                              follow_redirects=False)
+    assert (status, headers["location"]) == (
+        302, "/error?error=invalid_request&client_id=https%3A%2F%2Fx.example.com%2Fa.json")
+    assert b"An error was encountered" not in _get(f"{ENDPOINT}/error")[2]
+
+
+# ---------------------------------------------------------------------------
+# Tests — USER_AUTH through the user pools API (us-east-1, 2026-12-28 and 2026-12-29)
+# ---------------------------------------------------------------------------
+
+_USER_AUTH_PASSWORD = "Correct1!"
+
+
+class _UserAuthPool:
+    def __init__(self, cognito_idp, users=("alice",), **pool_options):
+        self.idp = cognito_idp
+        self.id = cognito_idp.create_user_pool(PoolName="user-auth", **pool_options)["UserPool"]["Id"]
+        self.client = self.add_client()
+        for name in users:
+            self.add_user(name)
+
+    def add_client(self, flows=("ALLOW_USER_AUTH", "ALLOW_USER_PASSWORD_AUTH", "ALLOW_REFRESH_TOKEN_AUTH"), **options):
+        return self.idp.create_user_pool_client(
+            UserPoolId=self.id, ClientName="app", ExplicitAuthFlows=list(flows), **options)["UserPoolClient"]["ClientId"]
+
+    def add_user(self, name, permanent=True):
+        self.idp.admin_create_user(UserPoolId=self.id, Username=name, MessageAction="SUPPRESS", TemporaryPassword=_USER_AUTH_PASSWORD)
+        if permanent:
+            self.idp.admin_set_user_password(UserPoolId=self.id, Username=name, Password=_USER_AUTH_PASSWORD, Permanent=True)
+
+    def start(self, username="alice", client=None, **params):
+        return {"ClientId": client or self.client, "AuthFlow": "USER_AUTH",
+                "AuthParameters": {"USERNAME": username, **params}}
+
+    def initiate(self, *args, **params):
+        return self.idp.initiate_auth(**self.start(*args, **params))
+
+    def answer(self, session, username="alice", client=None, challenge="SELECT_CHALLENGE", **responses):
+        return {"ClientId": client or self.client, "ChallengeName": challenge, "Session": session,
+                "ChallengeResponses": {"USERNAME": username, **responses}}
+
+    def respond(self, session, **kwargs):
+        return self.idp.respond_to_auth_challenge(**self.answer(session, **kwargs))
+
+
+@pytest.fixture
+def user_auth_pool(cognito_idp):
+    made = []
+
+    def make(**kwargs):
+        made.append(_UserAuthPool(cognito_idp, **kwargs))
+        return made[-1]
+
+    yield make
+    for p in made:
+        cognito_idp.delete_user_pool(UserPoolId=p.id)
+
+
+def test_user_auth_select_password(user_auth_pool):
+    p = user_auth_pool()
+    started = p.initiate()
+    assert started["ChallengeName"] == "SELECT_CHALLENGE"
+    assert started["ChallengeParameters"] == {}
+    assert started["AvailableChallenges"] == ["PASSWORD_SRP", "PASSWORD"]
+    assert "AccessToken" in p.respond(started["Session"], ANSWER="PASSWORD", PASSWORD=_USER_AUTH_PASSWORD)["AuthenticationResult"]
+
+
+def test_user_auth_admin_calls(user_auth_pool):
+    p = user_auth_pool()
+    started = p.idp.admin_initiate_auth(UserPoolId=p.id, **p.start())
+    assert started["AvailableChallenges"] == ["PASSWORD_SRP", "PASSWORD"]
+    done = p.idp.admin_respond_to_auth_challenge(
+        UserPoolId=p.id, **p.answer(started["Session"], ANSWER="PASSWORD", PASSWORD=_USER_AUTH_PASSWORD))
+    assert "AccessToken" in done["AuthenticationResult"]
+
+
+def test_user_auth_preferred_password(user_auth_pool):
+    p = user_auth_pool()
+    assert "AccessToken" in p.initiate(PREFERRED_CHALLENGE="PASSWORD", PASSWORD=_USER_AUTH_PASSWORD)["AuthenticationResult"]
+    assert _error(p.initiate, PREFERRED_CHALLENGE="PASSWORD") == (
+        "InvalidParameterException", "Missing required parameter PASSWORD")
+    assert _error(p.initiate, PREFERRED_CHALLENGE="PASSWORD", PASSWORD="Wrong1!x") == (
+        "NotAuthorizedException", "Incorrect username or password.")
+    assert _error(p.initiate, PREFERRED_CHALLENGE="NOPE") == (
+        "InvalidParameterException", "The preferred challenge must be one of the supported challenges. "
+        "[PASSWORD, PASSWORD_SRP, SMS_OTP, EMAIL_OTP, WEB_AUTHN]")
+    # A supported challenge the user cannot take falls back to the choice.
+    assert p.initiate(PREFERRED_CHALLENGE="EMAIL_OTP")["ChallengeName"] == "SELECT_CHALLENGE"
+
+
+@pytest.mark.parametrize("preferred,with_session", [(True, True), (True, False), (False, True)])
+def test_user_auth_password_srp(user_auth_pool, preferred, with_session):
+    p = user_auth_pool()
+    a, big_a = _srp_a()
+    srp_a = format(big_a, "x")
+    if preferred:
+        started = p.initiate(PREFERRED_CHALLENGE="PASSWORD_SRP", SRP_A=srp_a)
+    else:
+        started = p.respond(p.initiate()["Session"], ANSWER="PASSWORD_SRP", SRP_A=srp_a)
+    assert started["ChallengeName"] == "PASSWORD_VERIFIER"
+    request = _srp_answer(p.id, p.client, started, a, big_a, _USER_AUTH_PASSWORD)
+    if with_session:
+        request["Session"] = started["Session"]
+    assert "AccessToken" in p.idp.respond_to_auth_challenge(**request)["AuthenticationResult"]
+
+
+def test_user_auth_srp_a_is_validated(user_auth_pool):
+    p = user_auth_pool()
+    missing = ("InvalidParameterException", "Missing required parameter SRP_A")
+    assert _error(p.initiate, PREFERRED_CHALLENGE="PASSWORD_SRP") == missing
+    assert _error(p.respond, session=p.initiate()["Session"], ANSWER="PASSWORD_SRP") == missing
+    assert "Value 'zz' at 'sRPA'" in _error(p.initiate, PREFERRED_CHALLENGE="PASSWORD_SRP", SRP_A="zz")[1]
+
+
+def test_user_auth_session_is_spent_by_an_accepted_choice(user_auth_pool):
+    p = user_auth_pool()
+    session = p.initiate()["Session"]
+    unavailable = ("InvalidParameterException", "The selected challenge is not available.")
+    spent = ("NotAuthorizedException", "Invalid session for the user, session can only be used once.")
+    assert _error(p.respond, session=session) == ("InvalidParameterException", "Missing required parameter ANSWER")
+    assert _error(p.respond, session=session, ANSWER="SMS_OTP") == unavailable
+    assert _error(p.respond, session=session, ANSWER="PASSWORD", PASSWORD="Wrong1!x") == (
+        "NotAuthorizedException", "Incorrect username or password.")
+    assert _error(p.respond, session=session, ANSWER="PASSWORD", PASSWORD=_USER_AUTH_PASSWORD) == spent
+
+
+def test_user_auth_session_expires(monkeypatch):
+    mod, call = _idp_in_process(monkeypatch, auth=False)
+    pid, _, _ = _password_client_with_users(call, "alice")
+    cid = call("CreateUserPoolClient", UserPoolId=pid, ClientName="choice",
+               ExplicitAuthFlows=["ALLOW_USER_AUTH"])["UserPoolClient"]["ClientId"]
+    session = call("InitiateAuth", ClientId=cid, AuthFlow="USER_AUTH", AuthParameters={"USERNAME": "alice"})["Session"]
+    mod._challenge_sessions[session]["expires_at"] = 0
+    assert call("RespondToAuthChallenge", ClientId=cid, ChallengeName="SELECT_CHALLENGE", Session=session,
+                ChallengeResponses={"USERNAME": "alice", "ANSWER": "PASSWORD", "PASSWORD": "Passw0rd!"}) == (
+        "NotAuthorizedException", "Invalid session for the user, session is expired.")
+
+
+def test_user_auth_session_belongs_to_one_user_and_client(user_auth_pool):
+    p = user_auth_pool(users=("alice", "bob"))
+    mismatch = ("CodeMismatchException", "Invalid code or auth state for the user.")
+    session = p.initiate()["Session"]
+    choice = {"ANSWER": "PASSWORD", "PASSWORD": _USER_AUTH_PASSWORD}
+    assert _error(p.respond, session=session, username="bob", **choice) == mismatch
+    assert _error(p.respond, session=session, client=p.add_client(), **choice) == mismatch
+    assert _error(p.respond, session="x" * 40, **choice) == ("CodeMismatchException", "Invalid code/session provided")
+    request = p.answer(session, **choice)
+    del request["Session"]
+    assert _error(p.idp.respond_to_auth_challenge, **request) == (
+        "InvalidParameterException", "Missing required parameter Session")
+    # It cannot be redeemed as a custom challenge either (eu-north-1 capture).
+    assert _error(p.respond, session=session, challenge="CUSTOM_CHALLENGE", ANSWER="x") == (
+        "NotAuthorizedException", "Invalid session for the user.")
+
+
+def test_user_auth_accepts_an_alias_and_the_username_it_resolves_to(user_auth_pool):
+    p = user_auth_pool(users=(), UsernameAttributes=["email"])
+    p.add_user("kim@example.com")
+    username = p.idp.admin_get_user(UserPoolId=p.id, Username="kim@example.com")["Username"]
+    for name in ("kim@example.com", username):
+        session = p.initiate("kim@example.com")["Session"]
+        assert "AuthenticationResult" in p.respond(session, username=name, ANSWER="PASSWORD", PASSWORD=_USER_AUTH_PASSWORD)
+
+
+def test_user_auth_request_errors(user_auth_pool):
+    p = user_auth_pool(users=("alice", "off"))
+    refused = ("InvalidParameterException", "USER_AUTH flow not enabled for this client")
+    assert _error(p.initiate, client=p.add_client(["ALLOW_USER_PASSWORD_AUTH"])) == refused
+    assert _error(p.initiate, client=p.add_client([])) == refused
+    assert _error(p.idp.admin_initiate_auth, UserPoolId=p.id, **p.start(client=p.add_client([]))) == refused
+    assert _error(p.idp.initiate_auth, ClientId=p.client, AuthFlow="USER_AUTH", AuthParameters={}) == (
+        "InvalidParameterException", "Missing required parameter auth parameters.")
+    assert _error(p.idp.initiate_auth, ClientId=p.client, AuthFlow="USER_AUTH",
+                  AuthParameters={"PREFERRED_CHALLENGE": "PASSWORD"}) == (
+        "InvalidParameterException", "Missing required parameter USERNAME")
+    assert _error(p.initiate, username="ghost") == ("UserNotFoundException", "User does not exist.")
+    session = p.initiate("off")["Session"]
+    p.idp.admin_disable_user(UserPoolId=p.id, Username="off")
+    disabled = ("NotAuthorizedException", "User is disabled.")
+    assert _error(p.initiate, username="off") == disabled
+    assert _error(p.respond, session=session, username="off", ANSWER="PASSWORD", PASSWORD=_USER_AUTH_PASSWORD) == disabled
+    p.idp.sign_up(ClientId=p.client, Username="new", Password=_USER_AUTH_PASSWORD)
+    unconfirmed = ("UserNotConfirmedException", "User is not confirmed.")
+    assert _error(p.initiate, username="new") == unconfirmed
+    # A client that hides users offers the choice, and refuses only the password (eu-north-1 capture).
+    hiding = p.add_client(PreventUserExistenceErrors="ENABLED")
+    assert p.initiate("new", client=hiding)["AvailableChallenges"] == ["PASSWORD_SRP", "PASSWORD"]
+    assert _error(p.initiate, username="new", client=hiding, PREFERRED_CHALLENGE="PASSWORD",
+                  PASSWORD=_USER_AUTH_PASSWORD) == unconfirmed
+
+
+def test_user_auth_hides_unknown_users(user_auth_pool):
+    p = user_auth_pool()
+    hiding = p.add_client(PreventUserExistenceErrors="ENABLED")
+    known, unknown = p.initiate(client=hiding), p.initiate("ghost", client=hiding)
+    assert unknown["ChallengeName"] == known["ChallengeName"]
+    assert unknown["AvailableChallenges"] == known["AvailableChallenges"]
+    wrong = ("NotAuthorizedException", "Incorrect username or password.")
+    assert _error(p.respond, session=unknown["Session"], username="ghost", client=hiding,
+                  ANSWER="PASSWORD", PASSWORD=_USER_AUTH_PASSWORD) == wrong
+    assert _error(p.initiate, username="ghost", client=hiding, PREFERRED_CHALLENGE="PASSWORD", PASSWORD=_USER_AUTH_PASSWORD) == wrong
+    a, big_a = _srp_a()
+    srp = p.initiate("ghost", client=hiding, PREFERRED_CHALLENGE="PASSWORD_SRP", SRP_A=format(big_a, "x"))
+    responses = _srp_responses(p.id, srp["ChallengeParameters"], _USER_AUTH_PASSWORD, a, big_a)
+    assert _error(p.idp.respond_to_auth_challenge, ClientId=hiding, ChallengeName="PASSWORD_VERIFIER",
+                  ChallengeResponses=responses) == wrong
+
+
+def test_user_auth_hiding_client_and_a_disabled_user(user_auth_pool):
+    """AWS offers a disabled user the choice, then says it is disabled."""
+    p = user_auth_pool(users=("off@example.com",), UsernameAttributes=["email"])
+    hiding = p.add_client(["ALLOW_USER_AUTH", "ALLOW_USER_SRP_AUTH"], PreventUserExistenceErrors="ENABLED")
+    name, disabled = "off@example.com", ("NotAuthorizedException", "User is disabled.")
+    before = p.initiate(name, client=hiding)["Session"]
+    p.idp.admin_disable_user(UserPoolId=p.id, Username=name)
+    started = p.initiate(name, client=hiding)
+    assert started["AvailableChallenges"] == ["PASSWORD_SRP", "PASSWORD"]
+    for session in (started["Session"], before):
+        assert _error(p.respond, session=session, username=name, client=hiding, ANSWER="PASSWORD",
+                      PASSWORD=_USER_AUTH_PASSWORD) == disabled
+    assert _error(p.initiate, username=name, client=hiding, PREFERRED_CHALLENGE="PASSWORD", PASSWORD=_USER_AUTH_PASSWORD) == disabled
+
+    a, big_a = _srp_a()
+    srp_a = format(big_a, "x")
+    session = p.initiate(name, client=hiding)["Session"]
+    for challenge in (p.initiate(name, client=hiding, PREFERRED_CHALLENGE="PASSWORD_SRP", SRP_A=srp_a),
+                      p.respond(session, username=name, client=hiding, ANSWER="PASSWORD_SRP", SRP_A=srp_a),
+                      p.idp.initiate_auth(ClientId=hiding, AuthFlow="USER_SRP_AUTH",
+                                          AuthParameters={"USERNAME": name, "SRP_A": srp_a})):
+        assert _error(p.idp.respond_to_auth_challenge, **_srp_answer(p.id, hiding, challenge, a, big_a, "Wrong1!x")) == (
+            "NotAuthorizedException", "Incorrect username or password.")
+        assert _error(p.idp.respond_to_auth_challenge, **_srp_answer(p.id, hiding, challenge, a, big_a, _USER_AUTH_PASSWORD)) == disabled
+
+
+def test_srp_sign_in_of_a_user_disabled_meanwhile(user_auth_pool):
+    p = user_auth_pool()
+    a, big_a = _srp_a()
+    started = p.initiate(PREFERRED_CHALLENGE="PASSWORD_SRP", SRP_A=format(big_a, "x"))
+    p.idp.admin_disable_user(UserPoolId=p.id, Username="alice")
+    assert _error(p.idp.respond_to_auth_challenge, **_srp_answer(p.id, p.client, started, a, big_a, _USER_AUTH_PASSWORD)) == (
+        "NotAuthorizedException", "User is disabled.")
+
+
+def test_user_auth_answered_for_an_unknown_or_deleted_user(user_auth_pool):
+    p = user_auth_pool(users=("alice", "gone"))
+    hiding = p.add_client(PreventUserExistenceErrors="ENABLED")
+    sessions = {(client, name): p.initiate(name, client=client)["Session"]
+                for client in (p.client, hiding) for name in ("alice", "gone")}
+    p.idp.admin_delete_user(UserPoolId=p.id, Username="gone")
+    for (client, name), session in sessions.items():
+        assert _error(p.respond, session=session, client=client, username="gone" if name == "gone" else "ghost",
+                      ANSWER="PASSWORD", PASSWORD=_USER_AUTH_PASSWORD) == (
+            "CodeMismatchException", "Invalid code or auth state for the user.")
+
+
+def test_user_auth_does_not_take_the_sub(user_auth_pool):
+    p = user_auth_pool()
+    sub = next(a["Value"] for a in p.idp.admin_get_user(UserPoolId=p.id, Username="alice")["UserAttributes"]
+               if a["Name"] == "sub")
+    unknown = ("UserNotFoundException", "User does not exist.")
+    assert _error(p.initiate, username=sub) == unknown
+    answer = {"username": sub, "ANSWER": "PASSWORD", "PASSWORD": _USER_AUTH_PASSWORD}
+    assert _error(p.respond, session=p.initiate()["Session"], **answer) == unknown
+    hiding = p.add_client(PreventUserExistenceErrors="ENABLED")
+    assert _error(p.respond, session=p.initiate(client=hiding)["Session"], client=hiding, **answer) == (
+        "NotAuthorizedException", "Incorrect username or password.")
+
+
+def test_user_without_a_password_cannot_sign_in_with_one(monkeypatch):
+    mod, call = _idp_in_process(monkeypatch, auth=False)
+    pid, _, _ = _password_client_with_users(call, "fed")
+    cid = call("CreateUserPoolClient", UserPoolId=pid, ClientName="all", ExplicitAuthFlows=[
+        "ALLOW_USER_AUTH", "ALLOW_USER_PASSWORD_AUTH", "ALLOW_USER_SRP_AUTH", "ALLOW_ADMIN_USER_PASSWORD_AUTH",
+    ])["UserPoolClient"]["ClientId"]
+    # As a federated sign-in stores it.
+    mod._user_pools[pid]["_users"]["fed"]["_password"] = ""
+    password, srp = {"PASSWORD": "Anything1!"}, {"SRP_A": format(_srp_a()[1], "x")}
+    refused = ("InvalidParameterException", "Invalid input given")
+    for flow, params in (("USER_PASSWORD_AUTH", password), ("USER_SRP_AUTH", srp)):
+        assert call("InitiateAuth", ClientId=cid, AuthFlow=flow, AuthParameters={"USERNAME": "fed", **params}) == refused
+    assert call("AdminInitiateAuth", UserPoolId=pid, ClientId=cid, AuthFlow="ADMIN_USER_PASSWORD_AUTH",
+                AuthParameters={"USERNAME": "fed", **password}) == refused
+    for params in (password, {"PREFERRED_CHALLENGE": "PASSWORD", **password}, {"PREFERRED_CHALLENGE": "PASSWORD_SRP", **srp}):
+        assert call("InitiateAuth", ClientId=cid, AuthFlow="USER_AUTH", AuthParameters={"USERNAME": "fed", **params}) == refused
+
+
+def test_user_auth_temporary_password_asks_for_a_new_one(user_auth_pool):
+    p = user_auth_pool(users=())
+    p.add_user("temp", permanent=False)
+    done = p.respond(p.initiate("temp")["Session"], username="temp", ANSWER="PASSWORD", PASSWORD=_USER_AUTH_PASSWORD)
+    assert done["ChallengeName"] == "NEW_PASSWORD_REQUIRED"
+
+
+def test_user_auth_password_goes_on_to_mfa(user_auth_pool):
+    p = user_auth_pool()
+    p.idp.set_user_pool_mfa_config(UserPoolId=p.id, MfaConfiguration="OPTIONAL",
+                                   SoftwareTokenMfaConfiguration={"Enabled": True})
+    assert p.initiate()["AvailableChallenges"] == ["PASSWORD_SRP", "PASSWORD"]
+    access = p.initiate(PREFERRED_CHALLENGE="PASSWORD", PASSWORD=_USER_AUTH_PASSWORD)["AuthenticationResult"]["AccessToken"]
+    secret = p.idp.associate_software_token(AccessToken=access)["SecretCode"]
+    p.idp.verify_software_token(AccessToken=access, UserCode=_totp_code(secret))
+    p.idp.set_user_mfa_preference(AccessToken=access, SoftwareTokenMfaSettings={"Enabled": True, "PreferredMfa": True})
+    started = p.initiate()
+    assert started["AvailableChallenges"] == ["PASSWORD_SRP", "PASSWORD"]
+    challenge = p.respond(started["Session"], ANSWER="PASSWORD", PASSWORD=_USER_AUTH_PASSWORD)
+    assert challenge["ChallengeName"] == "SOFTWARE_TOKEN_MFA"
+    done = p.respond(challenge["Session"], challenge="SOFTWARE_TOKEN_MFA", SOFTWARE_TOKEN_MFA_CODE=_totp_code(secret))
+    assert "AccessToken" in done["AuthenticationResult"]
+
+
+@pytest.mark.auth_contract
+def test_user_auth_public_calls_need_no_credentials(cognito_idp):
+    # botocore sends both calls unsigned.
+    p = _UserAuthPool(cognito_idp)
+    try:
+        started = cognito_idp.initiate_auth(**p.start())
+        done = cognito_idp.respond_to_auth_challenge(
+            **p.answer(started["Session"], ANSWER="PASSWORD", PASSWORD=_USER_AUTH_PASSWORD))
+        assert "AccessToken" in done["AuthenticationResult"]
+    finally:
+        cognito_idp.delete_user_pool(UserPoolId=p.id)
+
+
+def test_user_auth_email_otp_pool(user_auth_pool):
+    """A pool with EMAIL_OTP offers it, starts it alone when it is the only factor (eu-north-1 capture)."""
+    p = user_auth_pool(users=(), Policies={"SignInPolicy": {"AllowedFirstAuthFactors": ["PASSWORD", "EMAIL_OTP"]}})
+    email = [{"Name": "email", "Value": "ann@example.com"}, {"Name": "email_verified", "Value": "true"}]
+    p.idp.admin_create_user(UserPoolId=p.id, Username="ann", MessageAction="SUPPRESS", TemporaryPassword=_USER_AUTH_PASSWORD,
+                            UserAttributes=email)
+    p.idp.admin_set_user_password(UserPoolId=p.id, Username="ann", Password=_USER_AUTH_PASSWORD, Permanent=True)
+    started = p.initiate("ann")
+    assert started["AvailableChallenges"] == ["PASSWORD_SRP", "PASSWORD", "EMAIL_OTP"]
+    otp = p.respond(started["Session"], username="ann", ANSWER="EMAIL_OTP")
+    assert otp["ChallengeName"] == "EMAIL_OTP"
+    assert otp["ChallengeParameters"] == {"CODE_DELIVERY_DELIVERY_MEDIUM": "EMAIL", "CODE_DELIVERY_DESTINATION": "a***@e***"}
+    assert _error(p.respond, session=otp["Session"], username="ann", challenge="EMAIL_OTP", EMAIL_OTP_CODE="000000") == (
+        "CodeMismatchException", "Invalid code or auth state for the user.")
+    done = p.respond(otp["Session"], username="ann", challenge="EMAIL_OTP", EMAIL_OTP_CODE="123456")
+    assert "AccessToken" in done["AuthenticationResult"]
+    assert _error(p.respond, session=otp["Session"], username="ann", challenge="EMAIL_OTP", EMAIL_OTP_CODE="123456") == (
+        "NotAuthorizedException", "Invalid session for the user, session can only be used once.")
+    hiding = p.add_client(PreventUserExistenceErrors="ENABLED")
+    ghost = p.initiate("ghost", client=hiding)
+    assert (ghost["ChallengeName"], ghost["AvailableChallenges"]) == ("EMAIL_OTP", ["EMAIL_OTP"])
+    assert ghost["ChallengeParameters"]["CODE_DELIVERY_DESTINATION"].startswith("g***@")
+    assert _error(p.respond, session=ghost["Session"], username="ghost", client=hiding, challenge="EMAIL_OTP",
+                  EMAIL_OTP_CODE="123456") == ("CodeMismatchException", "Invalid code or auth state for the user.")
+
+
+# ---------------------------------------------------------------------------
+# Tests — passkeys and their pool configuration (us-east-1, 2026-12-28 and 2026-12-29)
+# ---------------------------------------------------------------------------
+
+_USER_PRESENT, _USER_VERIFIED, _ATTESTED = 0x01, 0x04, 0x40
+
+
+class _Authenticator:
+    """A software passkey: builds what navigator.credentials returns in a browser."""
+
+    def __init__(self, rp_id="localhost", origin="http://localhost:3000", algorithm=-7):
+        self.rp_id, self.origin, self.algorithm = rp_id, origin, algorithm
+        self.key = (ec.generate_private_key(ec.SECP256R1()) if algorithm == -7
+                    else rsa.generate_private_key(65537, 2048))
+        self.raw_id = secrets.token_bytes(32)
+        self.id = _b64url(self.raw_id)
+        self.user_handle = None
+        self.count = 0
+
+    def _cose_key(self):
+        numbers = self.key.public_key().public_numbers()
+        if self.algorithm == -7:
+            return {1: 2, 3: -7, -1: 1, -2: numbers.x.to_bytes(32, "big"), -3: numbers.y.to_bytes(32, "big")}
+        return {1: 3, 3: -257, -1: numbers.n.to_bytes(256, "big"), -2: numbers.e.to_bytes(3, "big")}
+
+    def _client_data(self, options, type_, overrides):
+        return json.dumps({"type": type_, "challenge": options["challenge"], "origin": self.origin,
+                           "crossOrigin": False, **overrides}).encode()
+
+    def _auth_data(self, flags, count):
+        return hashlib.sha256(self.rp_id.encode()).digest() + struct.pack(">BI", flags, count)
+
+    def _credential(self, response, attachment):
+        return {"id": self.id, "rawId": self.id, "type": "public-key", "authenticatorAttachment": attachment,
+                "clientExtensionResults": {}, "response": response}
+
+    def create(self, options, flags=_USER_PRESENT | _USER_VERIFIED, aaguid="00" * 16, cose_key=None,
+               transports=("internal",), attachment="platform", **client_data):
+        self.user_handle = options["user"]["id"]
+        auth_data = (self._auth_data(flags | _ATTESTED, self.count) + bytes.fromhex(aaguid)
+                     + struct.pack(">H", len(self.raw_id)) + self.raw_id + cbor2.dumps(cose_key or self._cose_key()))
+        return self._credential({
+            "clientDataJSON": _b64url(self._client_data(options, "webauthn.create", client_data)),
+            "attestationObject": _b64url(cbor2.dumps({"fmt": "none", "attStmt": {}, "authData": auth_data})),
+            "transports": list(transports),
+        }, attachment)
+
+
+_INVALID_PARAMETER = "InvalidParameterException"
+_TOTP_ON = {"Enabled": True}
+_MULTI_FACTOR = "MULTI_FACTOR_WITH_USER_VERIFICATION"
+
+
+def _first_factor_policies(*factors):
+    return {"PasswordPolicy": {"MinimumLength": 8}, "SignInPolicy": {"AllowedFirstAuthFactors": list(factors)}}
+
+
+@pytest.fixture
+def mfa_config_pool(cognito_idp):
+    made = []
+
+    def make(**options):
+        made.append(cognito_idp.create_user_pool(PoolName="passkeys", **options)["UserPool"]["Id"])
+        return made[-1]
+
+    yield make
+    for pid in made:
+        cognito_idp.delete_user_pool(UserPoolId=pid)
+
+
+def _mfa_config(response):
+    return {k: v for k, v in response.items() if k != "ResponseMetadata"}
+
+
+# -- Pool configuration
+
+def test_mfa_config_is_replaced_not_merged(cognito_idp, mfa_config_pool):
+    pid = mfa_config_pool()
+    full = {"MfaConfiguration": "OPTIONAL", "SoftwareTokenMfaConfiguration": _TOTP_ON,
+            "WebAuthnConfiguration": {"RelyingPartyId": "localhost", "UserVerification": "required",
+                                      "FactorConfiguration": _MULTI_FACTOR}}
+    assert _mfa_config(cognito_idp.set_user_pool_mfa_config(UserPoolId=pid, **full)) == full
+    webauthn = {"RelyingPartyId": "example.com"}
+    replaced = {"MfaConfiguration": "OFF", "WebAuthnConfiguration": {**webauthn, "FactorConfiguration": "SINGLE_FACTOR"}}
+    assert _mfa_config(cognito_idp.set_user_pool_mfa_config(UserPoolId=pid, WebAuthnConfiguration=webauthn)) == replaced
+    assert _mfa_config(cognito_idp.get_user_pool_mfa_config(UserPoolId=pid)) == replaced
+    assert _mfa_config(cognito_idp.set_user_pool_mfa_config(UserPoolId=pid)) == {"MfaConfiguration": "OFF"}
+
+
+@pytest.mark.parametrize("request_,message", [
+    ({"SoftwareTokenMfaConfiguration": _TOTP_ON},
+     "Invalid MFA configuration given, can't turn off MFA and configure an MFA together."),
+    ({"MfaConfiguration": "OFF", "SoftwareTokenMfaConfiguration": {"Enabled": False}},
+     "Invalid MFA configuration given, can't turn off MFA and configure an MFA together."),
+    ({"MfaConfiguration": "ON"},
+     "Invalid MFA Configuration given. SMS MFA, Email MFA, or Software Token MFA must be enabled."),
+    ({"MfaConfiguration": "OPTIONAL"},
+     "Invalid MFA Configuration given. SMS MFA, Email MFA, or Software Token MFA must be enabled."),
+])
+def test_mfa_config_refusals_leave_the_pool_alone(cognito_idp, mfa_config_pool, request_, message):
+    pid = mfa_config_pool()
+    assert _error(cognito_idp.set_user_pool_mfa_config, UserPoolId=pid, **request_) == (_INVALID_PARAMETER, message)
+    assert _mfa_config(cognito_idp.get_user_pool_mfa_config(UserPoolId=pid)) == {"MfaConfiguration": "OFF"}
+
+
+def test_mfa_methods_need_a_sender(cognito_idp, mfa_config_pool):
+    pid = mfa_config_pool()
+    set_config = cognito_idp.set_user_pool_mfa_config
+    together = "Invalid MFA configuration given, can't turn off MFA and configure an MFA together."
+    no_email = ("Cannot set EmailMfaConfiguration when user pool EmailConfiguration contains an EmailSendingAccount of "
+                "COGNITO_DEFAULT. Update the value of EmailSendingAccount.")
+    no_sms = "Invalid SMS MFA configuration given, external id and a valid caller arn are required."
+    for mfa, email in (("OFF", together), ("OPTIONAL", no_email), ("ON", no_email)):
+        for block in ({}, {"Message": "{####}", "Subject": "s"}):
+            assert _error(set_config, UserPoolId=pid, MfaConfiguration=mfa, EmailMfaConfiguration=block) == (_INVALID_PARAMETER, email)
+        assert _error(set_config, UserPoolId=pid, MfaConfiguration=mfa, SmsMfaConfiguration={}) == (_INVALID_PARAMETER, no_sms)
+    assert _error(set_config, UserPoolId=pid, MfaConfiguration="OPTIONAL", SoftwareTokenMfaConfiguration=_TOTP_ON,
+                  EmailMfaConfiguration={}) == (_INVALID_PARAMETER, no_email)
+    sms = {"SmsConfiguration": {"SnsCallerArn": "arn:aws:iam::000000000000:role/sms", "ExternalId": "id"}}
+    assert set_config(UserPoolId=pid, MfaConfiguration="OPTIONAL", SmsMfaConfiguration=sms)["SmsMfaConfiguration"] == sms
+
+
+def test_mfa_config_reads_null_as_left_out(monkeypatch):
+    # boto3 does not send null.
+    _, call = _idp_in_process(monkeypatch, auth=False)
+    pid = call("CreateUserPool", PoolName="null")["UserPool"]["Id"]
+    webauthn = {"RelyingPartyId": "localhost"}
+    expected = {"MfaConfiguration": "OFF", "WebAuthnConfiguration": {**webauthn, "FactorConfiguration": "SINGLE_FACTOR"}}
+    for sent in ({"WebAuthnConfiguration": {**webauthn, "UserVerification": None}},
+                 {"WebAuthnConfiguration": {**webauthn, "FactorConfiguration": None}},
+                 {"WebAuthnConfiguration": webauthn, "MfaConfiguration": None, "SoftwareTokenMfaConfiguration": None}):
+        assert call("SetUserPoolMfaConfig", UserPoolId=pid, **sent) == expected
+
+
+def test_turning_mfa_off_with_an_update_keeps_its_blocks(cognito_idp, mfa_config_pool):
+    pid = mfa_config_pool()
+    cognito_idp.set_user_pool_mfa_config(UserPoolId=pid, MfaConfiguration="OPTIONAL", SoftwareTokenMfaConfiguration=_TOTP_ON)
+    cognito_idp.update_user_pool(UserPoolId=pid, MfaConfiguration="OFF")
+    kept = _mfa_config(cognito_idp.get_user_pool_mfa_config(UserPoolId=pid))
+    assert kept == {"MfaConfiguration": "OFF", "SoftwareTokenMfaConfiguration": _TOTP_ON}
+    assert _error(cognito_idp.set_user_pool_mfa_config, UserPoolId=pid, **kept)[1].startswith("Invalid MFA configuration")
+
+
+@pytest.mark.parametrize("tier,factors", [("LITE", ["PASSWORD", "EMAIL_OTP"]), ("ESSENTIALS", ["EMAIL_OTP"]), ("LITE", None)])
+def test_pool_saved_before_the_sign_in_policy_was_checked(monkeypatch, tier, factors):
+    mod, call = _idp_in_process(monkeypatch, auth=False)
+    pid = call("CreateUserPool", PoolName="old", UserPoolTier=tier)["UserPool"]["Id"]
+    stored = mod._user_pools[pid]["Policies"] = {"PasswordPolicy": {"MinimumLength": 8}}
+    if factors:
+        stored["SignInPolicy"] = {"AllowedFirstAuthFactors": factors}
+
+    def described():
+        return call("DescribeUserPool", UserPoolId=pid)["UserPool"]["Policies"]
+
+    assert described()["SignInPolicy"] == {"AllowedFirstAuthFactors": factors or ["PASSWORD"]}
+    assert call("UpdateUserPool", UserPoolId=pid, UserPoolTags={"a": "b"}) == {}
+    assert call("UpdateUserPool", UserPoolId=pid, Policies={"PasswordPolicy": {"MinimumLength": 9}}) == {}
+    assert described() == {"PasswordPolicy": {"MinimumLength": 9},
+                           "SignInPolicy": {"AllowedFirstAuthFactors": factors or ["PASSWORD"]}}
+    if factors:
+        assert isinstance(call("UpdateUserPool", UserPoolId=pid, Policies=_first_factor_policies(*factors)), tuple)
+
+
+@pytest.mark.parametrize("rp_id", ["localhost", "LOCALHOST", "127.0.0.1", "sub.example.com"])
+def test_relying_party_id_accepted(cognito_idp, mfa_config_pool, rp_id):
+    out = cognito_idp.set_user_pool_mfa_config(UserPoolId=mfa_config_pool(), WebAuthnConfiguration={"RelyingPartyId": rp_id})
+    assert out["WebAuthnConfiguration"]["RelyingPartyId"] == rp_id
+
+
+@pytest.mark.parametrize("config,message", [
+    ({"RelyingPartyId": "http://localhost"}, "RelyingPartyId contains invalid characters"),
+    ({"RelyingPartyId": "localhost:3000"}, "RelyingPartyId contains invalid characters"),
+    ({"RelyingPartyId": "a_b.com"}, "RelyingPartyId contains invalid characters"),
+    ({"RelyingPartyId": "com"}, "RelyingPartyId must not be part of public-suffix-list"),
+    ({"RelyingPartyId": "x" * 128},
+     f"1 validation error detected: Value '{'x' * 128}' at 'webAuthnConfiguration.relyingPartyId' failed to satisfy "
+     "constraint: Member must have length less than or equal to 127"),
+    ({"RelyingPartyId": "localhost", "UserVerification": "discouraged"},
+     "1 validation error detected: Value 'discouraged' at 'webAuthnConfiguration.userVerification' failed to satisfy "
+     "constraint: Member must satisfy enum value set: [preferred, required]"),
+    ({"RelyingPartyId": "localhost", "FactorConfiguration": "X"},
+     "1 validation error detected: Value 'X' at 'webAuthnConfiguration.factorConfiguration' failed to satisfy "
+     "constraint: Member must satisfy enum value set: [MULTI_FACTOR_WITH_USER_VERIFICATION, SINGLE_FACTOR]"),
+])
+def test_webauthn_configuration_refused(cognito_idp, mfa_config_pool, config, message):
+    assert _error(cognito_idp.set_user_pool_mfa_config, UserPoolId=mfa_config_pool(), WebAuthnConfiguration=config) == (
+        _INVALID_PARAMETER, message)
+
+
+def test_required_mfa_needs_multi_factor_passkeys(cognito_idp, mfa_config_pool):
+    required = {"MfaConfiguration": "ON", "SoftwareTokenMfaConfiguration": _TOTP_ON}
+    single = {**required, "WebAuthnConfiguration": {"RelyingPartyId": "localhost"}}
+    multi = {**required, "WebAuthnConfiguration": {"RelyingPartyId": "localhost", "FactorConfiguration": _MULTI_FACTOR}}
+    allowing = mfa_config_pool(Policies=_first_factor_policies("PASSWORD", "WEB_AUTHN"))
+    assert _error(cognito_idp.set_user_pool_mfa_config, UserPoolId=allowing, **single) == (
+        _INVALID_PARAMETER, "Cannot set WebAuthn factor configuration to SINGLE_FACTOR if MFA is required and WebAuthn is an "
+        "allowed first auth factor.")
+    cognito_idp.set_user_pool_mfa_config(UserPoolId=allowing, **multi)
+
+    assert _error(cognito_idp.set_user_pool_mfa_config, UserPoolId=mfa_config_pool(Policies=_first_factor_policies("PASSWORD", "WEB_AUTHN")),
+                  **required)[1].startswith("Cannot set WebAuthn factor configuration to SINGLE_FACTOR")
+    assert _error(cognito_idp.set_user_pool_mfa_config, UserPoolId=mfa_config_pool(Policies=_first_factor_policies("PASSWORD", "EMAIL_OTP")),
+                  **required) == (
+        _INVALID_PARAMETER, "Only PASSWORD and WEB_AUTHN (if configured) can be enabled as an auth factor if MFA is enabled.")
+
+    pid = mfa_config_pool()
+    assert _error(cognito_idp.update_user_pool, UserPoolId=pid, MfaConfiguration="ON") == (
+        _INVALID_PARAMETER, "Cannot turn MFA functionality ON, once the user pool has been created.")
+    cognito_idp.set_user_pool_mfa_config(UserPoolId=pid, **single)
+    update = {"UserPoolId": pid, "MfaConfiguration": "ON"}
+    for factors, message in [
+        (("PASSWORD", "WEB_AUTHN"),
+         "WEB_AUTHN cannot be used as an auth factor when MFA is enabled if not configured for MFA."),
+        (("PASSWORD", "EMAIL_OTP"),
+         "Only PASSWORD and WEB_AUTHN (if configured) can be enabled as an auth factor if MFA is enabled."),
+        (("WEB_AUTHN",), "Password needs to be enabled as one of the authFactor if MFA is enabled."),
+    ]:
+        assert _error(cognito_idp.update_user_pool, Policies=_first_factor_policies(*factors), **update) == (_INVALID_PARAMETER, message)
+    cognito_idp.set_user_pool_mfa_config(UserPoolId=pid, **multi)
+    cognito_idp.update_user_pool(Policies=_first_factor_policies("PASSWORD", "WEB_AUTHN"), **update)
+
+
+def test_sign_in_policy_default_and_update(cognito_idp, mfa_config_pool):
+    def factors(pid):
+        pool = cognito_idp.describe_user_pool(UserPoolId=pid)["UserPool"]
+        return pool["Policies"]["SignInPolicy"]["AllowedFirstAuthFactors"]
+
+    assert factors(mfa_config_pool()) == ["PASSWORD"]
+    assert factors(mfa_config_pool(Policies={"PasswordPolicy": {"MinimumLength": 9}})) == ["PASSWORD"]
+    pid = mfa_config_pool(Policies=_first_factor_policies("PASSWORD", "WEB_AUTHN"))
+    cognito_idp.update_user_pool(UserPoolId=pid, Policies={"PasswordPolicy": {"MinimumLength": 9}})
+    assert factors(pid) == ["PASSWORD", "WEB_AUTHN"]
+
+
+def test_sign_in_policy_needs_the_password(cognito_idp, mfa_config_pool):
+    refused = (_INVALID_PARAMETER, "Password should be configured as one of the allowed first auth factors.")
+    assert _error(cognito_idp.create_user_pool, PoolName="none", Policies=_first_factor_policies("EMAIL_OTP")) == refused
+    assert _error(cognito_idp.update_user_pool, UserPoolId=mfa_config_pool(), Policies=_first_factor_policies("WEB_AUTHN")) == refused
+
+
+def test_lite_plan_has_no_passwordless_sign_in(cognito_idp, mfa_config_pool):
+    message = "The following features need to be disabled for the LITE pricing tier configured: Passwordless Sign-In"
+    policies = _first_factor_policies("PASSWORD", "WEB_AUTHN")
+    feature = ("FeatureUnavailableInTierException", message)
+    assert _error(cognito_idp.create_user_pool, PoolName="lite", UserPoolTier="LITE", Policies=policies) == feature
+    assert _error(cognito_idp.update_user_pool, UserPoolId=mfa_config_pool(UserPoolTier="LITE"), Policies=policies) == feature
+    assert _error(cognito_idp.update_user_pool, UserPoolId=mfa_config_pool(Policies=policies), UserPoolTier="LITE",
+                  Policies=policies) == ("TierChangeNotAllowedException", message)
+
+
+# -- Registration
+
+class _PasskeyPool(_UserAuthPool):
+    """A pool with passkeys on localhost and a signed-in alice."""
+
+    def __init__(self, cognito_idp, webauthn=None, **options):
+        super().__init__(cognito_idp, **{"Policies": _first_factor_policies("PASSWORD", "WEB_AUTHN"), **options})
+        self.configure(**(webauthn or {}))
+        self.token = self.sign_in()
+
+    def configure(self, **webauthn):
+        self.idp.set_user_pool_mfa_config(
+            UserPoolId=self.id, WebAuthnConfiguration={"RelyingPartyId": "localhost", **webauthn})
+
+    def sign_in(self, username="alice"):
+        return self.initiate(username, PREFERRED_CHALLENGE="PASSWORD", PASSWORD=_USER_AUTH_PASSWORD)[
+            "AuthenticationResult"]["AccessToken"]
+
+    def options(self, token=None):
+        return self.idp.start_web_authn_registration(AccessToken=token or self.token)["CredentialCreationOptions"]
+
+    def complete(self, credential, token=None):
+        return self.idp.complete_web_authn_registration(AccessToken=token or self.token, Credential=credential)
+
+    def register(self, authenticator=None, token=None, **overrides):
+        authenticator = authenticator or _Authenticator()
+        self.complete(authenticator.create(self.options(token), **overrides), token)
+        return authenticator
+
+    def credentials(self, **kwargs):
+        return self.idp.list_web_authn_credentials(AccessToken=self.token, **kwargs)["Credentials"]
+
+
+@pytest.fixture
+def passkeys(cognito_idp):
+    made = []
+
+    def make(**kwargs):
+        made.append(_PasskeyPool(cognito_idp, **kwargs))
+        return made[-1]
+
+    yield make
+    for p in made:
+        cognito_idp.delete_user_pool(UserPoolId=p.id)
+
+
+def test_registration_options(passkeys):
+    p = passkeys()
+    sub = next(a["Value"] for a in p.idp.get_user(AccessToken=p.token)["UserAttributes"] if a["Name"] == "sub")
+    options = p.options()
+    challenge = options.pop("challenge")
+    assert len(base64.urlsafe_b64decode(challenge + "==")) == 16
+    assert options == {
+        "rp": {"id": "localhost", "name": "localhost"},
+        "user": {"id": base64.urlsafe_b64encode(sub.encode()).rstrip(b"=").decode(), "name": "alice", "displayName": "alice"},
+        "pubKeyCredParams": [{"type": "public-key", "alg": -7}, {"type": "public-key", "alg": -257}],
+        "timeout": 60000,
+        "excludeCredentials": [],
+        "authenticatorSelection": {"requireResidentKey": True, "residentKey": "required", "userVerification": "preferred"},
+    }
+    first, second = p.register(), p.register()
+    p.configure(UserVerification="required")
+    options = p.options()
+    assert options["excludeCredentials"] == [{"type": "public-key", "id": a.id} for a in (second, first)]
+    assert options["authenticatorSelection"]["userVerification"] == "required"
+
+
+def test_registration_shows_the_sign_in_alias(cognito_idp):
+    p = _UserAuthPool(cognito_idp, users=("kim@example.com",), UsernameAttributes=["email"],
+              Policies=_first_factor_policies("PASSWORD", "WEB_AUTHN"))
+    try:
+        cognito_idp.set_user_pool_mfa_config(UserPoolId=p.id, WebAuthnConfiguration={"RelyingPartyId": "localhost"})
+        token = p.initiate("kim@example.com", PREFERRED_CHALLENGE="PASSWORD", PASSWORD=_USER_AUTH_PASSWORD)[
+            "AuthenticationResult"]["AccessToken"]
+        options = cognito_idp.start_web_authn_registration(AccessToken=token)["CredentialCreationOptions"]
+        assert options["user"]["name"] == options["user"]["displayName"] == "kim@example.com"
+    finally:
+        cognito_idp.delete_user_pool(UserPoolId=p.id)
+
+
+@pytest.mark.parametrize("options,expected", [
+    ({}, {"FriendlyCredentialName": "Device-bound Passkey", "AuthenticatorAttachment": "platform"}),
+    ({"attachment": "cross-platform", "transports": ["usb"]},
+     {"FriendlyCredentialName": "Roaming passkey", "AuthenticatorAttachment": "cross-platform",
+      "AuthenticatorTransports": ["usb"]}),
+    ({"attachment": None}, {"FriendlyCredentialName": "Passkey"}),
+    ({"aaguid": "fbfc3007154e4ecc8c0b6e020557d7bd", "transports": ["internal", "hybrid"]},
+     {"FriendlyCredentialName": "iCloud Keychain", "AuthenticatorAttachment": "platform",
+      "AuthenticatorTransports": ["hybrid", "internal"]}),
+    ({"aaguid": "ea9b8d664d011d213ce4b6b48cb575d4"},
+     {"FriendlyCredentialName": "Google Password Manager", "AuthenticatorAttachment": "platform"}),
+])
+def test_registered_passkey_is_listed(passkeys, options, expected):
+    p = passkeys()
+    credential = (authenticator := _Authenticator()).create(p.options(), **options)
+    if credential["authenticatorAttachment"] is None:
+        del credential["authenticatorAttachment"]
+    p.complete(credential)
+    listed, = p.credentials()
+    listed.pop("CreatedAt")
+    assert listed == {"CredentialId": authenticator.id, "RelyingPartyId": "localhost",
+                      "AuthenticatorTransports": ["internal"], **expected}
+    assert p.idp.get_user_auth_factors(AccessToken=p.token)["ConfiguredUserAuthFactors"] == ["PASSWORD", "WEB_AUTHN"]
+
+
+def test_registration_accepts_rs256_and_nothing_else_new(passkeys):
+    p = passkeys()
+    p.register(_Authenticator(algorithm=-257))
+    ed25519 = {1: 1, 3: -8, -1: 6, -2: bytes(32)}
+    assert _error(p.register, cose_key=ed25519) == (_INVALID_PARAMETER, "Credential data is not valid")
+
+
+@pytest.mark.parametrize("overrides,code,message", [
+    ({"challenge": "eHh4eHh4eHh4eHh4eHh4eA"}, "WebAuthnChallengeNotFoundException",
+     "The challenge does not exist or has expired"),
+    ({"type": "webauthn.get"}, "WebAuthnCredentialNotSupportedException",
+     "Client data type should be 'create' on registration"),
+    ({"origin": "https://evil.com"}, "WebAuthnOriginNotAllowedException", "The origin is not allowed"),
+    ({"origin": "http://127.0.0.1:3000"}, "WebAuthnOriginNotAllowedException", "The origin is not allowed"),
+    ({"origin": "http://app.localhost:3000"}, "WebAuthnOriginNotAllowedException", "The origin is not allowed"),
+    ({"crossOrigin": True}, "WebAuthnOriginNotAllowedException", "Cross origin is not allowed"),
+    ({"flags": 0}, "WebAuthnCredentialNotSupportedException", "User presence is required"),
+])
+def test_registration_refused(passkeys, overrides, code, message):
+    p = passkeys()
+    assert _error(p.register, **overrides) == (code, message)
+    assert p.credentials() == []
+
+
+def test_registration_checks_relying_party_and_user_verification(passkeys):
+    p = passkeys()
+    assert _error(p.register, authenticator=_Authenticator(rp_id="evil.com")) == (
+        "WebAuthnRelyingPartyMismatchException", "Credential's relying party id does not match with the configured value")
+    p.register(flags=_USER_PRESENT)
+    p.configure(UserVerification="required")
+    assert _error(p.register, flags=_USER_PRESENT) == (
+        "WebAuthnCredentialNotSupportedException", "User verification is required")
+
+
+@pytest.mark.parametrize("origin,allowed", [
+    ("https://example.com", True), ("https://app.example.com", True), ("https://example.com:8443", True),
+    ("android:apk-key-hash:abc", True), ("http://example.com", False), ("https://badexample.com", False),
+    ("https://com", False), ("not-an-origin", False),
+])
+def test_registration_origin_on_a_domain(passkeys, origin, allowed):
+    p = passkeys(webauthn={"RelyingPartyId": "example.com"})
+    authenticator = _Authenticator("example.com", origin)
+    if allowed:
+        p.register(authenticator)
+    else:
+        assert _error(p.register, authenticator=authenticator) == (
+            "WebAuthnOriginNotAllowedException", "The origin is not allowed")
+
+
+def _damage_client_data(credential, **changes):
+    client_data = json.loads(base64.urlsafe_b64decode(credential["response"]["clientDataJSON"] + "=="))
+    client_data = {k: v for k, v in {**client_data, **changes}.items() if v != "drop"}
+    credential["response"]["clientDataJSON"] = _b64url(json.dumps(client_data).encode())
+
+
+def _damage_attestation(credential, **changes):
+    attestation = cbor2.loads(base64.urlsafe_b64decode(credential["response"]["attestationObject"] + "=="))
+    attestation = {k: v for k, v in {**attestation, **changes}.items() if v != "drop"}
+    credential["response"]["attestationObject"] = _b64url(cbor2.dumps(attestation))
+
+
+@pytest.mark.parametrize("damage", [
+    lambda c: c.clear(),
+    lambda c: c.pop("response"),
+    lambda c: c.pop("rawId"),
+    lambda c: c.update(rawId=5),
+    lambda c: c.update(rawId="!!"),
+    lambda c: c.update(authenticatorAttachment=["platform"]),
+    lambda c: c.update(authenticatorAttachment=5),
+    lambda c: c["response"].pop("transports"),
+    lambda c: c["response"].update(transports=[1]),
+    lambda c: c["response"].update(transports=["foo"]),
+    lambda c: c["response"].update(transports="internal"),
+    lambda c: c["response"].update(attestationObject="AAAA"),
+    lambda c: c["response"].update(attestationObject="!"),
+    lambda c: c["response"].update(clientDataJSON=None),
+    lambda c: c["response"].update(clientDataJSON=_b64url(b"[]")),
+    lambda c: _damage_client_data(c, challenge=[]),
+    lambda c: _damage_client_data(c, challenge="drop"),
+    lambda c: _damage_client_data(c, origin=None),
+    lambda c: _damage_client_data(c, type=[]),
+    lambda c: _damage_client_data(c, crossOrigin=[]),
+    lambda c: _damage_attestation(c, authData="x"),
+    lambda c: _damage_attestation(c, fmt="drop"),
+    lambda c: _damage_attestation(c, fmt="zzz"),
+    lambda c: _damage_attestation(c, attStmt=[]),
+])
+def test_registration_refuses_malformed_credentials(passkeys, damage):
+    p = passkeys()
+    credential = _Authenticator().create(p.options())
+    damage(credential)
+    assert _error(p.complete, credential=credential) == (_INVALID_PARAMETER, "Credential data is not valid")
+
+
+@pytest.mark.parametrize("cose_key", [[1], "key", {}])
+def test_registration_refuses_a_malformed_key(passkeys, cose_key):
+    p = passkeys()
+    authenticator = _Authenticator()
+    authenticator._cose_key = lambda: cose_key
+    assert _error(p.register, authenticator=authenticator) == (_INVALID_PARAMETER, "Credential data is not valid")
+
+
+def test_registration_accepts_loose_credentials(passkeys):
+    p = passkeys()
+
+    def listed(**changes):
+        credential = _Authenticator().create(p.options(), attachment=changes.pop("attachment", "platform"),
+                                             transports=changes.pop("transports", ("internal",)))
+        credential.update(changes)
+        p.complete(credential)
+        found = p.credentials()[0]
+        return {k: found.get(k) for k in ("CredentialId", "FriendlyCredentialName", "AuthenticatorAttachment",
+                                          "AuthenticatorTransports")}
+
+    # The ID is rawId, whatever id says.
+    assert listed(rawId="AAAA", id=5)["CredentialId"] == "AAAA"
+    assert listed(attachment="foo")["AuthenticatorAttachment"] == "foo"
+    assert listed(attachment="")["FriendlyCredentialName"] == "Passkey"
+    assert listed(transports=())["AuthenticatorTransports"] == []
+    assert listed(transports=("usb", "usb"))["AuthenticatorTransports"] == ["usb"]
+    for cross_origin in (None, "false"):
+        credential = _Authenticator().create(p.options(), crossOrigin=cross_origin)
+        p.complete(credential)
+    assert _error(p.register, crossOrigin="true") == ("WebAuthnOriginNotAllowedException", "Cross origin is not allowed")
+
+
+def test_registration_challenges(passkeys):
+    p = passkeys()
+    p.add_user("bob")
+    first_options, second_options = p.options(), p.options()
+    authenticator = _Authenticator()
+    credential = authenticator.create(first_options)
+    p.complete(credential)
+    p.complete(credential)
+    assert len(p.credentials()) == 1
+    # The spent challenge takes no other credential, and the credential no other registration.
+    assert _error(p.complete, credential=_Authenticator().create(first_options))[0] == "WebAuthnChallengeNotFoundException"
+    assert _error(p.complete, credential=authenticator.create(second_options)) == (_INVALID_PARAMETER, "Credential data is not valid")
+    bob = p.sign_in("bob")
+    assert _error(p.register, authenticator=authenticator, token=bob) == (_INVALID_PARAMETER, "Credential data is not valid")
+    # Bob cannot answer Alice's challenge.
+    assert _error(p.complete, credential=_Authenticator().create(second_options), token=bob)[0] == (
+        "WebAuthnChallengeNotFoundException")
+
+
+def test_registration_stays_with_one_app_client(passkeys):
+    p = passkeys()
+    other = p.initiate(client=p.add_client(), PREFERRED_CHALLENGE="PASSWORD", PASSWORD=_USER_AUTH_PASSWORD)[
+        "AuthenticationResult"]["AccessToken"]
+    mismatch = ("WebAuthnClientMismatchException",
+                "Challenge is not issued by the same client as the presented access token")
+    credential = _Authenticator().create(p.options())
+    assert _error(p.complete, credential=credential, token=other) == mismatch
+    # Another token of the same client will do.
+    p.complete(credential, p.sign_in())
+    assert _error(p.complete, credential=credential, token=other) == mismatch
+
+
+def test_registration_needs_the_factor_and_a_relying_party(passkeys):
+    p = passkeys()
+    p.idp.set_user_pool_mfa_config(UserPoolId=p.id)
+    assert _error(p.options) == ("WebAuthnConfigurationMissingException",
+                                 "No relying party Id or domain configured for the user pool.")
+    domain = f"passkeys-{p.id.split('_')[1].lower()}"
+    p.idp.create_user_pool_domain(UserPoolId=p.id, Domain=domain)
+    assert p.options()["rp"]["id"] == f"{domain}.auth.us-east-1.amazoncognito.com"
+    p.idp.delete_user_pool_domain(UserPoolId=p.id, Domain=domain)
+    p.idp.update_user_pool(UserPoolId=p.id, Policies=_first_factor_policies("PASSWORD"))
+    assert _error(p.options) == ("WebAuthnNotEnabledException", "WebAuthn not enabled for this pool.")
+
+
+def test_passkeys_of_another_relying_party_are_listed_but_not_usable(passkeys):
+    p = passkeys()
+    p.register()
+    p.configure(RelyingPartyId="example.com")
+    assert [c["RelyingPartyId"] for c in p.credentials()] == ["localhost"]
+    assert p.options()["excludeCredentials"] == []
+    assert p.idp.get_user_auth_factors(AccessToken=p.token)["ConfiguredUserAuthFactors"] == ["PASSWORD"]
+
+
+def test_passkey_limit_and_paging(passkeys):
+    p = passkeys()
+    ids = [p.register().id for _ in range(20)]
+    assert _error(p.options) == ("LimitExceededException", "The limit for registered WebAuthn credentials is: 20.")
+    first = p.idp.list_web_authn_credentials(AccessToken=p.token, MaxResults=15)
+    second = p.idp.list_web_authn_credentials(AccessToken=p.token, MaxResults=15, NextToken=first["NextToken"])
+    assert "NextToken" not in second
+    assert [c["CredentialId"] for c in first["Credentials"] + second["Credentials"]] == ids[::-1]
+    assert _error(p.credentials, MaxResults=21) == (
+        _INVALID_PARAMETER, "1 validation error detected: Value '21' at 'maxResults' failed to satisfy constraint: Member must "
+        "have value less than or equal to 20")
+    assert _error(p.credentials, NextToken="zzz") == (_INVALID_PARAMETER, "Invalid code/session provided")
+
+
+def test_passkey_page_token_outlives_its_page(passkeys):
+    p = passkeys()
+    p.add_user("bob")
+    ids = [p.register().id for _ in range(6)][::-1]
+
+    def page(token=None, access=p.token):
+        out = p.idp.list_web_authn_credentials(AccessToken=access, MaxResults=2, **({"NextToken": token} if token else {}))
+        return [c["CredentialId"] for c in out["Credentials"]], out.get("NextToken")
+
+    def delete(*passkeys):
+        for passkey in passkeys:
+            p.idp.delete_web_authn_credential(AccessToken=p.token, CredentialId=passkey)
+
+    first, token = page()
+    assert first == ids[:2]
+    delete(*first)
+    second, token = page(token)
+    assert second == ids[2:4]
+    delete(ids[4])
+    p.register()
+    assert page(token) == ([ids[5]], None)
+    assert page(token, p.sign_in("bob")) == ([], None)
+    delete(*(c["CredentialId"] for c in p.credentials()))
+    assert page(token) == ([], None)
+    for made_up in ("zzz", _b64url(b"5"), _b64url(b"[]"), _b64url(b"{}")):
+        assert _error(page, token=made_up) == (_INVALID_PARAMETER, "Invalid code/session provided")
+
+
+def test_overlapping_registrations_and_deletions(monkeypatch):
+    """What a request verified first is not lost to one that started before it and finished later."""
+    mod, call = _idp_in_process(monkeypatch, auth=False)
+    pid = call("CreateUserPool", PoolName="overlap", Policies=_first_factor_policies("PASSWORD", "WEB_AUTHN"))["UserPool"]["Id"]
+    call("SetUserPoolMfaConfig", UserPoolId=pid, WebAuthnConfiguration={"RelyingPartyId": "localhost"})
+    cid = call("CreateUserPoolClient", UserPoolId=pid, ClientName="c", ExplicitAuthFlows=[
+        "ALLOW_USER_PASSWORD_AUTH"])["UserPoolClient"]["ClientId"]
+    call("AdminCreateUser", UserPoolId=pid, Username="alice", MessageAction="SUPPRESS")
+    call("AdminSetUserPassword", UserPoolId=pid, Username="alice", Password=_USER_AUTH_PASSWORD, Permanent=True)
+    token = call("InitiateAuth", ClientId=cid, AuthFlow="USER_PASSWORD_AUTH", AuthParameters={
+        "USERNAME": "alice", "PASSWORD": _USER_AUTH_PASSWORD})["AuthenticationResult"]["AccessToken"]
+
+    def credential(challenge=None):
+        options = challenge or call("StartWebAuthnRegistration", AccessToken=token)["CredentialCreationOptions"]
+        return options, _Authenticator().create(options)
+
+    def listed():
+        return {c["CredentialId"] for c in call("ListWebAuthnCredentials", AccessToken=token)["Credentials"]}
+
+    _, old = credential()
+    call("CompleteWebAuthnRegistration", AccessToken=token, Credential=old)
+    _, slow = credential()
+    _, fast = credential()
+    real, meanwhile = mod._verify_passkey_registration, []
+
+    def verify(*args):
+        result = real(*args)
+        if meanwhile:
+            meanwhile.pop()()
+        return result
+
+    monkeypatch.setattr(mod, "_verify_passkey_registration", verify)
+
+    def others_finish():
+        call("CompleteWebAuthnRegistration", AccessToken=token, Credential=fast)
+        call("DeleteWebAuthnCredential", AccessToken=token, CredentialId=old["id"])
+
+    meanwhile.append(others_finish)
+    assert call("CompleteWebAuthnRegistration", AccessToken=token, Credential=slow) == {}
+    assert listed() == {fast["id"], slow["id"]}
+
+    options, first = credential()
+    _, second = credential(options)
+    meanwhile.append(lambda: call("CompleteWebAuthnRegistration", AccessToken=token, Credential=first))
+    assert call("CompleteWebAuthnRegistration", AccessToken=token, Credential=second)[0] == "WebAuthnChallengeNotFoundException"
+    assert listed() == {fast["id"], slow["id"], first["id"]}
+
+
+def test_delete_passkey(passkeys):
+    p = passkeys()
+    p.add_user("bob")
+    kept, gone = p.register(), p.register()
+    missing = ("ResourceNotFoundException", "The credential does not exist")
+    delete = p.idp.delete_web_authn_credential
+    assert _error(delete, AccessToken=p.sign_in("bob"), CredentialId=gone.id) == missing
+    delete(AccessToken=p.token, CredentialId=gone.id)
+    assert _error(delete, AccessToken=p.token, CredentialId=gone.id) == missing
+    assert [c["CredentialId"] for c in p.credentials()] == [kept.id]
+
+
+def test_passkeys_stay_out_of_user_output(passkeys):
+    p = passkeys()
+    p.register()
+    for out in (p.idp.get_user(AccessToken=p.token), p.idp.admin_get_user(UserPoolId=p.id, Username="alice"),
+                p.idp.list_users(UserPoolId=p.id)["Users"][0]):
+        assert "passkey" not in str({k: v for k, v in out.items() if k != "ResponseMetadata"}).lower()
+
+
+@pytest.mark.auth_contract
+def test_passkey_calls_need_a_valid_access_token(cognito_idp):
+    # botocore sends these calls unsigned: the access token is the only credential.
+    p = _PasskeyPool(cognito_idp)
+    try:
+        authenticator = p.register()
+        assert [c["CredentialId"] for c in p.credentials()] == [authenticator.id]
+        cognito_idp.delete_web_authn_credential(AccessToken=p.token, CredentialId=authenticator.id)
+        for call, kwargs in [(cognito_idp.start_web_authn_registration, {}),
+                             (cognito_idp.complete_web_authn_registration, {"Credential": {}}),
+                             (cognito_idp.list_web_authn_credentials, {}),
+                             (cognito_idp.delete_web_authn_credential, {"CredentialId": "x"})]:
+            assert _error(call, AccessToken="abc", **kwargs) == ("NotAuthorizedException", "Invalid Access Token")
+    finally:
+        cognito_idp.delete_user_pool(UserPoolId=p.id)

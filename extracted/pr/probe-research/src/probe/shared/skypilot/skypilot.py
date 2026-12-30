@@ -20,6 +20,8 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import TypeVar
 
+from probe.foundation.tls.server_ca import CA_BUNDLE_ENV
+
 from . import reporter
 from .api import ProbeApi, ProbeApiError
 from .outcome import LinkOutcome, describe_outcome, save_outcome
@@ -324,6 +326,8 @@ def _link_run(
         envs[RUN_EPOCH_ENV] = ""  # the incoming run's epoch is not this run's
     if settings.is_base_url_set:
         envs["PROBE_BASE_URL"] = settings.base_url
+        if settings.ca_value:
+            envs[CA_BUNDLE_ENV] = settings.ca_value
     return Link(LinkOutcome.LINKED, run_id, envs=envs, secrets={TOKEN_SECRET: token})
 
 
@@ -393,6 +397,7 @@ def _build_reporter_setup(
     setup = reporter.build_setup(
         view.setup,
         settings.base_url if settings.is_base_url_set else None,
+        ca_value=settings.ca_value if settings.is_base_url_set else None,
         should_report_activity=settings.should_report_node_activity,
         is_spot=view.is_spot,
     )

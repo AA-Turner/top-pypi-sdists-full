@@ -2,6 +2,10 @@
 
 import importlib
 import pickle
+import sys
+from enum import Enum
+from html import unescape
+from types import ModuleType
 
 import pytest
 from docutils import nodes
@@ -33,6 +37,99 @@ def test_format_command(backend):
     assert '.. envvar:: NAME' in lines
     assert ':option:`--color`' in text
     assert ':option:`NAME`' in text
+
+
+def test_enum_choices(backend):
+    class Color(Enum):
+        RED = 1
+        BLUE = 2
+
+    @backend.command()
+    @backend.option('--color', type=backend.Choice(Color))
+    def paint(color):
+        pass
+
+    ctx = backend.Context(paint, info_name='paint')
+    lines = list(ext._format_command(ctx, nested=ext.NESTED_FULL))
+    assert '    :options: RED | BLUE' in lines
+
+
+@pytest.mark.parametrize(
+    ('range_type', 'bounds', 'expected'),
+    [
+        ('FloatRange', {'min': 0, 'max': 3}, '0<=x<=3'),
+        ('IntRange', {'min': 0, 'max': 0}, '0<=x<=0'),
+        ('IntRange', {'min': 0, 'max': 3, 'min_open': True}, '0<x<=3'),
+        ('FloatRange', {'min': -0.5, 'max': 1.5, 'max_open': True}, '-0.5<=x<1.5'),
+        (
+            'IntRange',
+            {'min': -2, 'max': 2, 'min_open': True, 'max_open': True},
+            '-2<x<2',
+        ),
+        ('IntRange', {'min': 0}, 'x>=0'),
+        ('FloatRange', {'min': 0, 'min_open': True}, 'x>0'),
+        ('FloatRange', {'max': 0}, 'x<=0'),
+        ('IntRange', {'max': 0, 'max_open': True}, 'x<0'),
+        ('FloatRange', {}, None),
+    ],
+)
+def test_range_options(backend, range_type, bounds, expected):
+    @backend.command()
+    @backend.option(
+        '--number', type=getattr(backend, range_type)(**bounds), help='Your range'
+    )
+    def cli(number):
+        raise AssertionError('Documentation must not execute callbacks')
+
+    ctx = backend.Context(cli, info_name='cli')
+    lines = list(ext._format_command(ctx, nested=ext.NESTED_FULL))
+    assert '.. option:: --number <number>' in lines
+    assert '    Your range' in lines
+    ranges = [line for line in lines if line.startswith('    :range: ')]
+    if expected is None:
+        assert not ranges
+    else:
+        assert ranges == [f'    :range: ``{expected}``']
+
+
+def test_count_and_unrestricted_options(backend):
+    @backend.command()
+    @backend.option('-v', '--verbose', count=True)
+    @backend.option('--number', type=int)
+    @backend.option('--bounded-count', count=True, type=backend.IntRange(0, 3))
+    def cli(verbose, number, bounded_count):
+        raise AssertionError('Documentation must not execute callbacks')
+
+    ctx = backend.Context(cli, info_name='cli')
+    lines = list(ext._format_command(ctx, nested=ext.NESTED_FULL))
+    assert [line for line in lines if line.startswith('    :range: ')] == [
+        '    :range: ``0<=x<=3``'
+    ]
+
+
+def test_range_option_build(backend, make_app, rootdir, monkeypatch):
+    module = ModuleType('range_commands')
+
+    @backend.command()
+    @backend.option('--number', type=backend.FloatRange(0, 3), help='Your range')
+    def cli(number):
+        raise AssertionError('Documentation must not execute callbacks')
+
+    module.cli = cli
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+    srcdir = rootdir / 'maxdepth'
+    (srcdir / 'index.rst').write_text(
+        'Range example\n=============\n\n'
+        '.. click:: range_commands:cli\n'
+        '   :prog: tool\n',
+        encoding='utf-8',
+    )
+    app = make_app('html', srcdir=srcdir, warningiserror=True)
+    app.build()
+    assert not app._warning.getvalue()
+    html = unescape((app.outdir / 'index.html').read_text(encoding='utf-8'))
+    assert 'Your range' in html
+    assert '0<=x<=3' in html
 
 
 def test_lazy_commands(backend):
@@ -100,3 +197,51 @@ def test_mixed_build(make_app, rootdir, monkeypatch, nested, collection):
         assert text.count('red | blue') == 2
         assert text.count('COLOR') >= 2
         assert text.count('NAME') >= 2
+
+
+@pytest.mark.parametrize('fail', [False, True])
+def test_lazy_discovery_activates_context_and_cleans_up(backend, fail):
+    events = []
+
+    @backend.command()
+    def hello():
+        raise AssertionError('Documentation must not execute callbacks')
+
+    class LazyGroup(backend.Group):
+        def list_commands(self, ctx):
+            assert backend.get_current_context() is ctx
+            ctx.call_on_close(lambda: events.append('closed'))
+            return ['hello']
+
+        def get_command(self, ctx, name):
+            assert backend.get_current_context() is ctx
+            if fail:
+                raise RuntimeError('discovery failed')
+            return hello
+
+    ctx = backend.Context(LazyGroup('cli'))
+    if fail:
+        with pytest.raises(RuntimeError, match='discovery failed'):
+            ext._get_lazyload_commands(ctx)
+    else:
+        assert ext._get_lazyload_commands(ctx) == {'hello': hello}
+    assert backend.get_current_context(silent=True) is None
+    assert events == ['closed']
+
+
+def test_asyncclick_discovery_awaits_cleanup():
+    backend = pytest.importorskip('asyncclick')
+    events = []
+
+    async def cleanup():
+        events.append('closed')
+
+    class LazyGroup(backend.Group):
+        def list_commands(self, ctx):
+            ctx.call_on_close(cleanup)
+            return []
+
+    ctx = backend.Context(LazyGroup('cli'))
+    assert ext._get_lazyload_commands(ctx) == {}
+    assert events == ['closed']
+    assert backend.get_current_context(silent=True) is None

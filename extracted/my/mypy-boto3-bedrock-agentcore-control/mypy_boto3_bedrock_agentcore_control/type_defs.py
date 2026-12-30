@@ -118,6 +118,7 @@ from .literals import (
     PolicyValidationModeType,
     PrincipalMatchOperatorType,
     PrivilegeModeType,
+    PropagatedHeadersEncodingType,
     ProviderType,
     RegistryAuthorizerTypeType,
     RegistryRecordCredentialProviderTypeType,
@@ -6735,11 +6736,13 @@ RegistryRecordCredentialProviderUnionUnionTypeDef = Union[
 class McpLambdaTargetConfigurationOutputTypeDef(TypedDict):
     lambdaArn: str
     toolSchema: ToolSchemaOutputTypeDef
+    propagatedHeadersEncoding: NotRequired[PropagatedHeadersEncodingType]
 
 
 class McpLambdaTargetConfigurationTypeDef(TypedDict):
     lambdaArn: str
     toolSchema: ToolSchemaTypeDef
+    propagatedHeadersEncoding: NotRequired[PropagatedHeadersEncodingType]
 
 
 class ExtractionConfigOutputTypeDef(TypedDict):

@@ -171,7 +171,7 @@ def test_no_terminator():
     with pytest.raises(EDISyntaxError) as excinfo:
         list(
             Tokenizer().get_tokens(
-                "UNB+IBMA:1+FACHARZT A+PRAKTIKER X+950402+1200+1'"
+                "UNB+IBMA:1+FACHARZT A+PRAKTIKER X+950402:1200+1'"
                 "UNH+000001+MEDRPT:1:901:UN'UNT+7+000002'"
                 "UNZ+2+1"  # <-- no terminator char here
             )
@@ -183,8 +183,10 @@ def test_escaped_newline_char():
     with pytest.raises(EDISyntaxError) as excinfo:
         # must raise a EDISyntaxError as there is no newline after an escape char
         # "?" allowed.
-        list(Tokenizer().get_tokens("""UNB+?
-FOO'"""))
+        list(
+            Tokenizer().get_tokens("""UNB+?
+FOO'""")
+        )
     assert "Newlines after escape characters are not allowed." in str(excinfo.value)
     assert "line 0, column 5" in str(excinfo.value)
 

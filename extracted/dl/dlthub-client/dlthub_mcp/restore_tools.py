@@ -7,9 +7,6 @@ state where that profile keeps it.
 
 from __future__ import annotations
 
-# Python internals
-from typing import Optional
-
 # Current package
 from dlthub_dlt_shim import HAS_ENVIRONMENTS, Annotated
 from dlthub_dlt_shim.mcp_context import (
@@ -24,14 +21,14 @@ from dlthub_mcp._restore import RestoredPipeline, restore_pipeline
 from dlthub_mcp.telemetry_tools import ACTIVITY_DAYS, _window
 
 
-def _check_profile_supported(profile: Optional[str]) -> None:
+def _check_profile_supported(profile: str | None) -> None:
     # dlt before 1.33 cannot select a profile for a call, so the restore ignores it
     if profile is not None and not HAS_ENVIRONMENTS:
         raise create_tool_error_for_old_dlt("profile")
 
 
 def _restore(
-    pipeline_name: str, destination: Optional[str], dataset: Optional[str], seen: str
+    pipeline_name: str, destination: str | None, dataset: str | None, seen: str
 ) -> RestoredPipeline:
     if not destination or not dataset:
         raise tool_error(
@@ -45,7 +42,7 @@ def _restore(
 @tool
 def dlthub_restore_pipeline_from_job_run(
     job_run_id: str,
-    pipeline_name: Optional[str] = None,
+    pipeline_name: str | None = None,
     environment: TEnvironmentArgument = None,
     profile: TProfileArgument = None,
 ) -> Annotated[RestoredPipeline, RESTORE_ACCESS]:

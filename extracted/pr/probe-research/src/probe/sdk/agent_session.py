@@ -140,12 +140,12 @@ AGENTS: tuple[AgentSpec, ...] = _agents()
 
 
 def _capture_paired(label: str, env: Mapping[str, str]) -> bool:
-    """Whether this harness's tap has a credential, without reading the secret.
+    """Whether this harness has a local capture credential.
 
     For a harness whose session variable is set in every shell, Probe or not
     (Codex), a session is only worth attributing once capture is paired:
     otherwise the link could never resolve. The tap accepts its environment
-    token or its mode-0600 token file; this checks presence only. The plugin
+    token, a paired token file or a usable machine key. The plugin
     dir override is also the tap's test/development hook, so this stays
     deterministic without touching a user's real state.
     """
@@ -164,8 +164,22 @@ def _capture_paired(label: str, env: Mapping[str, str]) -> bool:
         legacy = homedir.home() / capture.legacy_plugin_dir if capture.legacy_plugin_dir else None
         root = legacy if legacy is not None and legacy.exists() and not current.exists() else current
     try:
-        return bool((root / ".token").read_text(encoding="utf-8").strip())
-    except OSError:
+        if (root / ".token").read_text(encoding="utf-8").strip():
+            return True
+    except FileNotFoundError:
+        pass
+    except (OSError, UnicodeError):
+        return False
+    # A tap paired by the machine key has no legacy file. Never lend this
+    # machine's pairing to a caller describing another environment.
+    if env is not os.environ:
+        return False
+    try:
+        from probe.sdk.settings.machine_key import can_capture_with_machine_key
+        from probe.sdk.settings.settings import load_context
+
+        return can_capture_with_machine_key(root, load_context())
+    except Exception:  # noqa: BLE001 -- attribution is optional
         return False
 
 
@@ -594,10 +608,35 @@ def outdated_client(env: Mapping[str, str] | None = None) -> tuple[str, str] | N
 #: This chat's Probe switch, for the server's session record (`session_marker.switch_report`;
 #: app/capture/sessions/switch_report.py reads it).
 AGENT_SWITCH_HEADER = "X-Probe-Agent-Switch"
+DAEMON_SESSION_ENV = "PROBE_DAEMON_SESSION"
+DAEMON_SWITCH_ENV = "PROBE_DAEMON_SWITCH"
+_DAEMON_REPORT = re.compile(
+    r"state=daemon;control=(?:auto|manual);by=(?:person|agent|auto|default|unrecorded);"
+    r"recorder=daemon(?:;at=[0-9]{1,12}\.[0-9]{3})?"
+)
+
+
+def build_daemon_switch_env(session_id: str) -> dict[str, str]:
+    """Snapshot only the watched chat's recording switch for one jailed CLI command."""
+    value = _build_local_switch_headers(session_id).get(AGENT_SWITCH_HEADER, "")
+    if not _DAEMON_REPORT.fullmatch(value):
+        return {}
+    return {DAEMON_SWITCH_ENV: f"{session_id} {value}"}
 
 
 def build_switch_headers(session_id: str | None) -> dict[str, str]:
-    """`AGENT_SWITCH_HEADER` for `session_id` (the chat this process runs in), or ``{}``. Never raises."""
+    """Prefer the live switch. A jailed CLI cannot read the machine's switch files."""
+    local = _build_local_switch_headers(session_id)
+    if local or not session_id or session_id != os.environ.get(DAEMON_SESSION_ENV):
+        return local
+    # The outbox can deliver a different chat's request. Never lend it the watched chat's switch.
+    watched, _, value = os.environ.get(DAEMON_SWITCH_ENV, "").partition(" ")
+    if watched == session_id and valid_session_id(watched) and _DAEMON_REPORT.fullmatch(value):
+        return {AGENT_SWITCH_HEADER: value}
+    return {}
+
+
+def _build_local_switch_headers(session_id: str | None) -> dict[str, str]:
     if not session_id:
         return {}
     try:
@@ -635,10 +674,6 @@ def agent_session_headers(env: Mapping[str, str] | None = None) -> dict[str, str
 AUTHORSHIP_AGENT = "agent"
 AUTHORSHIP_HUMAN = "human"
 AUTHORSHIP_COMPOSED = "composed"
-
-#: Set on every `probe` call the Probe daemon makes (`daemon/worker/worker.py::probe_env`).
-DAEMON_SESSION_ENV = "PROBE_DAEMON_SESSION"
-
 
 class ComposedName(str):
     """A run name Probe composed itself (a fallback, a trial number), so its run declares ``"composed"``

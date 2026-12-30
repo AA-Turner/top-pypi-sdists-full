@@ -122,11 +122,11 @@ def sync_detailed(
     **different account** is refused with `org_mismatch`, even when your token can reach both:
     hierarchical tenancy means a reseller's key spans every client organisation, and a blueprint is that
     site's whole database — it never crosses between accounts. A blueprint that is still being captured
-    is `blueprint_not_ready`. A deploy already in flight on this site is a `409`. ⛔ A blueprint of any
-    stack other than WordPress or WooCommerce deployed onto a site OTHER than the one it was captured
-    from is refused with `app_copy_unavailable` (temporarily): those apps keep their database settings
-    in a config file the archive carries, and the copy would land naming the source site's database. A
-    redeploy onto the source site itself is unaffected.
+    is `blueprint_not_ready`. A deploy already in flight on this site is a `409`. ⛔ A blueprint of an
+    app other than WordPress, WooCommerce, Moodle or a plain HTML or PHP site, deployed onto a site
+    OTHER than the one it was captured from is refused with `app_copy_unavailable` (temporarily): those
+    apps keep their database settings in a config file the archive carries, and the copy would land
+    naming the source site's database. A redeploy onto the source site itself is unaffected.
 
     The refusal is a **machine code**, carried in `error.details[0].code`, so a client can render it in
     the customer's own language; `error.message` is the English equivalent for a caller with no
@@ -184,11 +184,11 @@ def sync(
     **different account** is refused with `org_mismatch`, even when your token can reach both:
     hierarchical tenancy means a reseller's key spans every client organisation, and a blueprint is that
     site's whole database — it never crosses between accounts. A blueprint that is still being captured
-    is `blueprint_not_ready`. A deploy already in flight on this site is a `409`. ⛔ A blueprint of any
-    stack other than WordPress or WooCommerce deployed onto a site OTHER than the one it was captured
-    from is refused with `app_copy_unavailable` (temporarily): those apps keep their database settings
-    in a config file the archive carries, and the copy would land naming the source site's database. A
-    redeploy onto the source site itself is unaffected.
+    is `blueprint_not_ready`. A deploy already in flight on this site is a `409`. ⛔ A blueprint of an
+    app other than WordPress, WooCommerce, Moodle or a plain HTML or PHP site, deployed onto a site
+    OTHER than the one it was captured from is refused with `app_copy_unavailable` (temporarily): those
+    apps keep their database settings in a config file the archive carries, and the copy would land
+    naming the source site's database. A redeploy onto the source site itself is unaffected.
 
     The refusal is a **machine code**, carried in `error.details[0].code`, so a client can render it in
     the customer's own language; `error.message` is the English equivalent for a caller with no
@@ -241,11 +241,11 @@ async def asyncio_detailed(
     **different account** is refused with `org_mismatch`, even when your token can reach both:
     hierarchical tenancy means a reseller's key spans every client organisation, and a blueprint is that
     site's whole database — it never crosses between accounts. A blueprint that is still being captured
-    is `blueprint_not_ready`. A deploy already in flight on this site is a `409`. ⛔ A blueprint of any
-    stack other than WordPress or WooCommerce deployed onto a site OTHER than the one it was captured
-    from is refused with `app_copy_unavailable` (temporarily): those apps keep their database settings
-    in a config file the archive carries, and the copy would land naming the source site's database. A
-    redeploy onto the source site itself is unaffected.
+    is `blueprint_not_ready`. A deploy already in flight on this site is a `409`. ⛔ A blueprint of an
+    app other than WordPress, WooCommerce, Moodle or a plain HTML or PHP site, deployed onto a site
+    OTHER than the one it was captured from is refused with `app_copy_unavailable` (temporarily): those
+    apps keep their database settings in a config file the archive carries, and the copy would land
+    naming the source site's database. A redeploy onto the source site itself is unaffected.
 
     The refusal is a **machine code**, carried in `error.details[0].code`, so a client can render it in
     the customer's own language; `error.message` is the English equivalent for a caller with no
@@ -301,11 +301,11 @@ async def asyncio(
     **different account** is refused with `org_mismatch`, even when your token can reach both:
     hierarchical tenancy means a reseller's key spans every client organisation, and a blueprint is that
     site's whole database — it never crosses between accounts. A blueprint that is still being captured
-    is `blueprint_not_ready`. A deploy already in flight on this site is a `409`. ⛔ A blueprint of any
-    stack other than WordPress or WooCommerce deployed onto a site OTHER than the one it was captured
-    from is refused with `app_copy_unavailable` (temporarily): those apps keep their database settings
-    in a config file the archive carries, and the copy would land naming the source site's database. A
-    redeploy onto the source site itself is unaffected.
+    is `blueprint_not_ready`. A deploy already in flight on this site is a `409`. ⛔ A blueprint of an
+    app other than WordPress, WooCommerce, Moodle or a plain HTML or PHP site, deployed onto a site
+    OTHER than the one it was captured from is refused with `app_copy_unavailable` (temporarily): those
+    apps keep their database settings in a config file the archive carries, and the copy would land
+    naming the source site's database. A redeploy onto the source site itself is unaffected.
 
     The refusal is a **machine code**, carried in `error.details[0].code`, so a client can render it in
     the customer's own language; `error.message` is the English equivalent for a caller with no

@@ -20,6 +20,7 @@ defined by the tensor's producer.
 
 import dataclasses
 import jax.numpy as jnp
+from tokamax._src import block_scaled
 from tokamax._src.ops.experimental.routing_moe.common import dataclass_util
 from tokamax._src.ops.experimental.routing_moe.common import layout_util
 
@@ -32,10 +33,21 @@ class SubchannelQuantSpec:
   block_size: int
   # Set to True when scale value is replicated along lane dimension.
   is_replicated_scale: bool
+  scale_dtype: jnp.dtype
 
   def __post_init__(self) -> None:
     if self.block_size <= 0:
       raise ValueError(f"block_size must be positive. Got {self.block_size}.")
+    supported = (
+        jnp.dtype(jnp.float32),
+        jnp.dtype(jnp.bfloat16),
+        jnp.dtype(jnp.float8_e4m3fn),
+    )
+    if self.scale_dtype not in supported:
+      raise ValueError(
+          f"scale_dtype {self.scale_dtype} is not validated. Validated dtypes:"
+          f" {supported}."
+      )
 
 
 @dataclass_util.require_no_default
@@ -112,10 +124,13 @@ class BlockScaledQuantSpec:
   Unlike contiguous `SubchannelQuantSpec` or single-element
   `LaneStridedQuantSpec`, each `float8_e8m0fnu` scale groups strided
   multi-element segments along `in_size`, and `scale_rows` may include hardware
-  alignment padding.
+  alignment padding. When `decontiguize` is True, the weight's contracting axis
+  was permuted from contiguous blocks and activations are permuted online to
+  match.
   """
 
   scale_rows: int
+  decontiguize: bool
 
   def __post_init__(self) -> None:
     if self.scale_rows <= 0:
@@ -143,8 +158,13 @@ class ActivationSpec:
 
   def __post_init__(self) -> None:
     match self.quant:
-      case None | SubchannelQuantSpec():
+      case None:
         return
+      case SubchannelQuantSpec(scale_dtype=scale_dtype):
+        if scale_dtype != jnp.float32:
+          raise ValueError(
+              f"Activation scale_dtype must be float32. Got {scale_dtype}."
+          )
       case LaneStridedQuantSpec(block_col_size=block_col_size):
         if self.col_size % block_col_size != 0:
           raise ValueError(
@@ -220,15 +240,25 @@ class WeightSpec:
   """Static description of a grouped expert weight tensor."""
 
   group_size: int
+  # Logical size after unpacking any carrier bitcast (e.g. int8 -> 2x int4).
   in_size: int
   out_size: int
+  # Logical dtype after any carrier bitcast (e.g. float4_e2m1fn -> int4).
   dtype: jnp.dtype
   quant: WeightQuantSpec | None
   has_bias: bool
+  # A `[group, 1, out]` float32 scale that multiplies each output channel.
+  has_global_scale: bool
   # Columns hold the gate and up weights concatenated, each out_size // 2 wide.
   fused_gate_up: bool
 
   def __post_init__(self) -> None:
+    if self.has_global_scale and not isinstance(
+        self.quant, SubchannelQuantSpec
+    ):
+      raise ValueError(
+          f"has_global_scale requires a SubchannelQuantSpec. Got {self.quant}."
+      )
     match self.quant:
       case None:
         pass
@@ -238,12 +268,17 @@ class WeightSpec:
               f"quant block_size ({block_size}) must divide in_size"
               f" ({self.in_size})."
           )
-      case BlockScaledQuantSpec():
-        fp8_dtypes = (jnp.dtype(jnp.float8_e4m3fn), jnp.dtype(jnp.float8_e5m2))
-        if self.dtype not in fp8_dtypes:
+        num_blocks = self.in_size // block_size
+        if num_blocks % self.scale_packing != 0:
           raise ValueError(
-              f"BlockScaledQuantSpec requires dtype in {fp8_dtypes}. Got"
-              f" {self.dtype}."
+              f"Scale num_blocks ({num_blocks}) must be a multiple of the"
+              f" scale packing ({self.scale_packing})."
+          )
+      case BlockScaledQuantSpec():
+        if self.dtype not in block_scaled.DTYPES:
+          raise ValueError(
+              f"BlockScaledQuantSpec requires dtype in {block_scaled.DTYPES}."
+              f" Got {self.dtype}."
           )
     if self.fused_gate_up and self.out_size % 2 != 0:
       raise ValueError(
@@ -255,6 +290,12 @@ class WeightSpec:
     return self.quant is not None
 
   @property
+  def decontiguize(self) -> bool:
+    return (
+        isinstance(self.quant, BlockScaledQuantSpec) and self.quant.decontiguize
+    )
+
+  @property
   def shape(self) -> tuple[int, int, int]:
     return (self.group_size, self.in_size, self.out_size)
 
@@ -262,10 +303,15 @@ class WeightSpec:
   def scale_dtype(self) -> jnp.dtype:
     assert self.quant is not None
     match self.quant:
-      case SubchannelQuantSpec():
-        return jnp.dtype(jnp.float32)
+      case SubchannelQuantSpec(scale_dtype=scale_dtype):
+        return scale_dtype
       case BlockScaledQuantSpec():
         return jnp.dtype(jnp.float8_e8m0fnu)
+
+  @property
+  def scale_packing(self) -> int:
+    """Number of block scales in one 32-bit word."""
+    return layout_util.get_packing(self.scale_dtype)
 
   @property
   def scale_shape(self) -> tuple[int, int, int] | tuple[int, int, int, int]:
@@ -273,9 +319,24 @@ class WeightSpec:
     match self.quant:
       case SubchannelQuantSpec(block_size=block_size):
         num_blocks = self.in_size // block_size
-        return (self.group_size, num_blocks, 1, self.out_size)
+        return (
+            self.group_size,
+            num_blocks // self.scale_packing,
+            self.scale_packing,
+            self.out_size,
+        )
       case BlockScaledQuantSpec(scale_rows=scale_rows):
         return (self.group_size, scale_rows, self.out_size)
+
+  @property
+  def global_scale_dtype(self) -> jnp.dtype:
+    assert self.has_global_scale
+    return jnp.dtype(jnp.float32)
+
+  @property
+  def global_scale_shape(self) -> tuple[int, int, int]:
+    assert self.has_global_scale
+    return (self.group_size, 1, self.out_size)
 
   @property
   def bias_shape(self) -> tuple[int, int, int]:
@@ -303,6 +364,92 @@ def normalize_axis(axis: AxisSpec) -> tuple[str, ...]:
   raise TypeError(
       f"Axis spec must be str, tuple[str, ...], or None. Got {axis!r}."
   )
+
+
+@dataclass_util.require_no_default
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class PhasedSyncSpec:
+  """Static metadata for phased async activation receive semaphores.
+
+  Attributes:
+    num_phases: Number of ordered local-expert send phases.
+    experts_per_phase: Local experts grouped into each phase.
+    num_senders: Total remote workers signaling each phase (ep_size *
+      num_workers).
+    remote_sem_shift: Bit offset reserving upper semaphore bits for num_senders.
+  """
+
+  # Consider the following example
+  # Num devices = 2
+  # Num experts = 8 (num local experts = 4)
+  # Num rows = 4 (num local rows = 2)
+  # Topk = 4
+  # Num phases = 2 (num local experts per phase = 2)
+  #
+  # Assume rows are sharded like below with following topk values.
+  # - device 0:
+  #   - row 0: [5, 0, 2, 7]
+  #   - row 1: [6, 1, 2, 7]
+  # - device 1:
+  #   - row 2: [3, 0, 2, 1]
+  #   - row 3: [2, 6, 3, 7]
+  #
+  # Step 1: Extract which device & which phase each topk maps to - which can
+  # be calculated as follows
+  # dev = expert // num_local_experts
+  # local_expert = expert % num_local_experts
+  # phase = local_expert // num_local_experts_per_phase
+  #
+  # using (dev, phase) annotation
+  # - device 0:
+  #   - row 0: [5, 0, 2, 7] -> (1, 0) & (0, 0) & (0, 1) & (1, 1)
+  #   - row 1: [6, 1, 2, 7] -> (1, 1) & (0, 0) & (0, 1) & (1, 1)
+  # - device 1:
+  #   - row 2: [3, 0, 2, 1] -> (0, 1) & (0, 0) & (0, 1) & (0, 0)
+  #   - row 3: [2, 6, 3, 7] -> (0, 1) & (1, 1) & (0, 1) & (1, 1)
+  #
+  # Step 2: Merge values with same destination. Only leave earliest phase value.
+  # - device 0:
+  #   - row 0: (1, 0) & (0, 0)  # Removed (0, 1) & (1, 1).
+  #   - row 1: (1, 1) & (0, 0)  # Removed (0, 1) & (1, 1).
+  # - device 1:
+  #   - row 2: (0, 0)  # Removed (0, 1), (0, 1) & (0, 0).
+  #   - row 3: (0, 1) & (1, 1)  # Removed (0, 1) & (1, 1).
+  #
+  # Step 3: Start phased DMA
+  # - phase 0:
+  #   - device 0:
+  #     - row 0: (1, 0) & (0, 0)
+  #     - row 1: (0, 0)
+  #   - device 1:
+  #     - row 2: (0, 0)
+  # - phase 1:
+  #   - device 0:
+  #     - row 1: (1, 1)
+  #   - device 1:
+  #     - row 3: (0, 1) & (1, 1)
+
+  num_phases: int
+  experts_per_phase: int
+  num_senders: int
+  remote_sem_shift: int
+
+  def __post_init__(self) -> None:
+    if self.num_phases <= 0:
+      raise ValueError(f"num_phases ({self.num_phases}) must be positive.")
+    if self.experts_per_phase <= 0:
+      raise ValueError(
+          f"experts_per_phase ({self.experts_per_phase}) must be positive."
+      )
+    if self.num_senders <= 0:
+      raise ValueError(f"num_senders ({self.num_senders}) must be positive.")
+    if self.remote_sem_shift <= 0 or self.num_senders >= (
+        1 << (31 - self.remote_sem_shift)
+    ):
+      raise ValueError(
+          f"remote_sem_shift ({self.remote_sem_shift}) cannot pack"
+          f" num_senders={self.num_senders}."
+      )
 
 
 @dataclass_util.require_no_default

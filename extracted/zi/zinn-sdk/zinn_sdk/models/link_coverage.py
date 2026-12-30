@@ -20,6 +20,9 @@ class LinkCoverage:
         Attributes:
             sites_scanned (int):
             sites_pending (int):
+            sites_partial (int): Sites whose latest scan did not read every page (more pages than one scan reads, or a page
+                that could not be opened). Counted in neither `sites_scanned` nor `sites_pending`. A partial scan never removes
+                a link from the report.
             scans_start_when_paid (bool | Unset): An org in scope is on a free trial only, so the nightly link scan does not
                 read its sites until it moves to a paid plan; the report says so.
             oldest_scan_at (datetime.datetime | None | Unset):
@@ -28,6 +31,7 @@ class LinkCoverage:
 
     sites_scanned: int
     sites_pending: int
+    sites_partial: int
     scans_start_when_paid: bool | Unset = UNSET
     oldest_scan_at: datetime.datetime | None | Unset = UNSET
     newest_scan_at: datetime.datetime | None | Unset = UNSET
@@ -37,6 +41,8 @@ class LinkCoverage:
         sites_scanned = self.sites_scanned
 
         sites_pending = self.sites_pending
+
+        sites_partial = self.sites_partial
 
         scans_start_when_paid = self.scans_start_when_paid
 
@@ -62,6 +68,7 @@ class LinkCoverage:
             {
                 "sites_scanned": sites_scanned,
                 "sites_pending": sites_pending,
+                "sites_partial": sites_partial,
             }
         )
         if scans_start_when_paid is not UNSET:
@@ -79,6 +86,8 @@ class LinkCoverage:
         sites_scanned = d.pop("sites_scanned")
 
         sites_pending = d.pop("sites_pending")
+
+        sites_partial = d.pop("sites_partial")
 
         scans_start_when_paid = d.pop("scans_start_when_paid", UNSET)
 
@@ -119,6 +128,7 @@ class LinkCoverage:
         link_coverage = cls(
             sites_scanned=sites_scanned,
             sites_pending=sites_pending,
+            sites_partial=sites_partial,
             scans_start_when_paid=scans_start_when_paid,
             oldest_scan_at=oldest_scan_at,
             newest_scan_at=newest_scan_at,

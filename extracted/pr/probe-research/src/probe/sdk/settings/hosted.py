@@ -17,6 +17,8 @@ HOSTED_MCP_URLS = ("https://mcp.prbe.ai/mcp", "https://mcp.research.prbe.ai/mcp"
 #: Every hosted API name as a local state key hashes it: the name those keys were made under, so none changes
 #: when the default moves to the new name (a login or a bare `PROBE_TOKEN` with no saved address follows it).
 KEY_ORIGIN = "https://api.research.prbe.ai"
+#: Who to write to about our own service.
+SUPPORT_CONTACT = "support@prbe.ai"
 
 
 def _get_https_host(url: object, path: str = "") -> str:

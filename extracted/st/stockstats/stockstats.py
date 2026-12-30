@@ -439,6 +439,11 @@ class StockDataFrame(pd.DataFrame):
         out[:window] = cumsum[:window]
         return out
 
+    @staticmethod
+    def _non_zero_flags(series: pd.Series) -> np.ndarray:
+        """1.0 for a non-zero value, 0.0 for zero and missing values"""
+        return (series.notna() & series.ne(0)).to_numpy(dtype=float)
+
     def _get_c(self, meta: _Meta) -> pd.Series:
         """get the count of column in range (shifts)
 
@@ -447,7 +452,7 @@ class StockDataFrame(pd.DataFrame):
         """
         series = self[meta.column]
         window = meta.as_int
-        arr = series.values.astype(bool).astype(float)
+        arr = self._non_zero_flags(series)
         counts = pd.Series(self._rolling_sum(arr, window), index=series.index)
         self[meta.name] = counts
         return counts
@@ -460,7 +465,7 @@ class StockDataFrame(pd.DataFrame):
         """
         series = self[meta.column]
         window = meta.as_int
-        arr = series.values.astype(bool).astype(float)
+        arr = self._non_zero_flags(series)
         # Reverse, count, then reverse back
         arr_rev = arr[::-1]
         out_rev = self._rolling_sum(arr_rev, window)
@@ -699,32 +704,31 @@ class StockDataFrame(pd.DataFrame):
         multiplier = self.SUPERTREND_MUL
         window = meta.as_int
 
-        # Calculate ATR (Assuming get_atr is already optimized/vectorized)
-        atr = self._atr(window).values
+        # Start ATR here too, so missing bars don't contribute zero ranges.
+        valid = pd.notna(high) & pd.notna(low) & pd.notna(close)
+        start = int(valid.argmax()) if valid.any() else len(close)
+        final_ub = np.full(len(close), np.nan)
+        final_lb = np.full(len(close), np.nan)
+        supertrend = np.full(len(close), np.nan)
+        direction = np.zeros(len(close), dtype=np.int8)
 
-        hl2 = (high + low) / 2
-        basic_ub = hl2 + (multiplier * atr)
-        basic_lb = hl2 - (multiplier * atr)
+        if start < len(close):
+            prices = self if start == 0 else StockDataFrame(self.iloc[start:])
+            offset = multiplier * prices._atr(window).values
+            hl2 = (high[start:] + low[start:]) / 2
+            final_ub[start:] = hl2 + offset
+            final_lb[start:] = hl2 - offset
+            supertrend[start] = final_ub[start]
+            direction[start] = -1
 
-        # 2. Initialize recursive arrays
-        final_ub = np.zeros_like(basic_ub)
-        final_lb = np.zeros_like(basic_lb)
-        supertrend = np.zeros_like(basic_ub)
-        direction = np.zeros_like(basic_ub)  # 1 for Up, -1 for Down
-
-        # 3. The Recursive Loop (Optimized by using raw NumPy arrays)
         # Faster than .apply() because it avoids Pandas overhead per row.
-        for i in range(1, len(close)):
-            # Final Upper Band Logic
-            if basic_ub[i] < final_ub[i - 1] or close[i - 1] > final_ub[i - 1]:
-                final_ub[i] = basic_ub[i]
-            else:
+        for i in range(start + 1, len(close)):
+            # Keep each basic band unless the previous band carries over.
+            if not (final_ub[i] < final_ub[i - 1]
+                    or close[i - 1] > final_ub[i - 1]):
                 final_ub[i] = final_ub[i - 1]
-
-            # Final Lower Band Logic
-            if basic_lb[i] > final_lb[i - 1] or close[i - 1] < final_lb[i - 1]:
-                final_lb[i] = basic_lb[i]
-            else:
+            if not (final_lb[i] > final_lb[i - 1]
+                    or close[i - 1] < final_lb[i - 1]):
                 final_lb[i] = final_lb[i - 1]
 
             # Determine Trend Direction
@@ -741,6 +745,9 @@ class StockDataFrame(pd.DataFrame):
         self[meta.name] = supertrend
         self[f"{meta.name}_ub"] = final_ub
         self[f"{meta.name}_lb"] = final_lb
+        # ``supertrend_ub_10`` names the same bands, like ``boll_ub_10``
+        self[meta.name_ex("_ub")] = final_ub
+        self[meta.name_ex("_lb")] = final_lb
 
     def _get_ssl(self, meta: _Meta):
         """SSL Channel (Securement Stop Loss Channel)
@@ -877,10 +884,11 @@ class StockDataFrame(pd.DataFrame):
         """get the default setting for DMI
 
         including:
-        +DI: 14 periods SMMA of +DM,
-        -DI: 14 periods SMMA of -DM,
+        +DI: 100 times the 14-period SMMA of +DM divided by the 14-period ATR
+        -DI: 100 times the 14-period SMMA of -DM divided by the 14-period ATR
         DX: based on +DI and -DI
-        ADX: 6 periods SMMA of DX
+        ADX: 6-period EMA of DX
+        ADXR: 6-period EMA of ADX
 
         :return:
         """
@@ -921,7 +929,7 @@ class StockDataFrame(pd.DataFrame):
     def _get_ndm(self, meta: _Meta):
         """-DM, negative directional moving accumulation
 
-        If window is not 1, return the SMA of -DM.
+        If window is greater than 1, return the SMMA of -DM.
         """
         self[meta.name] = self._ndm(meta.as_int)
 
@@ -1010,7 +1018,13 @@ class StockDataFrame(pd.DataFrame):
 
     def _tp(self) -> pd.Series:
         if "amount" in self:
-            tp = self.amount.values / self.volume.values
+            amount = self.amount.to_numpy(dtype=float, na_value=np.nan)
+            volume = self.volume.to_numpy(dtype=float, na_value=np.nan)
+            # amount / volume is undefined on a bar without trades. Use the
+            # close there, a typical price of zero distorts the indicators.
+            tp = self.close.to_numpy(dtype=float, na_value=np.nan, copy=True)
+            traded = (volume > 0) & np.isfinite(amount)
+            np.divide(amount, volume, out=tp, where=traded)
         else:
             total = self.close.values + self.high.values + self.low.values
             tp = total / 3.0
@@ -1807,8 +1821,8 @@ class StockDataFrame(pd.DataFrame):
         self[meta.name] = pd.Series(kama, index=col.index)
 
     def _ftr(self, window: int) -> pd.Series:
-        high = self.high.values
-        low = self.low.values
+        high = self.high.to_numpy(dtype=float, na_value=np.nan)
+        low = self.low.to_numpy(dtype=float, na_value=np.nan)
         mp = (high + low) * 0.5
         n = len(mp)
         if window > n:
@@ -1824,15 +1838,20 @@ class StockDataFrame(pd.DataFrame):
         lowest[window - 1:] = sw.min(axis=1)
 
         width = highest - lowest
-        width = np.maximum(width, 0.001)
-
-        position = ((mp - lowest) / width) - 0.5
+        # a window without any price change is neutral
+        position = np.divide(mp - lowest, width,
+                             out=np.full(n, 0.5), where=width != 0) - 0.5
 
         size = high.size
         result = np.zeros(size)
         v = 0.0
 
         for i in range(window, size):
+            # Keep incomplete windows at zero and reset smoothing.
+            if np.isnan(position[i]):
+                v = 0.0
+                continue
+
             # Update smoothed position (v)
             v = 0.66 * position[i] + 0.67 * v
 
@@ -2176,7 +2195,7 @@ class StockDataFrame(pd.DataFrame):
         return ret
 
     def _get_delta(self, key):
-        key_to_delta = key.replace("_delta", "")
+        key_to_delta = key[:-len("_delta")]
         self[key] = self._col_diff(key_to_delta)
         return self[key]
 
@@ -2188,19 +2207,18 @@ class StockDataFrame(pd.DataFrame):
 
     def _get_cross(self, key):
         left, op, right = StockDataFrame.parse_cross_column(key)
-        lt_series = self._operand(left) > self._operand(right)
-        # noinspection PyTypeChecker
-        different = np.zeros_like(lt_series)
-        if len(different) > 1:
-            # noinspection PyTypeChecker
-            different[1:] = np.diff(lt_series)
-            different[0] = False
+        left, right = self._operand(left), self._operand(right)
+        above = (left > right).fillna(False)
+        # A cross needs two adjacent bars with both operands present.
+        valid = pd.notna(left) & pd.notna(right)
+        different = above != above.shift(fill_value=False)
+        different &= valid & valid.shift(fill_value=False)
         if op == "x":
             self[key] = different
         elif op == "xu":
-            self[key] = different & lt_series
+            self[key] = different & above
         elif op == "xd":
-            self[key] = different & ~lt_series
+            self[key] = different & ~above
         return self[key]
 
     def _get_compare(self, key):
@@ -2447,6 +2465,7 @@ def _index_by_date_column(df):
 
 def _lower_col_name(name):
     candidates = ("open", "close", "high", "low", "volume", "amount")
-    if name.lower() != name and name.lower() in candidates:
-        return name.lower()
-    return name
+    if not isinstance(name, str):
+        return name
+    lower = name.lower()
+    return lower if lower in candidates else name

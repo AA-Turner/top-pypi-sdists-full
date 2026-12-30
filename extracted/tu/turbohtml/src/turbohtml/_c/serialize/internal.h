@@ -1152,20 +1152,29 @@ int th_xml_attr_name_wellformed_utf8(const char *name, Py_ssize_t name_len);
    they cannot write and write its children in its place. Namespaces in XML requires every prefix to be bound, so a
    prefixed name is written only where a declaration binds its prefix. */
 enum {
-    TH_XML_NAME_UNKNOWN, /* not worked out yet */
-    TH_XML_NAME_BARE,    /* a QName that needs no declaration: no prefix, xml, which is always bound, or xlink, which
-                            the XML output, and the canonical form of an HTML tree, declare themselves */
-    TH_XML_NAME_INVALID, /* no QName: not a Name, more than one colon, a colon first or last, or the xmlns prefix */
-    TH_XML_NAME_PREFIXED /* a QName whose prefix only an xmlns: declaration in scope binds */
+    TH_XML_NAME_UNKNOWN,  /* not worked out yet */
+    TH_XML_NAME_BARE,     /* a QName that needs no declaration: no prefix, or one TH_XML_NAME_RESERVED stands for */
+    TH_XML_NAME_INVALID,  /* no QName: not a Name, more than one colon, a colon first or last, or the xmlns prefix */
+    TH_XML_NAME_PREFIXED, /* a QName whose prefix only an xmlns: declaration in scope binds */
+    /* the xml prefix, which is always bound, or xlink, which the writers declare themselves: TH_XML_NAME_BARE in an XML
+       tree, TH_XML_NAME_INVALID in an HTML tree, whose parser keeps such a name as a local name; only
+       th_xml_element_name_class returns it */
+    TH_XML_NAME_RESERVED
 };
 
 int th_xml_element_name_class(const Py_UCS4 *name, Py_ssize_t len);
 
-/* th_xml_element_name_class of element's name, kept on the element so a tree canonicalized again, or a name repeated
-   across it, is not scanned each time. */
-static inline int ser_xml_element_name_class(th_node *element) {
+/* th_xml_element_name_class of element's name as tree reads it, kept on the element so a tree canonicalized again, or a
+   name repeated across it, is not scanned each time. An XML tree puts an element named xml:x or xlink:x in the XML or
+   XLink namespace, while an HTML tree keeps the whole name as the local name of an element in its own namespace, which
+   XML has no spelling for; an element moved to another tree is a copy there, worked out anew. */
+static inline int ser_xml_element_name_class(const th_tree *tree, th_node *element) {
     if (element->xml_name_class == TH_XML_NAME_UNKNOWN) {
-        element->xml_name_class = (uint8_t)th_xml_element_name_class(element->text, element->text_len);
+        int name_class = th_xml_element_name_class(element->text, element->text_len);
+        if (name_class == TH_XML_NAME_RESERVED) {
+            name_class = tree->xml ? TH_XML_NAME_BARE : TH_XML_NAME_INVALID;
+        }
+        element->xml_name_class = (uint8_t)name_class;
     }
     return element->xml_name_class;
 }
@@ -1198,6 +1207,13 @@ static inline int ser_xml_ns_uri_equals(const Py_UCS4 *value, Py_ssize_t len, co
         }
     }
     return 1;
+}
+
+/* How the XML output binds the prefixes of a tree: the xmlns:P attributes of an XML tree declare them, while an HTML
+   tree's are ordinary attributes in no namespace, which declare nothing (DOM Parsing records only attributes in the
+   XMLNS namespace), so there only xml and xlink are bound. */
+static inline int ser_xml_prefixes_mode(const th_tree *tree) {
+    return tree->xml && tree->has_prefix_decl ? TH_XML_PREFIXES_WALK : TH_XML_PREFIXES_NONE;
 }
 
 /* HTML assigns the default namespace and XLink from the tree. Only XML trees can override either in markup. */
@@ -1462,6 +1478,17 @@ static inline int ser_xml_name_unprefixed(const th_node *element) {
         }
     }
     return 1;
+}
+
+int ser_xml_attr_prefix_reserved(const th_tree *tree, const th_node *element, const char *name, Py_ssize_t name_len);
+
+/* Whether an HTML tree's attribute named xml:* or xlink:* is in no namespace: HTML's "adjust foreign attributes" puts
+   only the names of its table, on an SVG or MathML element, in the XML or XLink namespace, and leaves any other an
+   attribute whose local name holds a colon. DOM Parsing's XML serialization rejects such a name (5.2.1.1.3), and an XML
+   reader would put it in a namespace the tree does not. */
+static inline int ser_xml_attr_reserved_unnamespaced(const th_tree *tree, const th_node *element, const char *name,
+                                                     Py_ssize_t name_len) {
+    return tree->has_reserved_attr && name[0] == 'x' && ser_xml_attr_prefix_reserved(tree, element, name, name_len);
 }
 
 /* Whether element's own name or one of its attribute names uses an inherited binding: an attribute never takes the
@@ -1777,6 +1804,12 @@ static inline const th_xml_unwrap_frame *ser_xml_unwrapped(const th_xml_unwrap *
 void ser_xml_unwrapped_ns_decls(sbuf *out, th_tree *tree, const th_node *node, xml_ns_emitted emitted,
                                 th_xml_unwrap *unwrap, Py_ssize_t chain, th_xml_ns_spend *spend);
 
+/* Whether XML output writes the TH_NS_HTML elements of tree in XHTML: an HTML tree's are, unless the caller names them
+   as lxml.html does; an XML tree's enum is no namespace. */
+static inline int ser_xml_html_in_xhtml(const th_tree *tree, const th_serialize_opts *opts) {
+    return !tree->xml && !opts->xml_html_unnamespaced;
+}
+
 /* Copy onto node the namespace declarations of what its tag stands in for: the ancestors above the boundary when node
    is written right below it, after those of a left-out run between the two, or the left-out run node is a child of. */
 static inline void ser_xml_copied_ns_decls(sbuf *out, th_tree *tree, const th_node *node, xml_ns_emitted emitted,
@@ -1794,19 +1827,28 @@ static inline void ser_xml_copied_ns_decls(sbuf *out, th_tree *tree, const th_no
     }
 }
 
-/* Emit the default namespace on a foreign subtree root and a missing xlink binding.
-   XML trees keep inherited xlink declarations; HTML trees need the built-in URI. A
-   child of a left-out element is written against the nearest ancestor whose tag is. */
+/* Emit the default namespace where an element's namespace differs from its written parent's, and a missing xlink
+   binding. XML trees keep inherited xlink declarations; HTML trees need the built-in URI. A child of a left-out element
+   is written against the nearest ancestor whose tag is. An HTML tree puts its HTML elements in XHTML, so its first
+   elements written declare their namespace, as the DOM's XML serialization does; an XML tree's TH_NS_HTML enum is no
+   namespace, and so is an HTML tree's under xml_html_unnamespaced. */
 static inline xml_ns_emitted ser_xml_ns_decls(sbuf *out, th_tree *tree, const th_node *node,
                                               const th_serialize_opts *opts) {
     xml_ns_emitted emitted = {0};
     const th_xml_unwrap_frame *unwrapped = ser_xml_unwrapped(opts->xml_unwrap, node->parent);
     const th_node *parent = unwrapped == NULL ? node->parent : unwrapped->anchor;
-    /* the enum compare first: it is almost always false, and the flag is read only when it is true */
-    if ((parent == NULL ? node->ns != TH_NS_HTML : parent->ns != node->ns) && !opts->xml_declared_ns) {
-        sbuf_puts(out, node->ns == TH_NS_HTML  ? " xmlns=\"\""
-                       : node->ns == TH_NS_SVG ? " xmlns=\"http://www.w3.org/2000/svg\""
-                                               : " xmlns=\"http://www.w3.org/1998/Math/MathML\"");
+    /* the enum compare first: it is almost always false. A parent whose tag is not written passes no namespace on, so
+       an XHTML element below it declares its own; a template's contents hold the TH_NS_HTML enum and pass the
+       template's namespace on. */
+    if (((parent == NULL ? node->ns != TH_NS_HTML : parent->ns != node->ns) ||
+         ((parent == NULL || parent == out->xml_unwritten ||
+           (parent->type == TH_NODE_CONTENT && parent->parent == out->xml_unwritten)) &&
+          ser_xml_html_in_xhtml(tree, opts))) &&
+        !opts->xml_declared_ns) {
+        sbuf_puts(out, node->ns == TH_NS_SVG               ? " xmlns=\"http://www.w3.org/2000/svg\""
+                       : node->ns == TH_NS_MATHML          ? " xmlns=\"http://www.w3.org/1998/Math/MathML\""
+                       : ser_xml_html_in_xhtml(tree, opts) ? " xmlns=\"http://www.w3.org/1999/xhtml\""
+                                                           : " xmlns=\"\"");
         emitted.default_ns = 1;
     }
     /* HTML trees keep an xlink: tag name as a local name, so the tag needs the binding like an attribute does. */
@@ -1818,7 +1860,9 @@ static inline xml_ns_emitted ser_xml_ns_decls(sbuf *out, th_tree *tree, const th
         if (name_len == 11 && memcmp(name, "xmlns:xlink", 11) == 0 && opts->xml_xlink != NULL &&
             ser_xml_ns_binding_valid(name, name_len, node->attrs[position].value, node->attrs[position].value_len)) {
             has_xlink_decl = 1;
-        } else if (name_len >= 6 && memcmp(name, "xlink:", 6) == 0) {
+        } else if (name_len >= 6 && memcmp(name, "xlink:", 6) == 0 &&
+                   (opts->xml_prefixes == TH_XML_PREFIXES_KEEP ||
+                    !ser_xml_attr_reserved_unnamespaced(tree, node, name, name_len))) {
             uses_xlink = 1;
         }
     }
@@ -1966,7 +2010,8 @@ static inline Py_ssize_t ser_clone_attrs_cost(th_tree *tree, const th_node *node
 int ser_option_refused(const sbuf *out, th_tree *tree, th_node *target);
 
 /* Whether the XML output leaves an attribute out: a name XML cannot hold, a namespace binding that would not reparse,
-   or a name whose prefix nothing binds. */
+   an HTML tree's xmlns or xmlns:P attribute (in no namespace, it would read back as a declaration it is not; Minify
+   keeps the markup it was given), or a name whose prefix nothing binds. */
 static inline int ser_xml_attr_left_out(sbuf *out, th_tree *tree, const char *name, Py_ssize_t name_len,
                                         const th_node_attr *attr, const th_serialize_opts *opts,
                                         xml_ns_emitted emitted) {
@@ -1983,10 +2028,19 @@ static inline int ser_xml_attr_left_out(sbuf *out, th_tree *tree, const char *na
         return 1;
     }
     if (ser_xml_ns_name(name, name_len)) {
-        return (opts->xml_xlink == NULL && ser_xml_tree_binding(name, name_len)) ||
+        return (!tree->xml && opts->xml_prefixes != TH_XML_PREFIXES_KEEP) ||
+               (opts->xml_xlink == NULL && ser_xml_tree_binding(name, name_len)) ||
                !ser_xml_ns_binding_valid(name, name_len, attr->value, attr->value_len);
     }
     return tree->has_prefixed_attr && ser_xml_attr_unbound(out, tree, opts, name, name_len);
+}
+
+/* Whether a start tag under XML leaves out an attribute ser_xml_attr_reserved_unnamespaced names; Minify keeps the
+   markup it was given. */
+static inline int ser_xml_attr_reserved_left_out(const th_tree *tree, const th_node *element, const char *name,
+                                                 Py_ssize_t name_len, const th_serialize_opts *opts) {
+    return opts->xml && ser_xml_attr_reserved_unnamespaced(tree, element, name, name_len) &&
+           opts->xml_prefixes != TH_XML_PREFIXES_KEEP;
 }
 
 /* Whether a start tag leaves the attribute named name out: under XML one ser_xml_attr_left_out names, and under
@@ -2006,7 +2060,8 @@ static inline Py_ssize_t ser_open_attrs_cost(sbuf *out, th_tree *tree, const th_
         const th_node_attr *attr = &node->attrs[index];
         Py_ssize_t name_len;
         const char *name = th_attr_name(tree, attr->name_atom, &name_len);
-        if (!ser_open_attr_left_out(out, tree, name, name_len, attr, opts, emitted)) {
+        if (!ser_open_attr_left_out(out, tree, name, name_len, attr, opts, emitted) &&
+            !ser_xml_attr_reserved_left_out(tree, node, name, name_len, opts)) {
             cost += name_len + attr->value_len;
         }
     }
@@ -2055,7 +2110,8 @@ static inline void ser_open_tag(sbuf *out, th_tree *tree, th_node *node, const t
         th_node_attr *attr = &node->attrs[order != NULL ? order[position] : position];
         Py_ssize_t name_len;
         const char *name = th_attr_name(tree, attr->name_atom, &name_len);
-        if (ser_open_attr_left_out(out, tree, name, name_len, attr, opts, emitted)) {
+        if (ser_open_attr_left_out(out, tree, name, name_len, attr, opts, emitted) ||
+            ser_xml_attr_reserved_left_out(tree, node, name, name_len, opts)) {
             continue;
         }
         if (opts->clone_budget != NULL) {

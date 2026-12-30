@@ -7,8 +7,9 @@ declaration and serves every tool, so `_RequiresAccess` has no effect there.
 """
 
 # Python internals
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any, Sequence, Type, cast
+from typing import Any, cast
 
 # Other libraries
 from dlt._workspace._plugins import McpFeatures
@@ -29,7 +30,7 @@ class _RequiresAccess:
     context: Sequence[str] = ()
 
 
-def _get_requires_access() -> Type[Any]:
+def _get_requires_access() -> type[Any]:
     try:
         # Other libraries
         from dlt._workspace.access import (  # type: ignore[import-not-found,unused-ignore]
@@ -37,7 +38,7 @@ def _get_requires_access() -> Type[Any]:
         )
     except ImportError:
         return _RequiresAccess
-    return cast(Type[Any], RequiresAccess)
+    return cast(type[Any], RequiresAccess)
 
 
 RequiresAccess = _get_requires_access()

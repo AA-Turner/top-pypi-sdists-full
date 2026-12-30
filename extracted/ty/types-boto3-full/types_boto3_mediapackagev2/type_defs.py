@@ -45,6 +45,7 @@ from .literals import (
     OutputTimestampModeType,
     PresetSpeke20AudioType,
     PresetSpeke20VideoType,
+    SampleAesAudioSetupInformationTagType,
     ScteFilterType,
     ScteInManifestsType,
     ScteInSegmentsType,
@@ -187,6 +188,7 @@ __all__ = (
     "StartTagTypeDef",
     "TagResourceRequestTypeDef",
     "TimestampTypeDef",
+    "TsId3ConfigurationTypeDef",
     "UntagResourceRequestTypeDef",
     "UpdateChannelGroupRequestTypeDef",
     "UpdateChannelGroupResponseTypeDef",
@@ -525,6 +527,10 @@ class ScteTypeDef(TypedDict):
     ScteFilter: NotRequired[Sequence[ScteFilterType]]
     ScteInSegments: NotRequired[ScteInSegmentsType]
     CustomAdTypes: NotRequired[Sequence[CustomAdTypeType]]
+
+
+class TsId3ConfigurationTypeDef(TypedDict):
+    SampleAesAudioSetupInformationTag: NotRequired[SampleAesAudioSetupInformationTagType]
 
 
 class TagResourceRequestTypeDef(TypedDict):
@@ -1043,6 +1049,7 @@ class SegmentOutputTypeDef(TypedDict):
     Scte: NotRequired[ScteOutputTypeDef]
     Encryption: NotRequired[EncryptionOutputTypeDef]
     OutputTimestampMode: NotRequired[OutputTimestampModeType]
+    TsId3Configuration: NotRequired[TsId3ConfigurationTypeDef]
 
 
 class SegmentTypeDef(TypedDict):
@@ -1054,6 +1061,7 @@ class SegmentTypeDef(TypedDict):
     Scte: NotRequired[ScteTypeDef]
     Encryption: NotRequired[EncryptionTypeDef]
     OutputTimestampMode: NotRequired[OutputTimestampModeType]
+    TsId3Configuration: NotRequired[TsId3ConfigurationTypeDef]
 
 
 class ListHarvestJobsResponseTypeDef(TypedDict):

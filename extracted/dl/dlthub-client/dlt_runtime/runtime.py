@@ -2,8 +2,7 @@
 import os
 import time
 from dataclasses import dataclass, field
-from enum import Enum
-from typing import Optional, Union
+from enum import StrEnum
 
 # Current package
 from dlt_runtime._telemetry import DEVICE_ID_HEADER, get_telemetry_device_id
@@ -60,14 +59,14 @@ PERSONAL_API_KEY_PREFIX = "dlt_u_"
 WORKSPACE_API_KEY_PREFIX = "dlt_sa_"
 
 
-class AuthenticationMethod(str, Enum):
+class AuthenticationMethod(StrEnum):
     """How the CLI authenticates. API keys are static: no JWT, no refresh token."""
 
     JWT = "jwt"
     API_KEY = "api_key"
 
 
-class PrincipalKind(str, Enum):
+class PrincipalKind(StrEnum):
     """Who the stored credential acts as.
 
     Derived from the credential the CLI holds, never read off a response, so it
@@ -93,7 +92,7 @@ class AuthInfo:
     user_id: str
     email: str
     jwt_token: str
-    token_expiry: Optional[float] = None
+    token_expiry: float | None = None
     feature_flags: list[str] = field(default_factory=list)
 
 
@@ -107,13 +106,13 @@ class CliSession:
     workspace.
     """
 
-    auth_info: Optional[AuthInfo] = None
+    auth_info: AuthInfo | None = None
 
     _run_context: RunContextBase
-    _remote_workspace_id: Optional[str] = None
+    _remote_workspace_id: str | None = None
     """The remote workspace that this command connected the environment to."""
 
-    def __init__(self, run_context: RunContextBase):
+    def __init__(self, run_context: RunContextBase) -> None:
         self._run_context = run_context
 
     @property
@@ -163,7 +162,7 @@ class CliSession:
         raise ApiKeyInvalid(API_KEY_UNRECOGNIZED)
 
     @property
-    def organization_id(self) -> Optional[str]:
+    def organization_id(self) -> str | None:
         """The connected organization of the environment, as dlt reads it, or None."""
         # write-once: the CLI never changes it, and the user removes it to switch
         return get_remote_organization_id(self.workspace_run_context)
@@ -177,11 +176,11 @@ class CliSession:
                 if self.refresh():
                     assert self.auth_info is not None
                     return self.auth_info
-            except Exception:
-                pass  # refresh failed — fall through to re-raise original
+            except Exception:  # noqa: BLE001, S110 -- the original error is re-raised
+                pass
             raise
 
-    def login(self, token: str, refresh_token: Optional[str] = None) -> AuthInfo:
+    def login(self, token: str, refresh_token: str | None = None) -> AuthInfo:
         auth_info = self._save_token_and_refresh_token(token, refresh_token)
         self._bootstrap_caller()
         return auth_info
@@ -208,7 +207,7 @@ class CliSession:
         self._save_token_and_refresh_token(tokens.access_token, tokens.refresh_token)
         return True
 
-    def mint_swap_code(self) -> Optional[str]:
+    def mint_swap_code(self) -> str | None:
         """Mint a single-use code that logs the web app into this CLI session.
 
         Returns None when no refresh token is stored or the auth service
@@ -221,7 +220,7 @@ class CliSession:
             return get_auth_transport().create_session_swap_code(
                 refresh_token=stored_refresh_token
             )
-        except Exception:
+        except Exception:  # noqa: BLE001 -- no swap code when the refresh fails
             return None
 
     def write_connection(self, workspace_id: str, organization_id: str) -> None:
@@ -254,7 +253,7 @@ class CliSession:
         return self.auth_info
 
     def _save_token_and_refresh_token(
-        self, token: str, refresh_token: Optional[str] = None
+        self, token: str, refresh_token: str | None = None
     ) -> AuthInfo:
         """Persist the JWT, and the refresh token when given, in one write of the global secrets.
 
@@ -378,7 +377,7 @@ class CliSession:
     def create_new_workspace(
         self,
         name: str,
-        description: Optional[str],
+        description: str | None,
         *,
         organization_id: str,
     ) -> str:
@@ -418,7 +417,7 @@ class CliSession:
             reload_context=False,
         )
 
-    def _read_refresh_token(self) -> Optional[str]:
+    def _read_refresh_token(self) -> str | None:
         """Read the refresh token from the global secrets.toml, or None if absent."""
         secrets = SecretsTomlProvider(
             settings_dir=self.workspace_run_context.global_dir
@@ -438,7 +437,7 @@ class CliSession:
             reload_context=False,
         )
 
-    def _validate_and_decode_user_jwt(self, token: Union[str, bytes]) -> AuthInfo:
+    def _validate_and_decode_user_jwt(self, token: str | bytes) -> AuthInfo:
         # The SDK reads the claims; the CLI owns the type callers recover on and
         # the wording of the remedy, which names a CLI command.
         try:
@@ -510,12 +509,12 @@ class _JwtCredentials:
         if auth is not None and self._is_expiring():
             try:
                 self._session.refresh()
-            except Exception:
+            except Exception:  # noqa: BLE001, S110 -- the server's 401 explains a stale token
                 pass
         auth = self._session.auth_info
         return auth.jwt_token if auth is not None else ""
 
-    def refreshed(self) -> Optional[str]:
+    def refreshed(self) -> str | None:
         """Renew after the server rejected the token, or give up and log out.
 
         Returns:
@@ -554,7 +553,7 @@ class _ApiKeyCredentials:
         """
         return self._api_key
 
-    def refreshed(self) -> Optional[str]:
+    def refreshed(self) -> str | None:
         """Give up: there is no grant to renew an API key with.
 
         Returns:
@@ -563,7 +562,7 @@ class _ApiKeyCredentials:
         return None
 
 
-def get_sdk_runtime(session: Optional[CliSession] = None) -> Runtime[Sync]:
+def get_sdk_runtime(session: CliSession | None = None) -> Runtime[Sync]:
     """Build the SDK client, the only client that the CLI reads the runtime through.
 
     Args:
@@ -581,7 +580,7 @@ def get_sdk_runtime(session: Optional[CliSession] = None) -> Runtime[Sync]:
         raise RuntimeError(
             "`api_base_url` is not set in the `[runtime]` section of your dlt config."
         )
-    credentials: Union[_JwtCredentials, _ApiKeyCredentials]
+    credentials: _JwtCredentials | _ApiKeyCredentials
     if config.api_key:
         credentials = _ApiKeyCredentials(config.api_key)
     else:

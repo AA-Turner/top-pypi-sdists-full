@@ -195,7 +195,6 @@ class _BlockedPrefillConfig:
 
 def kernel(
     # Prefetch
-    seq_lens_ref,  # [max_num_seqs]
     page_indices_ref,  # [max_num_seqs * pages_per_seq]
     cu_q_lens_ref,  # [max_num_seqs + 1]
     start_end_seq_idx_ref,  # [3] (start_seq, end_seq, chunk_token_start)
@@ -249,7 +248,7 @@ def kernel(
     kv_sublane_groups = None
     kv_head_dim_groups = None
 
-  max_num_seqs = seq_lens_ref.shape[0]
+  max_num_seqs = cu_q_lens_ref.shape[0] - 1
   num_page_indices = page_indices_ref.shape[0]
 
   pages_per_seq = num_page_indices // max_num_seqs
@@ -296,11 +295,12 @@ def kernel(
     kv_spec = pl.BlockSpec(
         (
             pl.BoundedSlice(seq_batch_size),
+            bkv_p,
             kv_sublane_groups,
             kv_packing,
-            bkv_sz,
+            page_size,
         ),
-        lambda p_id: (seq_tile(p_id), 0, 0, bkv_block(p_id)),
+        lambda p_id: (seq_tile(p_id), bkv_block(p_id), 0, 0, 0),
         pipeline_mode=pl.Buffered(buffer_count=buffer_cnt, use_lookahead=True),
     )
   else:
@@ -347,7 +347,6 @@ def kernel(
         buffer_count=buffer_cnt,
         use_lookahead=True,
         bkv_p=bkv_p,
-        page_size=page_size,
         pages_per_seq=pages_per_seq,
         seq_batch_size=seq_batch_size,
         chunk_idx=chunk_idx,
@@ -379,35 +378,41 @@ def kernel(
   # ------------------------------------------------------------------------
   # SEQ_ALONG_LANE block access.
   #
-  # The VMEM block is u8[seq_batch, kv_sublane_groups, kv_packing, bkv_sz]:
-  # packed group g holds key dims [4g, 4g + 4) of every token, one byte per
-  # dim, and group `kv_head_dim_groups` holds the UE8M0 scale in byte 0.
-  # Viewed as u32, row `g * nt + j` (nt = bkv_sz // 128) is group g of lane
-  # tile j, so a sublane-strided load of rows `j, j + nt, ...` yields the
-  # [head_dim // 4, 128] words of lane tile j. Bitcasting those words to FP8
-  # gives [head_dim, 128] with key dim 4g + i taken from byte i -- exactly the
-  # MXU-native packed layout -- so no relayout is needed on the key path.
+  # The VMEM block is u8[seq_batch, bkv_p, kv_sublane_groups, kv_packing,
+  # page_size]: each page keeps its own HBM layout, so it lands with one
+  # contiguous DMA. Packed group g holds key dims [4g, 4g + 4) of every token,
+  # one byte per dim, and group `kv_head_dim_groups` holds the UE8M0 scale in
+  # byte 0. Viewed as u32 per page, row `g * nt + j` (nt = page_size // 128) is
+  # group g of lane tile j within that page, so a sublane-strided load of rows
+  # `j, j + nt, ...` yields the [head_dim // 4, 128] words of lane tile j.
+  # Bitcasting those words to FP8 gives [head_dim, 128] with key dim 4g + i
+  # taken from byte i -- exactly the MXU-native packed layout -- so no relayout
+  # is needed on the key path.
   # ------------------------------------------------------------------------
   num_lane_tiles_bkv = bkv_sz // 128
+  num_lane_tiles_page = page_size // 128
 
   def seq_along_lane_block_rows(bkv_vmem):
     return bkv_vmem.bitcast(jnp.uint32).reshape(
-        seq_batch_size, kv_sublane_groups * num_lane_tiles_bkv, 128
+        seq_batch_size, bkv_p, kv_sublane_groups * num_lane_tiles_page, 128
     )
 
   def seq_along_lane_key_tile(rows, batch_idx, lane_tile_idx):
     """[head_dim, 128] FP8 keys of lane tile `lane_tile_idx`."""
+    page, tile = divmod(lane_tile_idx, num_lane_tiles_page)
     words = rows[
         batch_idx,
-        pl.ds(lane_tile_idx, kv_head_dim_groups, stride=num_lane_tiles_bkv),
+        page,
+        pl.ds(tile, kv_head_dim_groups, stride=num_lane_tiles_page),
         :,
     ]
     return pltpu.bitcast(words, jnp.float8_e4m3fn)
 
   def seq_along_lane_scale_tile(rows, batch_idx, lane_tile_idx):
     """[1, 128] f32 dequantization scales of lane tile `lane_tile_idx`."""
-    row = kv_head_dim_groups * num_lane_tiles_bkv + lane_tile_idx
-    words = rows[batch_idx, pl.ds(row, 1), :]
+    page, tile = divmod(lane_tile_idx, num_lane_tiles_page)
+    row = kv_head_dim_groups * num_lane_tiles_page + tile
+    words = rows[batch_idx, page, row : row + 1, :]
     # UE8M0 holds a bare biased exponent, which is where f32 keeps its own:
     # moving byte 0 into the f32 exponent field yields 2^(e - 127) exactly.
     return pltpu.bitcast((words & 0xFF) << 23, jnp.float32)
@@ -447,12 +452,18 @@ def kernel(
     def qk(rows):
       if seq_along_lane:
         # bkv is [head_dim, bkv_sz]: the MXU-native contraction layout.
-        return jnp.einsum(
-            "nd,dm->nm", rows, bkv, preferred_element_type=jnp.float32
+        return lax.dot_general(
+            rows,
+            bkv,
+            (((1,), (0,)), ((), ())),
+            preferred_element_type=jnp.float32,
         )
       # bkv is [bkv_sz, head_dim].
-      return jnp.einsum(
-          "nd,md->nm", rows, bkv, preferred_element_type=jnp.float32
+      return lax.dot_general(
+          rows,
+          bkv,
+          (((1,), (1,)), ((), ())),
+          preferred_element_type=jnp.float32,
       )
 
     if n_tok == 1:
@@ -641,8 +652,11 @@ def kernel(
 
       def qk(q_rows, keys):
         # keys is [head_dim, lane_chunk]: the MXU-native contraction layout.
-        return jnp.einsum(
-            "nd,dm->nm", q_rows, keys, preferred_element_type=jnp.float32
+        return lax.dot_general(
+            q_rows,
+            keys,
+            (((1,), (0,)), ((), ())),
+            preferred_element_type=jnp.float32,
         )
 
     else:
@@ -659,8 +673,11 @@ def kernel(
 
       def qk(q_rows, keys):
         # keys is [lane_chunk, head_dim].
-        return jnp.einsum(
-            "nd,md->nm", q_rows, keys, preferred_element_type=jnp.float32
+        return lax.dot_general(
+            q_rows,
+            keys,
+            (((1,), (1,)), ((), ())),
+            preferred_element_type=jnp.float32,
         )
 
     def reduce_token_block(sts, tb):
@@ -860,41 +877,30 @@ def prepare_outputs(out):
 # 8-bit KV data packs 4 values into every 32-bit sublane word.
 KV_PACKING = 4
 
+is_scaled_kv_cache = tc_streamindex_topk.is_scaled_kv_cache
+
 
 def get_kv_cache_shape(
     total_num_pages: int,
     page_size: int,
     actual_head_dim: int,
     kv_layout: KVLayout | str = KVLayout.HEAD_ALONG_SUBLANE,
+    cache_dtype: Any = jnp.uint8,
 ) -> tuple[int, ...]:
-  """Returns the packed uint8 index KV cache shape for a given layout."""
-  kv_layout = KVLayout.parse(kv_layout)
-  head_dim = align_to(actual_head_dim, 128)
-  if kv_layout == KVLayout.SEQ_ALONG_LANE:
-    if page_size % 128 != 0:
-      raise ValueError(
-          "SEQ_ALONG_LANE requires page_size to be a multiple of the 128-lane"
-          f" register width, got {page_size=}."
-      )
-    return (
-        total_num_pages,
-        head_dim // KV_PACKING + 1,
-        KV_PACKING,
-        page_size,
-    )
-  if page_size % KV_PACKING != 0:
-    raise ValueError(
-        "HEAD_ALONG_SUBLANE requires page_size to be a multiple of"
-        f" {KV_PACKING}, got {page_size=}."
-    )
-  # `head_dim // 128` scale bytes are reserved to mirror the compressor's
-  # record format, then the record is padded to the lane width.
-  record_width = head_dim + head_dim // 128
-  return (
-      total_num_pages,
-      page_size // KV_PACKING,
-      KV_PACKING,
-      align_to(record_width, 128),
+  """Returns the index KV cache shape for a given layout and dtype.
+
+  See `tc_streamindex_topk.get_kv_cache_shape`; `bfloat16` (unscaled) caches
+  are only supported with `tc_topk=True`.
+
+  Args:
+    total_num_pages: Number of pages in the cache.
+    page_size: Compressed KV positions per page.
+    actual_head_dim: Unpadded key head dimension.
+    kv_layout: Memory layout of the cache.
+    cache_dtype: `uint8` or `bfloat16`.
+  """
+  return tc_streamindex_topk.get_kv_cache_shape(
+      total_num_pages, page_size, actual_head_dim, kv_layout, cache_dtype
   )
 
 
@@ -995,14 +1001,18 @@ def _effective_row_lengths(
         "return_scores",
         "uniform_q_len",
         "tc_topk",
+        "complete_blocks_only",
+        "sorted",
     ),
 )
 def streamindex_topk(
     q: jax.Array,  # [max_num_tokens, actual_num_q_heads, actual_head_dim]
-    indexer_weights: jax.Array,  # [max_num_tokens, actual_num_q_heads]
+    indexer_weights: jax.Array | None,  # [max_num_tokens, actual_num_q_heads]
     # D = align_to(actual_head_dim, 128); W = align_to(D + D // 128, 128)
     # HEAD_ALONG_SUBLANE: uint8[pages, page_size // 4, 4, W]
+    #                     or bfloat16[pages, page_size // 2, 2, D]
     # SEQ_ALONG_LANE:     uint8[pages, D // 4 + 1, 4, page_size]
+    #                     or bfloat16[pages, D // 2, 2, page_size]
     cache_kv: jax.Array,
     seq_lens: jax.Array,  # i32[max_num_seqs]
     page_indices: jax.Array,  # i32[max_num_seqs * pages_per_seq]
@@ -1025,12 +1035,15 @@ def streamindex_topk(
     return_scores: bool = False,
     uniform_q_len: int | None = None,
     tc_topk: bool = False,
+    complete_blocks_only: bool = False,
+    sorted: bool = True,  # pylint: disable=redefined-builtin
 ) -> jax.Array | tuple[jax.Array, jax.Array]:
   """StreamIndex Top-K retrieval.
 
   Args:
     q: concatenated all sequences' queries.
-    indexer_weights: concatenated all sequences' indexer weights.
+    indexer_weights: concatenated all sequences' indexer weights, or None to
+      weight every head by 1.
     cache_kv: the current kv cache, packed as uint8. Its shape depends on
       `kv_layout`. With `D = align_to(actual_head_dim, 128)`: *
       `HEAD_ALONG_SUBLANE`: `[total_num_pages, page_size // 4, 4, align_to(D + D
@@ -1042,6 +1055,8 @@ def streamindex_topk(
       dimension; sublane rows `[0, D)` hold the FP8 key bytes, row `D` holds the
       per-token UE8M0 scale, and rows `D+1 .. D+3` are padding that completes
       the final packed sublane group. For `D=128` that is 132 bytes per token.
+      With `tc_topk=True`, `cache_kv` may instead hold unscaled `bfloat16` keys
+      (see `get_kv_cache_shape`).
     seq_lens: the length of each sequence in the kv cache (uncompressed).
     page_indices: flattened page indices look-up table by (seq_id, page_id).
     cu_q_lens: the cumulative sum of the effective query lengths. Similar to
@@ -1093,6 +1108,13 @@ def streamindex_topk(
     tc_topk: whether to run scoring and top-k on TensorCore
       (`tc_streamindex_topk`) instead of SparseCore (`sparsecore_topk`).
       Defaults to False.
+    complete_blocks_only: whether a query token at position `pos` only sees
+      the completed blocks `[0, (pos + 1) // compression_ratio)`. Requires
+      `tc_topk=True`.
+    sorted: whether each row's Top-K must be in descending score order. With
+      False the order of the selected indices is unspecified (the `-1`
+      padding still comes last), which lets the TensorCore kernel skip
+      sorting; the SparseCore path always sorts.
 
   Returns:
     Top-K indices in this rank's local compressed space, or
@@ -1125,9 +1147,27 @@ def streamindex_topk(
         interleave_size=interleave_size,
         return_scores=return_scores,
         uniform_q_len=uniform_q_len,
+        complete_blocks_only=complete_blocks_only,
+        sorted=sorted,
     )
 
+  del sorted  # The SparseCore Top-K is always sorted.
+  if complete_blocks_only:
+    raise NotImplementedError(
+        "complete_blocks_only is only supported with tc_topk=True."
+    )
+  if not is_scaled_kv_cache(cache_kv.dtype):
+    raise NotImplementedError(
+        f"{cache_kv.dtype} cache_kv is only supported with tc_topk=True."
+    )
+  # The SparseCore path materializes the uniform head weights.
+  if indexer_weights is None:
+    indexer_weights = jnp.ones(q.shape[:2], jnp.float32)
+
   kv_layout = KVLayout.parse(kv_layout)
+  page_size = tc_streamindex_topk.validate_cache_kv(
+      cache_kv, q.shape[-1], kv_layout
+  )
 
   if cp_size < 1:
     raise ValueError(f"cp_size must be >= 1, got {cp_size}.")
@@ -1195,32 +1235,12 @@ def streamindex_topk(
     decode_req_batch_size = 4
 
   original_dtype = q.dtype
-  actual_head_dim = q.shape[-1]
 
   prepared_indexer_weights = prepare_index_weights(
       indexer_weights, original_dtype
   )
   q = prepare_q_inputs(q)
-  head_dim = q.shape[-1]
 
-  if kv_layout == KVLayout.SEQ_ALONG_LANE:
-    total_num_pages, kv_sublane_groups, kv_packing, page_size = cache_kv.shape
-    expected_shape = get_kv_cache_shape(
-        total_num_pages, page_size, actual_head_dim, kv_layout
-    )
-    if cache_kv.shape != expected_shape:
-      raise ValueError(
-          "SEQ_ALONG_LANE expects cache_kv of shape"
-          f" {expected_shape}, got {cache_kv.shape}."
-      )
-    if kv_sublane_groups * kv_packing != head_dim + kv_packing:
-      raise ValueError(
-          f"Inconsistent SEQ_ALONG_LANE cache: {kv_sublane_groups=},"
-          f" {kv_packing=} does not match {head_dim=}."
-      )
-  else:
-    _, page_size_per_kv_packing, kv_packing, _ = cache_kv.shape
-    page_size = page_size_per_kv_packing * kv_packing
   pages_per_seq = page_indices.shape[0] // max_num_seqs
 
   for bkv_p in num_kv_pages_per_blocks:
@@ -1250,7 +1270,6 @@ def streamindex_topk(
       prepared_indexer_weights,
       cache_kv,
       scores_init,
-      seq_lens,
       page_indices,
       cu_q_lens,
       start_seq_idx,
@@ -1300,7 +1319,6 @@ def streamindex_topk(
 
     chunk_start = 0 if chunk_token_start is None else chunk_token_start
     scalar_prefetches = (
-        seq_lens,
         page_indices,
         cu_q_lens,
         jnp.array([start_seq_idx, end_seq_idx, chunk_start], jnp.int32),
@@ -1500,7 +1518,6 @@ def streamindex_topk(
           prepared_indexer_weights,
           cache_kv,
           scores,
-          seq_lens,
           page_indices,
           cu_q_lens,
           pass_meta=pass_meta,

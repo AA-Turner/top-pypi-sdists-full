@@ -1,8 +1,10 @@
+# Python internals
 from http import HTTPStatus
 from typing import Any
 from urllib.parse import quote
 from uuid import UUID
 
+# Other libraries
 import httpx
 
 from ... import errors
@@ -24,6 +26,7 @@ def _get_kwargs(
     order: list[ListDeploymentsOrderType0Item] | None | Unset = UNSET,
     cursor: None | str | Unset = UNSET,
 ) -> dict[str, Any]:
+
     params: dict[str, Any] = {}
 
     params["limit"] = limit
@@ -149,8 +152,6 @@ def sync_detailed(
     Lists the deployments of a workspace as a paginated list, newest version first unless `sort`
     is given.
 
-    Requires the viewer role (or higher) in the workspace.
-
     Args:
         workspace_id (UUID):
         limit (int | Unset): Maximum number of items to return. At most 1000. Default: 100.
@@ -205,8 +206,6 @@ def sync(
     Lists the deployments of a workspace as a paginated list, newest version first unless `sort`
     is given.
 
-    Requires the viewer role (or higher) in the workspace.
-
     Args:
         workspace_id (UUID):
         limit (int | Unset): Maximum number of items to return. At most 1000. Default: 100.
@@ -255,8 +254,6 @@ async def asyncio_detailed(
 
     Lists the deployments of a workspace as a paginated list, newest version first unless `sort`
     is given.
-
-    Requires the viewer role (or higher) in the workspace.
 
     Args:
         workspace_id (UUID):
@@ -309,8 +306,6 @@ async def asyncio(
 
     Lists the deployments of a workspace as a paginated list, newest version first unless `sort`
     is given.
-
-    Requires the viewer role (or higher) in the workspace.
 
     Args:
         workspace_id (UUID):

@@ -6,7 +6,12 @@ Migration execution, hooks and conditional column changes live in
 
 from __future__ import annotations
 
-from cayu.storage._accounting_schema import SQLITE_ACCOUNTING_DDL, SQLITE_AUXILIARY_ACCOUNTING_DDL
+from cayu.storage._accounting_schema import (
+    INTERRUPTED_ACCOUNTING_REVISION,
+    SQLITE_ACCOUNTING_DDL,
+    SQLITE_AUXILIARY_ACCOUNTING_DDL,
+    SQLITE_INTERRUPTED_ACCOUNTING_DDL,
+)
 from cayu.storage._artifact_index_schema import (
     ARTIFACT_INDEX_REVISION,
     SQLITE_ARTIFACT_INDEX_DDL,
@@ -15,6 +20,10 @@ from cayu.storage._authorization_grant_schema import SQLITE_TOOL_AUTHORIZATION_G
 from cayu.storage._budget_amount_schema import (
     BUDGET_AMOUNT_REVISION,
     SQLITE_BUDGET_AMOUNT_DDL,
+)
+from cayu.storage._budget_set_amount_schema import (
+    SET_BUDGET_AMOUNT_REVISION,
+    SQLITE_SET_BUDGET_AMOUNT_DDL,
 )
 from cayu.storage._collaboration_schema import (
     SQLITE_COLLABORATION_CLARIFICATION_DDL,
@@ -27,6 +36,10 @@ from cayu.storage._collaboration_wait_schema import SQLITE_COLLABORATION_WAIT_DD
 from cayu.storage._completion_evaluation_schema import SQLITE_COMPLETION_EVALUATION_DDL
 from cayu.storage._completion_verifier_dispatch_schema import (
     SQLITE_COMPLETION_VERIFIER_DISPATCH_DDL,
+)
+from cayu.storage._cost_checkpoint_schema import (
+    COST_CHECKPOINT_REVISION,
+    SQLITE_COST_CHECKPOINT_DDL,
 )
 from cayu.storage._dispatch_order_schema import DISPATCH_ORDER_REVISION, SQLITE_DISPATCH_ORDER_DDL
 from cayu.storage._eval_trial_slot_schema import SQLITE_EVAL_RUN_TRIAL_SLOT_DDL
@@ -48,6 +61,19 @@ from cayu.storage._external_content_schema import (
     SQLITE_EXTERNAL_CONTENT_DDL,
 )
 from cayu.storage._external_wait_schema import SQLITE_EXTERNAL_WAIT_DDL
+from cayu.storage._failed_session_look_schema import (
+    FAILED_SESSION_LOOK_REVISION,
+    SQLITE_FAILED_SESSION_LOOK_ADDED_COLUMNS,
+    SQLITE_FAILED_SESSION_LOOK_DDL,
+)
+from cayu.storage._interrupted_session_work_schema import (
+    INTERRUPTED_SESSION_WORK_REVISION,
+    SQLITE_INTERRUPTED_SESSION_WORK_DDL,
+)
+from cayu.storage._kept_external_run_schema import (
+    KEPT_EXTERNAL_RUNS_REVISION,
+    SQLITE_KEPT_EXTERNAL_RUNS_DDL,
+)
 from cayu.storage._knowledge_erasure_schema import (
     KNOWLEDGE_ERASURE_REVISION,
     SQLITE_KNOWLEDGE_ERASURE_DDL,
@@ -65,6 +91,10 @@ from cayu.storage._knowledge_maintenance_erasure_schema import (
     SQLITE_KNOWLEDGE_MAINTENANCE_ERASURE_DDL,
 )
 from cayu.storage._knowledge_order_schema import SQLITE_KNOWLEDGE_ORDER_DDL
+from cayu.storage._knowledge_session_index_schema import (
+    KNOWLEDGE_SESSION_INDEX_REVISION,
+    SQLITE_KNOWLEDGE_SESSION_INDEX_DDL,
+)
 from cayu.storage._knowledge_validity_schema import (
     KNOWLEDGE_CHECK_RENEWALS_REVISION,
     KNOWLEDGE_CONFIRMER_REVISION,
@@ -89,7 +119,17 @@ from cayu.storage._notice_schema import (
 from cayu.storage._participant_bindings_schema import SQLITE_PARTICIPANT_BINDINGS_DDL
 from cayu.storage._pending_action_counts_sql import SQLITE_PENDING_ACTION_COUNTS_INDEX_DDL
 from cayu.storage._product_operation_schema import SQLITE_PRODUCT_OPERATION_DDL
+from cayu.storage._recall_delivery_entry_schema import (
+    RECALL_DELIVERY_ENTRY_REVISION,
+    SQLITE_RECALL_DELIVERY_ENTRY_DDL,
+)
 from cayu.storage._redundant_index_schema import REDUNDANT_INDEX_REVISION
+from cayu.storage._request_charge_schema import (
+    CHARGE_BY_HAND_REVISION,
+    REQUEST_CHARGE_REVISION,
+    SQLITE_CHARGE_BY_HAND_ADDED_COLUMNS,
+    SQLITE_REQUEST_CHARGE_DDL,
+)
 from cayu.storage._retention_schema import SQLITE_RETENTION_AUDIT_DDL
 from cayu.storage._session_execution import SQLITE_EXECUTION_DDL
 from cayu.storage._session_list_index_schema import (
@@ -145,6 +185,7 @@ from cayu.storage._usage_projection_schema import (
     SQLITE_USAGE_PROJECTION_DDL,
     USAGE_PROJECTION_REVISION,
 )
+from cayu.storage._workspace_claims import SQLITE_WORKSPACE_CLAIMS_DDL, WORKSPACE_CLAIMS_REVISION
 
 # Baseline-revision (revision 1) DDL. Every table carries the cayu_ prefix
 # so Cayu state never collides with an app's own tables. The
@@ -958,14 +999,35 @@ CREATE INDEX IF NOT EXISTS idx_cayu_eval_reports_association
     EVENT_WATCHER_QUERY_REVISION: "",
     # Each occurrence of a notice that a later one replaced.
     EARLIER_NOTICES_REVISION: SQLITE_EARLIER_NOTICES_DDL,
+    INTERRUPTED_ACCOUNTING_REVISION: SQLITE_INTERRUPTED_ACCOUNTING_DDL,
+    # The calls whose charge a provider settles after its answer.
+    REQUEST_CHARGE_REVISION: SQLITE_REQUEST_CHARGE_DDL,
+    # Who settled one by hand, and why; its columns are added by _MIGRATION_ADD_COLUMNS.
+    CHARGE_BY_HAND_REVISION: "",
+    # Which session has a workspace, for every process that shares the store.
+    WORKSPACE_CLAIMS_REVISION: SQLITE_WORKSPACE_CLAIMS_DDL,
+    # Which failed sessions owe nothing; the column is added by _MIGRATION_ADD_COLUMNS.
+    FAILED_SESSION_LOOK_REVISION: SQLITE_FAILED_SESSION_LOOK_DDL,
+    # Partial indexes for interrupted sessions with pending sweep work or unresolved tool effects.
+    INTERRUPTED_SESSION_WORK_REVISION: SQLITE_INTERRUPTED_SESSION_WORK_DDL,
+    # Durable aggregate cost checkpoints per scope, price book, and budget window.
+    COST_CHECKPOINT_REVISION: SQLITE_COST_CHECKPOINT_DDL,
+    # Durable sandbox-kept external-agent run records for cross-container rejoin.
+    KEPT_EXTERNAL_RUNS_REVISION: SQLITE_KEPT_EXTERNAL_RUNS_DDL,
     # Who erased a knowledge entry for good, and why, and the highest occurrence of any
     # erased notice.
     KNOWLEDGE_ERASURE_REVISION: f"{SQLITE_KNOWLEDGE_ERASURE_DDL}\n{NOTICE_ERASURE_DDL};\n",
     # The latest amount Cayu Cloud gave a limit that reserves.
     BUDGET_AMOUNT_REVISION: SQLITE_BUDGET_AMOUNT_DDL,
+    # The amount a self-hosted application set for a limit that reserves.
+    SET_BUDGET_AMOUNT_REVISION: SQLITE_SET_BUDGET_AMOUNT_DDL,
     DISPATCH_ORDER_REVISION: SQLITE_DISPATCH_ORDER_DDL,
     # What stays of a maintenance proposal erased with its replacement.
     KNOWLEDGE_MAINTENANCE_ERASURE_REVISION: SQLITE_KNOWLEDGE_MAINTENANCE_ERASURE_DDL,
+    # The sessions that a recheck or a proposed merge ran for an entry.
+    KNOWLEDGE_SESSION_INDEX_REVISION: SQLITE_KNOWLEDGE_SESSION_INDEX_DDL,
+    # The staged recall deliveries that repeat an entry's text.
+    RECALL_DELIVERY_ENTRY_REVISION: SQLITE_RECALL_DELIVERY_ENTRY_DDL,
     128: """CREATE TABLE IF NOT EXISTS cayu_task_retry_keys (
         retry_key TEXT COLLATE BINARY PRIMARY KEY,
         state_json TEXT NOT NULL
@@ -4651,7 +4713,9 @@ CREATE INDEX IF NOT EXISTS idx_cayu_side_effect_outstanding
 # They run before the revision's _MIGRATION_STEPS DDL so indexes on the new
 # columns are created only after the columns exist.
 _MIGRATION_ADD_COLUMNS: dict[int, tuple[tuple[str, str, str], ...]] = {
+    CHARGE_BY_HAND_REVISION: SQLITE_CHARGE_BY_HAND_ADDED_COLUMNS,
     EVENT_CHAIN_REVISION: SQLITE_EVENT_CHAIN_ADDED_COLUMNS,
+    FAILED_SESSION_LOOK_REVISION: SQLITE_FAILED_SESSION_LOOK_ADDED_COLUMNS,
     EVENT_WATCHER_QUERY_REVISION: SQLITE_EVENT_WATCHER_QUERY_ADDED_COLUMNS,
     KNOWLEDGE_CONFIRMER_REVISION: SQLITE_KNOWLEDGE_CONFIRMER_ADDED_COLUMNS,
     TASK_PROGRESS_NOTE_REVISION: SQLITE_TASK_PROGRESS_NOTE_ADDED_COLUMNS,

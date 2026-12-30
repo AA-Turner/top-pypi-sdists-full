@@ -149,8 +149,9 @@ class DocsSearchMixin:
             return [], _DOCS_UNAVAILABLE_NOTE, False
         state = response.get("state") if isinstance(response, dict) else None
         if state not in (DocsState.OK, DocsState.STALE):
-            # `unavailable` (no copy yet), or a body this side cannot read.
-            return [], _DOCS_UNAVAILABLE_NOTE, False
+            # `unavailable` (no copy yet, or a server with no docs: its `message` says so), or a body we cannot read.
+            message = response.get("message") if isinstance(response, dict) else None
+            return [], message or _DOCS_UNAVAILABLE_NOTE, False
         raw = response.get("sections")
         sections = [
             section

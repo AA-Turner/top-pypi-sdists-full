@@ -1,16 +1,17 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import hashlib
 import json
 import math
 from abc import ABC, abstractmethod
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from pydantic import (
@@ -50,7 +51,11 @@ from cayu.artifacts.attachments import (
     file_attachment_from_payload,
 )
 from cayu.budgets.billing import BillingIdentity
-from cayu.budgets.request_charges import REQUEST_CHARGE_KEY, request_charge_from_payload
+from cayu.budgets.request_charges import (
+    REQUEST_CHARGE_KEY,
+    pending_request_charge,
+    request_charge_from_payload,
+)
 from cayu.budgets.usage import (
     ModelCompletionPurpose,
     UsageMetrics,
@@ -141,6 +146,9 @@ from cayu.tasks.handler_cancellation import refuse_model_call_after_task_cancell
 from cayu.tools.base import ToolSpec
 from cayu.vaults.redaction import SecretRedactor
 
+if TYPE_CHECKING:
+    from cayu.context.adaptive import AdaptiveCompactionContextPolicy
+
 _COMPACTION_CHECKPOINT_KEY = "context_compaction"
 _COMPACTION_CHECKPOINT_VERSION = 2
 _DEFAULT_CHECKPOINT_COMPACTION_SUMMARY_PREFIX = "Previous session context summary:"
@@ -202,14 +210,21 @@ _INTERNAL_REQUEST_OPTION_KEYS = frozenset(
 )
 
 
+_OUTPUT_CAP_REQUEST_OPTION_KEYS = frozenset(
+    {"max_output_tokens", "max_tokens", "max_completion_tokens", "maxTokens"}
+)
+
+
 class ContextPressureOverhead(BaseModel):
     """Known provider-request overhead included in local context pressure estimates."""
 
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
     tools: list[dict[str, Any]] = Field(default_factory=list)
+    hosted_tools: list[dict[str, Any]] = Field(default_factory=list)
     structured_output_instruction: str | None = None
     request_options: dict[str, Any] = Field(default_factory=dict)
+    has_unrepresented_overhead: StrictBool = False
     image_min_tokens: StrictInt = Field(default=_DEFAULT_ESTIMATE_IMAGE_MIN_TOKENS, ge=0)
     document_min_tokens: StrictInt = Field(
         default=_DEFAULT_ESTIMATE_DOCUMENT_MIN_TOKENS,
@@ -224,7 +239,7 @@ class ContextPressureOverhead(BaseModel):
         ge=1,
     )
 
-    @field_validator("tools", "request_options", mode="before")
+    @field_validator("tools", "hosted_tools", "request_options", mode="before")
     @classmethod
     def copy_json_data(cls, value, info):
         return copy_durable_json_value(value, info.field_name)
@@ -330,6 +345,118 @@ def context_input_coverage(
     )
 
 
+def _visible_request_options(options: Mapping[str, Any]) -> dict[str, Any]:
+    visible_options: dict[str, Any] = {}
+    for key, value in options.items():
+        if key not in _INTERNAL_REQUEST_OPTION_KEYS and value is not None:
+            visible_options[key] = value
+    structured_output = options.get("structured_output")
+    if isinstance(structured_output, dict) and structured_output.get("strategy") == "native":
+        visible_options["structured_output"] = structured_output
+    return visible_options
+
+
+def _strip_output_cap_options(mapping: Mapping[str, Any], *, depth: int = 0) -> dict[str, Any]:
+    """Return a shallow copy of ``mapping`` without integer output-token cap keys.
+
+    Budget reservations and fork caps clamp output-token options after context
+    building. Output limits do not affect input token counts, so stripping them
+    and pruning empty provider option containers keeps the anchored input-overhead
+    digest stable across clamped dispatches.
+    """
+
+    cleaned: dict[str, Any] = {}
+    for key, value in mapping.items():
+        if key in _OUTPUT_CAP_REQUEST_OPTION_KEYS and type(value) is int:
+            continue
+        if depth < 2 and key != "structured_output" and isinstance(value, Mapping):
+            nested = _strip_output_cap_options(value, depth=depth + 1)
+            if not nested:
+                continue
+            cleaned[key] = nested
+            continue
+        cleaned[key] = value
+    return cleaned
+
+
+def _request_overhead_sha256(
+    *,
+    tools: Sequence[dict[str, Any]],
+    request_options: Mapping[str, Any],
+    hosted_tools: Sequence[dict[str, Any]] = (),
+    structured_output_instruction: str | None = None,
+) -> str:
+    digest = hashlib.sha256()
+
+    def update_frame(tag: bytes, payload: bytes) -> None:
+        digest.update(len(tag).to_bytes(8, "big"))
+        digest.update(tag)
+        digest.update(len(payload).to_bytes(8, "big"))
+        digest.update(payload)
+
+    # Stream each already-validated component separately so we never add a
+    # wrapper nesting level or merge durable JSON budgets across tools/options.
+    digest.update(b"cayu.request_overhead.v1\x00")
+    digest.update(len(tools).to_bytes(8, "big"))
+    for tool in tools:
+        update_frame(b"tool", canonical_durable_json_bytes(tool, "context_pressure_tool"))
+    digest.update(len(hosted_tools).to_bytes(8, "big"))
+    for hosted_tool in hosted_tools:
+        update_frame(
+            b"hosted_tool",
+            canonical_durable_json_bytes(hosted_tool, "context_pressure_hosted_tool"),
+        )
+    visible_options = _strip_output_cap_options(_visible_request_options(request_options))
+    update_frame(
+        b"options",
+        canonical_durable_json_bytes(visible_options, "context_pressure_options"),
+    )
+    if structured_output_instruction is None:
+        digest.update(b"\x00")
+    else:
+        digest.update(b"\x01")
+        update_frame(b"instruction", structured_output_instruction.encode("utf-8"))
+    return digest.hexdigest()
+
+
+def _context_overhead_sha256(overhead: ContextPressureOverhead) -> str | None:
+    """Return a content-free digest of the provider-visible request overhead, or ``None``."""
+
+    if overhead.has_unrepresented_overhead:
+        return None
+    return _request_overhead_sha256(
+        tools=overhead.tools,
+        hosted_tools=overhead.hosted_tools,
+        request_options=overhead.request_options,
+        structured_output_instruction=overhead.structured_output_instruction,
+    )
+
+
+def _model_request_overhead_sha256(model_request: ModelRequest) -> str | None:
+    """Return a digest of the dispatched request's overhead, or ``None`` when unrepresented.
+
+    Dispatched ``ModelRequest`` instances fold tool-strategy structured-output
+    and targeted-gateway instructions directly into ``model_request.messages``
+    (covered by ``ContextInputCoverage``), so ``structured_output_instruction``
+    remains ``None`` here and conservatively mismatches any overhead carrying
+    an out-of-band instruction string.
+    """
+
+    if model_request.tool_discovery_projection is not None:
+        return None
+    tools = (
+        model_request.tools
+        if model_request.targeted_tool_projection is None
+        else [*model_request.tools, *model_request.targeted_tool_projection.tools]
+    )
+    hosted_tools = [tool.model_dump(mode="json") for tool in model_request.hosted_tools]
+    return _request_overhead_sha256(
+        tools=tools,
+        hosted_tools=hosted_tools,
+        request_options=model_request.options,
+    )
+
+
 class ContextUsageState(BaseModel):
     """Actual provider usage from the previous completed model request."""
 
@@ -341,6 +468,7 @@ class ContextUsageState(BaseModel):
     last_transcript_cursor: StrictInt | None = Field(default=None, ge=0)
     input_coverage: ContextInputCoverage | None = None
     last_context_overhead_input_tokens: StrictInt | None = Field(default=None, ge=0)
+    last_context_overhead_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     last_provider_name: str | None = None
     last_requested_model: str | None = None
     last_model: str | None = None
@@ -366,6 +494,26 @@ def copy_context_usage_state(state: ContextUsageState) -> ContextUsageState:
     if type(state) is not ContextUsageState:
         raise TypeError("Context usage state must be a ContextUsageState instance.")
     return ContextUsageState(**state.model_dump())
+
+
+def _counted_prefix(
+    usage: ContextUsageState, messages: list[Message], *, provider_name: str, model: str
+) -> tuple[int, int] | None:
+    """The input tokens a provider counted for the first messages, and how many those are.
+
+    ``None`` unless its last count was for this provider and model and covers an exact
+    prefix of ``messages``. The count includes the tools and options sent with it.
+    """
+
+    if usage.last_provider_name != provider_name or usage.last_requested_model != model:
+        return None
+    anchored = ObservedDeltaContextEstimator().estimate(usage=usage, messages=messages)
+    if anchored is None:
+        return None
+    return (
+        anchored.observed_context_input_tokens,
+        len(messages) - anchored.estimated_message_count,
+    )
 
 
 class ObservedDeltaContextEstimator:
@@ -684,14 +832,7 @@ class ObservedDeltaContextEstimator:
         return descriptor_tokens + payload_tokens
 
     def _estimate_request_options(self, options: dict[str, Any]) -> int:
-        visible_options: dict[str, Any] = {}
-        for key, value in options.items():
-            if key not in _INTERNAL_REQUEST_OPTION_KEYS and value is not None:
-                visible_options[key] = value
-        structured_output = options.get("structured_output")
-        if isinstance(structured_output, dict) and structured_output.get("strategy") == "native":
-            visible_options["structured_output"] = structured_output
-        return self._estimate_json(visible_options)
+        return self._estimate_json(_visible_request_options(options))
 
     def _estimate_text(self, value: str) -> int:
         if not value:
@@ -1437,7 +1578,7 @@ def sanitize_context_compaction_telemetry(
         payload["purpose"] = ModelCompletionPurpose.CONTEXT_COMPACTION.value
         if billing_identity is not None:
             payload["billing_identity"] = billing_identity.model_dump(mode="json")
-        charge = request_charge_from_payload(source)
+        charge = request_charge_from_payload(source) or pending_request_charge(source)
         if charge is not None:
             payload[REQUEST_CHARGE_KEY] = charge.payload()
         raw_usage, invalid_raw_usage = _compaction_raw_usage(source.get("usage"))
@@ -3245,7 +3386,14 @@ def _compaction_provider_snapshot(
 
 
 class ModelCompactor(ContextCompactor):
-    """Provider-backed compactor that asks a model to summarize older context."""
+    """Provider-backed compactor that asks a model to summarize older context.
+
+    ``model`` is the summary model. For an agent on a model slot
+    (``register_agent(..., model_slot=...)``), a compactor that names the agent's own
+    model follows each session: one that runs on another model, such as the one bound to
+    the slot, is summarized, sized and identified with that model. Naming any other model
+    keeps it, and ``pin_model=True`` keeps the agent's own.
+    """
 
     def __init__(
         self,
@@ -3261,6 +3409,7 @@ class ModelCompactor(ContextCompactor):
         max_hierarchy_calls: int = 64,
         retry_policy: RetryPolicy | None = None,
         retry_empty_summaries: bool = False,
+        pin_model: bool = False,
         _usage_dialect: UsageDialect | None = None,
         _provider_snapshot: _CompactionProviderSnapshot | None = None,
     ) -> None:
@@ -3277,6 +3426,8 @@ class ModelCompactor(ContextCompactor):
             raise ValueError("max_hierarchy_calls must be at least 2.")
         if type(retry_empty_summaries) is not bool:
             raise TypeError("retry_empty_summaries must be a boolean.")
+        if type(pin_model) is not bool:
+            raise TypeError("pin_model must be a boolean.")
         if _provider_snapshot is not None and type(_provider_snapshot) is not (
             _CompactionProviderSnapshot
         ):
@@ -3309,6 +3460,7 @@ class ModelCompactor(ContextCompactor):
             "compactor",
         )
         self.model = require_durable_clean_nonblank(model, "model")
+        self.pin_model = pin_model
         self.system_prompt = require_nonblank(system_prompt, "system_prompt")
         self.options = copy_json_value({} if options is None else options, "options")
         self.max_input_chars = max_input_chars
@@ -6254,6 +6406,46 @@ class CheckpointCompactionContextPolicy(RuntimeManagedContextPolicy):
         )
         self.summary_prefix = require_nonblank(summary_prefix, "summary_prefix")
         self.max_attachment_results = _validate_max_attachment_results(max_attachment_results)
+        # The adaptive policy whose ``checkpoint_policy`` budgeted this one, if any.
+        self._budgeted_by: AdaptiveCompactionContextPolicy | None = None
+        # Set for a session on a model this budget isn't for: budgets each request for it.
+        self._session_sizing: AdaptiveCompactionContextPolicy | None = None
+
+    def _for_session_model(
+        self, compactor: ContextCompactor, *, agent: AgentSpec, provider: ModelProvider | None
+    ) -> CheckpointCompactionContextPolicy:
+        """This policy for requests of ``agent``, on a session's model, to ``provider``.
+
+        A policy an adaptive one budgeted takes the sizes it would have had if that model
+        had been the agent's own, so the two have one identity, or keeps its own when the
+        model can't be sized. Each request is budgeted again, with any limits its provider
+        serves, which stay out of the identity.
+        """
+
+        sizing = self._budgeted_by
+        if sizing is None and compactor is self.compactor:
+            return self
+        policy = copy.copy(self)
+        policy.compactor = compactor
+        if sizing is None:
+            return policy
+        if compactor is not sizing.compactor:
+            sizing = sizing._with_compactor(compactor)
+        budgeted = (
+            None if provider is None else sizing._budgeted_without_served_limits(agent, provider)
+        )
+        if budgeted is not None:
+            policy._take_sizes(budgeted)
+        policy._session_sizing = sizing
+        return policy
+
+    def _take_sizes(self, budgeted: CheckpointCompactionContextPolicy) -> None:
+        self.compact_after_estimated_context_tokens = (
+            budgeted.compact_after_estimated_context_tokens
+        )
+        self.max_recent_context_tokens = budgeted.max_recent_context_tokens
+        self.reserved_output_tokens = budgeted.reserved_output_tokens
+        self.reserved_summary_tokens = budgeted.reserved_summary_tokens
 
     async def build_with_checkpoint(
         self,
@@ -6261,6 +6453,18 @@ class CheckpointCompactionContextPolicy(RuntimeManagedContextPolicy):
         *,
         checkpoint: dict[str, Any] | None,
     ) -> ContextBuildResult:
+        if self._session_sizing is not None:
+            try:
+                budget = await self._session_sizing.aresolve_budget(request)
+            except ValueError:
+                # A model that can't be sized keeps the sizes this policy has.
+                pass
+            else:
+                # Only the sizes: the application may have changed the rest of this policy.
+                policy = copy.copy(self)
+                policy._session_sizing = None
+                policy._take_sizes(self._session_sizing.checkpoint_policy(budget))
+                return await policy.build_with_checkpoint(request, checkpoint=checkpoint)
         # Continue the same selected range, rather than reselecting against the
         # proactive trigger and accidentally accepting a still-over-target tail.
         # Explicit compaction remains a single application-requested pass.
@@ -7981,11 +8185,21 @@ def project_runtime_managed_context_checkpoint(
     store/runtime authority. A generic context policy may carry ordinary
     checkpoint state forward, but it must neither observe those records nor
     acquire their provenance by returning identically named objects.
+
+    The indexes of a session's external waits, exports and producer outputs are private
+    too. A store refuses a write that brings one of them without its owner's authority, and
+    keeps the stored one when the write leaves it out.
     """
+
+    from cayu.collaboration._session_export_store import ROOT_KEY as SESSION_EXPORTS_KEY
+    from cayu.sessions._producer_checkpoint import ROOT_KEY as PRODUCER_OUTPUTS_KEY
+    from cayu.sessions._session_continuation_store import ROOT_KEY as CONTINUATIONS_KEY
 
     if checkpoint is None:
         return None
     projected = copy_durable_record(checkpoint, "checkpoint")
+    for owned_index in (CONTINUATIONS_KEY, SESSION_EXPORTS_KEY, PRODUCER_OUTPUTS_KEY):
+        projected.pop(owned_index, None)
     projected.pop(INVOCATION_CONFIGURATION_CHECKPOINT_KEY, None)
     projected.pop(INVOCATION_LIFECYCLE_RECEIPT_CHECKPOINT_KEY, None)
     projected.pop(INVOCATION_TERMINAL_DECISION_CHECKPOINT_KEY, None)
@@ -8142,6 +8356,7 @@ def _provider_completed_metadata(
         raise ValueError("Provider completed payload must be an object.")
     strip_runtime_owned_execution_identity(copied)
     copied.pop("provider_state", None)
+    copied.pop("stream_cleanup_failed", None)
     strip_provider_billing_identity(copied)
     normalization_failed = copied.pop("usage_normalization_failed", None)
     copied.pop("usage_unavailable_reason", None)
@@ -8171,6 +8386,7 @@ def _compaction_model_completed_payload(
     """
 
     payload = copy_json_value(completed_payload, "completed")
+    payload.pop("stream_cleanup_failed", None)
     # The compaction call's sent controls are on its own model.started record;
     # readers compare the validated echo against them.
     apply_echoed_request_controls(payload, request_controls=None)

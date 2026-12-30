@@ -48,12 +48,15 @@ class GuestPayment:
         paypal_currency (str | Unset): PAYPALCARDS r4. The currency PayPal CHARGES this order in (ISO 4217, upper case):
             the order's own currency when PayPal takes it, USD when it does not (e.g. an AED order). The page asks PayPal's
             eligibility (PayPal button, card through PayPal) in this currency. Empty when PayPal is not offered.
+        renewal_choice (bool | Unset): Whether the page asks how this order renews. `false` for an order on a plan the
+            customer already has (its bill, time paid ahead, an outstanding balance): paying it never changes how that plan
+            renews.
         paypal_subscription (bool | Unset): Whether "Renew automatically" + PayPal can be ONE PayPal subscription for
-            this order (PayPal offered, the market lets PayPal renew, exactly one plain recurring line). When true, `POST
-            /v1/public/checkout/pay` with `{rail: "paypal", renew_automatically: true}` answers a `redirect_url` to PayPal's
-            approval page (`action_kind: paypal_subscription`) and the signed activation webhook settles the order;
-            otherwise PayPal is a one-time payment renewed by hand. `{rail: "paypal_card"}` (M08) opens PayPal's card form
-            order, always one-time.
+            this order (PayPal offered, the market lets PayPal renew, exactly one plain recurring line, and that line
+            creates the plan PayPal will renew). When true, `POST /v1/public/checkout/pay` with `{rail: "paypal",
+            renew_automatically: true}` answers a `redirect_url` to PayPal's approval page (`action_kind:
+            paypal_subscription`) and the signed activation webhook settles the order; otherwise PayPal is a one-time
+            payment renewed by hand. `{rail: "paypal_card"}` (M08) opens PayPal's card form order, always one-time.
         local_methods (list[GuestPaymentLocalMethodsItem] | Unset): PAYPALCARDS r13. The bank methods PayPal can pay
             this order with (iDEAL, Bancontact, EPS for a EUR order; BLIK, Przelewy24 for a PLN order; none for any other
             currency or when PayPal is not offered). `POST /v1/public/checkout/pay` with `{rail: "paypal", local_method:
@@ -81,6 +84,7 @@ class GuestPayment:
     billing_country: str
     card_reuse: GuestPaymentCardReuse
     paypal_currency: str | Unset = UNSET
+    renewal_choice: bool | Unset = UNSET
     paypal_subscription: bool | Unset = UNSET
     local_methods: list[GuestPaymentLocalMethodsItem] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -128,6 +132,8 @@ class GuestPayment:
 
         paypal_currency = self.paypal_currency
 
+        renewal_choice = self.renewal_choice
+
         paypal_subscription = self.paypal_subscription
 
         local_methods: list[str] | Unset = UNSET
@@ -162,6 +168,8 @@ class GuestPayment:
         )
         if paypal_currency is not UNSET:
             field_dict["paypal_currency"] = paypal_currency
+        if renewal_choice is not UNSET:
+            field_dict["renewal_choice"] = renewal_choice
         if paypal_subscription is not UNSET:
             field_dict["paypal_subscription"] = paypal_subscription
         if local_methods is not UNSET:
@@ -222,6 +230,8 @@ class GuestPayment:
 
         paypal_currency = d.pop("paypal_currency", UNSET)
 
+        renewal_choice = d.pop("renewal_choice", UNSET)
+
         paypal_subscription = d.pop("paypal_subscription", UNSET)
 
         _local_methods = d.pop("local_methods", UNSET)
@@ -252,6 +262,7 @@ class GuestPayment:
             billing_country=billing_country,
             card_reuse=card_reuse,
             paypal_currency=paypal_currency,
+            renewal_choice=renewal_choice,
             paypal_subscription=paypal_subscription,
             local_methods=local_methods,
         )

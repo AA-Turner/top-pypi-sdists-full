@@ -29,7 +29,7 @@ from urllib.parse import unquote, urlsplit, urlunsplit
 
 from cayu._filesystem_lock import cooperative_path_lock
 from cayu._version import package_version
-from cayu.cli._output import add_output_options, terminal_safe
+from cayu.cli._output import add_output_options, refuse_database_output, terminal_safe
 from cayu.cli.store_targets import (
     SessionStoreBackend,
     SessionStoreTargetError,
@@ -293,6 +293,9 @@ def run_storage(args: argparse.Namespace) -> int:
             args.target_source = "project-application"
         else:
             _resolve_storage_target(args)
+        if args.output is not None:
+            # Now, since a migration writes its report only after it changed the database.
+            refuse_database_output(args.output, args.sqlite)
         if args.storage_command == "status":
             return _status(args)
         if args.storage_command == "migrate":
@@ -492,7 +495,8 @@ def _add_prune_arguments(sub: argparse.ArgumentParser) -> None:
         help=(
             "SQLite with --apply: run VACUUM afterwards so the file shrinks. It needs "
             "free disk space about the size of the database and blocks writers while "
-            "it runs. PostgreSQL reuses freed space itself; see docs/storage-retention.md."
+            "it runs. PostgreSQL reuses freed space itself; see docs/storage-retention.md "
+            "(`cayu guide docs/storage-retention`)."
         ),
     )
     sub.add_argument(
@@ -1340,6 +1344,7 @@ def _migrate_postgres(args: argparse.Namespace) -> int:
             await psycopg.AsyncConnection.connect(args.postgres) as conn,
             conn.cursor() as cur,
         ):
+            await conn.set_isolation_level(psycopg.IsolationLevel.READ_COMMITTED)
             state = await postgres_base.read_schema_state(cur)
             planned = await _preflight_postgres_migration(cur, state, codec, args)
             return state, planned, await _postgres_input_empty(cur, state)
@@ -1479,6 +1484,7 @@ def _migrate_postgres(args: argparse.Namespace) -> int:
             await psycopg.AsyncConnection.connect(args.postgres) as conn,
             conn.cursor() as cur,
         ):
+            await conn.set_isolation_level(psycopg.IsolationLevel.READ_COMMITTED)
             await postgres_base.discard_pending_migration_receipt(cur, operation_sha256)
             await conn.commit()
 
@@ -2479,6 +2485,7 @@ def _output_stream(path: str | None) -> Iterator[TextIO]:
     if path is None:
         yield sys.stdout
         return
+    refuse_database_output(path)
     handle = open(path, "w", encoding="utf-8")  # noqa: SIM115 — closed in finally below
     try:
         yield handle
@@ -2730,7 +2737,8 @@ def _prune(args: argparse.Namespace) -> int:
     if getattr(args, "vacuum", False) and args.postgres is not None:
         raise ValueError(
             "--vacuum is only valid for SQLite. PostgreSQL reuses the space that "
-            "pruning frees; see docs/storage-retention.md for VACUUM on PostgreSQL."
+            "pruning frees; see docs/storage-retention.md (`cayu guide docs/storage-retention`) "
+            "for VACUUM on PostgreSQL."
         )
     policy = _prune_policy(args)
     targets = _prune_targets(args)

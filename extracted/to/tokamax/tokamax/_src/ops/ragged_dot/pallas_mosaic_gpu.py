@@ -14,6 +14,8 @@
 # ==============================================================================
 """Ragged dot Pallas-Mosaic-GPU implementation."""
 
+from collections.abc import Sequence
+import contextvars
 import dataclasses
 from functools import partial  # pylint: disable=g-importing-member
 from typing import Any, cast, ClassVar, override
@@ -38,6 +40,13 @@ Config = common.Config
 QArray = base.QArray
 AsQArray = base.AsQArray
 GroupSizes = base.GroupSizes
+
+_SKIP_PDL_PREFETCH_BLOCKS_CHECK: contextvars.ContextVar[bool] = (
+    contextvars.ContextVar(
+        "pallas_mosaic_gpu_skip_pdl_prefetch_blocks_check", default=False
+    )
+)
+
 
 # Read quant metadata from a QArray, a lazy AsQArray, or a model-side
 # PreQuantizedInputFusionGPU uniformly. Heuristics run on abstract values, so an
@@ -106,8 +115,9 @@ class PallasMosaicGpuRaggedDot(base.RaggedDot[Config, None]):
   # `mosaic_gpu.apply_int4_to_fp8_offline_permute`. Only supported by the SM100
   # fp8 x int4 kernel.
   int4_to_fp8_offline_permute: bool = False
-  # See the SM100 x8 quantized kernel, the only one that supports it.
+  # See the SM100 x8 quantized kernel, the only one that supports these.
   pdl_weight_prefetch: bool = False
+  pdl_launch_dependents: bool = False
 
   def __post_init__(self):
     if self.vjp is None:
@@ -115,6 +125,92 @@ class PallasMosaicGpuRaggedDot(base.RaggedDot[Config, None]):
       fn = lambda *a, **kw: PallasMosaicGpuRaggedDot()(*a, **kw)  # pylint: disable=unnecessary-lambda
       vjp = partial(base.vjp, dlhs_ragged_dot=fn, drhs_ragged_dot=fn)
       object.__setattr__(self, "vjp", vjp)
+
+  @override
+  def bind(
+      self,
+      lhs: jax.Array | QArray | AsQArray | base.AbstractArray,
+      rhs: jax.Array | QArray | AsQArray | base.AbstractArray,
+      *,
+      group_sizes: jax.Array | GroupSizes | Sequence[int] | base.AbstractArray,
+      ragged_dot_dimension_numbers: (
+          jax.lax.RaggedDotDimensionNumbers | None
+      ) = None,
+      precision: jax.lax.PrecisionLike = None,
+      preferred_element_type: jax.typing.DTypeLike | None = None,
+      return_residuals: bool = False,
+      group_offset: jax.Array | base.AbstractArray | None = None,
+      activation: base.ActivationFunction | None = None,
+      manual_axis_type: jax.sharding.ManualAxisType | None = None,
+      zero_initialize: bool = False,
+      fuse_gateup_activation: str | None = None,
+  ) -> op.BoundArguments:
+    # Explicit super() avoids CPython gh-90562 with slots=True on Python 3.12.
+    ba = super(PallasMosaicGpuRaggedDot, self).bind(
+        lhs,
+        rhs,
+        group_sizes=group_sizes,
+        ragged_dot_dimension_numbers=ragged_dot_dimension_numbers,
+        precision=precision,
+        preferred_element_type=preferred_element_type,
+        return_residuals=return_residuals,
+        group_offset=group_offset,
+        activation=activation,
+        manual_axis_type=manual_axis_type,
+        zero_initialize=zero_initialize,
+        fuse_gateup_activation=fuse_gateup_activation,
+    )
+    bound_gs = ba.arguments["group_sizes"]
+    if (
+        ba.arguments["ragged_dot_dimension_numbers"]
+        in (
+            base.DEFAULT_RAGGED_DOT_DIM_NUMS,
+            base.TRANS_RHS_RAGGED_DOT_DIM_NUMS,
+        )
+        and isinstance(bound_gs, GroupSizes)
+        and not (
+            isinstance(bound_gs, common.PallasMosaicGpuGroupSizes)
+            and bound_gs.precomputed_group_info
+        )
+        and isinstance(bound_gs.value, jax.Array)
+    ):
+      precomputed = common.GroupInfo.get_precomputed(bound_gs.value)
+      if precomputed:
+        new_args = dict(ba.arguments)
+        new_args["group_sizes"] = common.PallasMosaicGpuGroupSizes(
+            bound_gs.value,
+            bound_gs.repr_value_or_total_size,
+            precomputed_group_info=precomputed,
+        )
+        ba = dataclasses.replace(ba, arguments=new_args)
+    return ba
+
+  @override
+  def _abstract_eval(self, ba: op.BoundArguments) -> Any:
+    bound_gs = ba.arguments.get("group_sizes")
+    if (
+        self.config is None
+        and isinstance(bound_gs, common.PallasMosaicGpuGroupSizes)
+        and bound_gs.precomputed_group_info
+    ):
+      new_args = dict(ba.arguments)
+      new_args["group_sizes"] = GroupSizes(
+          bound_gs.value, bound_gs.repr_value_or_total_size
+      )
+      ba = dataclasses.replace(ba, arguments=new_args)
+      has_precomputed_blocks = any(
+          (blocks := e.group_info.cached_num_non_empty_blocks) is not None
+          and blocks.shape in ((), (1,))
+          for e in bound_gs.precomputed_group_info
+      )
+      # Explicit super() avoids CPython gh-90562 (slots=True, Python 3.12).
+      if self.pdl_weight_prefetch and has_precomputed_blocks:
+        token = _SKIP_PDL_PREFETCH_BLOCKS_CHECK.set(True)
+        try:
+          return super(PallasMosaicGpuRaggedDot, self)._abstract_eval(ba)
+        finally:
+          _SKIP_PDL_PREFETCH_BLOCKS_CHECK.reset(token)
+    return super(PallasMosaicGpuRaggedDot, self)._abstract_eval(ba)
 
   @override
   def _fwd(
@@ -245,6 +341,11 @@ class PallasMosaicGpuRaggedDot(base.RaggedDot[Config, None]):
           f" {lhs.dtype=} {rhs.dtype=} {preferred_element_type=} {precision=}"
       )
 
+    precomputed_group_info = (
+        group_sizes.precomputed_group_info
+        if isinstance(group_sizes, common.PallasMosaicGpuGroupSizes)
+        else ()
+    )
     if isinstance(group_sizes, GroupSizes):
       group_sizes = jnp.array(group_sizes)
 
@@ -265,16 +366,29 @@ class PallasMosaicGpuRaggedDot(base.RaggedDot[Config, None]):
         )
       fn = partial(fn, int4_to_fp8_offline_permute=True)
 
-    if self.pdl_weight_prefetch:
+    if self.pdl_weight_prefetch or self.pdl_launch_dependents:
       if (
           getattr(fn, "func", fn)
           is not sm100_quant_x8.ragged_dot_gpu_quant_x8_blackwell_kernel
       ):
         raise NotImplementedError(
-            "`pdl_weight_prefetch` is only supported by the SM100 x8 quantized"
-            " kernel."
+            "`pdl_weight_prefetch` and `pdl_launch_dependents` are only"
+            " supported by the SM100 x8 quantized kernel."
         )
-      fn = partial(fn, pdl_weight_prefetch=True)
+      fn = partial(
+          fn,
+          pdl_weight_prefetch=(
+              self.pdl_weight_prefetch
+              and not _SKIP_PDL_PREFETCH_BLOCKS_CHECK.get()
+          ),
+          pdl_launch_dependents=self.pdl_launch_dependents,
+      )
+
+    if (
+        precomputed_group_info
+        and ragged_dot_dimension_numbers == base.DEFAULT_RAGGED_DOT_DIM_NUMS
+    ):
+      fn = partial(fn, precomputed_group_info=precomputed_group_info)
 
     dot_out = fn(
         lhs,  # pyrefly: ignore[bad-argument-type]
@@ -563,10 +677,23 @@ class PallasMosaicGpuRaggedDot(base.RaggedDot[Config, None]):
 
     if _is_quantized_input(lhs):
       if _input_qtype(lhs) in [jnp.int8, jnp.float8_e4m3fn]:
+        m = lhs.shape[0]
+        # Larger block_m improves utilization on large-M prefill shapes.
+        quant_block_m_choices = (
+            [16, 32, 48, 64]
+            if isinstance(m, int) and m >= 32768
+            else [8, 16, 32]
+        )
+        # Skip block_k values that do not divide the weight quantization tile.
+        quant_block_k_choices = [
+            bk
+            for bk in [128, 256, 512]
+            if scale_tile_shape == 0 or scale_tile_shape % bk == 0
+        ]
         configs = _generate_configs(
             configs,
-            block_m_choices=[8, 16, 32],
-            block_k_choices=[128, 256, 512],
+            block_m_choices=quant_block_m_choices,
+            block_k_choices=quant_block_k_choices,
             num_stages_choices=[2],
             grid_minor_dim_choices=grid_minor_dim_choices,
             grid_tile_width_choices=grid_tile_width_choices,
@@ -574,6 +701,13 @@ class PallasMosaicGpuRaggedDot(base.RaggedDot[Config, None]):
             collective_choices=[False, True],
             post_scale_choices=[False],
         )
+        # Keep cluster_block_m 64-aligned for TMA scale loads (excludes
+        # block_m=48 with collective=True).
+        configs = {
+            c
+            for c in configs
+            if max(c.block_m * (2 if c.collective else 1), 64) % 64 == 0
+        }
     else:
       # Configs for prefill
       configs = _generate_configs(

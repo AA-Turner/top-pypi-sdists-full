@@ -90,6 +90,8 @@ import shlex
 from collections.abc import Mapping
 from typing import Any
 
+from .units import format_file_size
+
 #: The keys of the snapshot row's `meta`; `SNAPSHOT_ID_KEY` is also in the record's `code` section and on each
 #: `code_diff` row, so the three always describe one snapshot (D79).
 CODE_STATE_KEY = "code_state"
@@ -504,7 +506,7 @@ def is_data_reference(file: Mapping[str, Any]) -> bool:
 
 
 def describe_data_references(files: list[dict[str, Any]]) -> str | None:
-    """`2 large data files are saved as references only: train.parquet (240 MB), val.parquet (38 MB)`, the largest first.
+    """`2 large data files are saved as references only: train.parquet (240 MiB), val.parquet (38 MiB)`, the largest first.
     None: there is none."""
     if not files:
         return None
@@ -518,22 +520,12 @@ def describe_data_references(files: list[dict[str, Any]]) -> str | None:
 
 def _describe_data(file: Mapping[str, Any]) -> str:
     path, size = _clean_text(str(file.get("path")), _SHOWN_PATH_CHARS), _get_size(file)
-    return f"{path} ({_format_size(size)})" if size else path
+    return f"{path} ({format_file_size(size)})" if size else path
 
 
 def _get_size(file: Mapping[str, Any]) -> int:
     size = file.get("size_bytes")
     return size if isinstance(size, int) else 0
-
-
-def _format_size(size: int) -> str:
-    """`240 MB`; one decimal under ten (`1.4 MB`)."""
-    amount, unit = size / 1024, "KB"
-    for larger in ("MB", "GB", "TB"):
-        if amount < 999.5:
-            break
-        amount, unit = amount / 1024, larger
-    return f"{amount:.1f}".removesuffix(".0") + f" {unit}" if amount < 9.95 else f"{amount:.0f} {unit}"
 
 
 def is_held_file(file: Mapping[str, Any]) -> bool:

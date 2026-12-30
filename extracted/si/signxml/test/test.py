@@ -40,6 +40,7 @@ from signxml import (
     InvalidDigest,
     InvalidInput,
     InvalidSignature,
+    ShortHMACKeyWarning,
     SignatureConfiguration,
     SignatureConstructionMethod,
     SignatureMethod,
@@ -53,7 +54,7 @@ from signxml import (
     namespaces,
     processor,
 )
-from signxml.util import SigningSettings, ds_tag, xades_tag
+from signxml.util import SigningSettings, add_pem_header, bytes_to_long, ds_tag, long_to_bytes, xades_tag
 from signxml.xades import (
     XAdESDataObjectFormat,
     XAdESSignatureConfiguration,
@@ -259,6 +260,40 @@ class TestVerifyXML(unittest.TestCase, LoadExampleKeys):
                 etree.fromstring(xml), key=b"secret"
             )
             XMLVerifier().verify(signed, hmac_key=b"secret", expect_config=config)
+
+    def test_empty_hmac_key(self):
+        signer = XMLSigner(signature_algorithm=SignatureMethod.HMAC_SHA256)
+        config = SignatureConfiguration(require_x509=False)
+        signed = signer.sign(etree.Element("data"), key=b"x" * 16)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", ShortHMACKeyWarning)
+            for key in (b"", ""):
+                with self.subTest(key=key), self.assertRaisesRegex(InvalidInput, "HMAC key"):
+                    signer.sign(etree.Element("data"), key=key)
+            with self.assertRaisesRegex(InvalidInput, "HMAC key"):
+                XMLVerifier().verify(signed, hmac_key=b"", expect_config=config)
+
+    def test_short_hmac_key_warning(self):
+        self.assertTrue(issubclass(ShortHMACKeyWarning, UserWarning))
+        signer = XMLSigner(signature_algorithm=SignatureMethod.HMAC_SHA256)
+        config = SignatureConfiguration(require_x509=False)
+        for key, length_bits in ((b"x", 8), (b"x" * 15, 120)):
+            with self.subTest(length_bits=length_bits):
+                message = rf"^Loaded a {length_bits}-bit HMAC secret\. Use a secret of at least 128 bits\.$"
+                with self.assertWarnsRegex(ShortHMACKeyWarning, message):
+                    signed = signer.sign(etree.Element("data"), key=key)
+                with self.assertWarnsRegex(ShortHMACKeyWarning, message):
+                    XMLVerifier().verify(signed, hmac_key=key, expect_config=config)
+
+    def test_hmac_key_length_in_bytes(self):
+        signer = XMLSigner(signature_algorithm=SignatureMethod.HMAC_SHA256)
+        config = SignatureConfiguration(require_x509=False)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", ShortHMACKeyWarning)
+            for key in ("é" * 8, "x" * 17):
+                with self.subTest(key=key):
+                    signed = signer.sign(etree.Element("data"), key=key)
+                    XMLVerifier().verify(signed, hmac_key=key.encode(), expect_config=config)
 
     def test_hmac_output_length(self):
         config = SignatureConfiguration(require_x509=False)
@@ -489,6 +524,72 @@ class TestVerifyXML(unittest.TestCase, LoadExampleKeys):
 
         self.assertIsInstance(res, list)
         self.assertEqual(2, len(res))
+
+    def test_inherited_namespace_limit_before_validation(self):
+        root = etree.Element("root", nsmap={"ds": namespaces.ds, "p": "urn:outer"})
+        signature = etree.SubElement(root, ds_tag("Signature"))
+        etree.SubElement(signature, ds_tag("Object"), nsmap={"p": "urn:inner"})
+        verifier = XMLVerifier()
+        verifier._max_namespaces = 2
+        for validate_schema in (True, False):
+            with self.subTest(validate_schema=validate_schema):
+                with self.assertRaisesRegex(InvalidInput, "Too many namespace declarations"):
+                    verifier.verify(root, validate_schema=validate_schema)
+
+    def test_signature_namespace_limits(self):
+        verifier = XMLVerifier()
+        signature = etree.Element(ds_tag("Signature"))
+        obj = etree.SubElement(signature, ds_tag("Object"))
+        prefix, uri = "p" * 128, "urn:" + "a" * 1020
+        verifier._max_namespaces = 2
+        etree.SubElement(obj, "a", nsmap={prefix: uri})
+        etree.SubElement(obj, "b", nsmap={"p": "urn:b"})
+        verifier._check_signature_limits(signature)
+        for declaration in ({prefix + "x": uri}, {prefix: uri + "x"}):
+            with self.subTest(declaration=declaration):
+                child = etree.SubElement(obj, "c", nsmap=declaration)
+                with self.assertRaisesRegex(InvalidInput, "Namespace prefix or URI"):
+                    verifier._check_signature_limits(signature)
+                obj.remove(child)
+
+    def test_expanded_element_name_limit(self):
+        verifier = XMLVerifier()
+        signature = etree.Element(ds_tag("Signature"), nsmap={"p": "urn:example"})
+        obj = etree.SubElement(signature, ds_tag("Object"))
+        child = etree.SubElement(obj, "{urn:example}item")
+        verifier._max_expanded_name_bytes = sum(len(node.tag.encode()) for node in signature.iter())
+        verifier._check_signature_limits(signature)
+        etree.SubElement(obj, child.tag)
+        with self.assertRaisesRegex(InvalidInput, "expanded element names"):
+            verifier._check_signature_limits(signature)
+
+    def test_signed_info_node_limit(self):
+        verifier = XMLVerifier()
+        signature = etree.Element(ds_tag("Signature"))
+        signed_info = etree.SubElement(signature, ds_tag("SignedInfo"))
+        signed_info.append(etree.ProcessingInstruction("note", 'value="text"'))
+        for i in range((1024 - 2) // 2):
+            etree.SubElement(signed_info, ds_tag("Reference"), URI=f"#item{i}")
+        obj = etree.SubElement(signature, ds_tag("Object"))
+        etree.SubElement(obj, "payload")
+        verifier._check_signature_limits(signature)
+        signed_info.set("Id", "info")
+        for validate_schema in (True, False):
+            with self.assertRaisesRegex(InvalidInput, "nodes and attributes in SignedInfo"):
+                verifier.verify(signature, validate_schema=validate_schema)
+
+    def test_inclusive_namespace_prefix_limits(self):
+        verifier = XMLVerifier()
+        signature = etree.Element(ds_tag("Signature"))
+        signed_info = etree.SubElement(signature, ds_tag("SignedInfo"))
+        method = etree.SubElement(signed_info, ds_tag("CanonicalizationMethod"))
+        params = etree.SubElement(method, f"{{{namespaces.ec}}}InclusiveNamespaces")
+        params.set("PrefixList", " ".join(f"p{i}" for i in range(64)))
+        verifier._check_signature_limits(signature)
+        for prefixes in (params.get("PrefixList") + " extra", "p" * 129):
+            params.set("PrefixList", prefixes)
+            with self.assertRaisesRegex(InvalidInput, "InclusiveNamespaces PrefixList"):
+                verifier._check_signature_limits(signature)
 
     def test_exclusive_c14n_schema(self):
         schema = processor.get_schema("exc-c14n.xsd")
@@ -721,6 +822,32 @@ class TestSignXML(unittest.TestCase, LoadExampleKeys):
             with self.assertRaisesRegex(InvalidInput, "at least 2048 bits"):
                 external.sign(SigningRequest(b"SignedInfo", algorithm))
         callback.assert_not_called()
+
+    def test_rsa_and_ec_keys_match_the_signature_method(self):
+        rsa_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        ec_key = ec.generate_private_key(ec.SECP256R1())
+        for algorithm, key in (
+            (SignatureMethod.RSA_SHA256, ec_key),
+            (SignatureMethod.SHA256_RSA_MGF1, ec_key),
+            (SignatureMethod.ECDSA_SHA256, rsa_key),
+        ):
+            pem = key.private_bytes(
+                serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
+            )
+            for signing_key in (key, pem):
+                with self.subTest(algorithm=algorithm, pem=signing_key is pem):
+                    with self.assertRaisesRegex(InvalidInput, "requires a matching private key"):
+                        XMLSigner(signature_algorithm=algorithm).sign(etree.Element("Test"), key=signing_key)
+
+    def test_add_pem_header(self):
+        pem, _ = self.load_example_keys()
+        lines = pem.decode().splitlines()[1:-1]
+        body = "".join(lines)
+        expected = pem.rstrip(b"\n")
+        self.assertEqual(add_pem_header(body), expected)
+        self.assertEqual(add_pem_header("\n".join(lines)), expected)
+        self.assertEqual(add_pem_header(f" \t{body[:17]}\r\n {body[17:]}\n"), expected)
+        self.assertEqual(add_pem_header(pem), pem)
 
     def test_x509_certs(self):
         verifier = get_no_dsig_key_usage_ee_policy_verifier_for_year(2015)
@@ -1473,6 +1600,20 @@ class TestSignXML(unittest.TestCase, LoadExampleKeys):
         signed_xml = etree.tostring(signed)
 
         XMLVerifier().verify(signed_xml, x509_cert=crt, ignore_ambiguous_key_info=False)
+
+    def test_bytes_to_long(self):
+        self.assertEqual(bytes_to_long(42), 42)
+        self.assertEqual(bytes_to_long(b""), 0)
+        self.assertEqual(bytes_to_long(b"\x00\xff\x01"), 0xFF01)
+        self.assertEqual(bytes_to_long(b"\x80" + b"\x00" * 511), 1 << 4095)
+
+    def test_long_to_bytes(self):
+        self.assertEqual(long_to_bytes(0), b"\x00")
+        self.assertEqual(long_to_bytes(0, blocksize=4), b"\x00" * 4)
+        self.assertEqual(long_to_bytes(-1), b"\x00")
+        self.assertEqual(long_to_bytes(0xFF01, blocksize=2), b"\xff\x01")
+        self.assertEqual(long_to_bytes(0x010203, blocksize=2), b"\x00\x01\x02\x03")
+        self.assertEqual(long_to_bytes(1 << 4095), b"\x80" + b"\x00" * 511)
 
     def test_ecdsa_key_value_coordinate_padding(self):
         # Fixed private scalars produce points with neither, only X, only Y, or both coordinates starting with zero.

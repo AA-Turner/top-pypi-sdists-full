@@ -70,6 +70,7 @@ def _derive(api_base_url: str) -> str | None:
 def dashboard_base_url(api_base_url: str | None = None, *, env: Mapping[str, str] | None = None) -> str | None:
     """Public dashboard origin, or ``None`` when it cannot be known.
 
+    What a self-hosted server said of its dashboard (``settings.deployment``, as saved) comes before the derivation.
     ``PROBE_DASHBOARD_URL`` wins outright: from ``env`` when given (the caller's environment; the
     daemon host passes the command's), else this process's.
 
@@ -85,7 +86,10 @@ def dashboard_base_url(api_base_url: str | None = None, *, env: Mapping[str, str
         from ..settings.settings import resolve
 
         api_base_url = resolve().base_url
-    return _derive(api_base_url.rstrip("/"))
+    from ..settings.deployment import load_deployment
+
+    learned = load_deployment(api_base_url)
+    return (learned.dashboard_url if learned else None) or _derive(api_base_url.rstrip("/"))
 
 
 def entity_url(

@@ -13,13 +13,35 @@ use crate::error::{LockError, MarsError};
 use crate::models::ModelAlias;
 use crate::types::{ContentHash, DestPath, SourceName, SourceOrigin};
 
-pub(crate) mod machine;
 mod targets;
+pub(crate) mod v3;
 
-#[derive(Debug, Clone, PartialEq)]
+/// Each package's version, as `[dependencies.*]` of `mars.lock` records it: the same for everyone
+/// who shares the project. A package a machine-local layer brings is not here but in
+/// [`InstalledRecords::layers`].
+pub type Versions = IndexMap<SourceName, LockedDependency>;
+
+/// What a root's lock files say. Versions come from `mars.lock` and ownership from this machine's
+/// record, so a pulled `mars.lock` moves the versions and says nothing about the files here.
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct LockFile {
-    pub version: u32,
-    pub dependencies: IndexMap<SourceName, LockedDependency>,
+    /// What `mars.lock` holds of them. What is installed here can differ
+    /// ([`InstalledRecords::stand_ins`]).
+    pub versions: Versions,
+    /// What Mars installed on this machine: the only proof that a file is Mars's.
+    pub installed: InstalledRecords,
+}
+
+/// The files and config entries Mars installed, and what else it worked out as it did.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct InstalledRecords {
+    /// The rows of the packages a machine-local layer brings (`_user-*`, `_provided-*`).
+    pub layers: IndexMap<SourceName, LockedDependency>,
+    /// The project's packages that are installed here from somewhere else than the row in a
+    /// `mars.lock` of version 4 says: from an override, at an older version this Mars can run, or
+    /// at another commit because the locked one is gone. The next sync prefers them only where it
+    /// still can't follow the row.
+    pub stand_ins: IndexMap<SourceName, LockedDependency>,
     pub items: IndexMap<String, LockedItemV2>,
     pub config_entries: BTreeMap<String, BTreeMap<String, ConfigEntryRecord>>,
     /// Dependency model alias winners (declaration-order merged, dependency-only).
@@ -34,19 +56,23 @@ pub struct LockFile {
     /// whose name another source won, the project's packages included, a reserved host suffix, or
     /// a machine-local remote MCP server with a literal header value. What
     /// `mars list` and `mars why` show of them, and the record whose change makes the warning
-    /// news. Always machine-local, because this machine's layers take part.
+    /// news. Never in a project's `mars.lock`, because this machine's layers take part.
     pub yielded: Vec<YieldedRecord>,
-    /// The agent this project starts in when no setting names one. Always machine-local like
-    /// `yielded`, because the user level's packages can supply it and its layers can take its name.
+    /// The agent this project starts in when no setting names one. Kept out of a project's
+    /// `mars.lock` like `yielded`, because the user level's packages can supply it and its layers
+    /// can take its name.
     pub primary: Option<PrimaryRecord>,
-    /// Project-package records displaced on this machine by a host's or the user level's
-    /// `.mars-src` item. Without them `mars.lock` would lack an item every other machine installs,
-    /// and `mars sync --frozen` would fail there. Never serialized directly,
-    /// folded into the committed `mars.lock` by `machine::split` with their canonical `.mars`
-    /// output only (never recording native target outputs that were not written) while
-    /// `machine.lock` overrides them on read.
-    pub(crate) displaced_committed: IndexMap<String, LockedItemV2>,
+    /// `(target, file)` of each config file Mars created and still holds an entry of, `file` as
+    /// the target's keyed section or hook file names it. Only a file in it is deleted when Mars's
+    /// change leaves it empty: any other was there first and may be the user's, empty on purpose.
+    /// Only `machine.lock` (and the user level's one file) holds it: whether Mars made a file is
+    /// true of this machine. An older Mars drops it when it rewrites the file, and then the files
+    /// count as the user's.
+    pub created_files: CreatedFiles,
 }
+
+/// See [`InstalledRecords::created_files`].
+pub type CreatedFiles = std::collections::BTreeSet<(String, String)>;
 
 /// One thing a sync left out for the project's sake, as `machine.lock` records it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -69,62 +95,16 @@ pub struct PrimaryRecord {
     pub source: SourceName,
 }
 
-/// Custom `Deserialize` for `LockFile`, delegated to the current wire type.
-/// Version validation and the warnings about dropped records belong to
-/// [`load_with_diagnostics`]; direct deserialization expects the current schema shape.
-impl<'de> serde::Deserialize<'de> for LockFile {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let wire = LockFileWire::deserialize(deserializer)?;
-        Ok(LockFile::from_wire(wire, false).0)
+impl LockFile {
+    /// The row of `name` as installed here, whichever layer brings it.
+    pub(crate) fn dependency(&self, name: &str) -> Option<&LockedDependency> {
+        (self.installed.stand_ins.get(name))
+            .or_else(|| self.versions.get(name))
+            .or_else(|| self.installed.layers.get(name))
     }
 }
 
-impl LockFile {
-    /// `machine` is whether the wire is `machine.lock`. Mars 0.38.0 wrote that file with provided
-    /// content only and no `provided_entries`, so there every config entry is provided.
-    fn from_wire(wire: LockFileWire, machine: bool) -> (Self, Vec<(String, String)>) {
-        let (config_entries, orphaned) = split_unrecorded(wire.config_entries);
-        let provided_entries = match wire.provided_entries {
-            Some(entries) => entries,
-            None if machine => config_entries
-                .iter()
-                .flat_map(|(target, records)| {
-                    records.keys().map(|key| (target.clone(), key.clone()))
-                })
-                .collect(),
-            None => Default::default(),
-        }
-        .into_iter()
-        .filter(|(_, key)| can_be_provided(key))
-        .collect();
-        let lock = LockFile {
-            version: wire.version,
-            dependencies: wire.dependencies,
-            items: wire.items,
-            config_entries,
-            provided_entries,
-            yielded: wire.yielded,
-            primary: wire.primary,
-            dependency_model_aliases: wire.dependency_model_aliases,
-            displaced_committed: IndexMap::new(),
-        };
-        (lock, orphaned)
-    }
-
-    pub fn empty() -> Self {
-        LockFile {
-            version: LOCK_VERSION,
-            dependencies: IndexMap::new(),
-            items: IndexMap::new(),
-            config_entries: BTreeMap::new(),
-            provided_entries: Default::default(),
-            yielded: Vec::new(),
-            primary: None,
-            dependency_model_aliases: IndexMap::new(),
-            displaced_committed: IndexMap::new(),
-        }
-    }
-
+impl InstalledRecords {
     /// What the packages append for the installed agent `name`.
     pub(crate) fn agent_instructions(&self, name: &str) -> Option<&AppendInstructions> {
         self.items
@@ -138,8 +118,20 @@ impl LockFile {
         find_canonical_item(&self.items, dest_path)
     }
 
-    pub fn find_displaced(&self, dest_path: &DestPath) -> Option<LockedItem> {
-        find_canonical_item(&self.displaced_committed, dest_path)
+    /// The record of the store path `dest_path`, and its item's kind.
+    pub(crate) fn canonical_output_mut(
+        &mut self,
+        dest_path: &DestPath,
+    ) -> Option<(ItemKind, &mut OutputRecord)> {
+        self.items.values_mut().find_map(|item| {
+            let kind = item.kind;
+            item.outputs
+                .iter_mut()
+                .find(|output| {
+                    output.target_root == CANONICAL_TARGET_ROOT && output.dest_path == *dest_path
+                })
+                .map(|output| (kind, output))
+        })
     }
 
     pub fn contains_dest_path(&self, dest_path: &DestPath) -> bool {
@@ -265,12 +257,12 @@ fn find_canonical_item(
 }
 
 pub struct LockIndex<'a> {
-    lock: &'a LockFile,
+    lock: &'a InstalledRecords,
     by_output: HashMap<(String, String), (&'a str, usize)>,
 }
 
 impl<'a> LockIndex<'a> {
-    pub fn new(lock: &'a LockFile) -> Self {
+    pub fn new(lock: &'a InstalledRecords) -> Self {
         let mut by_output = HashMap::new();
         for (key, item) in &lock.items {
             for (idx, output) in item.outputs.iter().enumerate() {
@@ -498,24 +490,39 @@ pub(crate) fn can_be_provided(key: &str) -> bool {
 }
 
 use crate::layout::{LOCK_FILE, Layout};
-const LOCK_VERSION: u32 = 3;
+/// A lock file that holds what a machine installed: `machine.lock`, the user level's `mars.lock`,
+/// and the `mars.lock` of a project that isn't portable (`config::is_portable`).
+const RECORDS_VERSION: u32 = 3;
+/// The `mars.lock` of a portable project: its dependencies' versions and nothing else.
+const VERSIONS_VERSION: u32 = 4;
 pub const CANONICAL_TARGET_ROOT: &str = ".mars";
 
 #[derive(Deserialize)]
 struct LockFileWire {
-    version: u32,
+    #[serde(default)]
+    complete: bool,
     #[serde(default)]
     dependencies: IndexMap<SourceName, LockedDependency>,
+    #[serde(default)]
+    stand_ins: IndexMap<SourceName, LockedDependency>,
     #[serde(default)]
     items: IndexMap<String, LockedItemV2>,
     #[serde(default)]
     config_entries: BTreeMap<String, BTreeMap<String, ConfigEntryRecordWire>>,
-    #[serde(default)]
-    dependency_model_aliases: IndexMap<String, ModelAlias>,
+    dependency_model_aliases: Option<IndexMap<String, ModelAlias>>,
     provided_entries: Option<std::collections::BTreeSet<(String, String)>>,
     #[serde(default)]
     yielded: Vec<YieldedRecord>,
     primary: Option<PrimaryRecord>,
+    #[serde(default)]
+    created_files: CreatedFiles,
+}
+
+#[derive(Serialize, Deserialize)]
+struct VersionsFile {
+    version: u32,
+    #[serde(default)]
+    dependencies: Versions,
 }
 
 /// The parts of a v2 lock (mars 0.11 and earlier) that still mean something: the
@@ -524,8 +531,7 @@ struct LockFileWire {
 struct LockFileV2Wire {
     #[serde(default)]
     dependencies: IndexMap<SourceName, LockedDependency>,
-    #[serde(default)]
-    dependency_model_aliases: IndexMap<String, ModelAlias>,
+    dependency_model_aliases: Option<IndexMap<String, ModelAlias>>,
 }
 
 /// A config-entry record as an older mars may have written it, `emitted_json` included or not.
@@ -536,39 +542,62 @@ struct ConfigEntryRecordWire {
     emitted_json: Option<String>,
 }
 
-/// A version 2 lock keeps only its dependencies and aliases; other older schemas
-/// fail with actionable re-sync guidance.
+/// Which of a root's lock files a path is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LockKind {
+    /// A project's `mars.lock`, which it shares.
+    Shared,
+    /// A project's `machine.lock`, beside a `mars.lock` that holds only versions or one that also
+    /// holds records.
+    Machine { versions_only: bool },
+    /// The user level's one `mars.lock`: versions and ownership in one file, because nobody
+    /// shares it.
+    User,
+}
+
+/// What a command does with a lock file it cannot parse. One from a newer Mars is refused either
+/// way: rebuilding it would throw away what that Mars recorded.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OnCorrupt {
+    Fail,
+    /// Go on as if the file were absent, with a warning. The file itself stays until a write
+    /// replaces it.
+    Rebuild,
+}
+
 pub fn load(layout: &Layout) -> Result<LockFile, MarsError> {
-    let (lock, _) = load_with_diagnostics(layout)?;
-    Ok(lock)
+    Ok(read(layout, OnCorrupt::Fail)?.lock)
+}
+
+/// [`load`] for a command that writes the lock or tells a user what `mars.lock` says.
+pub(crate) fn load_shared(layout: &Layout, on_corrupt: OnCorrupt) -> Result<Loaded, MarsError> {
+    read(layout, on_corrupt)
 }
 
 /// Load lock for runtime alias commands (`models list/resolve`, launch bundle routing).
+///
+/// The packages' aliases are in `machine.lock` for a project whose `mars.lock` holds only
+/// versions, so before the first sync here there are none, and the run says so.
 ///
 /// Legacy v2 lock files created before dependency aliases were moved into `mars.lock`
 /// may omit `dependency_model_aliases` entirely. When dependency entries exist, runtime
 /// alias consumers must fail closed so dependency alias authority is not silently treated
 /// as empty.
 pub fn load_for_runtime_aliases(layout: &Layout) -> Result<LockFile, MarsError> {
-    let path = layout.lock();
-    let content = match std::fs::read_to_string(&path) {
-        Ok(c) => c,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(LockFile::empty()),
-        Err(e) => return Err(LockError::Io(e).into()),
-    };
-
-    let value: toml::Value = toml::from_str(&content).map_err(|e| LockError::Corrupt {
-        message: format!("failed to parse {}: {e}", path.display()),
-    })?;
-
-    let has_dependency_alias_field = value
-        .as_table()
-        .map(|table| table.contains_key("dependency_model_aliases"))
-        .unwrap_or(false);
-
-    let (lock, _) = load_with_diagnostics(layout)?;
-
-    if !has_dependency_alias_field && !lock.dependencies.is_empty() {
+    let loaded = read(layout, OnCorrupt::Fail)?;
+    if loaded.versions_only {
+        if !loaded.complete && !loaded.lock.versions.is_empty() {
+            crate::diagnostic::raise_notice(lock_warning(
+                "project-not-synced",
+                format!(
+                    "this project was not synced on this machine, so its packages' model aliases and agent instructions are missing here; run `{}`",
+                    layout.cmd("sync")
+                ),
+            ));
+        }
+        return Ok(loaded.lock);
+    }
+    if !loaded.aliases_recorded && !loaded.lock.versions.is_empty() {
         return Err(LockError::Corrupt {
             message: format!(
                 "legacy {} is missing `dependency_model_aliases` for dependency alias authority; run `{}` to update it",
@@ -578,32 +607,86 @@ pub fn load_for_runtime_aliases(layout: &Layout) -> Result<LockFile, MarsError> 
         }
         .into());
     }
-
-    Ok(lock)
+    Ok(loaded.lock)
 }
 
-/// The lock of a project: `mars.lock` with the machine-local `machine.lock` merged in,
-/// so every reader sees one lock. A record both files hold takes the machine-local value; see
-/// [`write`] for how that happens.
-pub fn load_with_diagnostics(layout: &Layout) -> Result<(LockFile, Vec<Diagnostic>), MarsError> {
-    let (committed, mut diagnostics) = read_lock_file(layout, &layout.lock(), false)?;
-    let mut lock = match layout.machine_lock().filter(|path| path.exists()) {
-        None => committed,
-        Some(local_path) => {
-            let (local, local_diagnostics) = read_lock_file(layout, &local_path, true)?;
-            diagnostics.extend(local_diagnostics);
-            machine::join(committed, local)
-        }
+/// A root's lock files as read.
+pub(crate) struct Loaded {
+    pub lock: LockFile,
+    /// The records `mars.lock` holds, which describe whichever machine wrote it. They prove nothing
+    /// about a file here.
+    pub shared: InstalledRecords,
+    /// What reading the files has to say.
+    pub diagnostics: Vec<Diagnostic>,
+    /// `mars.lock` is there, holds only versions, and could be read.
+    pub versions_only: bool,
+    /// `machine.lock` is this machine's whole record.
+    pub complete: bool,
+    aliases_recorded: bool,
+}
+
+/// Reads a root's lock files. A `machine.lock` marked `complete` is the record of what is installed
+/// here. Without the mark (no sync since Mars began to write it, or an older Mars rewrote the
+/// file), the record is what the two files hold together, as an older Mars reads them; a `mars.lock`
+/// of versions has nothing to add (`sync::shared` refuses to go on from there).
+fn read(layout: &Layout, on_corrupt: OnCorrupt) -> Result<Loaded, MarsError> {
+    let Some(machine_path) = layout.machine_lock() else {
+        let own = read_lock_file(layout, &layout.lock(), LockKind::User, on_corrupt)?;
+        let mut diagnostics = own.diagnostics;
+        diagnostics.extend(own.records_diagnostics);
+        let mut installed = own.records;
+        settle_shared_agent_files(layout, &mut installed);
+        return Ok(Loaded {
+            shared: installed.clone(),
+            lock: LockFile {
+                versions: own.dependencies,
+                installed,
+            },
+            diagnostics,
+            versions_only: false,
+            complete: true,
+            aliases_recorded: own.aliases_recorded,
+        });
     };
-    settle_shared_agent_files(layout, &mut lock);
-    Ok((lock, diagnostics))
+    let mut shared = read_lock_file(layout, &layout.lock(), LockKind::Shared, on_corrupt)?;
+    let versions_only = shared.versions_only;
+    let machine = read_lock_file(
+        layout,
+        &machine_path,
+        LockKind::Machine { versions_only },
+        on_corrupt,
+    )?;
+    settle_shared_agent_files(layout, &mut shared.records);
+    let mut diagnostics = machine.diagnostics;
+    diagnostics.extend(machine.records_diagnostics);
+    diagnostics.extend(shared.diagnostics);
+    if !machine.complete {
+        diagnostics.extend(shared.records_diagnostics);
+    }
+    let mut installed = if versions_only {
+        machine.records
+    } else {
+        v3::installed(layout, &shared.records, machine.records, machine.complete)
+    };
+    settle_shared_agent_files(layout, &mut installed);
+    Ok(Loaded {
+        lock: LockFile {
+            versions: shared.dependencies,
+            installed,
+        },
+        shared: shared.records,
+        diagnostics,
+        versions_only,
+        complete: machine.complete,
+        aliases_recorded: machine.complete || shared.aliases_recorded,
+    })
 }
 
 /// Leave each native agent file one owner. A Mars before 0.54 named the file after the agent's
 /// frontmatter `name`, so two agents with one `name` wrote the same file and both recorded it,
 /// each with its own checksum. Only the record that matches the file says who wrote it last; with
 /// none, the file was edited, and any installed record says so.
-fn settle_shared_agent_files(layout: &Layout, lock: &mut LockFile) {
+fn settle_shared_agent_files(layout: &Layout, lock: &mut InstalledRecords) {
     let mut claims: HashMap<(String, String), Vec<(usize, OutputState)>> = HashMap::new();
     for (index, item) in lock.items.values().enumerate() {
         if item.kind != ItemKind::Agent {
@@ -652,63 +735,187 @@ fn settle_shared_agent_files(layout: &Layout, lock: &mut LockFile) {
     }
 }
 
+/// One lock file as read. An absent file is the default.
+#[derive(Default)]
+struct LockFileRead {
+    /// Rows of the project's own graph. A layer's are in `records`.
+    dependencies: Versions,
+    records: InstalledRecords,
+    /// Whether the file says it holds every record of this machine.
+    complete: bool,
+    /// Whether the file holds versions and nothing else.
+    versions_only: bool,
+    aliases_recorded: bool,
+    diagnostics: Vec<Diagnostic>,
+    /// Said only when `records` count as ownership.
+    records_diagnostics: Vec<Diagnostic>,
+}
+
 fn read_lock_file(
     layout: &Layout,
     path: &Path,
-    machine: bool,
-) -> Result<(LockFile, Vec<Diagnostic>), MarsError> {
-    let content = match std::fs::read_to_string(path) {
-        Ok(c) => c,
+    kind: LockKind,
+    on_corrupt: OnCorrupt,
+) -> Result<LockFileRead, MarsError> {
+    let content = match std::fs::read(path) {
+        Ok(content) => content,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Ok((LockFile::empty(), Vec::new()));
+            return Ok(LockFileRead {
+                aliases_recorded: true,
+                ..Default::default()
+            });
         }
         Err(e) => return Err(LockError::Io(e).into()),
     };
+    match parse_lock_file(layout, path, &content, kind) {
+        Err(LockError::Corrupt { message }) if on_corrupt == OnCorrupt::Rebuild => {
+            Ok(LockFileRead {
+                diagnostics: vec![lock_warning(
+                    "corrupt-lock-rebuild",
+                    format!(
+                        "{message}; lock is corrupt, rebuilding {}",
+                        rebuilt_from(kind)
+                    ),
+                )],
+                ..Default::default()
+            })
+        }
+        read => Ok(read?),
+    }
+}
 
-    let value: toml::Value = toml::from_str(&content).map_err(|e| LockError::Corrupt {
-        message: format!("failed to parse {}: {e}", path.display()),
-    })?;
+/// What a repair puts in place of a file it cannot read.
+fn rebuilt_from(kind: LockKind) -> &'static str {
+    match kind {
+        LockKind::Shared => "it from mars.toml, which resolves every version again",
+        LockKind::Machine {
+            versions_only: true,
+        } => {
+            "it from what this sync installs. A file that Mars installed and this sync does not stays, and Mars no longer manages it"
+        }
+        LockKind::Machine {
+            versions_only: false,
+        } => {
+            "it from mars.lock and what this sync installs. A file that Mars installed and neither names stays, and Mars no longer manages it"
+        }
+        LockKind::User => "it from mars.toml + dependencies",
+    }
+}
+
+fn parse_lock_file(
+    layout: &Layout,
+    path: &Path,
+    content: &[u8],
+    kind: LockKind,
+) -> Result<LockFileRead, LockError> {
+    let corrupt = |what: &str, error: &dyn std::fmt::Display| LockError::Corrupt {
+        message: format!("failed to parse {}{what}: {error}", path.display()),
+    };
+    let text = std::str::from_utf8(content).map_err(|error| corrupt("", &error))?;
+    let value: toml::Value = toml::from_str(text).map_err(|error| corrupt("", &error))?;
     let version = value
         .get("version")
         .and_then(toml::Value::as_integer)
         .ok_or_else(|| LockError::Corrupt {
             message: format!("{} has no integer lock version", path.display()),
         })?;
-    match version {
-        3 => {
-            let wire: LockFileWire = value.try_into().map_err(|error| LockError::Corrupt {
-                message: format!(
-                    "failed to parse {} lock version {LOCK_VERSION}: {error}",
-                    path.display()
-                ),
-            })?;
-            let (lock, orphaned) = LockFile::from_wire(wire, machine);
-            Ok((lock, orphaned_entries_warning(&orphaned).into_iter().collect()))
+    match u32::try_from(version) {
+        Ok(VERSIONS_VERSION) if kind == LockKind::Shared => {
+            let wire: VersionsFile = value
+                .try_into()
+                .map_err(|error| corrupt(" lock version 4", &error))?;
+            Ok(LockFileRead {
+                dependencies: wire.dependencies,
+                versions_only: true,
+                ..Default::default()
+            })
         }
-        2 => {
-            let wire: LockFileV2Wire = value.try_into().map_err(|error| LockError::Corrupt {
-                message: format!("failed to parse {} lock version 2: {error}", path.display()),
-            })?;
-            let mut lock = LockFile::empty();
-            lock.dependencies = wire.dependencies;
-            lock.dependency_model_aliases = wire.dependency_model_aliases;
-            Ok((lock, vec![v2_lock_dropped_warning(layout)]))
+        Ok(RECORDS_VERSION) => {
+            let wire: LockFileWire = value
+                .try_into()
+                .map_err(|error| corrupt(" lock version 3", &error))?;
+            Ok(LockFileRead::from_wire(wire, path, kind))
         }
-        older if older < i64::from(LOCK_VERSION) => Err(LockError::Corrupt {
+        Ok(2) => {
+            let wire: LockFileV2Wire = value
+                .try_into()
+                .map_err(|error| corrupt(" lock version 2", &error))?;
+            Ok(LockFileRead {
+                dependencies: wire.dependencies,
+                aliases_recorded: wire.dependency_model_aliases.is_some(),
+                records: InstalledRecords {
+                    dependency_model_aliases: wire.dependency_model_aliases.unwrap_or_default(),
+                    ..Default::default()
+                },
+                records_diagnostics: vec![v2_lock_dropped_warning(layout, path)],
+                ..Default::default()
+            })
+        }
+        _ if version > i64::from(RECORDS_VERSION) => Err(LockError::Newer {
+            path: path.display().to_string(),
+            version,
+            newest: match kind {
+                LockKind::Shared => VERSIONS_VERSION,
+                LockKind::Machine { .. } | LockKind::User => RECORDS_VERSION,
+            },
+        }),
+        _ => Err(LockError::Corrupt {
             message: format!(
-                "{} uses unsupported lock version {older}; remove it and run `{}`",
+                "{} uses unsupported lock version {version}; remove it and run `{}`",
                 path.display(),
                 layout.cmd("sync")
             ),
+        }),
+    }
+}
+
+impl LockFileRead {
+    fn from_wire(wire: LockFileWire, path: &Path, kind: LockKind) -> Self {
+        let (config_entries, orphaned) = split_unrecorded(wire.config_entries);
+        let provided_entries = match wire.provided_entries {
+            Some(entries) => entries,
+            // Mars 0.38.0 wrote `machine.lock` with provided content only and without the list.
+            None if matches!(kind, LockKind::Machine { .. }) => config_entries
+                .iter()
+                .flat_map(|(target, records)| {
+                    records.keys().map(|key| (target.clone(), key.clone()))
+                })
+                .collect(),
+            None => Default::default(),
         }
-        .into()),
-        newer => Err(LockError::Corrupt {
-            message: format!(
-                "{} uses unsupported lock version {newer}; this Mars supports version {LOCK_VERSION}",
-                path.display()
-            ),
+        .into_iter()
+        .filter(|(_, key)| can_be_provided(key))
+        .collect();
+        let mut dependencies = wire.dependencies;
+        // The file's items say whether it names the project's own package; see `lock_file_text`.
+        dependencies.shift_remove(&own_package());
+        let (layers, dependencies) = dependencies
+            .into_iter()
+            .partition(|(name, _)| crate::layer::is_machine_local(name.as_ref()));
+        LockFileRead {
+            dependencies,
+            aliases_recorded: wire.dependency_model_aliases.is_some(),
+            records: InstalledRecords {
+                layers,
+                stand_ins: wire.stand_ins,
+                items: wire.items,
+                config_entries,
+                dependency_model_aliases: wire.dependency_model_aliases.unwrap_or_default(),
+                provided_entries,
+                yielded: wire.yielded,
+                primary: wire.primary,
+                created_files: match kind {
+                    LockKind::Shared => CreatedFiles::new(),
+                    LockKind::Machine { .. } | LockKind::User => wire.created_files,
+                },
+            },
+            complete: wire.complete && matches!(kind, LockKind::Machine { .. }),
+            versions_only: false,
+            diagnostics: Vec::new(),
+            records_diagnostics: orphaned_entries_warning(path, &orphaned)
+                .into_iter()
+                .collect(),
         }
-        .into()),
     }
 }
 
@@ -750,7 +957,7 @@ fn lock_warning(code: &'static str, message: impl Into<String>) -> Diagnostic {
     }
 }
 
-fn orphaned_entries_warning(orphaned: &[(String, String)]) -> Option<Diagnostic> {
+fn orphaned_entries_warning(path: &Path, orphaned: &[(String, String)]) -> Option<Diagnostic> {
     if orphaned.is_empty() {
         return None;
     }
@@ -762,24 +969,26 @@ fn orphaned_entries_warning(orphaned: &[(String, String)]) -> Option<Diagnostic>
     Some(lock_warning(
         "lock-config-entries-dropped",
         format!(
-            "mars.lock holds config entries written by mars 0.23 or earlier that this mars cannot recognize: {list}. \
+            "{} holds config entries written by mars 0.23 or earlier that this mars cannot recognize: {list}. \
              Mars forgot them and removed nothing. If one is unwanted, delete it by hand from the target's MCP or hook \
              config file (older mars wrote MCP servers to `.claude/.mcp.json`, `.codex/codex_mcp.json` and `.cursor/mcp.json`, \
-             hooks to `.codex/codex_hooks.json` and `.opencode/opencode.json`); mars 0.24 would have cleaned them up"
+             hooks to `.codex/codex_hooks.json` and `.opencode/opencode.json`); mars 0.24 would have cleaned them up",
+            path.display()
         ),
     ))
 }
 
-fn v2_lock_dropped_warning(layout: &Layout) -> Diagnostic {
+fn v2_lock_dropped_warning(layout: &Layout, path: &Path) -> Diagnostic {
     lock_warning(
         "lock-v2-dropped",
         format!(
-            "mars.lock is version 2, written by mars 0.11 or earlier. This mars kept its dependency versions \
+            "{} is version 2, written by mars 0.11 or earlier. This mars kept its dependency versions \
              but forgot which files and config entries it installed, and removed nothing. Installed files now \
              count as local content: sync keeps them with a warning, and `{}` adopts them, \
              overwriting any local edits at those paths. Files of items no longer wanted, and MCP or hook \
              entries in target config files, stay behind; delete them by hand. Syncing once with any mars \
              from 0.12 to 0.24 first would have migrated the lock",
+            path.display(),
             layout.cmd("sync --force")
         ),
     )
@@ -830,45 +1039,24 @@ fn has_only_regular_file_entries(dir: &Path) -> bool {
     true
 }
 
-/// Saves the lock in the two files, `project_targets` being the targets `mars.toml` names. Every
-/// writer passes the same set, so a record lands in the same file whoever writes it.
-///
-/// A crash must leave a record in at least one file, because a record in neither leaves its
-/// files unowned. The machine file is first written as the union of its old and new records, then
-/// `mars.lock`, then the machine file as it should be: a record moving either way is in both
-/// files for a while, and loading takes the machine-local copy.
-pub fn write(
-    layout: &Layout,
-    lock: &LockFile,
-    project_targets: &std::collections::BTreeSet<String>,
-) -> Result<(), MarsError> {
-    let (mut committed, mut local) = machine::split(lock.clone(), project_targets);
-    let Some(local_path) = layout.machine_lock() else {
-        fold_user_level(&mut committed, &mut local)?;
-        return write_lock_file(&layout.lock(), &committed, false);
-    };
-    let (old_local, _) = read_lock_file(layout, &local_path, true)?;
-    let widened = machine::join(old_local, local.clone());
-    if !widened.is_empty() {
-        write_lock_file(&local_path, &widened, true)?;
-    }
-    write_lock_file(&layout.lock(), &committed, false)?;
-    if local.is_empty() {
-        crate::platform::fs::safe_remove(&local_path)?;
-    } else if widened != local {
-        write_lock_file(&local_path, &local, true)?;
-    }
-    Ok(())
+/// What a write does to a project's `mars.lock`. The user level's one file always gets the whole
+/// [`LockFile`].
+#[derive(Debug, Clone)]
+pub enum SharedLock {
+    /// Nothing: the file is the project's, and this run has nothing to tell the others.
+    Keep,
+    /// The versions, alone.
+    Versions,
+    /// The versions, with these records.
+    Records(Box<InstalledRecords>),
 }
 
-/// The user level's one lock is machine-local already, so it takes what `machine.lock` would hold.
-fn fold_user_level(committed: &mut LockFile, local: &mut LockFile) -> Result<(), MarsError> {
-    committed.yielded = std::mem::take(&mut local.yielded);
-    committed.primary = local.primary.take();
-    if !local.is_empty() {
-        return Err(MarsError::Internal(
-            "the user level has a machine-local record, which it has no file for".to_string(),
-        ));
+/// Saves the lock: `machine.lock` first, whole, and then `mars.lock`. A kill between the two
+/// leaves every installed file owned, by the record this machine reads, and the next sync goes back
+/// to the versions `mars.lock` still names.
+pub fn write(layout: &Layout, lock: &LockFile, shared: &SharedLock) -> Result<(), MarsError> {
+    for (path, text) in lock_files(layout, lock, shared)? {
+        crate::fs::atomic_write_if_changed(&path, text.as_bytes())?;
     }
     Ok(())
 }
@@ -877,32 +1065,78 @@ fn fold_user_level(committed: &mut LockFile, local: &mut LockFile) -> Result<(),
 pub(crate) fn changed_files(
     layout: &Layout,
     lock: &LockFile,
-    project_targets: &std::collections::BTreeSet<String>,
+    shared: &SharedLock,
 ) -> Result<Vec<std::path::PathBuf>, MarsError> {
-    let (mut committed, mut local) = machine::split(lock.clone(), project_targets);
-    let mut wanted = Vec::new();
-    match layout.machine_lock() {
-        None => fold_user_level(&mut committed, &mut local)?,
-        Some(path) if local.is_empty() => wanted.push((path, None)),
-        Some(path) => wanted.push((path, Some(lock_file_text(&local, true)?))),
-    }
-    wanted.insert(0, (layout.lock(), Some(lock_file_text(&committed, false)?)));
-    Ok(wanted
+    Ok(lock_files(layout, lock, shared)?
         .into_iter()
-        .filter(|(path, text)| match text {
-            Some(text) => !crate::fs::holds(path, text.as_bytes()),
-            None => path.symlink_metadata().is_ok(),
-        })
+        .filter(|(path, text)| !crate::fs::holds(path, text.as_bytes()))
         .map(|(path, _)| path)
         .collect())
 }
 
-/// The file as written. Only `machine.lock` names `provided_entries`, even empty: a machine
-/// file without it is one Mars 0.38.0 wrote, where every config entry is provided.
+/// Each lock file of the root and its text, in the order they are written.
+fn lock_files(
+    layout: &Layout,
+    lock: &LockFile,
+    shared: &SharedLock,
+) -> Result<Vec<(std::path::PathBuf, String)>, MarsError> {
+    let Some(machine_path) = layout.machine_lock() else {
+        if !lock.installed.layers.is_empty() {
+            return Err(MarsError::Internal(
+                "the user level has a machine-local record, which it has no file for".to_string(),
+            ));
+        }
+        let text = lock_file_text(&lock.versions, &lock.installed, LockKind::User)?;
+        return Ok(vec![(layout.lock(), text)]);
+    };
+    let machine = LockKind::Machine {
+        versions_only: !matches!(shared, SharedLock::Records(_)),
+    };
+    let mut files = vec![(
+        machine_path,
+        lock_file_text(&lock.installed.layers, &lock.installed, machine)?,
+    )];
+    match shared {
+        SharedLock::Keep => {}
+        SharedLock::Versions => files.push((layout.lock(), versions_text(&lock.versions)?)),
+        SharedLock::Records(records) => files.push((
+            layout.lock(),
+            lock_file_text(&lock.versions, records, LockKind::Shared)?,
+        )),
+    }
+    Ok(files)
+}
+
+fn versions_text(versions: &Versions) -> Result<String, MarsError> {
+    let mut dependencies = versions.clone();
+    dependencies.sort_keys();
+    to_toml(&VersionsFile {
+        version: VERSIONS_VERSION,
+        dependencies,
+    })
+}
+
+fn to_toml(file: &impl Serialize) -> Result<String, MarsError> {
+    toml::to_string_pretty(file).map_err(|e| {
+        LockError::Corrupt {
+            message: format!("failed to serialize lock file: {e}"),
+        }
+        .into()
+    })
+}
+
+/// The file as written. Only `machine.lock` names `complete` and `provided_entries`. An older Mars
+/// writes a fixed set of fields, so when it rewrites the file it drops `complete`, and that is how
+/// this Mars learns that the record may no longer be whole. `provided_entries` is written even
+/// empty: a machine file without it is one Mars 0.38.0 wrote, where every config entry is provided.
 #[derive(Serialize)]
 struct LockFileOut<'a> {
     version: u32,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    complete: bool,
     dependencies: &'a IndexMap<SourceName, LockedDependency>,
+    #[serde(skip_serializing_if = "IndexMap::is_empty")]
+    stand_ins: &'a IndexMap<SourceName, LockedDependency>,
     items: &'a IndexMap<String, LockedItemV2>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     config_entries: &'a BTreeMap<String, BTreeMap<String, ConfigEntryRecord>>,
@@ -913,17 +1147,25 @@ struct LockFileOut<'a> {
     yielded: &'a [YieldedRecord],
     #[serde(skip_serializing_if = "Option::is_none")]
     primary: Option<&'a PrimaryRecord>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    created_files: Option<&'a CreatedFiles>,
 }
 
-fn write_lock_file(path: &Path, lock: &LockFile, machine: bool) -> Result<(), MarsError> {
-    let content = lock_file_text(lock, machine)?;
-    crate::fs::atomic_write_if_changed(path, content.as_bytes()).map(|_| ())
-}
-
-fn lock_file_text(lock: &LockFile, machine: bool) -> Result<String, MarsError> {
-    let mut normalized = lock.clone();
-    normalized.version = LOCK_VERSION;
-    normalized.dependencies.sort_keys();
+/// `machine.lock` holds the rows of the machine-local layers and no other: an older Mars reads
+/// both files together, and a shared row there would undo a pulled upgrade.
+fn lock_file_text(
+    dependencies: &IndexMap<SourceName, LockedDependency>,
+    records: &InstalledRecords,
+    kind: LockKind,
+) -> Result<String, MarsError> {
+    let machine = matches!(kind, LockKind::Machine { .. });
+    let mut dependencies = dependencies.clone();
+    if !machine {
+        record_own_package(&records.items, &mut dependencies);
+    }
+    dependencies.sort_keys();
+    let mut normalized = records.clone();
+    normalized.stand_ins.sort_keys();
     normalized.items.sort_keys();
     normalized.dependency_model_aliases.sort_keys();
     normalized.yielded.sort_by(|a, b| {
@@ -943,26 +1185,24 @@ fn lock_file_text(lock: &LockFile, machine: bool) -> Result<String, MarsError> {
         });
     }
 
-    toml::to_string_pretty(&LockFileOut {
-        version: normalized.version,
-        dependencies: &normalized.dependencies,
+    to_toml(&LockFileOut {
+        version: RECORDS_VERSION,
+        complete: machine,
+        dependencies: &dependencies,
+        stand_ins: &normalized.stand_ins,
         items: &normalized.items,
         config_entries: &normalized.config_entries,
         dependency_model_aliases: &normalized.dependency_model_aliases,
         provided_entries: machine.then_some(&normalized.provided_entries),
         yielded: &normalized.yielded,
         primary: normalized.primary.as_ref(),
-    })
-    .map_err(|e| {
-        LockError::Corrupt {
-            message: format!("failed to serialize lock file: {e}"),
-        }
-        .into()
+        created_files: (kind != LockKind::Shared && !normalized.created_files.is_empty())
+            .then_some(&normalized.created_files),
     })
 }
 
-/// The row of each dependency in `graph`.
-fn dependency_rows(
+/// The row of each package in `graph`, as this machine reads it: a path package at its own path.
+pub(crate) fn dependency_rows(
     graph: &crate::resolve::ResolvedGraph,
     hosts: &BTreeMap<String, crate::provided::HostRecord>,
 ) -> IndexMap<SourceName, LockedDependency> {
@@ -984,17 +1224,19 @@ fn dependency_rows(
         .collect()
 }
 
+/// What is installed here after `applied`.
 pub(crate) fn build(
     graph: &crate::resolve::ResolvedGraph,
     applied: &crate::sync::apply::ApplyResult,
-    old_lock: &LockFile,
+    old_lock: &InstalledRecords,
     config_entries: BTreeMap<String, BTreeMap<String, ConfigEntryRecord>>,
     provided_entries: std::collections::BTreeSet<(String, String)>,
     hosts: &BTreeMap<String, crate::provided::HostRecord>,
-) -> Result<LockFile, MarsError> {
+) -> Result<InstalledRecords, MarsError> {
     use crate::sync::apply::ActionTaken;
 
-    let mut dependencies = dependency_rows(graph, hosts);
+    let mut layers = dependency_rows(graph, hosts);
+    layers.retain(|name, _| crate::layer::is_machine_local(name.as_ref()));
     let mut items: IndexMap<String, LockedItemV2> = IndexMap::new();
     let old_lock_index = LockIndex::new(old_lock);
 
@@ -1139,8 +1381,6 @@ pub(crate) fn build(
 
     remove_applied_canonical_outputs(&mut items, &applied.outcomes);
 
-    record_local_dependency(&items, &mut dependencies);
-
     for item in items.values() {
         if checksum_is_empty(&item.source_checksum) {
             let dest = item
@@ -1163,31 +1403,30 @@ pub(crate) fn build(
         }
     }
 
-    dependencies.sort_keys();
     items.sort_keys();
 
-    Ok(LockFile {
-        version: LOCK_VERSION,
-        dependencies,
+    Ok(InstalledRecords {
+        layers,
         items,
         config_entries,
         provided_entries,
-        yielded: Vec::new(),
-        primary: None,
-        dependency_model_aliases: IndexMap::new(),
-        displaced_committed: IndexMap::new(),
+        ..Default::default()
     })
 }
 
+fn own_package() -> SourceName {
+    SourceOrigin::LocalPackage.to_string().into()
+}
+
 /// A lock whose items come from the project's own package names that package as `_self`.
-fn record_local_dependency(
+fn record_own_package(
     items: &IndexMap<String, LockedItemV2>,
     dependencies: &mut IndexMap<SourceName, LockedDependency>,
 ) {
-    let local_source_name: SourceName = SourceOrigin::LocalPackage.to_string().into();
-    if items.values().any(|item| item.source == local_source_name) {
+    let own_package = own_package();
+    if items.values().any(|item| item.source == own_package) {
         dependencies.insert(
-            local_source_name,
+            own_package,
             LockedDependency {
                 url: None,
                 path: Some(".".into()),
@@ -1222,9 +1461,9 @@ fn outputs_with_carried_non_canonical(
 /// The persisted lock already reflects canonical items; only target-sync outputs
 /// from the link pass need to be layered on for ownership checks.
 pub fn ownership_lock_after_target_sync(
-    old_lock: &LockFile,
+    old_lock: &InstalledRecords,
     target_outcomes: &[crate::target_sync::TargetSyncOutcome],
-) -> LockFile {
+) -> InstalledRecords {
     let mut lock = old_lock.clone();
     apply_target_sync_outputs(&mut lock, target_outcomes);
     lock
@@ -1236,8 +1475,8 @@ pub fn ownership_lock_after_target_sync(
 /// forward from `old_lock`. Confirmed removals then drop only the affected paths,
 /// never other canonical/native outputs belonging to the same logical item.
 pub fn apply_apply_outcomes_to_lock(
-    lock: &mut LockFile,
-    old_lock: &LockFile,
+    lock: &mut InstalledRecords,
+    old_lock: &InstalledRecords,
     outcomes: &[crate::sync::apply::ActionOutcome],
 ) {
     use crate::sync::apply::ActionTaken;
@@ -1378,7 +1617,7 @@ fn remove_applied_canonical_outputs(
 }
 
 pub fn apply_target_sync_outputs(
-    lock: &mut LockFile,
+    lock: &mut InstalledRecords,
     target_outcomes: &[crate::target_sync::TargetSyncOutcome],
 ) {
     for outcome in target_outcomes {
@@ -1412,7 +1651,7 @@ pub enum NativeOutputChange {
 }
 
 pub fn apply_removed_native_outputs<'a>(
-    lock: &mut LockFile,
+    lock: &mut InstalledRecords,
     records: impl IntoIterator<Item = &'a (String, String)>,
 ) {
     for (target_root, dest_path) in records {
@@ -1421,7 +1660,7 @@ pub fn apply_removed_native_outputs<'a>(
 }
 
 pub fn apply_compiled_native_outputs(
-    lock: &mut LockFile,
+    lock: &mut InstalledRecords,
     records: &[CompiledNativeOutput],
 ) -> Result<(), LockError> {
     for record in records {
@@ -1450,8 +1689,8 @@ pub fn apply_compiled_native_outputs(
 /// fails, so the unresolved linked outputs must remain owned until removal
 /// succeeds.
 pub fn retain_unremoved_noncanonical_outputs(
-    lock: &mut LockFile,
-    old_lock: &LockFile,
+    lock: &mut InstalledRecords,
+    old_lock: &InstalledRecords,
     removed: &[(String, String)],
 ) {
     for (old_key, old_item) in &old_lock.items {
@@ -1506,7 +1745,7 @@ pub fn retain_unremoved_noncanonical_outputs(
 }
 
 fn upsert_target_output(
-    lock: &mut LockFile,
+    lock: &mut InstalledRecords,
     target_root: &str,
     dest_path: &str,
     installed_checksum: &ContentHash,
@@ -1554,7 +1793,7 @@ fn upsert_target_output(
 /// Record the output on the item that owns `owner_canonical_dest_path`, and on no other: a path
 /// has one owner, and it changes when two agents trade names.
 fn upsert_native_output_on_owner(
-    lock: &mut LockFile,
+    lock: &mut InstalledRecords,
     owner_canonical_dest_path: &str,
     target_root: &str,
     native_dest_path: &str,
@@ -1621,7 +1860,7 @@ pub fn unplaced_hook_key(name: &str, target: &str) -> String {
     )
 }
 
-impl LockFile {
+impl InstalledRecords {
     /// The last step of a sync's lock. An item is gone when it is no longer resolved, and one
     /// that has no output left is not resolved, except a hook on a target that takes none of it:
     /// it has nothing to write there, and its record (`unplaced`, by item key) is what makes a
@@ -1633,8 +1872,6 @@ impl LockFile {
         self.items.retain(|_, item| !item.outputs.is_empty());
         self.items.extend(unplaced);
         self.items.sort_keys();
-        record_local_dependency(&self.items, &mut self.dependencies);
-        self.dependencies.sort_keys();
     }
 }
 
@@ -1676,10 +1913,11 @@ impl RecordRef {
 
     /// Whether `new` holds this record and `old` held it differently or not at all. A record
     /// the sync removed is not news.
-    pub(crate) fn is_news(&self, old: &LockFile, new: &LockFile) -> bool {
+    pub(crate) fn is_news(&self, old_lock: &LockFile, new_lock: &LockFile) -> bool {
         fn content(item: &LockedItemV2) -> (&SourceName, &ContentHash) {
             (&item.source, &item.source_checksum)
         }
+        let (old, new) = (&old_lock.installed, &new_lock.installed);
         match self {
             Self::Source(source) => new
                 .items
@@ -1699,7 +1937,7 @@ impl RecordRef {
             }
             Self::Entry { target_root, key } => {
                 fn record<'a>(
-                    lock: &'a LockFile,
+                    lock: &'a InstalledRecords,
                     target_root: &str,
                     key: &str,
                 ) -> Option<&'a ConfigEntryRecord> {
@@ -1708,17 +1946,16 @@ impl RecordRef {
                 let now = record(new, target_root, key);
                 now.is_some() && now != record(old, target_root, key)
             }
-            Self::Dependency(name) => new
-                .dependencies
-                .get(name.as_str())
-                .is_some_and(|now| old.dependencies.get(name.as_str()) != Some(now)),
+            Self::Dependency(name) => new_lock
+                .dependency(name)
+                .is_some_and(|now| old_lock.dependency(name) != Some(now)),
             Self::Yielded {
                 kind,
                 target,
                 name,
                 source,
             } => {
-                let find = |lock: &'_ LockFile| {
+                let find = |lock: &'_ InstalledRecords| {
                     lock.yielded
                         .iter()
                         .find(|record| {
@@ -1752,22 +1989,7 @@ mod tests {
     use mars_schema::names::ItemName;
     use tempfile::TempDir;
 
-    fn sample_lock() -> LockFile {
-        let mut dependencies = IndexMap::new();
-        dependencies.insert(
-            "base".into(),
-            LockedDependency {
-                url: Some("https://github.com/org/base.git".into()),
-                path: None,
-                subpath: None,
-                version: Some("v1.0.0".into()),
-                commit: Some("abc123".into()),
-                plugin: None,
-                content: None,
-                exclude: Vec::new(),
-            },
-        );
-
+    fn sample_lock() -> InstalledRecords {
         let mut items = IndexMap::new();
         items.insert(
             "agent/coder".to_string(),
@@ -1802,16 +2024,9 @@ mod tests {
             },
         );
 
-        LockFile {
-            version: LOCK_VERSION,
-            dependencies,
+        InstalledRecords {
             items,
-            config_entries: BTreeMap::new(),
-            provided_entries: Default::default(),
-            yielded: Vec::new(),
-            primary: None,
-            dependency_model_aliases: IndexMap::new(),
-            displaced_committed: IndexMap::new(),
+            ..Default::default()
         }
     }
 
@@ -1829,23 +2044,25 @@ mod tests {
         .unwrap();
         let lock = load(&crate::layout::Layout::project(dir.path())).unwrap();
         assert!(
-            lock.provided_entries
+            lock.installed
+                .provided_entries
                 .contains(&(".agy".into(), "mcp:srv".into()))
         );
 
         // Written again with no provided entry, the file says so, so the next load does not
         // take a local-only target's entries for provided ones.
         let mut lock = lock;
-        lock.provided_entries.clear();
+        lock.installed.provided_entries.clear();
         write(
             &crate::layout::Layout::project(dir.path()),
             &lock,
-            &Default::default(),
+            &SharedLock::Records(Default::default()),
         )
         .unwrap();
         assert!(
             load(&crate::layout::Layout::project(dir.path()))
                 .unwrap()
+                .installed
                 .provided_entries
                 .is_empty()
         );
@@ -1854,10 +2071,12 @@ mod tests {
     }
 
     #[test]
-    fn a_crash_between_the_two_lock_writes_leaves_provided_records_loadable() {
+    fn a_kill_between_the_two_lock_writes_leaves_every_record_owned() {
         let dir = TempDir::new().unwrap();
-        let mut lock = sample_lock();
-        lock.items.insert(
+        let layout = crate::layout::Layout::project(dir.path());
+        let shared = sample_lock();
+        let mut installed = shared.clone();
+        installed.items.insert(
             "skill/probe__meridian".to_string(),
             LockedItemV2 {
                 source: "_provided-meridian".into(),
@@ -1873,35 +2092,30 @@ mod tests {
                 )],
             },
         );
-        // `mars.lock` cannot be written: the machine-local file, saved first, already is.
-        std::fs::create_dir(dir.path().join(LOCK_FILE)).unwrap();
+        let lock = LockFile {
+            installed,
+            ..Default::default()
+        };
+        // `mars.lock` cannot be written: `machine.lock`, saved first, already is.
+        std::fs::create_dir(layout.lock()).unwrap();
         write(
-            &crate::layout::Layout::project(dir.path()),
+            &layout,
             &lock,
-            &lock.recorded_targets(),
+            &SharedLock::Records(Box::new(shared.clone())),
         )
         .unwrap_err();
-        std::fs::remove_dir(dir.path().join(LOCK_FILE)).unwrap();
+        std::fs::remove_dir(layout.lock()).unwrap();
+        assert_eq!(load(&layout).unwrap().installed, lock.installed);
 
-        let recovered = load(&crate::layout::Layout::project(dir.path())).unwrap();
-        assert!(recovered.items.contains_key("skill/probe__meridian"));
-        assert!(!recovered.items.contains_key("agent/coder"));
-
-        // The next write puts each record in its own file.
         write(
-            &crate::layout::Layout::project(dir.path()),
+            &layout,
             &lock,
-            &lock.recorded_targets(),
+            &SharedLock::Records(Box::new(shared.clone())),
         )
         .unwrap();
-        let committed = std::fs::read_to_string(dir.path().join(LOCK_FILE)).unwrap();
+        let committed = std::fs::read_to_string(layout.lock()).unwrap();
         assert!(committed.contains("agent/coder") && !committed.contains("probe__meridian"));
-        assert_eq!(
-            load(&crate::layout::Layout::project(dir.path()))
-                .unwrap()
-                .items,
-            lock.items
-        );
+        assert_eq!(load(&layout).unwrap(), lock);
     }
 
     #[cfg(unix)]
@@ -2152,9 +2366,7 @@ installed_checksum = "sha256:bbb"
 
     #[test]
     fn build_fallback_carries_non_canonical_outputs_for_skipped_and_kept() {
-        let old_lock = LockFile {
-            version: LOCK_VERSION,
-            dependencies: IndexMap::new(),
+        let old_lock = InstalledRecords {
             items: IndexMap::from([
                 (
                     "agent/agents/coder.md".to_string(),
@@ -2203,12 +2415,7 @@ installed_checksum = "sha256:bbb"
                     },
                 ),
             ]),
-            config_entries: BTreeMap::new(),
-            provided_entries: Default::default(),
-            yielded: Vec::new(),
-            primary: None,
-            dependency_model_aliases: IndexMap::new(),
-            displaced_committed: IndexMap::new(),
+            ..Default::default()
         };
         let graph = ResolvedGraph {
             nodes: IndexMap::new(),
@@ -2265,9 +2472,7 @@ installed_checksum = "sha256:bbb"
 
     #[test]
     fn build_write_fallback_carries_non_canonical_outputs() {
-        let old_lock = LockFile {
-            version: LOCK_VERSION,
-            dependencies: IndexMap::new(),
+        let old_lock = InstalledRecords {
             items: IndexMap::from([(
                 "agent/agents/coder.md".to_string(),
                 LockedItemV2 {
@@ -2291,12 +2496,7 @@ installed_checksum = "sha256:bbb"
                     ],
                 },
             )]),
-            config_entries: BTreeMap::new(),
-            provided_entries: Default::default(),
-            yielded: Vec::new(),
-            primary: None,
-            dependency_model_aliases: IndexMap::new(),
-            displaced_committed: IndexMap::new(),
+            ..Default::default()
         };
         let graph = ResolvedGraph {
             nodes: IndexMap::new(),
@@ -2347,9 +2547,7 @@ installed_checksum = "sha256:bbb"
 
     #[test]
     fn apply_apply_outcomes_write_fallback_carries_non_canonical_outputs() {
-        let old_lock = LockFile {
-            version: LOCK_VERSION,
-            dependencies: IndexMap::new(),
+        let old_lock = InstalledRecords {
             items: IndexMap::from([(
                 "agent/agents/coder.md".to_string(),
                 LockedItemV2 {
@@ -2373,12 +2571,7 @@ installed_checksum = "sha256:bbb"
                     ],
                 },
             )]),
-            config_entries: BTreeMap::new(),
-            provided_entries: Default::default(),
-            yielded: Vec::new(),
-            primary: None,
-            dependency_model_aliases: IndexMap::new(),
-            displaced_committed: IndexMap::new(),
+            ..Default::default()
         };
         let mut lock = old_lock.clone();
 
@@ -2462,7 +2655,7 @@ installed_checksum = "sha256:bbb"
 
     #[test]
     fn ownership_view_covers_new_items_and_their_target_copies() {
-        let old_lock = LockFile::empty();
+        let old_lock = InstalledRecords::default();
         let apply_outcomes = vec![ActionOutcome {
             item_id: ItemId {
                 kind: ItemKind::Agent,
@@ -2656,45 +2849,9 @@ installed_checksum = "sha256:bbb"
             version_constraints: std::collections::HashMap::new(),
             unreadable_hook_surfaces: std::collections::BTreeMap::new(),
         };
-        let applied = ApplyResult { outcomes: vec![] };
+        let rows = dependency_rows(&graph, &Default::default());
 
-        let mut old_sources = IndexMap::new();
-        old_sources.insert(
-            git_name.clone(),
-            LockedDependency {
-                url: Some("https://example.com/old.git".into()),
-                path: None,
-                subpath: None,
-                version: Some("v0.0.1".into()),
-                commit: Some("deadbeef".into()),
-                plugin: None,
-                content: None,
-                exclude: Vec::new(),
-            },
-        );
-        let old_lock = LockFile {
-            version: LOCK_VERSION,
-            dependencies: old_sources,
-            items: IndexMap::new(),
-            config_entries: std::collections::BTreeMap::new(),
-            provided_entries: Default::default(),
-            yielded: Vec::new(),
-            primary: None,
-            dependency_model_aliases: IndexMap::new(),
-            displaced_committed: IndexMap::new(),
-        };
-
-        let new_lock = build(
-            &graph,
-            &applied,
-            &old_lock,
-            std::collections::BTreeMap::new(),
-            Default::default(),
-            &Default::default(),
-        )
-        .unwrap();
-
-        let base = &new_lock.dependencies["base"];
+        let base = &rows["base"];
         assert_eq!(base.url.as_ref(), Some(&git_url.to_string()));
         assert_eq!(
             base.subpath
@@ -2705,7 +2862,7 @@ installed_checksum = "sha256:bbb"
         assert_eq!(base.version.as_deref(), Some("v1.2.3"));
         assert_eq!(base.commit.as_deref(), Some("abc123"));
 
-        let local = &new_lock.dependencies["local"];
+        let local = &rows["local"];
         assert!(local.url.is_none());
         assert_eq!(
             local
@@ -2756,18 +2913,9 @@ installed_checksum = "sha256:bbb"
             version_constraints: std::collections::HashMap::new(),
             unreadable_hook_surfaces: std::collections::BTreeMap::new(),
         };
-        let applied = ApplyResult { outcomes: vec![] };
-        let new_lock = build(
-            &graph,
-            &applied,
-            &LockFile::empty(),
-            std::collections::BTreeMap::new(),
-            Default::default(),
-            &Default::default(),
-        )
-        .unwrap();
+        let rows = dependency_rows(&graph, &Default::default());
 
-        let source = &new_lock.dependencies["base"];
+        let source = &rows["base"];
         assert_eq!(source.version.as_deref(), Some("main"));
         assert_eq!(source.commit.as_deref(), Some("abc123"));
     }
@@ -2782,21 +2930,7 @@ installed_checksum = "sha256:bbb"
             unreadable_hook_surfaces: std::collections::BTreeMap::new(),
         };
         let local_source_name: SourceName = SourceOrigin::LocalPackage.to_string().into();
-        let old_lock = LockFile {
-            version: LOCK_VERSION,
-            dependencies: IndexMap::from([(
-                local_source_name.clone(),
-                LockedDependency {
-                    url: None,
-                    path: Some(".".into()),
-                    subpath: None,
-                    version: None,
-                    commit: None,
-                    plugin: None,
-                    content: None,
-                    exclude: Vec::new(),
-                },
-            )]),
+        let old_lock = InstalledRecords {
             items: IndexMap::from([(
                 "skill/local-skill".to_string(),
                 LockedItemV2 {
@@ -2814,11 +2948,7 @@ installed_checksum = "sha256:bbb"
                 },
             )]),
             config_entries: std::collections::BTreeMap::new(),
-            provided_entries: Default::default(),
-            yielded: Vec::new(),
-            primary: None,
-            dependency_model_aliases: IndexMap::new(),
-            displaced_committed: IndexMap::new(),
+            ..Default::default()
         };
         let applied = ApplyResult {
             outcomes: vec![ActionOutcome {
@@ -2844,11 +2974,6 @@ installed_checksum = "sha256:bbb"
         )
         .unwrap();
 
-        assert!(
-            new_lock
-                .dependencies
-                .contains_key(local_source_name.as_str())
-        );
         let item = &new_lock.items["skill/local-skill"];
         assert_eq!(item.source, local_source_name);
         assert_eq!(item.kind, ItemKind::Skill);
@@ -2870,7 +2995,7 @@ installed_checksum = "sha256:bbb"
             version_constraints: std::collections::HashMap::new(),
             unreadable_hook_surfaces: std::collections::BTreeMap::new(),
         };
-        let old_lock = LockFile::empty();
+        let old_lock = Default::default();
         let applied = ApplyResult {
             outcomes: vec![ActionOutcome {
                 item_id: ItemId {
@@ -2908,9 +3033,7 @@ installed_checksum = "sha256:bbb"
             version_constraints: std::collections::HashMap::new(),
             unreadable_hook_surfaces: std::collections::BTreeMap::new(),
         };
-        let old_lock = LockFile {
-            version: LOCK_VERSION,
-            dependencies: IndexMap::new(),
+        let old_lock = InstalledRecords {
             items: IndexMap::from([(
                 "agent/coder".to_string(),
                 LockedItemV2 {
@@ -2928,11 +3051,7 @@ installed_checksum = "sha256:bbb"
                 },
             )]),
             config_entries: std::collections::BTreeMap::new(),
-            provided_entries: Default::default(),
-            yielded: Vec::new(),
-            primary: None,
-            dependency_model_aliases: IndexMap::new(),
-            displaced_committed: IndexMap::new(),
+            ..Default::default()
         };
         let applied = ApplyResult {
             outcomes: vec![ActionOutcome {

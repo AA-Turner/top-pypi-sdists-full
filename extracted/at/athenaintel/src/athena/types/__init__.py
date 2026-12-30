@@ -132,6 +132,17 @@ if typing.TYPE_CHECKING:
     from .create_capabilities_response_out import CreateCapabilitiesResponseOut
     from .create_new_sheet_tab_response import CreateNewSheetTabResponse
     from .create_project_response_out import CreateProjectResponseOut
+    from .dashboard_lifecycle_out import DashboardLifecycleOut
+    from .dashboard_lifecycle_out_lifecycle import DashboardLifecycleOutLifecycle
+    from .dashboard_out import DashboardOut
+    from .dashboard_out_layout import DashboardOutLayout
+    from .dashboard_out_lifecycle import DashboardOutLifecycle
+    from .dashboard_out_state import DashboardOutState
+    from .dashboard_version_detail_out import DashboardVersionDetailOut
+    from .dashboard_version_detail_out_layout import DashboardVersionDetailOutLayout
+    from .dashboard_version_out import DashboardVersionOut
+    from .dashboard_version_out_kind import DashboardVersionOutKind
+    from .dashboard_versions_out import DashboardVersionsOut
     from .data_frame_request_out import DataFrameRequestOut
     from .data_frame_request_out_columns_item import DataFrameRequestOutColumnsItem
     from .data_frame_request_out_data_item_item import DataFrameRequestOutDataItemItem
@@ -176,7 +187,43 @@ if typing.TYPE_CHECKING:
     from .general_agent_response_message_kwargs import GeneralAgentResponseMessageKwargs
     from .general_agent_response_message_kwargs_content import GeneralAgentResponseMessageKwargsContent
     from .get_table_response import GetTableResponse
+    from .grid_answer_detail_out import GridAnswerDetailOut
+    from .grid_answer_detail_out_found_verdict import GridAnswerDetailOutFoundVerdict
+    from .grid_answer_detail_out_verdict import GridAnswerDetailOutVerdict
+    from .grid_answer_history_out import GridAnswerHistoryOut
+    from .grid_answer_out import GridAnswerOut
+    from .grid_answer_out_verdict import GridAnswerOutVerdict
+    from .grid_changed_out import GridChangedOut
+    from .grid_changed_row_out import GridChangedRowOut
+    from .grid_changes_out import GridChangesOut
+    from .grid_column_in import GridColumnIn
+    from .grid_column_in_format import GridColumnInFormat
+    from .grid_column_out import GridColumnOut
+    from .grid_column_out_format import GridColumnOutFormat
+    from .grid_counts_out import GridCountsOut
+    from .grid_criterion_in import GridCriterionIn
+    from .grid_criterion_out import GridCriterionOut
+    from .grid_out import GridOut
+    from .grid_out_row_kind import GridOutRowKind
+    from .grid_past_answer_out import GridPastAnswerOut
+    from .grid_past_answer_out_verdict import GridPastAnswerOutVerdict
+    from .grid_quote_out import GridQuoteOut
     from .grid_range import GridRange
+    from .grid_row_detail_out import GridRowDetailOut
+    from .grid_row_filter_in import GridRowFilterIn
+    from .grid_row_filter_in_op import GridRowFilterInOp
+    from .grid_row_filter_in_value import GridRowFilterInValue
+    from .grid_row_ids_in import GridRowIdsIn
+    from .grid_row_out import GridRowOut
+    from .grid_row_sort_in import GridRowSortIn
+    from .grid_rows_changed_out import GridRowsChangedOut
+    from .grid_rows_out import GridRowsOut
+    from .grid_run_out import GridRunOut
+    from .grid_run_out_depth import GridRunOutDepth
+    from .grid_run_out_kind import GridRunOutKind
+    from .grid_run_out_state import GridRunOutState
+    from .grid_runs_out import GridRunsOut
+    from .grid_source_out import GridSourceOut
     from .image_url_content import ImageUrlContent
     from .import_connector_item_response_out import ImportConnectorItemResponseOut
     from .initialization_phase import InitializationPhase
@@ -248,16 +295,36 @@ if typing.TYPE_CHECKING:
     from .publish_asset_response_out import PublishAssetResponseOut
     from .publish_issue_out import PublishIssueOut
     from .publish_issue_out_severity import PublishIssueOutSeverity
+    from .published_dashboard_out import PublishedDashboardOut
+    from .pull_request_check_out import PullRequestCheckOut
+    from .pull_request_checks_out import PullRequestChecksOut
+    from .pull_request_comment_in import PullRequestCommentIn
+    from .pull_request_comment_out import PullRequestCommentOut
+    from .pull_request_comments_out import PullRequestCommentsOut
+    from .pull_request_file_out import PullRequestFileOut
+    from .pull_request_files_out import PullRequestFilesOut
+    from .pull_request_readiness_out import PullRequestReadinessOut
+    from .pull_request_repositories_out import PullRequestRepositoriesOut
+    from .pull_request_repository_out import PullRequestRepositoryOut
+    from .pull_request_review_out import PullRequestReviewOut
+    from .pull_request_review_thread_out import PullRequestReviewThreadOut
+    from .pull_request_review_threads_out import PullRequestReviewThreadsOut
+    from .pull_request_thread_state_out import PullRequestThreadStateOut
     from .read_capabilities_out import ReadCapabilitiesOut
     from .recent_asset_out import RecentAssetOut
     from .recents_response_out import RecentsResponseOut
     from .record_open_response_out import RecordOpenResponseOut
     from .redacted_thinking_content import RedactedThinkingContent
     from .rename_asset_response_out import RenameAssetResponseOut
+    from .restored_dashboard_out import RestoredDashboardOut
     from .revoke_ssh_access_response_out import RevokeSshAccessResponseOut
     from .run_budget import RunBudget
     from .run_task_response import RunTaskResponse
     from .save_asset_request_out import SaveAssetRequestOut
+    from .saved_dashboard_out import SavedDashboardOut
+    from .saved_dashboard_out_layout import SavedDashboardOutLayout
+    from .saved_dashboard_out_state import SavedDashboardOutState
+    from .saved_dashboard_version_out import SavedDashboardVersionOut
     from .semantic_model_export_column_in import SemanticModelExportColumnIn
     from .semantic_model_export_row_in import SemanticModelExportRowIn
     from .semantic_model_export_row_in_cells_item import SemanticModelExportRowInCellsItem
@@ -281,6 +348,7 @@ if typing.TYPE_CHECKING:
     from .ssh_key_list_response_out import SshKeyListResponseOut
     from .ssh_key_out import SshKeyOut
     from .standing_grant_in import StandingGrantIn
+    from .stopped_grid_run_out import StoppedGridRunOut
     from .structured_data_extractor_response import StructuredDataExtractorResponse
     from .studio_token_request_in import StudioTokenRequestIn
     from .studio_token_request_in_access import StudioTokenRequestInAccess
@@ -485,6 +553,17 @@ _dynamic_imports: typing.Dict[str, str] = {
     "CreateCapabilitiesResponseOut": ".create_capabilities_response_out",
     "CreateNewSheetTabResponse": ".create_new_sheet_tab_response",
     "CreateProjectResponseOut": ".create_project_response_out",
+    "DashboardLifecycleOut": ".dashboard_lifecycle_out",
+    "DashboardLifecycleOutLifecycle": ".dashboard_lifecycle_out_lifecycle",
+    "DashboardOut": ".dashboard_out",
+    "DashboardOutLayout": ".dashboard_out_layout",
+    "DashboardOutLifecycle": ".dashboard_out_lifecycle",
+    "DashboardOutState": ".dashboard_out_state",
+    "DashboardVersionDetailOut": ".dashboard_version_detail_out",
+    "DashboardVersionDetailOutLayout": ".dashboard_version_detail_out_layout",
+    "DashboardVersionOut": ".dashboard_version_out",
+    "DashboardVersionOutKind": ".dashboard_version_out_kind",
+    "DashboardVersionsOut": ".dashboard_versions_out",
     "DataFrameRequestOut": ".data_frame_request_out",
     "DataFrameRequestOutColumnsItem": ".data_frame_request_out_columns_item",
     "DataFrameRequestOutDataItemItem": ".data_frame_request_out_data_item_item",
@@ -529,7 +608,43 @@ _dynamic_imports: typing.Dict[str, str] = {
     "GeneralAgentResponseMessageKwargs": ".general_agent_response_message_kwargs",
     "GeneralAgentResponseMessageKwargsContent": ".general_agent_response_message_kwargs_content",
     "GetTableResponse": ".get_table_response",
+    "GridAnswerDetailOut": ".grid_answer_detail_out",
+    "GridAnswerDetailOutFoundVerdict": ".grid_answer_detail_out_found_verdict",
+    "GridAnswerDetailOutVerdict": ".grid_answer_detail_out_verdict",
+    "GridAnswerHistoryOut": ".grid_answer_history_out",
+    "GridAnswerOut": ".grid_answer_out",
+    "GridAnswerOutVerdict": ".grid_answer_out_verdict",
+    "GridChangedOut": ".grid_changed_out",
+    "GridChangedRowOut": ".grid_changed_row_out",
+    "GridChangesOut": ".grid_changes_out",
+    "GridColumnIn": ".grid_column_in",
+    "GridColumnInFormat": ".grid_column_in_format",
+    "GridColumnOut": ".grid_column_out",
+    "GridColumnOutFormat": ".grid_column_out_format",
+    "GridCountsOut": ".grid_counts_out",
+    "GridCriterionIn": ".grid_criterion_in",
+    "GridCriterionOut": ".grid_criterion_out",
+    "GridOut": ".grid_out",
+    "GridOutRowKind": ".grid_out_row_kind",
+    "GridPastAnswerOut": ".grid_past_answer_out",
+    "GridPastAnswerOutVerdict": ".grid_past_answer_out_verdict",
+    "GridQuoteOut": ".grid_quote_out",
     "GridRange": ".grid_range",
+    "GridRowDetailOut": ".grid_row_detail_out",
+    "GridRowFilterIn": ".grid_row_filter_in",
+    "GridRowFilterInOp": ".grid_row_filter_in_op",
+    "GridRowFilterInValue": ".grid_row_filter_in_value",
+    "GridRowIdsIn": ".grid_row_ids_in",
+    "GridRowOut": ".grid_row_out",
+    "GridRowSortIn": ".grid_row_sort_in",
+    "GridRowsChangedOut": ".grid_rows_changed_out",
+    "GridRowsOut": ".grid_rows_out",
+    "GridRunOut": ".grid_run_out",
+    "GridRunOutDepth": ".grid_run_out_depth",
+    "GridRunOutKind": ".grid_run_out_kind",
+    "GridRunOutState": ".grid_run_out_state",
+    "GridRunsOut": ".grid_runs_out",
+    "GridSourceOut": ".grid_source_out",
     "ImageUrlContent": ".image_url_content",
     "ImportConnectorItemResponseOut": ".import_connector_item_response_out",
     "InitializationPhase": ".initialization_phase",
@@ -599,16 +714,36 @@ _dynamic_imports: typing.Dict[str, str] = {
     "PublishAssetResponseOut": ".publish_asset_response_out",
     "PublishIssueOut": ".publish_issue_out",
     "PublishIssueOutSeverity": ".publish_issue_out_severity",
+    "PublishedDashboardOut": ".published_dashboard_out",
+    "PullRequestCheckOut": ".pull_request_check_out",
+    "PullRequestChecksOut": ".pull_request_checks_out",
+    "PullRequestCommentIn": ".pull_request_comment_in",
+    "PullRequestCommentOut": ".pull_request_comment_out",
+    "PullRequestCommentsOut": ".pull_request_comments_out",
+    "PullRequestFileOut": ".pull_request_file_out",
+    "PullRequestFilesOut": ".pull_request_files_out",
+    "PullRequestReadinessOut": ".pull_request_readiness_out",
+    "PullRequestRepositoriesOut": ".pull_request_repositories_out",
+    "PullRequestRepositoryOut": ".pull_request_repository_out",
+    "PullRequestReviewOut": ".pull_request_review_out",
+    "PullRequestReviewThreadOut": ".pull_request_review_thread_out",
+    "PullRequestReviewThreadsOut": ".pull_request_review_threads_out",
+    "PullRequestThreadStateOut": ".pull_request_thread_state_out",
     "ReadCapabilitiesOut": ".read_capabilities_out",
     "RecentAssetOut": ".recent_asset_out",
     "RecentsResponseOut": ".recents_response_out",
     "RecordOpenResponseOut": ".record_open_response_out",
     "RedactedThinkingContent": ".redacted_thinking_content",
     "RenameAssetResponseOut": ".rename_asset_response_out",
+    "RestoredDashboardOut": ".restored_dashboard_out",
     "RevokeSshAccessResponseOut": ".revoke_ssh_access_response_out",
     "RunBudget": ".run_budget",
     "RunTaskResponse": ".run_task_response",
     "SaveAssetRequestOut": ".save_asset_request_out",
+    "SavedDashboardOut": ".saved_dashboard_out",
+    "SavedDashboardOutLayout": ".saved_dashboard_out_layout",
+    "SavedDashboardOutState": ".saved_dashboard_out_state",
+    "SavedDashboardVersionOut": ".saved_dashboard_version_out",
     "SemanticModelExportColumnIn": ".semantic_model_export_column_in",
     "SemanticModelExportRowIn": ".semantic_model_export_row_in",
     "SemanticModelExportRowInCellsItem": ".semantic_model_export_row_in_cells_item",
@@ -632,6 +767,7 @@ _dynamic_imports: typing.Dict[str, str] = {
     "SshKeyListResponseOut": ".ssh_key_list_response_out",
     "SshKeyOut": ".ssh_key_out",
     "StandingGrantIn": ".standing_grant_in",
+    "StoppedGridRunOut": ".stopped_grid_run_out",
     "StructuredDataExtractorResponse": ".structured_data_extractor_response",
     "StudioTokenRequestIn": ".studio_token_request_in",
     "StudioTokenRequestInAccess": ".studio_token_request_in_access",
@@ -860,6 +996,17 @@ __all__ = [
     "CreateCapabilitiesResponseOut",
     "CreateNewSheetTabResponse",
     "CreateProjectResponseOut",
+    "DashboardLifecycleOut",
+    "DashboardLifecycleOutLifecycle",
+    "DashboardOut",
+    "DashboardOutLayout",
+    "DashboardOutLifecycle",
+    "DashboardOutState",
+    "DashboardVersionDetailOut",
+    "DashboardVersionDetailOutLayout",
+    "DashboardVersionOut",
+    "DashboardVersionOutKind",
+    "DashboardVersionsOut",
     "DataFrameRequestOut",
     "DataFrameRequestOutColumnsItem",
     "DataFrameRequestOutDataItemItem",
@@ -904,7 +1051,43 @@ __all__ = [
     "GeneralAgentResponseMessageKwargs",
     "GeneralAgentResponseMessageKwargsContent",
     "GetTableResponse",
+    "GridAnswerDetailOut",
+    "GridAnswerDetailOutFoundVerdict",
+    "GridAnswerDetailOutVerdict",
+    "GridAnswerHistoryOut",
+    "GridAnswerOut",
+    "GridAnswerOutVerdict",
+    "GridChangedOut",
+    "GridChangedRowOut",
+    "GridChangesOut",
+    "GridColumnIn",
+    "GridColumnInFormat",
+    "GridColumnOut",
+    "GridColumnOutFormat",
+    "GridCountsOut",
+    "GridCriterionIn",
+    "GridCriterionOut",
+    "GridOut",
+    "GridOutRowKind",
+    "GridPastAnswerOut",
+    "GridPastAnswerOutVerdict",
+    "GridQuoteOut",
     "GridRange",
+    "GridRowDetailOut",
+    "GridRowFilterIn",
+    "GridRowFilterInOp",
+    "GridRowFilterInValue",
+    "GridRowIdsIn",
+    "GridRowOut",
+    "GridRowSortIn",
+    "GridRowsChangedOut",
+    "GridRowsOut",
+    "GridRunOut",
+    "GridRunOutDepth",
+    "GridRunOutKind",
+    "GridRunOutState",
+    "GridRunsOut",
+    "GridSourceOut",
     "ImageUrlContent",
     "ImportConnectorItemResponseOut",
     "InitializationPhase",
@@ -974,16 +1157,36 @@ __all__ = [
     "PublishAssetResponseOut",
     "PublishIssueOut",
     "PublishIssueOutSeverity",
+    "PublishedDashboardOut",
+    "PullRequestCheckOut",
+    "PullRequestChecksOut",
+    "PullRequestCommentIn",
+    "PullRequestCommentOut",
+    "PullRequestCommentsOut",
+    "PullRequestFileOut",
+    "PullRequestFilesOut",
+    "PullRequestReadinessOut",
+    "PullRequestRepositoriesOut",
+    "PullRequestRepositoryOut",
+    "PullRequestReviewOut",
+    "PullRequestReviewThreadOut",
+    "PullRequestReviewThreadsOut",
+    "PullRequestThreadStateOut",
     "ReadCapabilitiesOut",
     "RecentAssetOut",
     "RecentsResponseOut",
     "RecordOpenResponseOut",
     "RedactedThinkingContent",
     "RenameAssetResponseOut",
+    "RestoredDashboardOut",
     "RevokeSshAccessResponseOut",
     "RunBudget",
     "RunTaskResponse",
     "SaveAssetRequestOut",
+    "SavedDashboardOut",
+    "SavedDashboardOutLayout",
+    "SavedDashboardOutState",
+    "SavedDashboardVersionOut",
     "SemanticModelExportColumnIn",
     "SemanticModelExportRowIn",
     "SemanticModelExportRowInCellsItem",
@@ -1007,6 +1210,7 @@ __all__ = [
     "SshKeyListResponseOut",
     "SshKeyOut",
     "StandingGrantIn",
+    "StoppedGridRunOut",
     "StructuredDataExtractorResponse",
     "StudioTokenRequestIn",
     "StudioTokenRequestInAccess",

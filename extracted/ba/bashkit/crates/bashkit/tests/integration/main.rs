@@ -18,7 +18,9 @@
 
 pub mod agent_skills_publication_tests;
 pub mod allexport_tests;
+pub mod analysis_differential_tests;
 pub mod archive_bzip2_tests;
+pub mod argument_text_security_tests;
 pub mod arithmetic_fuzz_scaffold_tests;
 pub mod arithmetic_resource_tests;
 pub mod array_budget_security_tests;
@@ -73,6 +75,7 @@ pub mod operation_failure_tests;
 pub mod output_file_tests;
 pub mod quote_marker_byte_tests;
 pub mod stdin_ownership_tests;
+pub mod stdin_wait_tests;
 pub mod streaming_command_tests;
 pub mod tar_files_from_budget_tests;
 // Both assert named-IANA-zone behavior, which only exists with `tzdata`.
@@ -81,6 +84,7 @@ pub mod cpython_capability_tests;
 pub mod cpython_http_tests;
 pub mod cpython_integration_tests;
 pub mod cpython_security_tests;
+pub mod cpython_timezone_tests;
 // Oracle suite: compares against host GNU `date`/zoneinfo, Unix only.
 #[cfg(all(unix, feature = "tzdata"))]
 pub mod date_timezone_differential_tests;
@@ -115,11 +119,13 @@ pub mod glob_intermediate_component_tests;
 pub mod grep_gnu_output_tests;
 pub mod grep_gnu_parity_tests;
 pub mod grep_recursive_security_tests;
+pub mod growth_sweep_tests;
 pub mod harness_example_tests;
 pub mod headtail_resource_tests;
 pub mod history_tests;
 pub mod host_call_execution_tests;
 pub mod host_mounts_tests;
+pub mod host_state_isolation_tests;
 pub mod indirect_reference_tests;
 pub mod issue_1175_test;
 pub mod issue_1776_test;
@@ -139,17 +145,20 @@ pub mod join_resource_tests;
 pub mod jq_fuzz_scaffold_tests;
 pub mod jq_value_depth_tests;
 pub mod lazy_fs_tests;
+pub mod limit_sweep_tests;
 pub mod limitations_doc_tests;
 pub mod limitations_evidence_tests;
 pub mod live_mount_tests;
 pub mod mkfifo_tests;
 pub mod namespace_fs_tests;
+pub mod nested_expansion_tests;
 pub mod nested_subscript_tests;
 pub mod network_security_tests;
 pub mod od_resource_tests;
 pub mod output_truncation_tests;
 pub mod parallel_sessions_tests;
 pub mod partial_parse_tests;
+pub mod partial_read_tests;
 pub mod pipeline_admission_tests;
 pub mod pipeline_tests;
 pub mod pr_resource_tests;
@@ -157,8 +166,13 @@ pub mod process_substitution_fd_tests;
 pub mod prompt_resource_tests;
 // Oracle suite: compares against host bash, Unix only.
 pub mod analysis_opacity_security_tests;
+mod live_pipeline_tests;
+// Its scripts filter events with `jq`.
+#[cfg(all(feature = "mcpfs", feature = "jq"))]
+pub mod mcpfs_events_tests;
 #[cfg(feature = "mcpfs")]
 pub mod mcpfs_tests;
+mod output_descriptor_tests;
 #[cfg(unix)]
 pub mod proptest_differential;
 pub mod python_integration_tests;
@@ -174,13 +188,16 @@ pub mod remote_fs_round_trip_tests;
 pub mod request_lifecycle_contract_tests;
 pub mod rm_preserve_root_tests;
 pub mod runtime_env_tests;
+pub mod sandbox_clock_tests;
 pub mod script_analysis;
 pub mod script_execution_tests;
 pub mod security_audit_pocs;
 mod sed_fuzz_scaffold_tests;
 mod sed_inplace_policy_tests;
 mod sed_resource_tests;
+pub mod self_reference_tests;
 pub mod set_e_and_or_tests;
+mod shared_shell_state_tests;
 pub mod shlvl_tests;
 pub mod shuf_resource_tests;
 pub mod signal_trap_depth_tests;
@@ -209,6 +226,7 @@ pub mod threat_model_doc_tests;
 pub mod threat_model_tests;
 pub mod time_command_tests;
 pub mod time_compat_scan_tests;
+pub mod timeout_state_tests;
 pub mod tomlq_fuzz_scaffold_tests;
 pub mod ts_tenant_stress_tests;
 pub mod tty_tests;

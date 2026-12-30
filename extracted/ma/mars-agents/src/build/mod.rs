@@ -153,11 +153,19 @@ pub fn build_launch_bundle(
     let profile_file = agent_source_path
         .as_ref()
         .map(|path| path.display().to_string());
-    if let Some(agent) = request.agent.as_deref() {
-        effective_project_config.apply_agent_lists(agent, &mut profile);
-    }
+    let extra_skills: Vec<String> = (request.extra_skills.iter())
+        .map(|skill| skill.trim().to_owned())
+        .filter(|skill| !skill.is_empty())
+        .collect();
+    effective_project_config.apply_agent_lists(
+        request.agent.as_deref(),
+        &mut profile,
+        &extra_skills,
+        |skill| content_roots.declared(skill),
+    );
     let lock = crate::lock::load_for_runtime_aliases(&ctx.layout)?;
-    let aliases = crate::models::Aliases::of(&lock, Some(&effective_project_config.models));
+    let aliases =
+        crate::models::Aliases::of(&lock.installed, Some(&effective_project_config.models));
 
     let policy = resolve_policy(
         &effective_project_config,
@@ -168,7 +176,7 @@ pub fn build_launch_bundle(
             profile: &profile,
             profile_file: profile_file.as_deref(),
             package_instructions: (request.agent.as_deref())
-                .and_then(|agent| lock.agent_instructions(agent)),
+                .and_then(|agent| lock.installed.agent_instructions(agent)),
             model_override: request.model.as_deref(),
             literal_model: request.literal_model,
             harness_override: request.harness.as_deref(),
@@ -201,10 +209,7 @@ pub fn build_launch_bundle(
         agent_body.as_deref().unwrap_or(""),
         joined_append_instructions.as_deref(),
         &profile.skills,
-        &request.extra_skills,
         &policy.routing.harness,
-        &policy.routing.model_token,
-        &policy.routing.model,
     );
 
     diagnostics.extend(prompt.warnings);

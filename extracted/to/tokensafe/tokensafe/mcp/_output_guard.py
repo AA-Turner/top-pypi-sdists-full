@@ -113,7 +113,11 @@ def _fold_text_for_guard(
     # Quota Autopilot dynamic response cap under Gear 1..3 (zero-touch).
     try:
         from tokensafe.quota_autopilot import evaluate_autopilot as _qa_eval
-        _qa = _qa_eval()
+        _host_fn = _s("_host_agent_hint")
+        _host_prov = str(_host_fn() or "").strip() if callable(_host_fn) else ""
+        _qa = _qa_eval(provider=_host_prov)
+        if _host_prov and _qa.enabled and _qa.gear == 0 and _qa.used_5h_wqu == 0.0:
+            _qa = _qa_eval()
         if _qa.enabled and _qa.gear >= 1:
             limit_bytes = min(limit_bytes, max(2048, int(_qa.mcp_response_budget_bytes)))
     except Exception as _ts_exc:
@@ -430,7 +434,7 @@ def _cap_mcp_output_size(
         # Final guarantee on the wire budget even if the fold overshot.
         if fget("_wire_bytes", _wire_bytes)(kept) > budget:
             kept = fget("_fit_prefix", _fit_prefix)(kept, budget)
-        new_content[first] = {**content[first], "text": kept}
+        new_content[first] = {**new_content[first], "text": kept}
 
     new_res = dict(result)
     new_res["content"] = new_content

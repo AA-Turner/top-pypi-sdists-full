@@ -1,57 +1,173 @@
 # Licensed under the Apache License: http://www.apache.org/licenses/LICENSE-2.0
 # For details: https://github.com/gaogaotiantian/viztracer/blob/master/NOTICE.txt
 
+import atexit
 import builtins
+import contextlib
+import functools
 import gc
+import inspect
 import io
-import multiprocessing
+import json
+import multiprocessing.util
 import os
-import platform
+import shutil
 import signal
+import socket
+import subprocess
 import sys
-from typing import Any, Callable, Literal, Sequence
+import tempfile
+import threading
+import time
+import traceback
+import warnings
+import weakref
+from types import FrameType, TracebackType
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    BinaryIO,
+    Callable,
+    Concatenate,
+    Literal,
+    ParamSpec,
+    Self,
+    Sequence,
+    TypeVar,
+    cast,
+)
+
 from viztracer.snaptrace import Tracer
 
 from . import __version__
-from .report_builder import ReportBuilder
-from .util import frame_stack_has_func
+from .code_monkey import CodeMonkey, InstType
+from .patch import (
+    HookManager,
+    install_all_hooks,
+    uninstall_all_hooks,
+    unpatch_multiprocessing_pool,
+)
+from .report_server import ReportServer
+from .report_writer import Fragment, FragmentWriter, ReportWriter
+from .util import (
+    check_report_name,
+    frame_stack_has_func,
+    print_report_messages,
+    safe_print,
+    same_line_print,
+)
 from .vizevent import VizEvent
 from .vizplugin import VizPluginBase, VizPluginManager
+
+if TYPE_CHECKING:
+    # Only in the stub of the C module
+    from viztracer.snaptrace import DumpResult  # pragma: no cover
+
+_P = ParamSpec("_P")
+_R = TypeVar("_R")
 
 
 # This is the interface of the package. Almost all user should use this
 # class for the functions
 class VizTracer(Tracer):
-    def __init__(self,
-                 tracer_entries: int = 1000000,
-                 verbose: int = 1,
-                 max_stack_depth: int = -1,
-                 include_files: list[str] | None = None,
-                 exclude_files: list[str] | None = None,
-                 ignore_c_function: bool = False,
-                 ignore_frozen: bool = False,
-                 log_func_retval: bool = False,
-                 log_func_args: bool = False,
-                 log_func_repr: Callable[..., str] | None = None,
-                 log_func_with_objprint: bool = False,
-                 log_print: bool = False,
-                 log_gc: bool = False,
-                 log_sparse: bool = False,
-                 log_async: bool = False,
-                 log_torch: bool = False,
-                 log_audit: Sequence[str] | None = None,
-                 pid_suffix: bool = False,
-                 file_info: bool = True,
-                 register_global: bool = True,
-                 trace_self: bool = False,
-                 min_duration: float = 0,
-                 minimize_memory: bool = False,
-                 dump_raw: bool = False,
-                 sanitize_function_name: bool = False,
-                 process_name: str | None = None,
-                 output_file: str = "result.json",
-                 plugins: Sequence[VizPluginBase | str] | None = None) -> None:
+    @staticmethod
+    def _control(
+        method: Callable[Concatenate["VizTracer", _P], _R],
+    ) -> Callable[Concatenate["VizTracer", _P], _R]:
+        # A method that controls the tracer, see Tracer._control_enter()
+        @functools.wraps(method)
+        def wrapper(self: "VizTracer", *args: _P.args, **kwargs: _P.kwargs) -> _R:
+            self._control_enter()
+            try:
+                return method(self, *args, **kwargs)
+            finally:
+                self._control_exit()
+
+        return wrapper
+
+    _log_state = threading.local()
+
+    @staticmethod
+    def _no_reentry(
+        method: Callable[Concatenate["VizTracer", _P], None],
+    ) -> Callable[Concatenate["VizTracer", _P], None]:
+        # Logging a value can run an instrumented __repr__, which must not log
+        @functools.wraps(method)
+        def wrapper(self: "VizTracer", *args: _P.args, **kwargs: _P.kwargs) -> None:
+            if getattr(self._log_state, "active", False):
+                return
+            self._log_state.active = True
+            try:
+                method(self, *args, **kwargs)
+            finally:
+                self._log_state.active = False
+
+        return wrapper
+
+    def __init__(
+        self,
+        tracer_entries: int = 1000000,
+        *,
+        verbose: int = 1,
+        max_stack_depth: int = -1,
+        include_files: list[str] | None = None,
+        exclude_files: list[str] | None = None,
+        ignore_c_function: bool = False,
+        ignore_frozen: bool = False,
+        log_func_retval: bool = False,
+        log_func_args: bool = False,
+        log_func_repr: Callable[[Any], str] | None = None,
+        log_func_with_objprint: bool = False,
+        log_print: bool = False,
+        log_gc: bool = False,
+        log_sparse: bool = False,
+        log_only: bool = False,
+        log_async: bool = False,
+        log_torch: bool = False,
+        log_audit: Sequence[str] | None = None,
+        log_var: list[str] | None = None,
+        log_number: list[str] | None = None,
+        log_attr: list[str] | None = None,
+        log_func_exec: list[str] | None = None,
+        log_func_entry: list[str] | None = None,
+        log_exception: bool = False,
+        magic_comment: bool = False,
+        log_exit: bool = False,
+        ignore_multiprocess: bool = True,
+        pid_suffix: bool = False,
+        file_info: bool = True,
+        register_global: bool = True,
+        report_endpoint: str | None = None,
+        trace_self: bool = False,
+        min_duration: float = 0,
+        process_name: str | None = None,
+        output_file: str = "result.json",
+        plugins: Sequence[VizPluginBase | str] | None = None,
+        _early: bool = False,
+    ) -> None:
         super().__init__(tracer_entries)
+
+        # Options that only work if they're set before the traced program
+        # starts. The viztracer command and traced child processes create the
+        # tracer with _early=True. There are no attributes for them, log_var()
+        # is a method.
+        self._early_options: dict[str, Any] = {
+            "log_var": log_var,
+            "log_number": log_number,
+            "log_attr": log_attr,
+            "log_func_exec": log_func_exec,
+            "log_func_entry": log_func_entry,
+            "log_exception": log_exception,
+            "magic_comment": magic_comment,
+            # Only the viztracer command runs the exit functions under the tracer
+            "log_exit": log_exit,
+        }
+        if not _early and (
+            names := [name for name, value in self._early_options.items() if value]
+        ):
+            raise ValueError(
+                f"{', '.join(names)} can only be set with the viztracer command"
+            )
 
         # Members of C Tracer object
         self.verbose = verbose
@@ -61,69 +177,192 @@ class VizTracer(Tracer):
         self.log_func_args = log_func_args
         self.log_func_retval = log_func_retval
         self.log_async = log_async
+        if log_only and log_sparse:
+            raise ValueError("log_only and log_sparse can't be both set")
+        self.log_only = log_only
+        self._gc_finalizer: weakref.finalize[[], "VizTracer"] | None = None
         self.log_gc = log_gc
         self.log_print = log_print
         self.trace_self = trace_self
         self.lib_file_path = os.path.dirname(sys._getframe().f_code.co_filename)
-        self.process_name = process_name
         self.min_duration = min_duration
 
-        if include_files is None:
-            self.include_files = include_files
-        else:
-            self.include_files = include_files[:] + [os.path.abspath(f) for f in include_files if not f.startswith("/")]
-
-        if exclude_files is None:
-            self.exclude_files = exclude_files
-        else:
-            self.exclude_files = exclude_files[:] + [os.path.abspath(f) for f in exclude_files if not f.startswith("/")]
-
-        if log_func_with_objprint:
-            import objprint  # type: ignore
-            if log_func_repr:
-                raise ValueError("log_func_repr and log_func_with_objprint can't be both set")
-            log_func_repr = objprint.objstr
-        self.log_func_repr = log_func_repr
+        self.include_files = self._normalize_paths(include_files)
+        self.exclude_files = self._normalize_paths(exclude_files)
 
         # Members of VizTracer object
+        # Check before the hooks are installed
+        self.output_file = output_file
+        self.process_name = process_name
+        # The pid the child process keeps across fork_save()
+        self._fixed_pid = 0
         self.pid_suffix = pid_suffix
         self.file_info = file_info
-        self.output_file = output_file
         self.log_sparse = log_sparse
         self.log_audit = log_audit
         self.log_torch = log_torch
-        self.torch_profile = None
-        self.dump_raw = dump_raw
-        self.sanitize_function_name = sanitize_function_name
-        self.minimize_memory = minimize_memory
+        self.ignore_multiprocess = ignore_multiprocess
+        # torch.profiler.profile, while log_torch is tracing
+        self.torch_profile: Any = None
+        # (epoch_ns, base_time_ns) samples taken when torch profiler starts and stops
+        self.torch_base_times: list[tuple[int, int]] = []
         self.system_print = builtins.print
 
         # Members for the collected data
         self.enable = False
+        # start() was called without a matching stop(), the tracer itself is
+        # only enabled outside of log_sparse
+        self._started = False
         self.parsed = False
         self.tracer_entries = tracer_entries
         self.data: dict[str, Any] = {}
         self.total_entries = 0
-        self.gc_start_args: dict[str, int] = {}
+        # The start of the garbage collection that's running
+        self._gc_start: float | None = None
+
+        self.report_socket: socket.socket | None = None
+        self.report_socket_file: io.BufferedRWPair | None = None
+        self.report_server_process: subprocess.Popen[bytes] | None = None
+        self.report_endpoint = report_endpoint
+        if self.report_endpoint is None:
+            if (endpoint := os.getenv("VIZTRACER_REPORT_SERVER_ENDPOINT")) is not None:
+                self.report_endpoint = endpoint
 
         self._exiting = False
+        self._sigterm_received = False
+        # exit_routine() can't raise. It tells the CLI that the report this
+        # process writes is lost, a traced child keeps its exit code.
+        self.exit_save_failed = False
+        self._exit_finalizer: multiprocessing.util.Finalize | None = None
         if register_global:
             self.register_global()
 
         self.cwd = os.getcwd()
 
-        self.viztmp: str | None = None
+        self.log_func_with_objprint = log_func_with_objprint
+        if log_func_with_objprint:
+            import objprint  # type: ignore
 
-        self._afterfork_cb: Callable | None = None
-        self._afterfork_args: tuple = tuple()
-        self._afterfork_kwargs: dict = {}
+            if log_func_repr:
+                raise ValueError(
+                    "log_func_repr and log_func_with_objprint can't be both set"
+                )
+            log_func_repr = objprint.objstr
+        self.log_func_repr = log_func_repr
+
+        # See set_afterfork(), called as callback(tracer, *args, **kwargs)
+        self._afterfork_cb: Callable[..., Any] | None = None
+        self._afterfork_args: tuple[Any, ...] = tuple()
+        self._afterfork_kwargs: dict[str, Any] = {}
 
         # load in plugins
+        self.plugins = plugins
         self._plugin_manager = VizPluginManager(self, plugins)
 
         if log_torch:
             # To generate an import error if torch is not installed
             import torch  # type: ignore  # noqa: F401
+
+        self._pycache_dir: str | None = None
+        if _early:
+            self._instrument_compile()
+
+    def _instrument_compile(self) -> None:
+        options = self._early_options
+        monkey = CodeMonkey("")
+        if options["magic_comment"]:
+            monkey.add_source_processor()
+        inst_types: tuple[tuple[InstType, str], ...] = (
+            ("log_var", "varnames"),
+            ("log_number", "varnames"),
+            ("log_attr", "varnames"),
+            ("log_func_exec", "funcnames"),
+            ("log_func_entry", "funcnames"),
+        )
+        for inst_type, names_key in inst_types:
+            if names := options[inst_type]:
+                monkey.add_instrument(inst_type, {names_key: names})
+        if options["log_exception"]:
+            monkey.add_instrument("log_exception", {})
+        if monkey.source_processor is None and not monkey.ast_transformers:
+            return
+
+        # Instrument every module compiled from now on, the program and the
+        # modules it imports
+        builtins.compile = monkey.compile  # type: ignore
+        # Bypass the bytecode cache. A later run without viztracer would fail
+        # on cached instrumented bytecode, and cached modules wouldn't be
+        # instrumented. py_compile and compileall ignore dont_write_bytecode,
+        # but they write to the empty pycache_prefix, which nothing reads.
+        sys.dont_write_bytecode = True
+        self._pycache_dir = tempfile.mkdtemp(prefix="viztracer_pycache_")
+        self._pycache_pid = os.getpid()
+        sys.pycache_prefix = self._pycache_dir
+        atexit.register(self._remove_pycache_dir)
+
+    def _remove_pycache_dir(self) -> None:
+        # Forked children inherit the dir, only the process that made it removes it
+        if self._pycache_dir is not None and os.getpid() == self._pycache_pid:
+            shutil.rmtree(self._pycache_dir, ignore_errors=True)
+
+    def __del__(self) -> None:
+        # __init__ may have raised before setting these attributes
+        if (
+            report_socket_file := getattr(self, "report_socket_file", None)
+        ) is not None:
+            report_socket_file.close()
+
+        if hasattr(self, "report_server_process"):
+            self.clean_report_server_process()
+
+        # Keep the hooks of another tracer. The weakref to self may be dead here
+        if not getattr(self, "ignore_multiprocess", True) and (
+            HookManager().tracer in (None, self)
+        ):
+            uninstall_all_hooks()
+
+    def get_args(self) -> list[str]:
+        args = []
+        signature = inspect.signature(VizTracer)
+        for name, param in signature.parameters.items():
+            if name in ("process_name", "_early"):
+                continue
+            if name in self._early_options:
+                attr = self._early_options[name]
+            else:
+                attr = getattr(self, name)
+            if attr != param.default:
+                if name == "verbose" and attr == 0:
+                    args.append("--quiet")
+                    continue
+
+                if name == "log_audit" and attr == []:
+                    # An empty list means "log all audit events"
+                    args.append("--log_audit")
+                    continue
+
+                if name == "min_duration":
+                    # The CLI takes microseconds in fixed-point, it doesn't
+                    # parse scientific notation
+                    args.append(f"--{name}")
+                    args.append(format(attr, "f"))
+                    continue
+
+                if isinstance(attr, bool):
+                    if attr:
+                        args.append(f"--{name}")
+                elif isinstance(attr, (int, str)):
+                    args.append(f"--{name}")
+                    args.append(str(attr))
+                elif (
+                    isinstance(attr, list)
+                    and attr
+                    and all(isinstance(i, (int, str)) for i in attr)
+                ):
+                    args.append(f"--{name}")
+                    for item in attr:
+                        args.append(str(item))
+        return args
 
     @property
     def pid_suffix(self) -> bool:
@@ -137,7 +376,39 @@ class VizTracer(Tracer):
             raise ValueError(f"pid_suffix needs to be a boolean, not {pid_suffix}")
 
     @property
-    def init_kwargs(self) -> dict:
+    def output_file(self) -> str:
+        return self.__output_file
+
+    @output_file.setter
+    def output_file(self, output_file: str) -> None:
+        check_report_name(output_file)
+        self.__output_file = output_file
+
+    @staticmethod
+    def _normalize_paths(paths: list[str] | None) -> list[str] | None:
+        """
+        Convert include_files/exclude_files entries to absolute paths that the
+        tracer can match against code filenames by string prefix. Directories
+        get a trailing separator so "pkg" does not match "pkgextra/mod.py".
+
+        With cwd /proj, where /proj/src is a directory:
+            "./src"        -> "/proj/src/"     (existing directory)
+            "build/"       -> "/proj/build/"   (trailing separator, may not exist)
+            "main.py"      -> "/proj/main.py"  (file)
+            "/abs/pkg.py"  -> "/abs/pkg.py"    (already absolute)
+        """
+        if paths is None:
+            return None
+        ret = []
+        for path in paths:
+            abspath = os.path.abspath(path)
+            if path.endswith(("/", os.sep)) or os.path.isdir(abspath):
+                abspath = os.path.join(abspath, "")
+            ret.append(abspath)
+        return ret
+
+    @property
+    def init_kwargs(self) -> dict[str, Any]:
         return {
             "tracer_entries": self.tracer_entries,
             "verbose": self.verbose,
@@ -152,277 +423,679 @@ class VizTracer(Tracer):
             "log_print": self.log_print,
             "log_gc": self.log_gc,
             "log_sparse": self.log_sparse,
+            "log_only": self.log_only,
             "log_async": self.log_async,
             "log_audit": self.log_audit,
             "log_torch": self.log_torch,
             "pid_suffix": self.pid_suffix,
+            "ignore_multiprocess": self.ignore_multiprocess,
             "min_duration": self.min_duration,
-            "dump_raw": self.dump_raw,
-            "minimize_memory": self.minimize_memory,
+            "report_endpoint": self.report_endpoint,
+            **self._early_options,
         }
 
-    def __enter__(self) -> "VizTracer":
-        if not self.log_sparse:
-            self.start()
+    def __enter__(self) -> Self:
+        self.start()
         return self
 
-    def __exit__(self, type, value, trace) -> None:
-        if not self.log_sparse:
+    def __exit__(
+        self,
+        type: type[BaseException] | None,
+        value: BaseException | None,
+        trace: TracebackType | None,
+    ) -> None:
+        try:
             self.stop()
-        self.save()
-        self.terminate()
+            self.save()
+        finally:
+            self.terminate()
+            if get_tracer() is self:
+                builtins.__dict__.pop("__viz_tracer__", None)
+
+    def connect_report_server(self) -> bool:
+        assert self.report_endpoint is not None
+        if (old_socket_file := self.report_socket_file) is not None:
+            self.report_socket_file = None
+            try:
+                old_socket_file.close()
+            except Exception:  # pragma: no cover
+                pass
+        try:
+            # See ReportServer.endpoint
+            addr, port, *key_file = self.report_endpoint.split(":")
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+                # Don't inherit socket.setdefaulttimeout() from the traced program
+                sock.settimeout(None)
+                sock.connect((addr, int(port)))
+                if key_file:
+                    with open(bytes.fromhex(key_file[0]), "rb") as f:
+                        sock.sendall(f.read())
+                self.report_socket = sock
+                self.report_socket_file = sock.makefile("rwb")
+            # The server's ack confirms the server accepted us
+            if not self.report_socket_file.readline():
+                raise ConnectionResetError("the report server closed the connection")
+        except (OSError, ValueError) as e:
+            # Tracing should never prevent the program from running. The report
+            # server could be gone, e.g. the parent process already finished.
+            if self.report_socket_file is not None:
+                self.report_socket_file.close()
+                self.report_socket_file = None
+            # Not print(), which could be overloaded by log_print in a forked child.
+            # A broken stderr should not stop the program either.
+            with contextlib.suppress(OSError):
+                sys.stderr.write(
+                    f"viztracer: failed to connect to the report server at "
+                    f"{self.report_endpoint} ({e}). Running without tracing.\n"
+                )
+            return False
+        return True
+
+    def clean_report_server_process(self) -> None:
+        if self.report_server_process is None:
+            return
+        self.report_server_process.terminate()
+        self.report_server_process.wait()
+        if self.report_server_process.stdout is not None:
+            try:
+                self.report_server_process.stdout.close()
+            except OSError:
+                pass  # The traced program closed our end of the pipe
+        self.report_server_process = None
+        self.report_endpoint = None
 
     def register_global(self) -> None:
         builtins.__dict__["__viz_tracer__"] = self
 
     def install(self) -> None:
-        if (sys.platform == "win32"
-                or (sys.platform == "darwin" and "arm" in platform.processor())):
+        if sys.platform in ("win32", "darwin"):
             print("remote install is not supported on this platform!")
             sys.exit(1)
 
-        def signal_start(signum, frame):
+        def signal_start(signum: int, frame: FrameType | None) -> None:
             self.start()
 
-        def signal_stop(signum, frame):
+        def signal_stop(signum: int, frame: FrameType | None) -> None:
             self.stop()
             self.save()
 
         signal.signal(signal.SIGUSR1, signal_start)
         signal.signal(signal.SIGUSR2, signal_stop)
 
-    def log_instant(self, name: str, args: Any = None, scope: Literal["g", "p", "t"] = "t", cond: bool = True) -> None:
+    def log_instant(
+        self,
+        name: str,
+        args: Any = None,
+        scope: Literal["g", "p", "t"] = "t",
+        cond: bool = True,
+    ) -> None:
         if cond:
             self.add_instant(name, args=args, scope=scope)
 
+    @_no_reentry
     def log_var(self, name: str, var: Any, cond: bool = True) -> None:
         if cond:
             if isinstance(var, (float, int)):
                 self.add_counter(name, {"value": var})
             else:
                 import objprint  # type: ignore
-                self.add_instant(name, args={"object": objprint.objstr(var, color=False)}, scope="t")
+
+                self.add_instant(
+                    name, args={"object": objprint.objstr(var, color=False)}, scope="t"
+                )
 
     def log_event(self, event_name: str) -> VizEvent:
         call_frame = sys._getframe(1)
-        return VizEvent(self, event_name, call_frame.f_code.co_filename, call_frame.f_lineno)
+        return VizEvent(
+            self, event_name, call_frame.f_code.co_filename, call_frame.f_lineno
+        )
 
-    def shield_ignore(self, func: Callable, *args, **kwargs):
-        prev_ignore_stack = self.setignorestackcounter(0)
-        res = func(*args, **kwargs)
-        self.setignorestackcounter(prev_ignore_stack)
-        return res
+    def shield_ignore(
+        self, func: Callable[_P, _R], *args: _P.args, **kwargs: _P.kwargs
+    ) -> _R:
+        prev_ignore_stack = None
+        try:
+            prev_ignore_stack = self.setignorestackcounter(0)
+            return func(*args, **kwargs)
+        finally:
+            if prev_ignore_stack is not None:
+                self.setignorestackcounter(prev_ignore_stack)
 
-    def set_afterfork(self, callback: Callable, *args, **kwargs) -> None:
+    def set_afterfork(
+        self,
+        callback: Callable[Concatenate["VizTracer", _P], Any],
+        *args: _P.args,
+        **kwargs: _P.kwargs,
+    ) -> None:
+        # The forked child calls callback(tracer, *args, **kwargs)
         self._afterfork_cb = callback
         self._afterfork_args = args
         self._afterfork_kwargs = kwargs
 
-    def start(self) -> None:
-        if not self.enable:
-            self.enable = True
-            self.parsed = False
-            if self.log_torch:
-                from torch.profiler import profile, supported_activities  # type: ignore
-                self.torch_profile = profile(activities=supported_activities()).__enter__()
-            if self.log_print:
-                self.overload_print()
-            if self.include_files is not None and self.exclude_files is not None:
-                raise Exception("include_files and exclude_files can't be both specified!")
-            self._plugin_manager.event("pre-start")
-            super().start()
+    def _take_over(self) -> None:
+        # Replace the tracer of a traced child process if both report to the
+        # same server
+        active = HookManager().tracer
+        if (
+            active is None
+            or not active._started
+            or active._exit_finalizer is None  # Not a traced child process
+            or active.report_server_process is not None
+            or active.report_endpoint is None
+            or active.report_endpoint != self.report_endpoint
+        ):
+            return
+        # Connect first, the server may exit when it has no connections
+        self.connect_report_server()
+        active.stop(stop_option="flush_as_finish")
+        # If the server died, start() runs the program without tracing
+        with contextlib.suppress(RuntimeError):
+            active.save()
+        active.terminate()
+        if self._exit_finalizer is not None:
+            # Set the signal handlers that terminate() removed
+            self.register_exit()
 
-    def stop(self, stop_option: str | None = None) -> None:
-        if self.enable:
-            self.enable = False
+    @_control
+    def start(self) -> None:
+        if not self._started:
+            if self.include_files is not None and self.exclude_files is not None:
+                raise Exception(
+                    "include_files and exclude_files can't be both specified!"
+                )
+            self._take_over()
+            # Fail before setting up anything if another tracer is tracing
+            self._claim()
+            self._started = True
+            try:
+                self.parsed = False
+                if self.log_torch:
+                    from torch.profiler import profile, supported_activities  # type: ignore
+
+                    self.torch_profile = profile(
+                        activities=supported_activities()
+                    ).__enter__()
+                    self.torch_base_times = [(time.time_ns(), self.get_base_time())]
+                if self.log_print:
+                    self.overload_print()
+
+                if not self.ignore_multiprocess or self.report_endpoint is not None:
+                    # Multiprocess mode, we need report endpoint and report server
+                    if self.report_endpoint is None:
+                        self.report_server_process, self.report_endpoint = (
+                            ReportServer.start_process(
+                                output_file=self.output_file,
+                                verbose=self.verbose,
+                                # The server runs in its own session, pass our
+                                # pid so it can tell that it's orphaned if we
+                                # die before we connect.
+                                report_endpoint=(
+                                    f"|append_newline,parent_pid={os.getpid()}"
+                                ),
+                            )
+                        )
+
+                    if self.report_socket_file is None:
+                        if not self.connect_report_server():
+                            # The program should still run, just untraced
+                            self.stop()
+                            return
+
+                if not self.ignore_multiprocess or self.log_audit is not None:
+                    install_all_hooks(self)
+
+                self._plugin_manager.event("pre-start")
+                if self.log_sparse:
+                    self._start_sparse()
+                else:
+                    self._start()
+            except BaseException:
+                # Undo the partial setup, so start() can be retried
+                self.stop()
+                raise
+
+    @_control
+    def stop(self, stop_option: Literal["flush_as_finish"] | None = None) -> None:
+        if self._started:
+            # Also stops collecting the events of log_sparse
+            self._stop(stop_option)
+            self._started = False
             if self.log_print:
                 self.restore_print()
-            super().stop(stop_option)
             if self.torch_profile is not None:
                 self.torch_profile.__exit__(None, None, None)
+                self.torch_base_times.append((time.time_ns(), self.get_base_time()))
             self._plugin_manager.event("post-stop")
+            if not self.ignore_multiprocess or self.log_audit is not None:
+                uninstall_all_hooks()
 
+    def _start(self) -> None:
+        # Only start the tracer, start() also sets up the tracing session
+        super().start()
+        self.enable = True
+
+    def _stop(self, stop_option: Literal["flush_as_finish"] | None = None) -> None:
+        super().stop(stop_option)
+        self.enable = False
+
+    def _get_pid(self) -> int:
+        return self._fixed_pid or os.getpid()
+
+    def _get_process_name(self) -> str:
+        return self.process_name or multiprocessing.current_process().name
+
+    @_control
+    def clear(self) -> None:
+        super().clear()
+
+    @_control
+    def dump(self, f: BinaryIO, pid: int, process_name: str) -> "DumpResult":
+        return super().dump(f, pid, process_name)
+
+    @_control
     def parse(self) -> int:
         # parse() is also performance sensitive. We could have a lot of entries
         # in buffer, so try not to add any overhead when parsing
         # We parse the buffer into Chrome Trace Event Format
         self.stop()
         if not self.parsed:
+            buf = io.BytesIO()
+            result = self.dump(buf, self._get_pid(), self._get_process_name())
             self.data = {
-                "traceEvents": self.load(),
-                "viztracer_metadata": {
-                    "version": __version__,
-                    "overflow": False,
+                "traceEvents": json.loads(b"[" + buf.getvalue() + b"]"),
+                "metadata": {
+                    "viztracer_version": __version__,
+                    "viztracer_overflow": result["overflow"],
                 },
             }
             sync_marker = self.get_sync_marker()
             if sync_marker is not None:
-                self.data['viztracer_metadata']['sync_marker'] = sync_marker
+                self.data["metadata"]["viztracer_sync_marker"] = sync_marker
 
-            metadata_count = 0
-            for d in self.data["traceEvents"]:
-                if d["ph"] == "M":
-                    metadata_count += 1
-                else:
-                    break
-            self.total_entries = len(self.data["traceEvents"]) - metadata_count
-            if self.total_entries == self.tracer_entries:
-                self.data["viztracer_metadata"]["overflow"] = True
+            self.total_entries = result["total_entries"]
             self.parsed = True
 
         return self.total_entries
 
     def run(self, command: str, output_file: str | None = None) -> None:
-        self.start()
-        exec(command)
-        self.stop()
-        self.save(output_file)
+        import __main__
 
-    def save(
-            self,
-            output_file: str | None = None,
-            file_info: bool | None = None,
-            verbose: int | None = None) -> None:
+        if output_file is not None:
+            check_report_name(output_file)
+        self.start()
+        try:
+            exec(command, __main__.__dict__)
+        finally:
+            self.stop()
+            self.save(output_file)
+
+    def save_report(
+        self,
+        output_file: str,
+        file_info: bool | None = None,
+        verbose: int | None = None,
+    ) -> None:
+        # The buffer can only be read after the tracer stops
+        self.stop()
+        check_report_name(output_file)
         if file_info is None:
             file_info = self.file_info
-        enabled = False
-        if output_file is None:
-            output_file = self.output_file
         if verbose is None:
             verbose = self.verbose
+        output_file = os.path.abspath(output_file)
+        os.makedirs(os.path.dirname(output_file), exist_ok=True)
+        with ReportWriter(output_file, file_info=file_info) as writer:
+            self._write_fragment(writer)
+        if (writer.metadata or {}).get("viztracer_overflow"):
+            print_report_messages([("overflow", {})], verbose)
+
+    def _plugin_data(self) -> dict[str, Any]:
+        previous = self.data
+        self.data = {"traceEvents": [], "metadata": {}}
+        try:
+            self._plugin_manager.event("pre-save")
+            return self.data
+        finally:
+            self.data = previous
+
+    def _read_torch_trace(self) -> list[dict[str, Any]]:
+        import tempfile
+
+        assert self.torch_profile is not None
+
+        # torch writes the file itself, which Windows doesn't allow while a
+        # NamedTemporaryFile still holds it open
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = os.path.join(tmpdir, "torch.json")
+            self.torch_profile.export_chrome_trace(path)
+            return FragmentWriter.load_torch(path, self.torch_base_times)
+
+    def _write_fragment(self, writer: FragmentWriter) -> None:
+        if self.log_torch and self.torch_profile is not None:
+            writer.add_events(self._read_torch_trace(), {})
+
+        if self.parsed:
+            metadata: dict[str, Any] = dict(self.data["metadata"])
+            metadata["viztracer_base_time_ns"] = self.get_base_time()
+            writer.add_events(self.data["traceEvents"], metadata)
+        else:
+            metadata = {}
+            sync_marker = self.get_sync_marker()
+            if sync_marker is not None:
+                metadata["viztracer_sync_marker"] = sync_marker
+            metadata["viztracer_base_time_ns"] = self.get_base_time()
+            result = writer.add_dump(
+                self, self._get_pid(), self._get_process_name(), metadata
+            )
+            self.total_entries = result["total_entries"]
+        if self._plugin_manager.has_plugin:
+            plugin_data = self._plugin_data()
+            writer.add_events(plugin_data["traceEvents"], {})
+            writer.plugin_metadata.update(plugin_data["metadata"])
+
+    def _default_output_file(self) -> str:
+        output_file = self.output_file
         if self.pid_suffix:
-            output_file_parts = output_file.split(".")
-            output_file_parts[-2] = output_file_parts[-2] + "_" + str(os.getpid())
-            output_file = ".".join(output_file_parts)
+            root, ext = os.path.splitext(output_file)
+            if ext == ".gz" and root.endswith(".json"):
+                # result.json.gz -> result_<pid>.json.gz
+                root, ext = root[: -len(".json")], ".json.gz"
+            output_file = f"{root}_{os.getpid()}{ext}"
+        return output_file
 
-        if isinstance(output_file, str):
-            output_file = os.path.abspath(output_file)
-            if not os.path.isdir(os.path.dirname(output_file)):
-                os.makedirs(os.path.dirname(output_file), exist_ok=True)
+    @_control
+    def save(
+        self,
+        output_file: str | None = None,
+        file_info: bool | None = None,
+        verbose: int | None = None,
+    ) -> None:
+        if output_file is not None:
+            check_report_name(output_file)
 
-        if self.enable:
+        if self.ignore_multiprocess and self.report_endpoint is None:
+            # Single process mode, just save the report normally
+            self.save_report(
+                output_file=output_file or self._default_output_file(),
+                file_info=file_info,
+                verbose=verbose,
+            )
+            return
+
+        if self.report_endpoint is None or self.report_socket_file is None:
+            warnings.warn(
+                "Tried to save report without starting VizTracer. No data will be saved.",
+                RuntimeWarning,
+                2,
+            )
+            return
+
+        enabled = False
+
+        if self._started:
             enabled = True
             self.stop()
 
-        # If there are plugins, we can't do dump raw because it will skip the data
-        # manipulation phase
-        # If we want to dump torch profile, we can't do dump raw either
-        if not self._plugin_manager.has_plugin and not self.log_torch and self.dump_raw:
-            self.dump(output_file, sanitize_function_name=self.sanitize_function_name)
-        else:
-            if not self.parsed:
-                self.parse()
+        if output_file is None:
+            output_file = self._default_output_file()
 
-            self._plugin_manager.event("pre-save")
+        error = None
+        try:
+            writer = FragmentWriter(cast(BinaryIO, self.report_socket_file))
+            self._write_fragment(writer)
+            trailer: Fragment = {
+                "metadata": writer.metadata or {},
+                "functions": writer.functions,
+                "total_events": writer.total_events,
+            }
+            if writer.plugin_metadata:
+                trailer["plugin_metadata"] = writer.plugin_metadata
+            if self.report_server_process is not None:
+                trailer["output_file"] = output_file
+            self.report_socket_file.write(b"\0")  # JSON escapes NUL.
+            self.report_socket_file.write(json.dumps(trailer).encode("utf-8"))
+            self.report_socket_file.flush()
+        except OSError as exc:
+            # The server died, or the traced program closed our socket
+            error = f"Unable to send the trace to the report server: {exc}"
+        finally:
+            if self.report_socket is not None:
+                # The server waits for EOF. close() is not enough, a process
+                # forked while the tracer was stopped still holds the socket
+                with contextlib.suppress(OSError):
+                    self.report_socket.shutdown(socket.SHUT_WR)
+            if self.report_socket_file is not None:
+                try:
+                    self.report_socket_file.close()
+                except OSError:  # pragma: no cover
+                    pass
+            self.report_socket = None
+            self.report_socket_file = None
 
-            if self.log_torch and self.torch_profile is not None:
-                import tempfile
-                with tempfile.NamedTemporaryFile(suffix=".json") as tmpfile:
-                    self.torch_profile.export_chrome_trace(tmpfile.name)
-                    rb = ReportBuilder([(tmpfile.name, {'type': 'torch', 'base_offset': self.get_base_time()}), self.data],
-                                       verbose, minimize_memory=self.minimize_memory, base_time=self.get_base_time())
-                    rb.save(output_file=output_file, file_info=file_info)
-            else:
-                rb = ReportBuilder(self.data, verbose, minimize_memory=self.minimize_memory, base_time=self.get_base_time())
-                rb.save(output_file=output_file, file_info=file_info)
+        if self.report_server_process is not None:
+            try:
+                try:
+                    if self.report_server_process.stdout is not None:
+                        while line := self.report_server_process.stdout.readline():
+                            if line.startswith(b"\r"):
+                                line = line.strip(b"\n")
+                            safe_print(line.decode(), end="", flush=True)
+                except OSError:
+                    pass  # The traced program closed the pipe, wait for the server
+                if (returncode := self.report_server_process.wait()) != 0:
+                    error = f"The report server exited with code {returncode}"
+            except KeyboardInterrupt:
+                self.report_server_process.send_signal(signal.SIGINT)
+                try:
+                    self.report_server_process.wait()
+                except KeyboardInterrupt:  # pragma: no cover
+                    self.report_server_process.kill()
+                    self.report_server_process.wait()
+            self.clean_report_server_process()
+
+        if error is not None:
+            raise RuntimeError(error)
 
         if enabled:
             self.start()
 
+    @_control
     def fork_save(self, output_file: str | None = None) -> multiprocessing.Process:
         if multiprocessing.get_start_method() != "fork":
             raise RuntimeError("fork_save is only supported in fork start method")
 
-        # Fix the current pid so it won't give new pid when parsing
-        self.setpid()
+        # Fork a stopped tracer. The threads writing to it don't exist in the
+        # child to finish
+        self.stop()
 
-        p = multiprocessing.Process(target=self.save, daemon=False,
-                                    kwargs={"output_file": output_file})
+        # Fix the current pid so it won't give new pid when parsing
+        self._fixed_pid = os.getpid()
+
+        p = multiprocessing.Process(
+            target=self.save_report,
+            daemon=False,
+            kwargs={"output_file": output_file or self.output_file},
+        )
         p.start()
 
         # Revert to the normal pid mode
-        self.setpid(0)
+        self._fixed_pid = 0
 
         return p
 
-    def label_file_to_write(self) -> None:
-        output_file = self.output_file
-        if self.pid_suffix:
-            output_file_parts = output_file.split(".")
-            output_file_parts[-2] = output_file_parts[-2] + "_" + str(os.getpid())
-            output_file = ".".join(output_file_parts) + ".viztmp"
-
-        with open(output_file, "w") as _:
-            # create an empty file
-            pass
-        self.viztmp = output_file
-
     def terminate(self) -> None:
+        # Undo what start() and register_exit() set up in the process
         self._plugin_manager.terminate()
+        unpatch_multiprocessing_pool()
+        if self._exit_finalizer is not None:
+            # The trace is saved, don't save it again at exit
+            self._exit_finalizer.cancel()
+        # register_exit() only replaces the default action. A SIGTERM after the
+        # trace is saved then terminates the process like it does untraced
+        if threading.current_thread() is threading.main_thread():
+            if signal.getsignal(signal.SIGTERM) == self._sigterm_handler:
+                signal.signal(signal.SIGTERM, signal.SIG_DFL)
+            if (
+                hasattr(signal, "SIGURG")
+                and signal.getsignal(signal.SIGURG) == self._sigurg_handler
+            ):
+                signal.signal(signal.SIGURG, signal.SIG_DFL)
+
+    def _sigterm_handler(self, signum: int, frame: FrameType | None) -> None:
+        # Save the trace now, exit_routine() then terminates the process by
+        # SIGTERM like an untraced one. Don't raise SystemExit, code that
+        # catches it would keep running, e.g. concurrent.futures' workers.
+        # If the process is already exiting, e.g. a pool worker receives
+        # SIGTERM in util._exit_function() or while saving, let the exit
+        # finish, exit_routine() terminates the process by SIGTERM after it
+        self._sigterm_received = True
+        exit_funcs = (self.exit_routine, multiprocessing.util._exit_function)  # type: ignore[attr-defined]
+        if not self._exiting and not frame_stack_has_func(frame, exit_funcs):
+            # Coverage can't record a process that dies by SIGTERM
+            if self.report_server_process is None:  # pragma: no cover
+                try:
+                    self.exit_routine()
+                except BaseException:
+                    traceback.print_exc()
+                finally:
+                    # exit_routine() terminates the process after saving.
+                    # If saving failed, terminate it anyway
+                    signal.signal(signal.SIGTERM, signal.SIG_DFL)
+                    os.kill(os.getpid(), signal.SIGTERM)
+                return
+            # Saving waits for the children to report to our report server.
+            # Exit through SystemExit, so the program's cleanup can stop them.
+            # Save the trace before the interpreter waits for the non-daemon
+            # threads, not every exit path runs the exit finalizer before that
+            try:
+                threading._register_atexit(self._exit_finalizer)  # type: ignore[attr-defined]
+            except RuntimeError:  # pragma: no cover
+                # The interpreter is shutting down, the finalizer runs at exit
+                pass
+            sys.exit(0)
+        # Coverage can't record a process that dies by SIGTERM
+        elif (  # pragma: no cover
+            self.report_server_process is not None and self.report_socket_file is None
+        ):
+            # save() sent our report and waits for the children's. Stop
+            # waiting like Ctrl+C does, exit_routine() then dies by SIGTERM
+            self.report_server_process.send_signal(signal.SIGINT)
+
+    def _sigurg_handler(self, signum: int, frame: FrameType | None) -> None:
+        # Does nothing, but a Python handler makes SIGURG interrupt a blocking
+        # wait, see patch_multiprocessing_pool()
+        pass
 
     def register_exit(self) -> None:
+        # Save the trace when the process exits, including on SIGTERM.
+        # The CLI and the child processes we trace call this.
         self.cwd = os.getcwd()
-
-        def term_handler(sig, frame):
-            # For multiprocessing.pool, it's possible we receive SIGTERM
-            # in util._exit_function(), but before tracer.exit_routine()
-            # executes. In this case, we can just let the exit finish
-            if not frame_stack_has_func(frame, (self.exit_routine,
-                                                multiprocessing.util._exit_function)):
-                sys.exit(0)
-
-        self.label_file_to_write()
-
-        signal.signal(signal.SIGTERM, term_handler)
-
-        from multiprocessing.util import Finalize  # type: ignore
-        Finalize(self, self.exit_routine, exitpriority=-1)
+        # signal.signal() only works on the main thread. Keep SIG_IGN or a
+        # handler that is already set, so SIGTERM works like it does untraced
+        if threading.current_thread() is threading.main_thread():
+            if signal.getsignal(signal.SIGTERM) == signal.SIG_DFL:
+                signal.signal(signal.SIGTERM, self._sigterm_handler)
+            if (
+                hasattr(signal, "SIGURG")
+                and signal.getsignal(signal.SIGURG) == signal.SIG_DFL
+            ):
+                signal.signal(signal.SIGURG, self._sigurg_handler)
+        prev_finalizer = self._exit_finalizer
+        self._exit_finalizer = multiprocessing.util.Finalize(
+            self, self.exit_routine, exitpriority=-1
+        )
+        if prev_finalizer is not None:
+            # Keep a single finalizer so terminate() can cancel it
+            prev_finalizer.cancel()
 
     def exit_routine(self) -> None:
         self.stop(stop_option="flush_as_finish")
         if not self._exiting:
             self._exiting = True
-            os.chdir(self.cwd)
+            # Only the process that writes the report, not the traced children
+            writes_report = (
+                self.report_server_process is not None or self.report_endpoint is None
+            )
+            if writes_report and self.verbose > 0:
+                same_line_print("Saving trace data, this could take a while")
             try:
-                self.save()
+                os.chdir(self.cwd)
+                # If the process exits before the tracer finished connecting to
+                # the report server, nothing was traced, so save() would only warn
+                if self.report_endpoint is None or self.report_socket_file is not None:
+                    self.save()
+            except Exception as exc:
+                # The process is exiting, report the error instead of a traceback
+                self.exit_save_failed = writes_report
+                if writes_report and self.verbose > 0:
+                    same_line_print("")
+                safe_print(f"Failed to save the trace: {exc}", file=sys.stderr)
             finally:
-                if self.viztmp is not None and os.path.exists(self.viztmp):
-                    os.remove(self.viztmp)
-            self.terminate()
+                self.terminate()
+            # Coverage can't record a process that dies by SIGTERM
+            if (  # pragma: no cover
+                self._sigterm_received
+                and threading.current_thread() is threading.main_thread()
+            ):
+                # The trace of a SIGTERM is saved. Die by SIGTERM like the
+                # untraced program would, with the same exit status, instead of
+                # waiting for the non-daemon threads on shutdown. The atexit
+                # callbacks don't run then.
+                self._remove_pycache_dir()
+                signal.signal(signal.SIGTERM, signal.SIG_DFL)
+                os.kill(os.getpid(), signal.SIGTERM)
 
     def enable_thread_tracing(self) -> None:
         if sys.version_info < (3, 12):
             sys.setprofile(self.threadtracefunc)
 
-    def add_variable(self, name: str, var: Any, event: str = "instant") -> None:
+    @staticmethod
+    def _format_value(fmt: Callable[[Any], str], val: Any) -> str:
+        # Instrumented code calls this on user objects, it must never raise
+        try:
+            return fmt(val)
+        except Exception:
+            return f"<{fmt.__name__} failed: {type(val).__name__}>"
+
+    @_no_reentry
+    def add_variable(
+        self, name: str, var: Any, event: Literal["instant", "counter"] = "instant"
+    ) -> None:
         if self.enable:
-            if event == "instant":
-                self.add_instant(f"{name} = {repr(var)}", scope="p")
-            elif event == "counter":
-                if isinstance(var, (int, float)):
-                    self.add_counter(name, {name: var})
-                else:
-                    raise ValueError(f"{name}({var}) is not a number")
+            if event == "counter" and isinstance(var, (int, float)):
+                self.add_counter(name, {name: var})
+            elif event in ("instant", "counter"):
+                self.add_instant(f"{name} = {self._format_value(repr, var)}", scope="p")
             else:
                 raise ValueError(f"{event} is not supported")
+
+    def add_exception(self, name: str, exc: _R) -> _R:
+        # log_exception rewrites `raise X` to `raise add_exception(name, X)`
+        self.add_variable(name, exc)
+        return exc
 
     def overload_print(self) -> None:
         self.system_print = builtins.print
 
-        def new_print(*args, **kwargs):
-            self.pause()
-            file = io.StringIO()
-            kwargs["file"] = file
-            self.system_print(*args, **kwargs)
-            self.add_instant(f"print - {file.getvalue()}")
-            self.resume()
+        def new_print(*args: Any, **kwargs: Any) -> None:
+            paused = self.pause()
+            try:
+                file = io.StringIO()
+                kwargs["file"] = file
+                self.system_print(*args, **kwargs)
+                self.add_instant(f"print - {file.getvalue()}")
+            finally:
+                if paused:
+                    self.resume()
+
         builtins.print = new_print
 
     def restore_print(self) -> None:
         builtins.print = self.system_print
 
+    @_no_reentry
     def add_func_exec(self, name: str, val: Any, lineno: int) -> None:
-        exec_line = f"({lineno}) {name} = {val}"
+        exec_line = f"({lineno}) {name} = {self._format_value(format, val)}"
         curr_args = self.get_func_args()
         if not curr_args:
             self.add_func_args("exec_steps", [exec_line])
@@ -441,31 +1114,52 @@ class VizTracer(Tracer):
         if isinstance(log_gc, bool):
             self.__log_gc = log_gc
             if log_gc:
-                gc.callbacks.append(self.add_garbage_collection)
-            elif self.add_garbage_collection in gc.callbacks:
-                gc.callbacks.remove(self.add_garbage_collection)
+                if self._gc_finalizer is None or not self._gc_finalizer.alive:
+                    self.__register_gc_callback()
+            elif self._gc_finalizer is not None:
+                self._gc_finalizer()
         else:
             raise TypeError(f"log_gc needs to be True or False, not {log_gc}")
 
+    def __register_gc_callback(self) -> None:
+        # gc.callbacks lives as long as the interpreter, so it must not keep
+        # the tracer alive. The callback only has a weak reference to the tracer
+        # and is removed from gc.callbacks when log_gc is turned off or the
+        # tracer is freed.
+        method_ref = weakref.WeakMethod(self.add_garbage_collection)
+
+        def callback(phase: str, info: dict[str, Any]) -> None:
+            if method := method_ref():
+                method(phase, info)
+
+        def discard() -> None:
+            if callback in gc.callbacks:
+                gc.callbacks.remove(callback)
+
+        gc.callbacks.append(callback)
+        self._gc_finalizer = weakref.finalize(self, discard)
+
     def add_garbage_collection(self, phase: str, info: dict[str, Any]) -> None:
-        if self.enable:
-            if phase == "start":
-                args = {
-                    "collecting": 1,
-                    "collected": 0,
-                    "uncollectable": 0,
+        # Each collection is a span in the call that triggered it, logged if
+        # the tracer is collecting when it starts and when it ends
+        if phase == "start":
+            self._gc_start = self.getts() if self.enable else None
+        elif self._gc_start is not None:
+            self.add_raw(
+                {
+                    "ph": "X",
+                    "name": "garbage collection",
+                    "cat": "GC",
+                    "ts": self._gc_start,
+                    "dur": self.getts() - self._gc_start,
+                    "args": {
+                        "generation": info["generation"],
+                        "collected": info["collected"],
+                        "uncollectable": info["uncollectable"],
+                    },
                 }
-                self.add_counter("garbage collection", args)
-                self.gc_start_args = args
-            if phase == "stop" and self.gc_start_args:
-                self.gc_start_args["collected"] = info["collected"]
-                self.gc_start_args["uncollectable"] = info["uncollectable"]
-                self.gc_start_args = {}
-                self.add_counter("garbage collection", {
-                    "collecting": 0,
-                    "collected": 0,
-                    "uncollectable": 0,
-                })
+            )
+            self._gc_start = None
 
 
 def get_tracer() -> VizTracer | None:

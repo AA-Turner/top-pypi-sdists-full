@@ -6,7 +6,7 @@ import hashlib
 import json
 import re
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated, ClassVar, Literal
 from uuid import UUID
 
 from pydantic import (
@@ -21,6 +21,7 @@ from pydantic import (
 
 from ...compat import StrEnum
 from ...text import keep_text_end, measure_text_bytes, to_valid_text
+from ..field_facts import Column, FieldFacts, Key, Unit, ValueType, Worked
 from ..records import Record
 from .evidence import CompactEvidence, GradeStatus
 from .outcome import SampleOutcome, SampleSplit, ShownSplit, TolerantSplit, validate_drop_reason
@@ -331,160 +332,166 @@ class Sample(Record):
     Fields marked "read" are derived by the server; a producer never writes them.
     """
 
+    #: In ClickHouse, one row a delivery: `payload` holds it as sent, the other columns repeat what filters read.
+    table: ClassVar[str] = "sample_parts"
+
     # Identity. `id` = uuid5(run_id, f"{write_epoch}:{key}"); every id is the server's (identity.py).
-    id: UUID
-    run_id: UUID
-    write_epoch: int = Field(ge=1)
-    key: str = Field(min_length=1, max_length=MAX_KEY_CHARS)
+    id: Annotated[UUID, FieldFacts("ID", ValueType.TEXT, is_public=True, home=Column("sample_id"))]
+    run_id: Annotated[UUID, FieldFacts("Run", ValueType.LINK, is_public=True)]
+    write_epoch: Annotated[int, FieldFacts("Attempt of the run", ValueType.NUMBER)] = Field(ge=1)
+    key: Annotated[str, FieldFacts("Name in the trainer", ValueType.TEXT, is_public=True)] = Field(min_length=1, max_length=MAX_KEY_CHARS)
     #: The live attempt it came from, named when the rollout started (DESIGN.md "Live"): one attempt can end as
     #: several samples (Miles leaves), and a retry keeps its link. An attempt part's own key is its attempt key.
-    attempt_key: str | None = Field(default=None, min_length=1, max_length=MAX_KEY_CHARS)
-    task_id: UUID
-    task_key: str = Field(min_length=1, max_length=MAX_TASK_KEY_CHARS)
+    attempt_key: Annotated[str | None, FieldFacts("Live rollout", ValueType.TEXT, home=Key("payload", "attempt_key"))] = Field(default=None, min_length=1, max_length=MAX_KEY_CHARS)
+    task_id: Annotated[UUID, FieldFacts("Task", ValueType.LINK, is_public=True)]
+    task_key: Annotated[str, FieldFacts("Task name in the trainer", ValueType.TEXT, is_public=True, home=Key("payload", "task_key"))] = Field(min_length=1, max_length=MAX_TASK_KEY_CHARS)
     #: Resolved on read from the run's task registry.
-    task_name: str | None = None
-    evidence_summary: CompactEvidence | None = None
-    grade_status: GradeStatus = GradeStatus.UNKNOWN
-    scenario: Scenario = Field(default_factory=dict)
-    group_key: str | None = Field(default=None, max_length=MAX_KEY_CHARS)
-    group_id: UUID | None = None
+    task_name: Annotated[str | None, FieldFacts("Task name", ValueType.NAME, home=Worked("app.runs.samples.reads.evidence.evidence:apply_evidence"))] = None
+    evidence_summary: Annotated[CompactEvidence | None, FieldFacts("Evidence", ValueType.BLOCK, home=Worked("app.runs.samples.reads.evidence.evidence:apply_evidence"))] = None
+    grade_status: Annotated[GradeStatus, FieldFacts("Grading", ValueType.STATUS, home=Worked("app.runs.samples.reads.evidence.evidence:apply_evidence"))] = GradeStatus.UNKNOWN
+    scenario: Annotated[Scenario, FieldFacts("Scenario", ValueType.MAP, home=Key("payload", "scenario"))] = Field(default_factory=dict)
+    group_key: Annotated[str | None, FieldFacts("Group name in the trainer", ValueType.TEXT, home=Key("payload", "group_key"))] = Field(default=None, max_length=MAX_KEY_CHARS)
+    group_id: Annotated[UUID | None, FieldFacts("Group", ValueType.LINK)] = None
     #: A framework that splits one attempt into training rows (Miles compaction, SkyRL step-wise): row i of n.
-    segment: int | None = Field(default=None, ge=0)
-    segment_count: int | None = Field(default=None, ge=1)
-    split: TolerantSplit = ShownSplit.TRAIN
+    segment: Annotated[int | None, FieldFacts("Part", ValueType.NUMBER, home=Key("payload", "segment"))] = Field(default=None, ge=0)
+    segment_count: Annotated[int | None, FieldFacts("Parts", ValueType.COUNT, home=Key("payload", "segment_count"))] = Field(default=None, ge=1)
+    split: Annotated[TolerantSplit, FieldFacts("Used for", ValueType.CHOICE, is_public=True)] = ShownSplit.TRAIN
 
     # The episode (one play of an environment on one task) and the branch (dashboard-redesign D7). A producer sends
     # what it knows; the server stores the rest by their old meaning (`derive_episode_key` and its twins).
     #: Rollouts sharing it are one episode (several agents in one play); default: the attempt key, else the key.
-    episode_key: str | None = Field(default=None, min_length=1, max_length=MAX_KEY_CHARS)
+    episode_key: Annotated[str | None, FieldFacts("Episode", ValueType.LINK)] = Field(default=None, min_length=1, max_length=MAX_KEY_CHARS)
     #: The agent this rollout belongs to in a multi-agent play (`solver`, `judge`); none reads "Agent".
-    agent: str | None = Field(default=None, max_length=MAX_NAME_CHARS)
+    agent: Annotated[str | None, FieldFacts("Agent", ValueType.NAME)] = Field(default=None, max_length=MAX_NAME_CHARS)
     #: Whether this agent is trained (a solver, not a fixed judge or simulated user); default: a train rollout.
-    is_trained: bool | None = None
+    is_trained: Annotated[bool | None, FieldFacts("Trained", ValueType.YES_NO)] = None
     #: The environment and its version (`minibugs`, `0.1.0`); not `environment`, the Harbor trial link below.
-    environment_name: str | None = Field(default=None, max_length=MAX_NAME_CHARS)
-    environment_version: str | None = Field(default=None, max_length=MAX_NAME_CHARS)
+    environment_name: Annotated[str | None, FieldFacts("Environment", ValueType.NAME)] = Field(default=None, max_length=MAX_NAME_CHARS)
+    environment_version: Annotated[str | None, FieldFacts("Environment version", ValueType.TEXT)] = Field(default=None, max_length=MAX_NAME_CHARS)
     #: What started this branch, and the branch and turn it split from (none for the first).
-    branch_started_by: BranchCause | None = None
-    parent_branch: int | None = Field(default=None, ge=0)
-    parent_turn: int | None = Field(default=None, ge=0)
+    branch_started_by: Annotated[BranchCause | None, FieldFacts("Branch started by", ValueType.CHOICE)] = None
+    parent_branch: Annotated[int | None, FieldFacts("Branched from", ValueType.NUMBER)] = Field(default=None, ge=0)
+    parent_turn: Annotated[int | None, FieldFacts("Branched at turn", ValueType.NUMBER)] = Field(default=None, ge=0)
     #: The 0-based pass over the training data this rollout's task was drawn in; none when the trainer did not say.
-    data_epoch: int | None = Field(default=None, ge=0)
+    data_epoch: Annotated[int | None, FieldFacts("Pass over the data", ValueType.NUMBER, home=Key("payload", "data_epoch"))] = Field(default=None, ge=0)
     #: The dataset or eval set the task came from, one line; not `environment_name` (what the agent runs in), not a
     #: task's `family`. One task may sit in two sets.
-    dataset_name: DatasetName = None
+    dataset_name: Annotated[DatasetName, FieldFacts("Dataset", ValueType.NAME, home=Key("payload", "dataset_name"))] = None
     #: The producer's own time for this rollout (e.g. the GPU host's clock), for a run that plots by its own clock.
-    timestamp: ZonedTime = None
+    timestamp: Annotated[ZonedTime, FieldFacts("Time at the trainer", ValueType.TIME, home=Key("payload", "timestamp"))] = None
 
     # Steps: three coordinates, never merged (DESIGN.md "Provenance").
     #: read: the lineage step, `consumed_step` when a trainer consumed it, else `scheduled_step`.
-    step: int | None = None
-    scheduled_step: int | None = Field(default=None, ge=0)
-    consumed_step: int | None = Field(default=None, ge=0)
+    step: Annotated[int | None, FieldFacts("Step", ValueType.NUMBER, unit=Unit.STEP, is_public=True, home=Worked("app.runs.samples.store.merge:merge_sample"))] = None
+    scheduled_step: Annotated[int | None, FieldFacts("Planned step", ValueType.NUMBER, unit=Unit.STEP)] = Field(default=None, ge=0)
+    consumed_step: Annotated[int | None, FieldFacts("Trained at step", ValueType.NUMBER, unit=Unit.STEP)] = Field(default=None, ge=0)
     #: One sample trained over several optimizer steps (TRL's steps_per_generation x num_iterations).
-    consumed_until_step: int | None = Field(default=None, ge=0)
+    consumed_until_step: Annotated[int | None, FieldFacts("Trained until step", ValueType.NUMBER, unit=Unit.STEP)] = Field(default=None, ge=0)
     #: The trainer's weight version when it drained the sample.
-    consumed_version: int | None = Field(default=None, ge=0)
+    consumed_version: Annotated[int | None, FieldFacts("Weights when trained", ValueType.NUMBER)] = Field(default=None, ge=0)
 
     # Who made it and who graded it.
-    generated_by: list[Generation] = Field(default_factory=list)
-    scored_by: list[Scorer] = Field(default_factory=list)
+    generated_by: Annotated[list[Generation], FieldFacts("Written by", ValueType.LINK, is_list=True, home=Key("payload", "generated_by"))] = Field(default_factory=list)
+    scored_by: Annotated[list[Scorer], FieldFacts("Scored by", ValueType.NAME, is_list=True, home=Key("payload", "scored_by"))] = Field(default_factory=list)
     #: read: consumed_version - max / min policy version. Stored exactly, never clamped.
-    staleness_min: int | None = None
-    staleness_max: int | None = None
+    staleness_min: Annotated[int | None, FieldFacts("Least weights behind", ValueType.NUMBER, home=Worked("app.runs.samples.store.merge:merge_sample"))] = None
+    staleness_max: Annotated[int | None, FieldFacts("Most weights behind", ValueType.NUMBER, home=Worked("app.runs.samples.store.merge:merge_sample"))] = None
     #: read: staleness past the plan's `max_staleness`.
-    is_over_limit: bool = False
+    is_over_limit: Annotated[bool, FieldFacts("Too old to train on", ValueType.YES_NO, home=Worked("app.runs.samples.store.merge:merge_sample"))] = False
     #: read: more than one decode version made the response.
-    is_mixed_version: bool = False
+    is_mixed_version: Annotated[bool, FieldFacts("Written by several weights", ValueType.YES_NO, home=Worked("app.runs.samples.store.merge:merge_sample"))] = False
 
     #: What the model received, what to compare against and what it generated.
-    content: SampleContent | None = None
+    content: Annotated[SampleContent | None, FieldFacts("Content", ValueType.BLOCK, is_public=True, home=Key("payload", "content"))] = None
 
     # What it said.
-    response: InlineText | None = None
-    response_blob: BlobRef | None = None
-    turns: Turns = Field(default_factory=list)
-    turns_blob: BlobRef | None = None
+    response: Annotated[InlineText | None, FieldFacts("Answer", ValueType.TEXT, is_public=True, home=Key("payload", "response"))] = None
+    response_blob: Annotated[BlobRef | None, FieldFacts("Full answer", ValueType.LINK, is_public=True, home=Key("payload", "response_blob"))] = None
+    turns: Annotated[Turns, FieldFacts("Turns", ValueType.BLOCK, is_public=True, is_list=True, home=Key("payload", "turns"))] = Field(default_factory=list)
+    turns_blob: Annotated[BlobRef | None, FieldFacts("All turns", ValueType.LINK, is_public=True, home=Key("payload", "turns_blob"))] = None
     #: The messages as the framework built them, or text Probe decoded from tokens; None from an older producer.
-    turns_source: TurnsSource | None = None
-    turn_count: int | None = Field(default=None, ge=0)
-    tool_call_count: int | None = Field(default=None, ge=0)
+    turns_source: Annotated[TurnsSource | None, FieldFacts("Turns come from", ValueType.CHOICE, is_public=True, home=Key("payload", "turns_source"))] = None
+    turn_count: Annotated[int | None, FieldFacts("Turn count", ValueType.COUNT, is_public=True, home=Key("payload", "turn_count"))] = Field(default=None, ge=0)
+    tool_call_count: Annotated[int | None, FieldFacts("Tool calls", ValueType.COUNT, is_public=True, home=Key("payload", "tool_call_count"))] = Field(default=None, ge=0)
     #: The tools the model was offered (ATIF `agent.tool_definitions`, a chat template's `tools`), in their order.
-    tools: Tools = Field(default_factory=list)
-    finish_reason: FinishReason | None = None
+    tools: Annotated[Tools, FieldFacts("Tools offered", ValueType.BLOCK, is_list=True, home=Key("payload", "tools"))] = Field(default_factory=list)
+    finish_reason: Annotated[FinishReason | None, FieldFacts("Stopped because", ValueType.CHOICE, is_public=True)] = None
     #: Content digest of the separately staged, immutable observation graph.
-    evidence_ref: Sha256 | None = None
-    prompt_tokens: int | None = Field(default=None, ge=0)
-    response_tokens: int | None = Field(default=None, ge=0)
+    evidence_ref: Annotated[Sha256 | None, FieldFacts("Evidence fingerprint", ValueType.TEXT, home=Key("payload", "evidence_ref"))] = None
+    #: Tokens the model was given: the prompt, and what came back into it later (a tool's output, the user's next turn).
+    prompt_tokens: Annotated[int | None, FieldFacts("Tokens given", ValueType.NUMBER, unit=Unit.TOKEN, is_public=True, home=Key("payload", "prompt_tokens"))] = Field(default=None, ge=0)
+    #: Tokens the model wrote: its text, reasoning and tool calls. Text a tool returned is given, not written; a run whose
+    #: plan does not state `token_count` may count it here.
+    response_tokens: Annotated[int | None, FieldFacts("Tokens written", ValueType.NUMBER, unit=Unit.TOKEN, is_public=True, home=Key("payload", "response_tokens"))] = Field(default=None, ge=0)
 
     # Numbers. `reward` is the grade (Miles `raw_reward`); `normalized_reward` is after group normalization.
     #: Finite only: JSON cannot carry NaN, and a NaN grade is an error (`error_reason`), not a number.
-    reward: FiniteFloat | None = None
-    normalized_reward: FiniteFloat | None = None
-    reward_parts: dict[str, FiniteFloat] = Field(default_factory=dict)
+    reward: Annotated[FiniteFloat | None, FieldFacts("Reward", ValueType.NUMBER, is_public=True)] = None
+    normalized_reward: Annotated[FiniteFloat | None, FieldFacts("Reward after scaling", ValueType.NUMBER, is_public=True, home=Key("payload", "normalized_reward"))] = None
+    reward_parts: Annotated[dict[str, FiniteFloat], FieldFacts("Parts of the reward", ValueType.MAP, is_public=True, home=Key("payload", "reward_parts"))] = Field(default_factory=dict)
     #: Per-sample numbers that do not define the task: correct, format_ok, tokens_in, cost_usd.
-    metrics: dict[str, FiniteFloat] = Field(default_factory=dict)
+    metrics: Annotated[dict[str, FiniteFloat], FieldFacts("Measured", ValueType.MAP, is_public=True, home=Key("payload", "metrics"))] = Field(default_factory=dict)
 
     # Result (§3.3b): read `result`; producers send the error facts.
     #: The task's own check, owned like `reward`: did the rollout solve it? It wins over the reward (`derive_result`);
     #: read from the part holding the grade, so a regrade with a reward only clears it.
-    passed: Verdict = None
-    result: SampleResult | None = None
-    error_reason: SampleErrorReason | None = None
+    passed: Annotated[Verdict, FieldFacts("Passed its check", ValueType.YES_NO)] = None
+    result: Annotated[SampleResult | None, FieldFacts("Result", ValueType.STATUS, is_public=True, home=Worked("probe_contracts.records.samples.result:derive_result"))] = None
+    error_reason: Annotated[SampleErrorReason | None, FieldFacts("Error", ValueType.CHOICE)] = None
     #: The run's own one-line reason it failed, owned like `reward`: a regrade carries its own, or clears it.
-    failure_reason: FailureReasonText | None = None
+    failure_reason: Annotated[FailureReasonText | None, FieldFacts("Failed because", ValueType.TEXT, home=Key("payload", "failure_reason"))] = None
     #: One line: type + message.
-    error_message: str | None = Field(default=None, max_length=MAX_ERROR_MESSAGE_CHARS)
-    log_tail: LogTail | None = None
-    log: BundleRef | None = None
+    error_message: Annotated[str | None, FieldFacts("Error message", ValueType.TEXT, home=Key("payload", "error_message"))] = Field(default=None, max_length=MAX_ERROR_MESSAGE_CHARS)
+    log_tail: Annotated[LogTail | None, FieldFacts("End of the log", ValueType.TEXT, home=Key("payload", "log_tail"))] = None
+    log: Annotated[BundleRef | None, FieldFacts("Log", ValueType.LINK, home=Key("payload", "log"))] = None
 
     # Outcome: read, from the parts present plus commits, rewinds and supersedes.
-    outcome: SampleOutcome = SampleOutcome.GENERATED
-    drop_reason: DropReasonText | None = None
+    outcome: Annotated[SampleOutcome, FieldFacts("Status", ValueType.STATUS, is_public=True, home=Worked("probe_contracts.records.samples.outcome:derive_outcome"))] = SampleOutcome.GENERATED
+    drop_reason: Annotated[DropReasonText | None, FieldFacts("Dropped because", ValueType.TEXT)] = None
     #: read: an older epoch rewound past this sample's lineage step (DESIGN.md "Rewind").
-    is_rewound: bool = False
+    is_rewound: Annotated[bool, FieldFacts("Undone by a rewind", ValueType.YES_NO, home=Worked("app.runs.samples.store.merge:merge_sample"))] = False
 
     # Where it ran.
-    host: str | None = Field(default=None, max_length=MAX_NAME_CHARS)
-    worker: str | None = Field(default=None, max_length=MAX_NAME_CHARS)
-    engine: str | None = Field(default=None, max_length=MAX_NAME_CHARS)
-    sandbox_id: str | None = Field(default=None, max_length=MAX_NAME_CHARS)
-    environment_type: str | None = Field(default=None, max_length=MAX_NAME_CHARS)
-    timing: Timing | None = None
+    host: Annotated[str | None, FieldFacts("Machine", ValueType.TEXT)] = Field(default=None, max_length=MAX_NAME_CHARS)
+    worker: Annotated[str | None, FieldFacts("Worker", ValueType.TEXT)] = Field(default=None, max_length=MAX_NAME_CHARS)
+    engine: Annotated[str | None, FieldFacts("Engine", ValueType.TEXT)] = Field(default=None, max_length=MAX_NAME_CHARS)
+    sandbox_id: Annotated[str | None, FieldFacts("Sandbox", ValueType.TEXT)] = Field(default=None, max_length=MAX_NAME_CHARS)
+    environment_type: Annotated[str | None, FieldFacts("Sandbox type", ValueType.TEXT)] = Field(default=None, max_length=MAX_NAME_CHARS)
+    timing: Annotated[Timing | None, FieldFacts("Time per phase", ValueType.BLOCK, is_public=True, home=Key("payload", "timing"))] = None
     #: Seconds the attempt took, one value per sample (its first generator delivery, like every generator field);
     #: when not sent, a read takes `timing` (`derive_duration_s`). Quantiles are read over the merged samples.
-    duration_s: FiniteFloat | None = Field(default=None, ge=0)
-    engine_stats: EngineStats | None = None
-    sampling: SamplingSettings | None = None
+    duration_s: Annotated[FiniteFloat | None, FieldFacts("Duration", ValueType.NUMBER, unit=Unit.SECOND, is_public=True, home=Key("payload", "duration_s"))] = Field(default=None, ge=0)
+    engine_stats: Annotated[EngineStats | None, FieldFacts("Engine numbers", ValueType.BLOCK, home=Key("payload", "engine_stats"))] = None
+    sampling: Annotated[SamplingSettings | None, FieldFacts("Sampling settings", ValueType.BLOCK, is_public=True, home=Key("payload", "sampling"))] = None
     #: read: the newest attempt heartbeat and command time (the in-flight sandboxes view).
-    last_heartbeat_at: datetime | None = None
-    last_command_at: datetime | None = None
+    last_heartbeat_at: Annotated[datetime | None, FieldFacts("Last heard", ValueType.TIME, home=Column("heartbeat_at"))] = None
+    last_command_at: Annotated[datetime | None, FieldFacts("Last command", ValueType.TIME, home=Key("payload", "last_command_at"))] = None
 
     # The trainer's side.
-    trainer_rank: int | None = Field(default=None, ge=0)
+    trainer_rank: Annotated[int | None, FieldFacts("Trainer rank", ValueType.NUMBER, home=Key("payload", "trainer_rank"))] = Field(default=None, ge=0)
     #: Rollout tokens did not line up with trainer tokens (Miles `alignment_failed`).
-    is_misaligned: bool | None = None
+    is_misaligned: Annotated[bool | None, FieldFacts("Tokens do not line up", ValueType.YES_NO, home=Key("payload", "is_misaligned"))] = None
     #: The same sample index met this many times in one step.
-    occurrence: int | None = Field(default=None, ge=1)
+    occurrence: Annotated[int | None, FieldFacts("Times met in the step", ValueType.COUNT, home=Key("payload", "occurrence"))] = Field(default=None, ge=1)
 
     # Per-token data: inference arrays from the generator, trainer arrays from the trainer (one bundle each).
-    tokens: BundleRef | None = None
-    trainer_tokens: BundleRef | None = None
-    token_stats: TokenStats | None = None
-    events: list[SampleEvent] = Field(default_factory=list, max_length=MAX_EVENTS)
+    tokens: Annotated[BundleRef | None, FieldFacts("Tokens", ValueType.LINK, home=Key("payload", "tokens"))] = None
+    trainer_tokens: Annotated[BundleRef | None, FieldFacts("Trainer's tokens", ValueType.LINK, home=Key("payload", "trainer_tokens"))] = None
+    token_stats: Annotated[TokenStats | None, FieldFacts("Token numbers", ValueType.BLOCK, home=Key("payload", "token_stats"))] = None
+    events: Annotated[list[SampleEvent], FieldFacts("Events", ValueType.BLOCK, is_public=True, public_cut="app.accounts.sharing.public.reads.views.rl_dashboard:cut_events", is_list=True, home=Key("payload", "events"))] = Field(default_factory=list, max_length=MAX_EVENTS)
 
     # Links.
-    environment: EnvironmentLink | None = None
+    environment: Annotated[EnvironmentLink | None, FieldFacts("Files of the rollout", ValueType.LINK, is_public=True, public_cut="app.accounts.sharing.public.reads.views.rl_dashboard:cut_environment", home=Key("payload", "environment"))] = None
     #: The span holding the trajectory (a Harbor trial's ATIF).
-    trace_span_id: UUID | None = None
-    extras: Extras = Field(default_factory=dict)
+    trace_span_id: Annotated[UUID | None, FieldFacts("Trace", ValueType.LINK, home=Key("payload", "trace_span_id"))] = None
+    extras: Annotated[Extras, FieldFacts("Metadata", ValueType.MAP, home=Key("payload", "extras"))] = Field(default_factory=dict)
 
     # Evidence (read).
     #: The producers whose parts merged into this sample.
-    producers: list[str] = Field(default_factory=list)
+    producers: Annotated[list[str], FieldFacts("Sent by", ValueType.TEXT, is_list=True, home=Worked("app.runs.samples.store.merge:merge_sample"))] = Field(default_factory=list)
     #: More than one distinct content hash for one role: the first delivery is shown, the rest kept.
-    has_conflict: bool = False
-    received_at: datetime | None = None
+    has_conflict: Annotated[bool, FieldFacts("Sent twice with a difference", ValueType.YES_NO, home=Worked("app.runs.samples.store.merge:merge_sample"))] = False
+    received_at: Annotated[datetime | None, FieldFacts("Received", ValueType.TIME)] = None
 
 
 class SampleGroup(Record):

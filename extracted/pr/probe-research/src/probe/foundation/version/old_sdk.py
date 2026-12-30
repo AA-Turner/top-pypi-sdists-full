@@ -1,5 +1,5 @@
-"""What `probe run get` and `probe run check` say of a run an old Probe SDK recorded: a job image keeps the SDK it was
-built with, so bugs fixed since still show in its runs. The server records the version (`runs.sdk_version`)."""
+"""What Probe says of an old SDK: on a run it recorded (`probe run get`, `probe run check`; the server records
+`runs.sdk_version`), and in the Python a script is about to run in (`probe exec`). Bugs fixed since still show."""
 
 from __future__ import annotations
 
@@ -13,6 +13,15 @@ OLD_SDK_RELEASES = 50
 GAP_FIELD = "sdk_releases_behind"
 
 
+def describe_old_gap(sdk: object) -> str | None:
+    """How far SDK version `sdk` is behind this CLI, when that is worth saying (`OLD_SDK_RELEASES`), else None: a
+    smaller gap, a newer SDK, or no version to compare."""
+    gap = version.count_releases_behind(sdk, version.VERSION)
+    if gap is None:
+        return "a major version older" if version.is_older(sdk, version.VERSION) else None
+    return f"{gap} releases older" if gap >= OLD_SDK_RELEASES else None
+
+
 def report_sdk_gap(data: Any, warn: Callable[[str], None], fields: str | None = None) -> Any:
     """`data` (a run, or its check) with `sdk_releases_behind`: how many releases its SDK is behind this CLI. A gap of
     `OLD_SDK_RELEASES` or more, or an older major version (whose releases cannot be counted: no gap field), is also one
@@ -22,9 +31,7 @@ def report_sdk_gap(data: Any, warn: Callable[[str], None], fields: str | None = 
         return data
     sdk = data.get("sdk_version")
     gap = version.count_releases_behind(sdk, version.VERSION)
-    is_older_major = gap is None and version.is_older(sdk, version.VERSION)
-    if not fields and (is_older_major or (gap or 0) >= OLD_SDK_RELEASES):
-        how_old = "a major version older" if is_older_major else f"{gap} releases older"
+    if not fields and (how_old := describe_old_gap(sdk)) is not None:
         warn(f"written by Probe SDK {sdk}, {how_old} than this CLI ({version.VERSION}): bugs fixed since may show here; "
              "upgrade probe-research in the job's image")
     if gap is None:

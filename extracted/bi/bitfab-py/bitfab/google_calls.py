@@ -194,7 +194,7 @@ def refused(what: str) -> SandboxedCallRefusedError:
     labels = ", ".join(label for _, label in SERVICES.values())
     return service_calls.refuse(
         SandboxedCallRefusedError(
-            f"{what} was refused during replay so nothing reaches the real "
+            f"{what} was refused during a scenario run so nothing reaches the real "
             f"{labels} account. The {labels} sandbox only answers "
             "HttpRequest.execute() and BatchHttpRequest.execute() for the API "
             "methods it knows, and refuses every other way googleapiclient could "
@@ -360,7 +360,7 @@ def _never_sent(method_id: str) -> Any:
         raise service_calls.refuse(
             service_calls.ServiceCallHeldBackError(
                 f"{method_id} was held back: it was part of a batched request "
-                "during a replay, and batched Gmail calls never reach Google."
+                "during a scenario run, and batched Gmail calls never reach Google."
             )
         )
 

@@ -7,6 +7,7 @@ from __future__ import annotations
 import glob
 import logging
 from collections.abc import Iterator
+from importlib import metadata
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
@@ -17,7 +18,7 @@ from packaging import utils
 from packaging.requirements import InvalidRequirement, Requirement
 from packaging.tags import Tag
 
-from abi3audit import __version__, _object
+from abi3audit import _object
 from abi3audit._cache import caching_session
 from abi3audit._state import console, status
 
@@ -107,9 +108,12 @@ def make_specs(val: str, assume_minimum_abi3: PyVersion | None = None) -> list[S
         # NOTE: We allow untagged shared objects when they're indirectly
         # audited (e.g. via an abi3 wheel), but when auditing them directly we
         # only allow them if we have a minimum abi3 version to check against.
-        if assume_minimum_abi3 is None and ".abi3." not in val:
+        if assume_minimum_abi3 is None and not any(
+            tag in Path(val).suffixes for tag in (".abi3", ".abi3t")
+        ):
             raise InvalidSpec(
-                "--assume-minimum-abi3 must be used when extension does not contain '.abi3.' infix"
+                "--assume-minimum-abi3 must be used when extension does not contain "
+                "'.abi3.' or '.abi3t.' infix"
             )
         return [SharedObjectSpec(val)]
     else:
@@ -170,7 +174,7 @@ class SharedObjectExtractor:
     An extractor for shared objects.
 
     This extractor is "trivial", since it yields a shared object corresponding to
-    the spec it created with.
+    the spec it was created with.
     """
 
     def __init__(self, spec: SharedObjectSpec, parent: WheelExtractor | None = None) -> None:
@@ -220,11 +224,11 @@ class PyPIExtractor:
         self.parent = None
         self._session = caching_session()
         self._session.headers.update(
-            {"Accept-Encoding": "gzip", "User-Agent": f"abi3audit/{__version__}"}
+            {"Accept-Encoding": "gzip", "User-Agent": f"abi3audit/{metadata.version('abi3audit')}"}
         )
 
     def __iter__(self) -> Iterator[_object.SharedObject]:
-        # if we get here, we already know it's a valid requirement.
+        # If we get here, we already know it's a valid requirement.
         requirement = Requirement(self.spec)
         package = requirement.name
         specifier_set = requirement.specifier
@@ -277,7 +281,7 @@ class PyPIExtractor:
                     console.log(f"[red]:skull: {self}: {exc}")
                     continue
 
-                if not any(t.abi == "abi3" for t in tagset):
+                if not any(t.abi in {"abi3", "abi3t"} for t in tagset):
                     logger.debug(f"skipping non-abi3 wheel: {dist['filename']}")
                     continue
 

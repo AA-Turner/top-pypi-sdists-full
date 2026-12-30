@@ -18,12 +18,30 @@ from .client_messages import (
     MessageCode,
     Severity,
 )
+from .compute import (
+    EnrollIn,
+    EnrollmentTokenRenewed,
+    EnrollmentTokenStatus,
+    EnrollOut,
+    IdleScanAck,
+    IdleScanIn,
+    MachineList,
+    NodeReportAck,
+    NodeReportIn,
+    NodeUninstalledAck,
+    NodeUninstalledIn,
+    QueueReportAck,
+    QueueReportIn,
+)
 from .pane_api import PaneApi
 from .pins import Pins
 from .records import (
+    Agent,
+    Alert,
     AnchorLevel,
-    Artifact,
     ArtifactStatus,
+    Checkpoint,
+    Cluster,
     Command,
     CommandAnswer,
     CommandAsk,
@@ -31,6 +49,9 @@ from .records import (
     CommandData,
     CommandKind,
     CommandState,
+    Computer,
+    Data,
+    Decision,
     DisplayText,
     EditActorKind,
     EditCounts,
@@ -39,14 +60,29 @@ from .records import (
     EditState,
     EditTarget,
     Experiment,
+    File,
+    FileDisk,
+    FileStorage,
+    Gpu,
+    Integration,
+    Job,
     LineageEntityType,
     LineageRelation,
+    Machine,
+    Member,
+    Message,
+    Metric,
     MetricPoint,
     MoveSeriesArgs,
+    Note,
+    Pane,
+    Paper,
     ParentRelation,
+    Plan,
     Project,
     ProjectKind,
     Record,
+    Relation,
     RenameArgs,
     RevertArgs,
     Run,
@@ -55,14 +91,23 @@ from .records import (
     RunStatus,
     RunType,
     ScaleArgs,
+    Session,
     SetConfigArgs,
     SetDisplayArgs,
     SetPassMarkArgs,
     ShiftStepArgs,
     ShiftTimeArgs,
     Span,
+    Summary,
+    Team,
+    Thread,
+    View,
     WatchArgs,
 )
+from .records.experiment import ExperimentStatus, ParentVia
+from .records.file.wire import Artifact
+from .records.metric import ValueSource
+from .records.samples import Sample
 from .settings import SetBy, SettingKey
 from .trainer_metrics import TrainerMetrics
 from .transcript_switch import SwitchedBy, TranscriptState
@@ -72,9 +117,12 @@ from .transcript_switch import SwitchedBy, TranscriptState
 class Contracts:
     """What codegen turns into every client's types, in the order it writes them."""
 
-    #: The domain concepts, one class each.
+    #: The domain concepts, one class each: what a field is called, how it is drawn, who may see it, where it is kept.
     records: tuple[type[Record], ...]
-    #: Plain models a record's field holds (`Run.counts`); written before the records.
+    #: The models the SDK and `packages/core` get as classes. A record grows with the server, so it is not one of
+    #: these unless a client builds or reads it whole.
+    client_models: tuple[type[BaseModel], ...]
+    #: Plain models a record's field holds (`Run.counts`); written before the models.
     nested: tuple[type[BaseModel], ...]
     #: The closed vocabularies, written first.
     enums: tuple[type[Enum], ...]
@@ -95,12 +143,34 @@ class Contracts:
     pins: Pins | None = None
     #: Which curve is each RL trainer's reward, and its look-alikes (trainer_metrics/).
     trainer_metrics: TrainerMetrics | None = None
+    #: What probe-node sends and reads (compute/): its Go structs are compared with records.schema.json.
+    node_models: tuple[type[BaseModel], ...] = ()
 
 
 CONTRACTS = Contracts(
-    records=(Run, Experiment, Project, Artifact, MetricPoint, Span, RunEdit, Command),
-    # An edit's target, counts and each op's arguments (records/edit.py; HideArgs has no fields); a command's
-    # arguments, ask, claim and answer bodies and its live notice (records/command.py; CancelArgs and RetryArgs
+    records=(
+        # Work.
+        Project, Experiment, Run, Relation,
+        # Results.
+        Metric, MetricPoint, Sample, Span,
+        # Files.
+        File, Checkpoint, Data,
+        # Agents.
+        Session, Message, Computer, Agent,
+        # Knowledge.
+        Note, Plan, Decision, Thread, Paper, Summary, Pane,
+        # Compute.
+        Machine, Gpu, Cluster, Job,
+        # What happened to any of them.
+        Alert,
+        # Team.
+        Team, Member, Integration, View,
+        # What a run is asked and what was changed on it.
+        RunEdit, Command,
+    ),
+    client_models=(Artifact, RunEdit, Command),
+    # An edit's target, counts and each op's arguments (records/edit/edit.py; HideArgs has no fields); a command's
+    # arguments, ask, claim and answer bodies and its live notice (records/command/command.py; CancelArgs and RetryArgs
     # have no fields).
     nested=(
         RunCounts,
@@ -128,6 +198,8 @@ CONTRACTS = Contracts(
         ParentRelation,
         ProjectKind,
         ArtifactStatus,
+        FileDisk,
+        FileStorage,
         AnchorLevel,
         LineageEntityType,
         LineageRelation,
@@ -137,6 +209,9 @@ CONTRACTS = Contracts(
         EditActorKind,
         CommandKind,
         CommandState,
+        ExperimentStatus,
+        ParentVia,
+        ValueSource,
     ),
     events=EventCatalog.load(),
     surfaces=SurfaceCatalog.load(),
@@ -146,4 +221,19 @@ CONTRACTS = Contracts(
     pane_api=PaneApi.load(),
     pins=Pins.load(),
     trainer_metrics=TrainerMetrics.load(),
+    node_models=(
+        EnrollIn,
+        EnrollOut,
+        EnrollmentTokenStatus,
+        EnrollmentTokenRenewed,
+        NodeReportIn,
+        NodeReportAck,
+        IdleScanIn,
+        IdleScanAck,
+        NodeUninstalledIn,
+        NodeUninstalledAck,
+        QueueReportIn,
+        QueueReportAck,
+        MachineList,
+    ),
 )

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: akquant
-Version: 0.4.39
+Version: 0.4.40
 Classifier: Programming Language :: Rust
 Classifier: Programming Language :: Python :: Implementation :: CPython
 Classifier: Programming Language :: Python :: Implementation :: PyPy
@@ -22,6 +22,7 @@ Requires-Dist: maturin>=1.11.5 ; extra == 'dev'
 Requires-Dist: pandas-stubs>=2.3.3.260113 ; extra == 'dev'
 Requires-Dist: pre-commit>=3.0.0 ; extra == 'dev'
 Requires-Dist: pytest>=7.0.0 ; extra == 'dev'
+Requires-Dist: pytest-cov>=7.0.0 ; extra == 'dev'
 Requires-Dist: polars>=0.20.0 ; extra == 'dev'
 Requires-Dist: ruff==0.17.1 ; extra == 'dev'
 Requires-Dist: ta-lib==0.8.2 ; python_full_version >= '3.11' and extra == 'dev'

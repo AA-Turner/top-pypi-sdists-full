@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: cayu
-Version: 0.36.0
+Version: 0.37.0
 Summary: Python runtime for long-running agents: durable sessions that survive restarts, human approval before side effects, spend caps, multi-agent collaboration, and Claude Code or Codex runs recorded as sessions.
 Project-URL: Homepage, https://cayu.dev
 Project-URL: Repository, https://github.com/cayu-dev/cayu
@@ -49,7 +49,7 @@ Requires-Dist: opentelemetry-api>=1.45.2; extra == 'all'
 Requires-Dist: opentelemetry-exporter-otlp-proto-http>=1.45.2; extra == 'all'
 Requires-Dist: opentelemetry-sdk>=1.45.2; extra == 'all'
 Requires-Dist: pillow>=13.0.0; extra == 'all'
-Requires-Dist: psycopg-pool>=3.2; extra == 'all'
+Requires-Dist: psycopg-pool>=3.3.4; extra == 'all'
 Requires-Dist: psycopg[binary]>=3.2; extra == 'all'
 Requires-Dist: pydantic-settings<3,>=2.7; extra == 'all'
 Requires-Dist: pyjwt[crypto]<3,>=2.15.0; extra == 'all'
@@ -82,7 +82,7 @@ Requires-Dist: opentelemetry-api>=1.45.2; extra == 'dev'
 Requires-Dist: opentelemetry-sdk>=1.45.2; extra == 'dev'
 Requires-Dist: packaging>=24; extra == 'dev'
 Requires-Dist: pillow>=13.0.0; extra == 'dev'
-Requires-Dist: psycopg-pool>=3.2; extra == 'dev'
+Requires-Dist: psycopg-pool>=3.3.4; extra == 'dev'
 Requires-Dist: psycopg[binary]>=3.2; extra == 'dev'
 Requires-Dist: pydantic-settings<3,>=2.7; extra == 'dev'
 Requires-Dist: pyjwt[crypto]<3,>=2.15.0; extra == 'dev'
@@ -121,7 +121,7 @@ Requires-Dist: opentelemetry-api>=1.45.2; extra == 'otel'
 Requires-Dist: opentelemetry-exporter-otlp-proto-http>=1.45.2; extra == 'otel'
 Requires-Dist: opentelemetry-sdk>=1.45.2; extra == 'otel'
 Provides-Extra: postgres
-Requires-Dist: psycopg-pool>=3.2; extra == 'postgres'
+Requires-Dist: psycopg-pool>=3.3.4; extra == 'postgres'
 Requires-Dist: psycopg[binary]>=3.2; extra == 'postgres'
 Provides-Extra: recording
 Requires-Dist: pillow>=13.0.0; extra == 'recording'

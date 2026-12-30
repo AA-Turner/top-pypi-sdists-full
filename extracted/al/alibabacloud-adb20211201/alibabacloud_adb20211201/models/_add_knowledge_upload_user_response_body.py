@@ -55,17 +55,17 @@ class AddKnowledgeUploadUserResponseBodyData(DaraModel):
         success: bool = None,
         written: int = None,
     ):
-        # The address of the knowledge base file.
+        # The path of the knowledge base file.
         self.file_location = file_location
-        # The prompt message.
+        # The message.
         self.message = message
         # The list of skipped users.
         self.skipped = skipped
         # Indicates whether the request is successful. Valid values:
-        # - **true**: Successful.
-        # - **false**: Failed.
+        # - **true**: The request is successful.
+        # - **false**: The request fails.
         self.success = success
-        # The number of successfully added users.
+        # The number of users that are successfully added.
         self.written = written
 
     def validate(self):

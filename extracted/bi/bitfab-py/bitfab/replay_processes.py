@@ -1,4 +1,4 @@
-"""Process fan-out for replay: one child interpreter per work item."""
+"""Process fan-out for a run: one child interpreter per work item."""
 
 from __future__ import annotations
 
@@ -203,10 +203,10 @@ def build_process_launcher(
     stderr: TextIO = sys.stderr,
     memory_throttle: bool = False,
 ) -> ProcessLauncher:
-    """Build the launcher that runs each replay work item in its own process.
+    """Build the launcher that runs each item in its own process.
 
     The parent has already minted the experiment and the per-item correlation
-    ids, so a child never starts a replay of its own: it is handed one item
+    ids, so a child never starts a run of its own: it is handed one item
     and returns it. ``environ`` must be the environment the PARENT was invoked
     with, captured before the registry module booted, or every child inherits
     a world the parent already claimed.
@@ -308,6 +308,7 @@ def build_process_launcher(
                 # already carries the readable message, and handing a dict to a
                 # reader that expects an exception is worse than handing None.
                 item["trace_error"] = None
+                item["runner_error"] = None
                 item["replay_error"] = None
                 _surface_child_message(hook_error_path, stderr)
                 return item
@@ -316,7 +317,7 @@ def build_process_launcher(
             return failed_replay_item(
                 server_item,
                 attempt,
-                f"Replay child exited {code} without writing a result.{detail}",
+                f"The scenario run's child process exited {code} without writing a result.{detail}",
             )
 
         def guarded(index: int) -> ReplayItem:
@@ -327,7 +328,9 @@ def build_process_launcher(
                 raise
             except Exception as cause:
                 item = failed_replay_item(
-                    server_item, attempt, f"Replay child could not be run: {cause}"
+                    server_item,
+                    attempt,
+                    f"The scenario run's child process could not be run: {cause}",
                 )
             finally:
                 if throttle is not None:

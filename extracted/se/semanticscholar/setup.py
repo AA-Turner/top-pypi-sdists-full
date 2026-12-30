@@ -10,7 +10,7 @@ long_description = re.sub(r'\[\]\(https?://[^\)]+\)\n?', '', long_description)
 
 setup(
     name='semanticscholar',
-    version='0.12.0',
+    version='0.12.1',
     description='Unofficial Python client library for Semantic Scholar APIs.',
     long_description=long_description,
     long_description_content_type="text/markdown",
@@ -35,6 +35,7 @@ setup(
         'Programming Language :: Python :: 3.12',
         'Programming Language :: Python :: 3.13',
         'Programming Language :: Python :: 3.14',
+        'Programming Language :: Python :: 3.15',
         'Topic :: Software Development :: Libraries :: Python Modules'
     ],
     zip_safe=False

@@ -1,10 +1,10 @@
-"""Selective mock overrides for replay.
+"""Selective mock overrides for scenario runs.
 
 A mock override injects a custom value into a specific span (node) during
-replay: the matched span short-circuits its real execution and returns the
+a scenario run: the matched span short-circuits its real execution and returns the
 value the override produces, so downstream real code runs against the
 substituted output. This is a third mock mode alongside "run real code" and
-"replay recorded output" (see :data:`bitfab.replay.MockStrategy`).
+"return recorded output" (see :data:`bitfab.replay.MockStrategy`).
 
 An override can be a ``(match, value)`` pair or one global resolver invoked for
 every child span. ``match`` runs on structural metadata only
@@ -17,14 +17,14 @@ wraps it: ``value=lambda ctx: the_fn``. A global resolver routes on
 the current span.
 
 :attr:`MockOverrideCtx.get_original_output` is SYNCHRONOUS (the TypeScript SDK's
-is async). Under a ``marked``/override replay the recorded output is fetched
+is async). Under a ``marked``/override run the recorded output is fetched
 lazily by ``spanId`` on first access, so a call may block on a short HTTP
 request; ``mock="all"`` carries every output inline and never fetches.
 
-Event-loop note: replay offloads that blocking fetch OFF the event loop for
+Event-loop note: a scenario run offloads that blocking fetch OFF the event loop for
 async spans, so concurrent items (``asyncio.gather``) are not stalled. A
 SYNCHRONOUS span tagged ``mock_on_replay`` (or matched by an override), when
-invoked from an async replay root, cannot offload: it does the fetch on the loop
+invoked from an async root, cannot offload: it does the fetch on the loop
 thread and briefly serializes concurrent items. Make such a span ``async``, or
 use ``mock="all"`` (eager, no per-span fetch), to avoid it.
 """
@@ -46,7 +46,7 @@ NO_MOCK_OVERRIDE = _NoMockOverride()
 
 @dataclass(frozen=True)
 class SpanNodeMeta:
-    """Structural identity of a span during replay, passed to a match predicate.
+    """Structural identity of a span during a scenario run, passed to a match predicate.
 
     Carries no output payload: matching runs on structural metadata only.
 
@@ -56,7 +56,7 @@ class SpanNodeMeta:
         span_name: Resolved span name (``options.name`` or the function name,
             falling back to ``trace_function_key``).
         type: Span type, e.g. "llm", "agent", "tool", "custom".
-        original_span_id: The id of this span in the original (replayed) trace,
+        original_span_id: The id of this span in the original trace,
             when it exists in that trace's tree. ``None`` when the live span has
             no recorded counterpart (e.g. a span the changed code newly
             introduced).
@@ -83,8 +83,8 @@ class MockOverrideCtx:
             as a dict (empty when the call used none).
         get_original_output: A zero-argument callable returning this span's ORIGINAL
             recorded output (deserialized). Synchronous; the first call may
-            fetch the output lazily and is memoized for the replay item. Raises
-            if the span has no recorded counterpart in the replayed trace.
+            fetch the output lazily and is memoized for the scenario run. Raises
+            if the span has no recorded counterpart in the original trace.
     """
 
     node: SpanNodeMeta

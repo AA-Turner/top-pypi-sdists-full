@@ -24,6 +24,7 @@ from boss_agent_cli.api.browser_client import (
 	_find_reusable_zhipin_page,
 	_pick_chat_target_ws,
 )
+from boss_agent_cli.api._base_client import PlatformResponseInvalid
 from boss_agent_cli.api.browser_urls import DEFAULT_CDP_URL, is_zhipin_url
 
 
@@ -32,6 +33,72 @@ def test_browser_session_defaults():
 	assert session._is_cdp is False
 	assert session._started is False
 	assert session._cookies == {"wt2": "abc"}
+
+
+@pytest.mark.parametrize(
+	"url",
+	[
+		"https://evil.example/wapi/zpgeek/friend/add.json",
+		"http://www.zhipin.com/wapi/zpgeek/friend/add.json",
+		"https://user:pass@www.zhipin.com/wapi/zpgeek/friend/add.json",
+		"https://www.zhipin.com:8443/wapi/zpgeek/friend/add.json",
+		"https://www.zhipin.com..../wapi/zpgeek/friend/add.json",
+		"https://[::1/wapi/zpgeek/friend/add.json",
+		"https:////evil.example/wapi/zpgeek/friend/add.json",
+		"///evil.example/wapi/zpgeek/friend/add.json",
+		"\\evil.example\\wapi\\zpgeek\\friend\\add.json",
+		" https://evil.example/wapi/zpgeek/friend/add.json",
+		"/\\evil.example\\wapi\\zpgeek\\friend\\add.json",
+	],
+)
+def test_request_rejects_unsafe_absolute_initial_url_before_browser_use(url):
+	"""Credentials must not reach an unsafe target before final URL validation."""
+	session = BrowserSession(cookies={"wt2": "private"}, user_agent="UA")
+	session._ensure_started = MagicMock()
+	session._raise_if_security_page = MagicMock()
+	session._send_fetch = MagicMock()
+
+	with pytest.raises(PlatformResponseInvalid, match="HTTPS 的 BOSS 域名"):
+		session.request("POST", url)
+	session._ensure_started.assert_not_called()
+	session._raise_if_security_page.assert_not_called()
+	session._send_fetch.assert_not_called()
+
+
+def test_request_unsafe_initial_url_does_not_echo_query():
+	secret_url = "https://evil.example/wapi/test?wt2=private-cookie"
+	session = BrowserSession(cookies={"wt2": "private"}, user_agent="UA")
+	session._ensure_started = MagicMock()
+	session._raise_if_security_page = MagicMock()
+	session._send_fetch = MagicMock()
+
+	with pytest.raises(PlatformResponseInvalid):
+		session.request("POST", secret_url)
+	assert "private-cookie" not in str(session._send_fetch.call_args)
+
+
+def test_request_allows_trusted_absolute_initial_url():
+	session = BrowserSession(cookies={}, user_agent="UA")
+	session._ensure_started = MagicMock()
+	session._send_fetch = MagicMock(return_value={"code": 0, "zpData": {"ok": True}})
+
+	response = session.request("GET", "https://www.zhipin.com/wapi/zpgeek/job/detail.json")
+
+	assert response == {"code": 0, "zpData": {"ok": True}}
+	session._ensure_started.assert_called_once()
+	session._send_fetch.assert_called_once()
+
+
+def test_request_allows_relative_initial_url():
+	session = BrowserSession(cookies={}, user_agent="UA")
+	session._ensure_started = MagicMock()
+	session._send_fetch = MagicMock(return_value={"code": 0, "zpData": {"ok": True}})
+
+	response = session.request("GET", "/wapi/zpgeek/job/detail.json")
+
+	assert response == {"code": 0, "zpData": {"ok": True}}
+	session._ensure_started.assert_called_once()
+	session._send_fetch.assert_called_once()
 
 
 def test_browser_session_log_redacts_custom_logger_message():
@@ -641,8 +708,7 @@ def test_try_connect_creates_page_when_no_open_zhipin_tab():
 
 
 def test_request_does_not_hang_when_new_page_navigation_stalled():
-	"""新建 CDP 页签 goto 超时（_page_ready=False）时，request() 不得对仍在导航的页面
-	evaluate（永久挂起，同 #390）；先有界恢复，仍卡住则抛出 BrowserNavigationError。"""
+	"""新建 shared-CDP 页签恢复后也必须 fail closed，不得执行受保护 fetch。"""
 	session = BrowserSession(cookies={}, user_agent="")
 	session._pw = MagicMock()
 	mock_browser = MagicMock()
@@ -666,12 +732,14 @@ def test_request_does_not_hang_when_new_page_navigation_stalled():
 		session.request("GET", "https://www.zhipin.com/wapi/zpgeek/search/joblist.json")
 	mock_new_page.evaluate.assert_not_called()
 
-	# 页面恢复：有界 wait 成功后正常 evaluate，_page_ready 复位
+	# 页面恢复：有界 wait 成功后仍拒绝 shared-CDP fetch，避免未取得 target lease
 	mock_new_page.wait_for_load_state.side_effect = None
 	mock_new_page.wait_for_load_state.return_value = None
 	mock_ctx.new_cdp_session.return_value.send.return_value = {"result": {"value": {"code": 0, "zpData": {}}}}
 	res2 = session.request("GET", "https://www.zhipin.com/wapi/zpgeek/job/detail.json")
-	assert res2["code"] == 0
+	assert res2["code"] == -1
+	assert res2["__cli_error_details__"] == {"outcome": "not_sent", "request_sent": False, "replay_safe": True}
+	mock_ctx.new_cdp_session.return_value.send.assert_not_called()
 
 
 def test_try_connect_resets_page_ready_on_reuse_after_prior_stall():
@@ -1113,3 +1181,26 @@ def test_pick_chat_target_ws_skips_non_dict_entries():
 	]
 
 	assert _pick_chat_target(payload) == "ws://127.0.0.1:9222/devtools/page/abc"
+@pytest.mark.parametrize("final_url", ["http://www.zhipin.com/wapi/test", "https://evil.example/wapi/test"])
+@pytest.mark.parametrize("status", [403, 429])
+def test_fetch_script_rejects_unsafe_final_url_before_status_classification(tmp_path, final_url, status):
+	"""不安全终址即使返回 403/429，也不能伪装成平台风控或限流。"""
+	node = shutil.which("node")
+	if node is None:
+		pytest.skip("此离线 JavaScript 回归需要 Node")
+	probe = f"""
+globalThis.fetch = async () => ({{
+	status: {status}, url: {json.dumps(final_url)},
+	headers: {{get: () => 'text/html'}},
+	text: async () => '<html><title>受限</title></html>'
+}});
+const response = await ({_FETCH_SCRIPT})({{method:'GET', url:'/test', timeoutMs:100}});
+process.stdout.write(JSON.stringify(response));
+"""
+	path = tmp_path / f"unsafe-final-url-{status}.mjs"
+	path.write_text(probe, encoding="utf-8")
+	result = subprocess.run([node, str(path)], capture_output=True, text=True, timeout=30, check=True)
+	response = json.loads(result.stdout)
+	assert response["__cli_unsafe_final_url__"] is True
+	assert response["code"] == -1
+	assert response["code"] not in (9, 36)

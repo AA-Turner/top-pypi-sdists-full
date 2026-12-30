@@ -14,11 +14,16 @@ from cayu.external_agents.environment import codex_proxy_overrides as codex_prox
 from cayu.external_agents.environment import docker_agent_launch as docker_agent_launch
 from cayu.external_agents.environment import runner_agent_launch as runner_agent_launch
 from cayu.external_agents.environment import runner_port_forward as runner_port_forward
+from cayu.external_agents.kept_runs import KeptRunInfo as KeptRunInfo
+from cayu.external_agents.kept_runs import continue_kept_runs as continue_kept_runs
+from cayu.external_agents.kept_runs import drop_kept_run as drop_kept_run
+from cayu.external_agents.kept_runs import list_kept_runs as list_kept_runs
 from cayu.external_agents.linux import linux_agent_launch as linux_agent_launch
 from cayu.external_agents.local import local_agent_launch as local_agent_launch
 from cayu.external_agents.recording import ExternalAgentRecorder as ExternalAgentRecorder
 from cayu.external_agents.recording import run_external_agent as run_external_agent
 from cayu.external_agents.recovery import recover_external_agent_run as recover_external_agent_run
+from cayu.external_agents.rejoin import rejoin_external_agent_run as rejoin_external_agent_run
 from cayu.external_agents.tools import CallableToolEndpoint as CallableToolEndpoint
 from cayu.external_agents.tools import CayuToolBridge as CayuToolBridge
 from cayu.external_agents.tools import ExternalPermissionTool as ExternalPermissionTool

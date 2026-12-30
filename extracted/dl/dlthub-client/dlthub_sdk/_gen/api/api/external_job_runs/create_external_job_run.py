@@ -1,8 +1,10 @@
+# Python internals
 from http import HTTPStatus
 from typing import Any
 from urllib.parse import quote
 from uuid import UUID
 
+# Other libraries
 import httpx
 
 from ... import errors
@@ -116,8 +118,6 @@ def sync_detailed(
     old for dltHub (`runner_too_old`), 409 with `run_ended` when the run ended meanwhile, and 500
     when the data plane can't start it: the run stays recorded, and a retried report starts it.
 
-    Requires `manage_external_runs`: the owner of the workspace's organization.
-
     Args:
         workspace_id (UUID):
         body (CreateExternalJobRunRequest):
@@ -162,8 +162,6 @@ def sync(
     old for dltHub (`runner_too_old`), 409 with `run_ended` when the run ended meanwhile, and 500
     when the data plane can't start it: the run stays recorded, and a retried report starts it.
 
-    Requires `manage_external_runs`: the owner of the workspace's organization.
-
     Args:
         workspace_id (UUID):
         body (CreateExternalJobRunRequest):
@@ -202,8 +200,6 @@ async def asyncio_detailed(
     unknown `job_ref`, 400 for a job that is archived or not externally controlled or a runner too
     old for dltHub (`runner_too_old`), 409 with `run_ended` when the run ended meanwhile, and 500
     when the data plane can't start it: the run stays recorded, and a retried report starts it.
-
-    Requires `manage_external_runs`: the owner of the workspace's organization.
 
     Args:
         workspace_id (UUID):
@@ -246,8 +242,6 @@ async def asyncio(
     unknown `job_ref`, 400 for a job that is archived or not externally controlled or a runner too
     old for dltHub (`runner_too_old`), 409 with `run_ended` when the run ended meanwhile, and 500
     when the data plane can't start it: the run stays recorded, and a retried report starts it.
-
-    Requires `manage_external_runs`: the owner of the workspace's organization.
 
     Args:
         workspace_id (UUID):

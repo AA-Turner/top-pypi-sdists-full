@@ -1,6 +1,6 @@
 Metadata-Version: 2.1
 Name: snaptrade-python-sdk
-Version: 13.5.11
+Version: 13.5.12
 Summary: Client for SnapTrade
 License: MIT
 Author: SnapTrade
@@ -87,7 +87,7 @@ See https://docs.snaptrade.com/docs/ratelimiting.
 
 
 
-[![PyPI](https://img.shields.io/badge/PyPI-v13.5.11-blue)](https://pypi.org/project/snaptrade-python-sdk/13.5.11)
+[![PyPI](https://img.shields.io/badge/PyPI-v13.5.12-blue)](https://pypi.org/project/snaptrade-python-sdk/13.5.12)
 [![README.md](https://img.shields.io/badge/README-Click%20Here-green)](https://github.com/passiv/snaptrade-sdks/tree/master/sdks/python#readme)
 [![More Info](https://img.shields.io/badge/More%20Info-Click%20Here-orange)](https://snaptrade.com/)
 
@@ -187,7 +187,7 @@ Python >=3.8
 ## Installation<a id="installation"></a>
 
 ```sh
-pip install snaptrade-python-sdk==13.5.11
+pip install snaptrade-python-sdk==13.5.12
 ```
 
 ## Authentication<a id="authentication"></a>
@@ -4877,7 +4877,7 @@ It's recommended to trigger a manual refresh of the account after placing an ord
 
 ```python
 place_order_response = commercial_api_key_client.trading.place_order(
-    trade_id="139e307a-82f7-4402-b39e-4da7baa87758",
+    trade_id="f6796a8b-de78-4e06-b62e-054b71727756",
     wait_to_confirm=True,
     user_id="snaptrade-user-123",
     user_secret="adf2aa34-8219-40f7-a6b3-60156985cc61",
@@ -4894,7 +4894,7 @@ Required credentials for this mode:
 
 ```python
 place_order_response = personal_api_key_client.trading.place_order(
-    trade_id="139e307a-82f7-4402-b39e-4da7baa87758",
+    trade_id="f6796a8b-de78-4e06-b62e-054b71727756",
     wait_to_confirm=True,
 )
 ```
@@ -4905,7 +4905,7 @@ The client identifies the user in this mode. Do not pass `user_id` `user_secret`
 
 ```python
 place_order_response = oauth_client.trading.place_order(
-    trade_id="139e307a-82f7-4402-b39e-4da7baa87758",
+    trade_id="f6796a8b-de78-4e06-b62e-054b71727756",
     wait_to_confirm=True,
 )
 ```

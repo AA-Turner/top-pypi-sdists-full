@@ -55,7 +55,7 @@ _REQUIRED_BY_TYPE: dict[str, Collection[str]] = {
 }
 _NO_SOCKETS_SCRIPT = """(() => {
   const refused = (name) => class {
-    constructor() { throw new DOMException(name + " is off in a Bitfab replay", "NetworkError") }
+    constructor() { throw new DOMException(name + " is off in a Bitfab scenario run", "NetworkError") }
   }
   for (const name of ["WebTransport", "RTCPeerConnection", "webkitRTCPeerConnection"]) {
     if (name in globalThis) globalThis[name] = refused(name)
@@ -266,7 +266,7 @@ class ReplayBrowser:
             raise RuntimeError(
                 "This step's page was not recorded (it was too large, or the "
                 "browser closed before Bitfab could read it), so the step cannot "
-                "be replayed."
+                "be run again."
             )
         if starts_from not in ("load", "snapshot"):
             return

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 # Python internals
 from dataclasses import asdict, fields as dataclass_fields
-from typing import TYPE_CHECKING, Any, ClassVar, Generic, TypeVar, cast
+from typing import TYPE_CHECKING, Any, ClassVar, Generic, Self, TypeVar, cast
 
 # Current package
 from dlthub_sdk._glue.context import M, _Ctx
@@ -96,7 +96,7 @@ class Entity(Generic[M]):
             raise AttributeError(name)
 
     @classmethod
-    def _bind(cls: type[E], ctx: _Ctx[Any], obj: E) -> E:
+    def _bind(cls, ctx: _Ctx[Any], obj: Self) -> Self:
         if cls not in _validated:
             cls._validate_class()
             _validated.add(cls)

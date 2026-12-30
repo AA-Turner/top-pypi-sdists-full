@@ -11,7 +11,7 @@ class DeleteSemanticViewRequest(DaraModel):
         schema_name: str = None,
         view_name: str = None,
     ):
-        # The ADB cluster ID.
+        # The ID of the ADB cluster.
         # 
         # This parameter is required.
         self.dbcluster_id = dbcluster_id
@@ -19,7 +19,7 @@ class DeleteSemanticViewRequest(DaraModel):
         # 
         # This parameter is required.
         self.schema_name = schema_name
-        # The semantic view name.
+        # The name of the semantic view.
         # 
         # This parameter is required.
         self.view_name = view_name

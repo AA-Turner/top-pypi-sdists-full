@@ -1705,6 +1705,44 @@ def test_lambda_esm_filter_criteria_stored_on_create(lam, sqs):
 
 
 
+@pytest.mark.parametrize(("pattern", "refused"), [
+    ("{bad", True),
+    (json.dumps({"body": {"status": "active"}}), True),
+    ("{}", True),
+    (json.dumps({"body": {"status": []}}), True),
+    (json.dumps({"body": {"status": [{"nope": "x"}]}}), True),
+    (json.dumps({"body": {"status": [{"exists": "yes"}]}}), True),
+    (json.dumps({"body": {"status": [{"wildcard": "act*"}]}}), False),
+    (json.dumps({"body": {"$or": [{"a": ["1"]}, {"b": ["2"]}]}}), False),
+])
+def test_lambda_esm_refuses_invalid_filter_pattern(lam, sqs, pattern, refused):
+    """CreateEventSourceMapping and UpdateEventSourceMapping refuse what EventBridge refuses (eu-north-1)."""
+    fn = f"esm-badfc-{_uuid_mod.uuid4().hex[:8]}"
+    lam.create_function(FunctionName=fn, Runtime="python3.12", Role=_LAMBDA_ROLE,
+                        Handler="index.handler", Code={"ZipFile": _make_zip(_LAMBDA_CODE)})
+    q_url = sqs.create_queue(QueueName=fn)["QueueUrl"]
+    q_arn = sqs.get_queue_attributes(QueueUrl=q_url, AttributeNames=["QueueArn"])["Attributes"]["QueueArn"]
+    fc = {"Filters": [{"Pattern": pattern}]}
+    try:
+        if refused:
+            with pytest.raises(ClientError) as exc:
+                lam.create_event_source_mapping(EventSourceArn=q_arn, FunctionName=fn, FilterCriteria=fc)
+            assert exc.value.response["Error"] == {"Code": "InvalidParameterValueException",
+                                                   "Message": "Invalid filter pattern definition."}
+            esm_uuid = lam.create_event_source_mapping(EventSourceArn=q_arn, FunctionName=fn)["UUID"]
+            with pytest.raises(ClientError) as exc:
+                lam.update_event_source_mapping(UUID=esm_uuid, FilterCriteria=fc)
+            assert exc.value.response["Error"]["Code"] == "InvalidParameterValueException"
+            assert "FilterCriteria" not in lam.get_event_source_mapping(UUID=esm_uuid)
+        else:
+            esm_uuid = lam.create_event_source_mapping(EventSourceArn=q_arn, FunctionName=fn, FilterCriteria=fc)["UUID"]
+            assert lam.get_event_source_mapping(UUID=esm_uuid)["FilterCriteria"] == fc
+        lam.delete_event_source_mapping(UUID=esm_uuid)
+    finally:
+        lam.delete_function(FunctionName=fn)
+        sqs.delete_queue(QueueUrl=q_url)
+
+
 def test_lambda_event_source_mapping_rejects_missing_function_qualifier(lam, sqs):
     fn_name = f"esm-missing-qualifier-{_uuid_mod.uuid4().hex[:8]}"
     created = lam.create_function(
@@ -7922,31 +7960,32 @@ def test_emit_lambda_logs_failure_is_best_effort(monkeypatch):
     )
 
 
-def test_match_esm_filter_equality():
-    """Basic equality matching on a nested record."""
-    rec = {"body": {"orderType": "Premium", "region": "us-east-1"}}
-    assert lsvc._match_esm_filter(rec, {"body": {"orderType": ["Premium"]}}) is True
-    assert lsvc._match_esm_filter(rec, {"body": {"orderType": ["Basic"]}}) is False
-
-
-def test_match_esm_filter_content_prefix_suffix_anything_but():
-    """Content-filter dicts: prefix, suffix, anything-but, exists."""
-    rec = {"body": {"name": "prod-user-42"}}
-    assert lsvc._match_esm_filter(rec, {"body": {"name": [{"prefix": "prod-"}]}}) is True
-    assert lsvc._match_esm_filter(rec, {"body": {"name": [{"prefix": "dev-"}]}}) is False
-    assert lsvc._match_esm_filter(rec, {"body": {"name": [{"suffix": "-42"}]}}) is True
-    assert lsvc._match_esm_filter(rec, {"body": {"name": [{"anything-but": ["prod-user-42"]}]}}) is False
-    assert lsvc._match_esm_filter(rec, {"body": {"name": [{"anything-but": ["other"]}]}}) is True
-    assert lsvc._match_esm_filter(rec, {"body": {"missing": [{"exists": False}]}}) is True
-    assert lsvc._match_esm_filter(rec, {"body": {"name": [{"exists": True}]}}) is True
-
-
-def test_match_esm_filter_numeric():
-    """Numeric comparison operator."""
-    rec = {"body": {"count": 7}}
-    assert lsvc._match_esm_filter(rec, {"body": {"count": [{"numeric": [">", 5]}]}}) is True
-    assert lsvc._match_esm_filter(rec, {"body": {"count": [{"numeric": [">", 10]}]}}) is False
-    assert lsvc._match_esm_filter(rec, {"body": {"count": [{"numeric": [">", 5, "<", 10]}]}}) is True
+@pytest.mark.parametrize(("pattern", "matches"), [
+    ({"status": ["active"]}, True),
+    ({"status": ["closed"]}, False),
+    ({"tags": ["b"]}, True),
+    ({"note": [None]}, True),
+    ({"missing": [None]}, False),
+    ({"status": [{"prefix": "act"}]}, True),
+    ({"status": [{"suffix": "act"}]}, False),
+    ({"status": [{"equals-ignore-case": "ACTIVE"}]}, True),
+    ({"status": [{"anything-but": ["closed"]}]}, True),
+    ({"status": [{"anything-but": ["active"]}]}, False),
+    ({"missing": [{"anything-but": ["closed"]}]}, False),
+    ({"count": [{"numeric": [">", 5, "<=", 7]}]}, True),
+    ({"count": [{"numeric": [">", 7]}]}, False),
+    ({"status": [{"exists": True}]}, True),
+    ({"status": [{"exists": False}]}, False),
+    ({"missing": [{"exists": False}]}, True),
+    ({"missing": {"S": [{"exists": False}]}}, True),
+    ({"address": [{"exists": True}]}, False),
+    ({"$or": [{"status": ["closed"]}, {"count": [7]}]}, True),
+])
+def test_apply_filter_criteria_operators(pattern, matches):
+    body = {"status": "active", "count": 7, "tags": ["a", "b"], "note": None, "address": {"city": "x"}}
+    records = [{"messageId": "a", "body": json.dumps(body)}]
+    esm = {"FilterCriteria": {"Filters": [{"Pattern": json.dumps({"body": pattern})}]}}
+    assert lsvc._apply_filter_criteria(records, esm) == (records if matches else [])
 
 
 def test_apply_filter_criteria_drops_non_matching_sqs_records():

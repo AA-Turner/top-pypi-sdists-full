@@ -44,11 +44,13 @@ from cayu.tools.targeted_projection import TargetedToolMode
 from cayu.vaults.redaction import contains_redacted_secret
 
 if TYPE_CHECKING:
+    from cayu.approvals.tools import PendingPlannedToolRun
     from cayu.knowledge.scopes import AgentKnowledgeScope
     from cayu.mcp.tools import McpToolset
     from cayu.runtime._tool_effect_reconciliation import RegisteredToolEffectReconciler
     from cayu.runtime.loop_policies import LoopPolicy
     from cayu.sessions.child_context import ChildSessionContextContributor
+    from cayu.sessions.records import Session
     from cayu.tools.catalogue import ToolCatalogSnapshot
     from cayu.tools.exposure import (
         RegisteredToolCapability,
@@ -112,6 +114,39 @@ class RegisteredAgentState:
     proposal_tool_names: frozenset[str] = frozenset()
     # Narrows the knowledge this agent's sessions read and write (``AgentKnowledgeScope``).
     knowledge_scope: AgentKnowledgeScope | None = None
+
+    def session_context_policies(
+        self,
+        *,
+        provider_name: str,
+        provider: ModelProvider | None,
+        model: str,
+        session: Session | None = None,
+    ) -> tuple[ContextPolicy, ContextPolicy | None]:
+        """The context and overflow policies a request to ``provider_name``/``model`` uses.
+
+        An agent on a model slot can run on another model than its own; its compaction
+        then summarizes with that model (``session_model_context_policy``). On a failover
+        candidate of another provider, a compactor on the session's own provider uses the
+        session's model. A candidate's profile is built without ``session``: the profile of
+        the session's own target, the first of the same failover plan, names that model.
+        """
+
+        targets = {} if session is None else {session.provider_name: session.model}
+        targets[provider_name] = model
+        if self.model_slot is None or set(targets.values()) == {self.spec.model}:
+            return self.context_policy, self.context_overflow_policy
+        from cayu.context._session_model import session_model_context_policy
+
+        request = self.spec.model_copy(update={"provider_name": provider_name, "model": model})
+
+        def follow(policy: ContextPolicy) -> ContextPolicy:
+            return session_model_context_policy(
+                policy, agent=self.spec, request=request, provider=provider, targets=targets
+            )
+
+        overflow = self.context_overflow_policy
+        return follow(self.context_policy), None if overflow is None else follow(overflow)
 
     def executable_tool(self, name: str) -> RegisteredTool | None:
         """Resolve an application or runtime-owned executable without merging catalogues."""
@@ -247,6 +282,10 @@ class RegisteredEnvironment:
         default_factory=lambda: f"wbind_{uuid4().hex}",
         compare=False,
     )
+    # Made for each bind, and stored with its copy-back. A static environment keeps its
+    # generation in every turn, so that can't say whose copy-back a record is about. A
+    # recovery's bind takes over the one whose copy-back it owes.
+    bind_id: str | None = field(default=None, compare=False)
     workspace_mutation_fence: WorkspaceMutationProcessFence = field(
         default_factory=WorkspaceMutationProcessFence,
         compare=False,
@@ -268,6 +307,9 @@ class ToolCallRequest:
     # while the arguments quote the marker, so a copy that drops them drops it.
     # It is evidence about the arguments, not part of the call's identity.
     literal_redaction_marker: bool = field(default=False, compare=False)
+    # The runs a person approved with this call (``Tool.planned_runs``). Like the marker, it is
+    # not part of the call's identity.
+    planned_runs: tuple[PendingPlannedToolRun, ...] = field(default=(), compare=False)
     argument_presence: dict[str, Any] = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
@@ -376,6 +418,9 @@ def copy_tool_call_request(
         ),
         literal_redaction_marker=value.literal_redaction_marker
         and (arguments is None or arguments == value.arguments),
+        planned_runs=(
+            value.planned_runs if arguments is None or arguments == value.arguments else ()
+        ),
     )
 
 
@@ -408,3 +453,4 @@ class ToolRoundPolicyPlan:
     # point so it includes earlier same-round source labels. Tool execution and pause/resume reuse
     # the exact set the policy gated the call with, instead of rescanning or a pre-round snapshot.
     active_taint_labels: Mapping[str, frozenset[str]] = field(default_factory=dict)
+    failure: Exception | None = None

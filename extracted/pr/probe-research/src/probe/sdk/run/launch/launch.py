@@ -319,7 +319,7 @@ def _allowlist() -> frozenset[str]:
 def _detect_container(root: str = "/") -> dict[str, Any] | None:
     """Container context, provenance-tagged. Image identity is PROVENANCE, not
     correctness (design doc D1 / the 2026-07-29 begin-state-bytes decision)."""
-    from probe.foundation.identity import read_environment
+    from probe.foundation.identity import read_environment, read_pod
 
     signal = read_environment(root=root).container_signal
     via = str(signal) if signal is not None else None
@@ -329,8 +329,9 @@ def _detect_container(root: str = "/") -> dict[str, Any] | None:
     image = os.environ.get("PROBE_CONTAINER_IMAGE") or os.environ.get("IMAGE")
     if image:
         info["image"] = image
-    if via == "kubernetes" and os.environ.get("HOSTNAME"):
-        info["pod"] = os.environ["HOSTNAME"]
+    pod = read_pod(root=root)
+    if pod is not None and pod.name:
+        info["pod"] = pod.name
     return info
 
 

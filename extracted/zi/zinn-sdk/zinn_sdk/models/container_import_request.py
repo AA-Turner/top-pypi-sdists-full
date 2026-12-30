@@ -21,6 +21,8 @@ class ContainerImportRequest:
         token (str):
         project_id (str):
         plan (ContainerImportRequestPlan):
+        device_id (str | Unset): The random id our dashboard keeps in this browser. Only a free app uses it, to keep the
+            free plan at one app per person; stored as a keyed hash. Leave it out elsewhere.
         location (str | Unset): A `code` of `listContainers`' `locations`; Nuremberg (`nbg1`) without it.
         name (str | Unset): The app name; empty takes the project's own name.
         git_url (str | Unset): Overrides the repository the platform names (required for Heroku).
@@ -31,6 +33,7 @@ class ContainerImportRequest:
     token: str
     project_id: str
     plan: ContainerImportRequestPlan
+    device_id: str | Unset = UNSET
     location: str | Unset = UNSET
     name: str | Unset = UNSET
     git_url: str | Unset = UNSET
@@ -45,6 +48,8 @@ class ContainerImportRequest:
         project_id = self.project_id
 
         plan = self.plan.value
+
+        device_id = self.device_id
 
         location = self.location
 
@@ -64,6 +69,8 @@ class ContainerImportRequest:
                 "plan": plan,
             }
         )
+        if device_id is not UNSET:
+            field_dict["device_id"] = device_id
         if location is not UNSET:
             field_dict["location"] = location
         if name is not UNSET:
@@ -86,6 +93,8 @@ class ContainerImportRequest:
 
         plan = ContainerImportRequestPlan(d.pop("plan"))
 
+        device_id = d.pop("device_id", UNSET)
+
         location = d.pop("location", UNSET)
 
         name = d.pop("name", UNSET)
@@ -99,6 +108,7 @@ class ContainerImportRequest:
             token=token,
             project_id=project_id,
             plan=plan,
+            device_id=device_id,
             location=location,
             name=name,
             git_url=git_url,

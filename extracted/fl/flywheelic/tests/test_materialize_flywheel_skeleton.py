@@ -14,6 +14,7 @@ import yaml
 
 from methodology_framework.build_playbook import (
     extract_bindings,
+    extract_test_story_config,
     extract_version,
     find_unreplaced,
     substitute,
@@ -21,6 +22,7 @@ from methodology_framework.build_playbook import (
 from methodology_framework.flywheel_skeleton import (
     MANIFEST_PATH,
     SKELETON_INVENTORY,
+    STORY_PR_SUITE_PATH,
     TEMPLATE_MAP,
     WRAPPER_DESTINATIONS,
     classify_seed_once_path,
@@ -69,6 +71,43 @@ def materialized_repo(tmp_path: Path) -> Path:
 
 FLEET_AGENT_IDENTITIES = ["devin-ai-integration\\[bot\\]", "flywheel-loop\\[bot\\]"]
 BINDINGS_REL = ".flywheel/playbook-bindings.yml"
+
+
+def test_suite_lane_pin_is_added_and_removed_on_rematerialization(
+    materialized_repo: Path,
+) -> None:
+    path = materialized_repo / STORY_PR_SUITE_PATH
+    bindings = materialized_repo / BINDINGS_REL
+    defaults = yaml.safe_load(bindings.read_text(encoding="utf-8"))
+    assert "TEST_STORY_MODE" not in defaults
+    assert "runway" not in yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]
+
+    pin = "example/runway/.github/workflows/standin_runway_suite_lane.yml@v1.2.3"
+    run_mode = {**defaults, "TEST_STORY_MODE": "run", "TEST_FOLDER": "tests/scenarios"}
+    bindings.write_text(yaml.safe_dump({**run_mode, "RUNWAY_SUITE_LANE": pin}), encoding="utf-8")
+    materialize(repo_root=materialized_repo, **SAMPLE_ARGS)
+    rendered = yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert rendered["jobs"]["runway"]["uses"] == pin
+    assert (
+        STORY_PR_SUITE_PATH
+        in json.loads((materialized_repo / MANIFEST_PATH).read_text(encoding="utf-8"))["files"]
+    )
+
+    bindings.write_text(yaml.safe_dump(run_mode), encoding="utf-8")
+    materialize(repo_root=materialized_repo, **SAMPLE_ARGS)
+    rendered = yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert set(rendered["jobs"]) == {"select", "result"}
+    assert yaml.safe_load(bindings.read_text(encoding="utf-8")) == run_mode
+
+
+def test_materialize_rejects_nonliteral_lane_before_writing(tmp_path: Path) -> None:
+    bindings = tmp_path / BINDINGS_REL
+    bindings.parent.mkdir()
+    pin = "example/runway/.github/workflows/suite.yml@${{foo}}"
+    bindings.write_text(yaml.safe_dump({"RUNWAY_SUITE_LANE": pin}), encoding="utf-8")
+    with pytest.raises(ValueError, match="RUNWAY_SUITE_LANE must be a literal"):
+        materialize(repo_root=tmp_path, **SAMPLE_ARGS)
+    assert not (tmp_path / ".github").exists()
 
 
 def _tree_bytes(root: Path) -> dict[str, bytes]:
@@ -1093,6 +1132,28 @@ class TestBindingsMerge:
         ]
         assert parsed["ACU_BUDGET_DEFAULT"] == 18
         assert parsed["AGENT_COMMIT_IDENTITIES"] == ["my-bot\\[bot\\]"]
+
+    @pytest.mark.parametrize("mode", [None, "off", "rules", "run"])
+    def test_test_story_keys_survive_rematerialization(
+        self, materialized_repo: Path, mode: str | None
+    ) -> None:
+        values = {
+            "TEST_FOLDER": "specs/features",
+            "RUNWAY_SUITE_LANE": "owner/repo/.github/workflows/test-suite.yml@v1.2.3",
+        }
+        if mode is not None:
+            values["TEST_STORY_MODE"] = mode
+        before = self._bindings(materialized_repo)
+        assert {"TEST_STORY_MODE", "TEST_FOLDER", "RUNWAY_SUITE_LANE"}.isdisjoint(before)
+        self._write_bindings(materialized_repo, yaml.safe_dump({**before, **values}))
+
+        materialize(repo_root=materialized_repo, allow_rollback=False, **SAMPLE_ARGS)
+
+        after = self._bindings(materialized_repo)
+        assert after == {**before, **values}
+        config = (materialized_repo / BINDINGS_REL).read_text(encoding="utf-8")
+        settings = extract_test_story_config(config)
+        assert settings.mode == (mode or "off")
 
     def test_playbook_bindings_block_is_replaced_whole(self, tmp_path: Path) -> None:
         self._write_bindings(

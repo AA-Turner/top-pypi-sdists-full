@@ -23,6 +23,7 @@ CreatableAssetType = typing.Union[
         "design",
         "animation",
         "layout",
+        "grid",
     ],
     typing.Any,
 ]

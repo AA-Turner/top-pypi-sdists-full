@@ -91,7 +91,8 @@ def sync_detailed(
     """List the organization's API keys.
 
      Lists the non-revoked API keys the caller can manage. Only key **metadata** is returned — never the
-    secret or its hash. Requires `apikeys.manage`.
+    secret or its hash. Requires `apikeys.manage`. A signed-in person who holds it can also list the
+    keys of an account that is suspended or has an overdue payment, in order to revoke them.
 
     Args:
         cursor (str | Unset):
@@ -130,7 +131,8 @@ def sync(
     """List the organization's API keys.
 
      Lists the non-revoked API keys the caller can manage. Only key **metadata** is returned — never the
-    secret or its hash. Requires `apikeys.manage`.
+    secret or its hash. Requires `apikeys.manage`. A signed-in person who holds it can also list the
+    keys of an account that is suspended or has an overdue payment, in order to revoke them.
 
     Args:
         cursor (str | Unset):
@@ -164,7 +166,8 @@ async def asyncio_detailed(
     """List the organization's API keys.
 
      Lists the non-revoked API keys the caller can manage. Only key **metadata** is returned — never the
-    secret or its hash. Requires `apikeys.manage`.
+    secret or its hash. Requires `apikeys.manage`. A signed-in person who holds it can also list the
+    keys of an account that is suspended or has an overdue payment, in order to revoke them.
 
     Args:
         cursor (str | Unset):
@@ -201,7 +204,8 @@ async def asyncio(
     """List the organization's API keys.
 
      Lists the non-revoked API keys the caller can manage. Only key **metadata** is returned — never the
-    secret or its hash. Requires `apikeys.manage`.
+    secret or its hash. Requires `apikeys.manage`. A signed-in person who holds it can also list the
+    keys of an account that is suspended or has an overdue payment, in order to revoke them.
 
     Args:
         cursor (str | Unset):

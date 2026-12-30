@@ -12,7 +12,7 @@ class CreateSemanticViewRequest(DaraModel):
         schema_name: str = None,
         view_name: str = None,
     ):
-        # The ID of the ADB cluster.
+        # The AnalyticDB for MySQL cluster ID.
         # 
         # This parameter is required.
         self.dbcluster_id = dbcluster_id
@@ -20,7 +20,7 @@ class CreateSemanticViewRequest(DaraModel):
         # 
         # This parameter is required.
         self.definition = definition
-        # The name of the schema.
+        # The schema name.
         # 
         # This parameter is required.
         self.schema_name = schema_name

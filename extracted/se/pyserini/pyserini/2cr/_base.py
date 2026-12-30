@@ -15,14 +15,27 @@
 #
 
 import importlib.resources
+import os
+import time
+from datetime import UTC, datetime
 from decimal import Decimal
 from enum import Enum
+from shlex import quote
 
+import yaml
 from pyserini.util import run_command
 
 fail_str = '\033[91m[FAIL]\033[0m'
 ok_str = '[OK]'
 okish_str = '\033[94m[OKish]\033[0m'
+
+
+RETRIEVAL_DEFAULTS = {
+    'dense_threads': 16,
+    'dense_batch_size': 512,
+    'sparse_threads': 16,
+    'sparse_batch_size': 128,
+}
 
 
 # Shared policy on the 0–1 scale, matching Anserini's absent-tolerance path.
@@ -70,25 +83,44 @@ def read_file(filename):
         return f.read()
 
 
+def get_condition_names(yaml_filename):
+    """Return runnable condition names from a packaged YAML resource."""
+    config = yaml.safe_load(read_file(yaml_filename))
+    return [condition['name'] for condition in config['conditions']]
+
+
 def format_run_command(raw):
+    # Format hybrid commands differently.
+    if 'pyserini.search.hybrid' in raw:
+        return raw.replace('dense', '\\\n  dense ') \
+                .replace('--encoder', '\\\n         --encoder') \
+                .replace('sparse', '\\\n  sparse') \
+                .replace('fusion', '\\\n  fusion') \
+                .replace('run --', '\\\n  run    --') \
+                .replace('--output ', '\\\n         --output ')
+
     options = (
-        '--threads ',
-        '--topics ',
-        '--topics-format ',
-        '--index ',
-        '--onnx-encoder ',
-        '--encoder-class ',
-        '--encoder ',
+        '--bm25',
+        '--encoded-corpus ',
         '--encoded-queries ',
-        '--query-prefix ',
-        '--output ',
-        '--output-format ',
+        '--encoder ',
+        '--encoder-class ',
         '--hits ',
+        '--impact',
+        '--index ',
         '--lang ',
         '--language ',
+        '--method ',
+        '--onnx-encoder ',
+        '--output ',
+        '--output-format ',
+        '--pretokenized',
+        '--query-prefix ',
         '--runs ',
         '--runtag ',
-        '--method '
+        '--threads ',
+        '--topics ',
+        '--topics-format '
     )
     for option in options:
         raw = raw.replace(option, '\\\n  ' + option)
@@ -100,71 +132,85 @@ def format_eval_command(raw):
         .replace(raw.split()[-1], f'\\\n  {raw.split()[-1]}')
 
 
-def run_eval_and_return_metric(metric, eval_key, defs, runfile, display_command=False):
-    eval_cmd = f'python -m pyserini.eval.trec_eval {defs} {eval_key} {runfile}'
+def get_eval_command(topic_set, metric, runfile):
+    evaluator = topic_set.get('evaluator', 'pyserini.eval.trec_eval')
 
-    if display_command:
-        print(f'\n```bash\n{eval_cmd}\n```\n')
+    if evaluator == 'pyserini.eval.trec_eval':
+        return f'python -m {evaluator} {topic_set["metric_definitions"][metric]} {topic_set["eval_key"]} {quote(runfile)}'
 
-    result = run_command(eval_cmd)
-    eval_stdout = result.stdout
+    if evaluator == 'pyserini.eval.evaluate_dpr_retrieval':
+        return (f'python -m {evaluator} --retrieval {quote(runfile)} '
+                f'{topic_set["metric_definitions"][metric]}')
 
-    for line in eval_stdout.split('\n'):
+    raise ValueError(f'Unknown evaluator: {evaluator}')
+
+
+def run_eval_command(eval_cmd):
+    """Run an evaluation command and return the aggregate score on the 0–1 scale."""
+    for line in run_command(eval_cmd).stdout.split('\n'):
         parts = line.split('\t')
         if len(parts) == 3 and parts[1] == 'all':
             return round(float(parts[2]), 4)
+        if len(parts) == 2 and parts[1].startswith('accuracy: '):
+            return round(float(parts[1].removeprefix('accuracy: ')), 4)
 
     return 0.0
 
 
-def run_dpr_retrieval_eval_and_return_metric(defs, json_file):
-    """Generate dpr retrieval evaluation scores
+def run_conditions(collection, get_run_command, *, condition, directory='',
+                   dry_run=False, print_commands=False, get_eval_command=get_eval_command):
+    """Run the named condition, or all conditions when condition is None, and display per-topic scores.
 
-    Args:
-        defs: topk definitions (e.g., '--topk 5 20')
-        json_file: dpr retrieval json file
-
-    Returns:
-        topk: a dictionary of topk scores (e.g., {"Top5": <score>})
+    get_eval_command(topic_set, metric, runfile) returns the command that evaluates one metric; the
+    command must report a trec_eval aggregate line or DPR retrieval accuracy.
     """
-    eval_cmd = f'python -m pyserini.eval.evaluate_dpr_retrieval --retrieval {json_file} {defs} '
-    result = run_command(eval_cmd)
-    eval_stdout = result.stdout
-    topk = {}
-    for line in eval_stdout.split('\n'):
-        parts = line.split('\t')
-        if len(parts) == 2 and 'accuracy' in parts[1]:
-            topk.update({parts[0]:round(float(parts[1][10:])*100, 4)})
-    return topk
+    start = time.time()
 
+    yaml_data = yaml.safe_load(read_file(f'{collection}.yaml'))
+    for entry in yaml_data['conditions']:
+        if condition is not None and entry['name'] != condition:
+            continue
 
-def convert_trec_run_to_dpr_retrieval_json(topics,index,runfile,output):
-    """Convert trec runfile to dpr retrieval json file
+        name = entry['name']
+        display = entry['display']
+        print(f'# Running condition "{name}": {display}\n')
+        for topic_set in entry['topics']:
+            print(f'  - {topic_set["display"]}\n')
 
-    Args:
-        topics: topics field
-        index: index field
-        runfile: input runfile
-        output: output jsonfile
+            runfile, cmd = get_run_command(collection, entry, topic_set, directory)
 
-    Returns:
-        exit status: exit status
-    """
-    cmd = f'python -m pyserini.eval.convert_trec_run_to_dpr_retrieval_run --topics {topics} --index {index} --input {runfile} --output {output}'
-    return run_command(cmd, capture_output=False).returncode
+            if not os.path.exists(runfile) and not dry_run:
+                os.makedirs(os.path.dirname(runfile) or '.', exist_ok=True)
+                run_command(cmd, capture_output=False, check=True)
 
+            eval_commands = []
+            for expected in topic_set['scores']:
+                for metric, expected_value in expected.items():
+                    expected_score = float(expected_value)
+                    eval_cmd = get_eval_command(topic_set, metric, runfile)
+                    if dry_run:
+                        print(f'    {metric:7}: {expected_score:.4f}')
+                    elif os.path.exists(runfile):
+                        score = run_eval_command(eval_cmd)
+                        status = compare_reproduction_score(score, expected_score)
+                        result_str = format_reproduction_status(status, expected_score)
+                        print(f'    {metric:7}: {score:.4f} {result_str}')
+                    else:
+                        continue
 
-def run_fusion(run_ls, output, k):
-    """run fusion command and return status code
+                    eval_commands.append(eval_cmd)
 
-    Args:
-        run_ls: a list of runfile paths
-        output: output path
-        k: topk value
+            if print_commands:
+                commands = format_run_command(cmd)
+                if eval_commands:
+                    commands += '\n\n' + '\n'.join(eval_commands)
+                print(f'\n```bash\n{commands}\n```')
+            print()
 
-    Returns:
-        status code: status code
-    """
-    run_files = ' '.join(run_ls)
-    cmd = f'python -m pyserini.fusion --runs {run_files} --output {output} --k {k}'
-    return run_command(cmd, capture_output=False).returncode
+    end = time.time()
+    start_str = datetime.fromtimestamp(start, tz=UTC).strftime('%Y-%m-%d %H:%M:%S')
+    end_str = datetime.fromtimestamp(end, tz=UTC).strftime('%Y-%m-%d %H:%M:%S')
+
+    print(f'Start time: {start_str}')
+    print(f'End time: {end_str}')
+    print(f'Total elapsed time: {end - start:.0f}s ~{(end - start)/3600:.1f}hr')

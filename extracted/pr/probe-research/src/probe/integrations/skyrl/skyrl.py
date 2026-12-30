@@ -13,6 +13,7 @@ from skyrl.train.utils.tracking import Tracking
 from skyrl.train.utils.utils import Timer
 
 from probe.foundation.safe_warn import safe_warn as _diagnostics
+from probe.generated.samples import TokenCount
 from probe.sdk.catalog.environments import RunEnvironments, count_tasks
 from probe.sdk.catalog.vocab import Provider
 from probe.sdk.run.samples.rollout import make_decode
@@ -167,7 +168,8 @@ class ProbeExp(BasePPOExp):
         self.guard.call("phases", phases.install_phase_timer, Timer)
         self.guard.call("base model", record_base_model, run, cfg)
         training = build_training_plan(getattr(cfg.trainer.algorithm, "policy_loss_type", None))
-        plan: dict[str, Any] = {"producers": [PRODUCER], "training": training, "unsupported": UNSUPPORTED}
+        plan: dict[str, Any] = {"producers": [PRODUCER], "training": training, "unsupported": UNSUPPORTED,
+                                "token_count": TokenCount.GENERATED}
         if cfg.trainer.fully_async.enabled:
             plan["max_staleness"] = int(cfg.trainer.fully_async.max_staleness_steps)
         samples.plan(**plan)

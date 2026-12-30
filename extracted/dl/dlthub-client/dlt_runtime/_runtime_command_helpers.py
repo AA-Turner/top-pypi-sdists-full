@@ -5,23 +5,13 @@ Pure helpers (no service deps) and service-dependent loaders (no display).
 
 # Python internals
 import json
-from datetime import datetime, timedelta, timezone
+from collections.abc import Callable, Collection, Mapping, Sequence
+from datetime import UTC, datetime, timedelta
 from functools import wraps
 from inspect import signature
 from io import BytesIO
 from pathlib import Path
-from typing import (
-    Any,
-    Callable,
-    Collection,
-    Literal,
-    Mapping,
-    NoReturn,
-    Optional,
-    Sequence,
-    Union,
-    cast,
-)
+from typing import Any, Literal, NoReturn, cast
 from uuid import UUID
 
 # Current package
@@ -48,6 +38,7 @@ from dlt_runtime.runtime import AuthenticationMethod, CliSession, PrincipalKind
 from dlt_runtime.strings import (
     CONNECTED_ORG_NOT_ACCESSIBLE,
     JOB_SELECTOR_NOT_FOUND,
+    NO_JOBS_TO_DEPLOY,
     NOT_CONNECTED_TO_WORKSPACE,
     NOT_CONNECTED_TO_WORKSPACE_IN_ENVIRONMENT,
     ORG_ID_CONFLICTS_WITH_CONNECTED_ORG,
@@ -128,7 +119,7 @@ from dlthub_sdk import (
 from dlthub_sdk.errors import NotFound as SdkNotFound
 
 
-def _run_id_from_ref(ref: str, run_number: Optional[int] = None) -> Optional[UUID]:
+def _run_id_from_ref(ref: str, run_number: int | None = None) -> UUID | None:
     """Return the job run ID in `ref`, or None. Raises when `run_number` is also
     given."""
     try:
@@ -148,7 +139,7 @@ def _run_id_from_ref(ref: str, run_number: Optional[int] = None) -> Optional[UUI
 
 def _resolve_workspace_by_id(
     caller_info: CallerInfo, workspace: str
-) -> Optional[WorkspaceInfo]:
+) -> WorkspaceInfo | None:
     """Return the workspace of the caller, with any role, whose ID is `workspace`.
 
     Returns `None` when `workspace` is a name. Raises for a UUID that matches none of
@@ -210,7 +201,7 @@ def _validate_connected_org_id(caller_info: CallerInfo, connected_org_id: str) -
 
 
 def _check_org_arg_matches_connected(
-    caller_info: CallerInfo, connected_org_id: Optional[str], org_id: str
+    caller_info: CallerInfo, connected_org_id: str | None, org_id: str
 ) -> None:
     """Raise if `--org-id` differs from the connected organization in `config.toml`."""
     if not connected_org_id or connected_org_id == org_id:
@@ -227,9 +218,9 @@ def _check_org_arg_matches_connected(
 
 def _resolve_effective_org_id(
     caller_info: CallerInfo,
-    connected_org_id: Optional[str],
-    org_id: Optional[str],
-) -> Optional[str]:
+    connected_org_id: str | None,
+    org_id: str | None,
+) -> str | None:
     """Settle the organization of a `connect`: validate it and apply the precedence.
 
     The connected organization in `config.toml` comes first, then `--org-id`, then
@@ -275,8 +266,8 @@ def _raise_cross_org(
 
 def _org_id_to_persist(
     caller_info: CallerInfo,
-    resolved_ws: Optional[WorkspaceInfo],
-    effective_org_id: Optional[str],
+    resolved_ws: WorkspaceInfo | None,
+    effective_org_id: str | None,
 ) -> str:
     """Pick the organization ID that `write_connection` stores, write-once."""
     # the organization of the workspace, else the effective one, else the first active
@@ -304,7 +295,7 @@ def _get_other_environment_workspace_ids(caller_info: CallerInfo) -> dict[str, s
     return owners
 
 
-def _get_other_environment_of_name(name: str) -> Optional[str]:
+def _get_other_environment_of_name(name: str) -> str | None:
     """Return the other environment whose remote workspace dlt names `name`."""
     return next(
         (
@@ -317,8 +308,8 @@ def _get_other_environment_of_name(name: str) -> Optional[str]:
 
 
 def _get_workspace_named(
-    caller_info: CallerInfo, name: str, organization_id: Optional[str]
-) -> Optional[WorkspaceInfo]:
+    caller_info: CallerInfo, name: str, organization_id: str | None
+) -> WorkspaceInfo | None:
     """Return the workspace of the caller named `name`, in `organization_id` when given.
     A workspace that the caller owns comes first."""
     named = [
@@ -333,9 +324,9 @@ def _get_workspace_named(
 
 def _get_connect_choices(
     caller_info: CallerInfo,
-    organization_id: Optional[str],
+    organization_id: str | None,
     other_environment_ids: Collection[str],
-    name: Optional[str] = None,
+    name: str | None = None,
 ) -> ConnectChoices:
     """Return the choices of a connect, in `organization_id` when given.
 
@@ -363,7 +354,7 @@ def _get_connect_choices(
 def _group_workspaces_by_org(
     caller_info: CallerInfo,
     choices: ConnectChoices,
-    workspace_name: Optional[str] = None,
+    workspace_name: str | None = None,
 ) -> list[OrganizationGroup]:
     """Build the picker groups, one for each active organization with a workspace or a
     create row in `choices`.
@@ -389,7 +380,7 @@ def _group_workspaces_by_org(
         for ws in named:
             ws_choices.append(WorkspaceChoice(id=next_id, workspace=ws))
             next_id += 1
-        create_id: Optional[int] = None
+        create_id: int | None = None
         if org_id in create_in:
             create_id = next_id
             next_id += 1
@@ -410,7 +401,7 @@ def _group_workspaces_by_org(
 
 def _get_workspace_name(
     workspaces: list[WorkspaceInfo], workspace_id: str
-) -> Optional[str]:
+) -> str | None:
     """Look up the workspace name for the currently connected workspace."""
     for ws in workspaces:
         if ws["id"] == workspace_id:
@@ -420,7 +411,7 @@ def _get_workspace_name(
 
 def _get_workspace_org_name(
     workspaces: list[WorkspaceInfo], workspace_id: str
-) -> Optional[str]:
+) -> str | None:
     """Look up the organization name for the given workspace."""
     for ws in workspaces:
         if ws["id"] == workspace_id:
@@ -451,7 +442,7 @@ def _ensure_profile_warning(required_profile: str) -> bool:
                 )
             return False
         return True
-    except Exception:
+    except Exception:  # noqa: BLE001 -- any lookup failure counts as no profile
         # a missing profile is not an error
         return False
 
@@ -463,7 +454,7 @@ def _job_to_api_item(job: Any) -> Mapping[str, Any]:
 
 
 def _generate_local_manifest(
-    name_or_path: Optional[str] = None, use_all: bool = True
+    name_or_path: str | None = None, use_all: bool = True
 ) -> tuple[TJobsDeploymentManifest, str, list[Mapping[str, Any]], list[str]]:
     """Generate the deployment manifest of the active environment from a module or a
     file. The default is the deployment module of the environment."""
@@ -527,7 +518,7 @@ def _resolve_job_ref_from_server(
             return str(resolve_job_ref(name_or_ref, local_refs))
         except (InvalidJobRef, JobRefNotFound, AmbiguousJobRef):
             pass
-    except Exception:
+    except Exception:  # noqa: BLE001, S110 -- any local manifest failure falls back to the server
         # No local manifest — fall back to the server.
         pass
 
@@ -563,7 +554,7 @@ def _resolve_trigger_selectors(
         if jobs is None:
             try:
                 jobs = _fetch_jobs(workspace)
-            except Exception:
+            except Exception:  # noqa: BLE001 -- a failed listing resolves against no jobs
                 jobs = []
 
         job_refs = [TJobRef(job.job_ref) for job in jobs]
@@ -578,7 +569,7 @@ def _resolve_trigger_selectors(
 
 
 def requires_auth(
-    _func: Optional[Callable[..., Any]] = None, *, auto_login: bool = True
+    _func: Callable[..., Any] | None = None, *, auto_login: bool = True
 ) -> Callable[..., Any]:
     """Inject an authenticated `session`, and log in when there is no token, unless an
     API key is configured."""
@@ -589,7 +580,7 @@ def requires_auth(
     def decorator(func: Callable[..., Any]) -> Callable[..., Any]:
         @wraps(func)
         def wrapper(*args: Any, **kwargs: Any) -> Any:
-            session: Optional[CliSession] = kwargs.pop("session", None)
+            session: CliSession | None = kwargs.pop("session", None)
             if session is None:
                 session = CliSession(run_context=active())
             # an API key has no JWT, and `principal_kind()` refuses an unknown prefix
@@ -636,7 +627,7 @@ def _get_not_connected_message() -> str:
 
 
 def requires_workspace(
-    _func: Optional[Callable[..., Any]] = None,
+    _func: Callable[..., Any] | None = None,
     *,
     auto_connect: bool = True,
 ) -> Callable[..., Any]:
@@ -653,7 +644,7 @@ def requires_workspace(
 
         @wraps(func)
         def wrapper(*args: Any, **kwargs: Any) -> Any:
-            session: Optional[CliSession] = kwargs.get("session")
+            session: CliSession | None = kwargs.get("session")
             assert session is not None, (
                 "@requires_workspace must be stacked under @requires_auth"
             )
@@ -698,7 +689,7 @@ def requires_workspace(
 
 def _get_latest_run(
     workspace: Workspace[Sync],
-    job_ref: Optional[str] = None,
+    job_ref: str | None = None,
 ) -> JobRun[Sync]:
     """Get the latest run for a job, or for the workspace if no job is given."""
     with handle_client_exceptions():
@@ -986,19 +977,19 @@ def _is_recently_finished_terminal(finished_at: datetime | None) -> bool:
     """Return True when a terminal run ended within RECENTLY_FINISHED_LOG_WINDOW."""
     if finished_at is None:
         return False
-    return datetime.now(timezone.utc) - finished_at < RECENTLY_FINISHED_LOG_WINDOW
+    return datetime.now(UTC) - finished_at < RECENTLY_FINISHED_LOG_WINDOW
 
 
 def _fetch_workspace_variables(
     workspace: Workspace[Sync],
     *,
-    profile: Optional[str] = None,
+    profile: str | None = None,
     workspace_only: bool = False,
 ) -> tuple[VariableScope, ...]:
     """Every scope unless a selector narrows it to one."""
     # The SDK takes one selector: KEEP for every scope, None for the
     # workspace-level one, a name for that profile.
-    wanted: Union[str, None, Keep] = KEEP
+    wanted: str | None | Keep = KEEP
     if workspace_only:
         wanted = WORKSPACE_PROFILE
     elif profile is not None:
@@ -1010,10 +1001,10 @@ def _fetch_workspace_variables(
 def _change_workspace_variables(
     workspace: Workspace[Sync],
     *,
-    profile: Optional[str],
-    plain: Optional[dict[str, str]] = None,
-    secrets: Optional[dict[str, str]] = None,
-    deletes: Optional[list[str]] = None,
+    profile: str | None,
+    plain: dict[str, str] | None = None,
+    secrets: dict[str, str] | None = None,
+    deletes: list[str] | None = None,
 ) -> tuple[VariableChange, ...]:
     """One atomic batch against a single scope; ``profile=None`` is workspace-wide."""
     with handle_client_exceptions("Failed to change variables"):
@@ -1032,10 +1023,10 @@ def _should_hide_log_line(log: LogLine) -> bool:
 
 def _fetch_workspaces(
     session: CliSession,
-) -> tuple[list[Any], Optional[str]]:
+) -> tuple[list[Any], str | None]:
     """Return (workspaces, current_workspace_id) for display."""
     try:
-        current_ws_id: Optional[str] = session.workspace_id
+        current_ws_id: str | None = session.workspace_id
     except (RuntimeOperationNotAuthorized, WorkspaceRunContextNotAvailable):
         current_ws_id = None
     return session.fetch_caller_info()["workspaces"], current_ws_id
@@ -1045,7 +1036,7 @@ def _fetch_job_run_info(
     workspace: Workspace[Sync],
     *,
     job_path_or_name: str,
-    run_number: Optional[int] = None,
+    run_number: int | None = None,
 ) -> JobRun[Sync]:
     """Resolve and fetch a single run."""
     run_id = _run_id_from_ref(job_path_or_name, run_number)
@@ -1064,7 +1055,7 @@ def _fetch_job_run_info(
 
 def _fetch_runs(
     workspace: Workspace[Sync],
-    job_path_or_name: Optional[str] = None,
+    job_path_or_name: str | None = None,
     *,
     running_only: bool = False,
 ) -> list[JobRun[Sync]]:
@@ -1094,7 +1085,7 @@ def _fetch_deployments(
 
 def _fetch_deployment_info(
     workspace: Workspace[Sync],
-    deployment_version_no: Optional[int] = None,
+    deployment_version_no: int | None = None,
 ) -> Deployment[Sync]:
     """Fetch a single deployment (latest or by version). Returns deployment model."""
     with handle_client_exceptions():
@@ -1114,7 +1105,7 @@ def _fetch_configurations(
 
 def _fetch_configuration_info(
     workspace: Workspace[Sync],
-    configuration_version_no: Optional[int] = None,
+    configuration_version_no: int | None = None,
 ) -> Configuration[Sync]:
     """Fetch a single configuration (latest or by version). Returns configuration model."""
     with handle_client_exceptions():
@@ -1224,6 +1215,9 @@ def _do_deploy_manifest(
     workspace: Workspace[Sync],
 ) -> DeployReport[Sync]:
     """Reconcile the jobs of the workspace against the deployment manifest."""
+    if not api_jobs:
+        # the runtime would take it and archive every job of the module
+        raise CliCommandInnerException(cmd="deploy", msg=NO_JOBS_TO_DEPLOY)
     with handle_client_exceptions("Failed to deploy manifest"):
         return workspace.jobs.deploy_manifest(
             {"engine_version": MANIFEST_ENGINE_VERSION, "jobs": api_jobs},

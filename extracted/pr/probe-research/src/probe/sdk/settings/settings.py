@@ -4,6 +4,8 @@ Precedence (highest first): explicit argument -> environment -> config file.
 
 Env vars:
   PROBE_BASE_URL      e.g. https://api.prbe.ai
+  PROBE_CA_BUNDLE     your own server's CA (a PEM file's path), trusted for that server alone, added to the
+                      public ones (`foundation/tls/server_ca.py`); saved at sign-in as `ca_bundle`
   PROBE_TOKEN         a user API token (probe_pat_...) for /v1
   PROBE_RUN_TOKEN     a run's own token (probe_run_..., forwarded over ssh): used only when
                       PROBE_TOKEN is unset, and only if it is a per-run token
@@ -55,6 +57,7 @@ Named contexts, kubectl-style: one machine, several endpoints or tenants::
       "contexts": {
         "default": {
           "base_url": "...", "token": "...", "mcp_token": "...",
+          "ca_bundle": {"certificates": "<PEM>", "base_url": "<the server they are for>"},
           "workspace": {"id": "<uuid>", "project": "<uuid-or-slug>",
                         "limit": true, "team_items": "show", "name": "...", "slug": "..."}
         }
@@ -83,7 +86,7 @@ import os
 import stat
 import tempfile
 import time
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Callable
@@ -100,7 +103,6 @@ from ...foundation.machine_slot import (
     choose_sign_in_place,
     drop_moved_mcp_token,
     get_slot,
-    has_other_machine_key,
     is_machine_marked,
     is_shared_home,
     pick_machine_credentials,
@@ -108,7 +110,12 @@ from ...foundation.machine_slot import (
     update_context,
     write_sign_in,
 )
+from ...foundation.tls.server_ca import note_asked_server, note_named_host
+from .ca_bundle import fit_ca_bundle
 from .credential_choice import choose_api_credential, rank_of
+from .key_home import drop_refused_keys, get_saved_server, is_key_move, leave_keys_behind
+from .key_home import keep_stored_keys_home as keep_stored_keys_home  # callers read it here
+from .read_only_seat import get_seat_mode
 from .workspace_limit import LIMIT_ENV
 
 if TYPE_CHECKING:
@@ -269,14 +276,25 @@ def read_launch_id() -> str | None:
 
 def mcp_url(base_url: str) -> str | None:
     """The MCP for a credential belonging to `base_url`: `PROBE_MCP_URL`, else the hosted MCP
-    paired with that hosted API name (`hosted.get_hosted_mcp_url`), else none (a key must never
-    go to a deployment that did not mint it). Used by the daemon's reader and `probe mcp tools|call`."""
+    paired with that hosted API name (`hosted.get_hosted_mcp_url`), else the one its own server named
+    (`deployment.load_deployment`, no request), else none (a key must never go to a deployment that
+    did not mint it). Used by the daemon's reader and `probe mcp tools|call`."""
     explicit = os.environ.get(MCP_URL_ENV)
     if explicit:
+        note_named_host(explicit, base_url)
         return explicit
     from .hosted import get_hosted_mcp_url
 
-    return get_hosted_mcp_url(base_url)
+    hosted = get_hosted_mcp_url(base_url)
+    if hosted is not None:
+        return hosted
+    from .deployment import load_deployment
+
+    learned = load_deployment(base_url)
+    if learned is None or learned.mcp_url is None:
+        return None
+    note_named_host(learned.mcp_url, base_url)  # its own CA signed both
+    return learned.mcp_url
 
 
 def config_path() -> Path:
@@ -588,14 +606,17 @@ def save_file(data: dict) -> Path:
 def save_context(updates: dict, *, name: str | None = None) -> Path:
     """Merge ``updates`` into one context and persist the whole file.
 
-    Read-modify-write of the *file*, so one context never drops another. A key set to None
-    is removed (clears a credential without its neighbours). A key's own records (`SLOT_FIELDS`) go to this
-    computer's slot when it has one (F1 D22); a new sign-in key goes through `save_machine_sign_in`.
+    Read-modify-write of the *file*, so one context never drops another. A key set to None is removed. A key's own
+    records (`SLOT_FIELDS`) go to this computer's slot when it has one (F1 D22); a new sign-in key goes through
+    `save_machine_sign_in`. A new address leaves the old server's keys behind (`key_home.leave_keys_behind`).
     """
 
     def change(context: dict) -> dict:
-        is_owned = (MACHINES_KEY in context or TOKEN_DEVICE_KEY in context) and any(f in SLOT_FIELDS for f in updates)
-        return update_context(context, get_this_device_id() if is_owned else None, updates)
+        has_owner, base = MACHINES_KEY in context or TOKEN_DEVICE_KEY in context, updates.get(BASE_URL_KEY)
+        changes = updates if not base else leave_keys_behind(
+            context, updates, get_this_device_id() if has_owner else None, name or current_context_name())
+        is_owned = has_owner and any(f in SLOT_FIELDS for f in changes)
+        return fit_ca_bundle(update_context(context, get_this_device_id() if is_owned else None, changes), base)
 
     path, _, is_current = _change_context(name, change)
     if updates.get("token"):
@@ -611,36 +632,32 @@ def save_machine_sign_in(device_id: str | None, key: str, updates: dict, *, name
     key it replaced get it in the same write (`shared_key`): known by its machine mark, or `is_minted_here`. `probe
     login` passes `turn_on_here`, run after the save where Probe was uninstalled here (F1 N-D7) to turn it back on."""
     from .device_identity import device_file
-    from .hosted import is_same_service
     from .shared_key import KeyHandover
 
-    updates = {field: value for field, value in updates.items() if field != TOKEN_KEY}
+    updates, base = {field: value for field, value in updates.items() if field != TOKEN_KEY}, updates.get(BASE_URL_KEY)
     name = name or current_context_name()  # one context from the read to the write
     before = load_raw_context(name, is_strict=True)
     is_shared = bool(device_id) and is_shared_home(device_file(), device_id)
     place = choose_sign_in_place(before, device_id, key, is_shared=is_shared)
+    if place is SignInPlace.ASK and is_key_move(before, base):
+        place = SignInPlace.TOP_LEVEL  # asked about before the approval (`check_move`)
     if place is SignInPlace.ASK:
         from .machine_key import KeyAnswer, fetch_key_answer
 
         # The old key goes only where it was saved for, never to the new sign-in's server.
-        answer = fetch_key_answer(str(before.get(BASE_URL_KEY) or DEFAULT_BASE_URL), str(before[TOKEN_KEY]))
+        answer = fetch_key_answer(get_saved_server(before), str(before[TOKEN_KEY]))
         place = SignInPlace.TOP_LEVEL if answer in (KeyAnswer.OURS, KeyAnswer.DEAD) else SignInPlace.SLOT
 
     def get_owner(context: dict) -> tuple:
         return context.get(TOKEN_KEY), context.get(TOKEN_DEVICE_KEY), get_slot(context, device_id)
 
     def change(context: dict) -> dict:
-        saved_base, base = context.get(BASE_URL_KEY) or DEFAULT_BASE_URL, updates.get(BASE_URL_KEY)
-        if base and has_other_machine_key(context, device_id) and not is_same_service(base, saved_base):
-            from .. import errors  # the shared address would send another computer's key to this server
-
-            raise errors.RosError(f"another computer on this home is signed in to {saved_base} in context {name!r}: "
-                                  f"sign in to {base} in a context of its own (`probe login --context <name>`)")
         chosen = place
         if get_owner(context) != get_owner(before):  # changed meanwhile: decided again, with no asking
             again = choose_sign_in_place(context, device_id, key, is_shared=is_shared)
             chosen = SignInPlace.SLOT if again is SignInPlace.ASK else again
-        return write_sign_in(context, device_id, key, updates, chosen)
+        changes = leave_keys_behind(context, updates, device_id, name, chosen)
+        return fit_ca_bundle(write_sign_in(context, device_id, key, changes, chosen), base)
 
     handover = KeyHandover.prepare(name, device_id, key, updates, is_shared_home=is_shared,
                                    is_minted_here=is_minted_here)
@@ -824,6 +841,9 @@ class Settings:
     #: `X-Probe-Key-Limit` every request sends (`daemon`, `read`), None for the full key. `resolve()` reads
     #: `PROBE_KEY_LIMIT`; the MCP pool and the drain set it themselves (`machine_key.py`).
     key_limit: str | None = None
+    #: Why a self-hosted server's key was left out: these settings aim at us (`key_home`). A request that needs it
+    #: raises this as an AuthError.
+    foreign_key: str | None = None
 
     def get_api_bearer(self) -> str | None:
         """The credential a `/v1` request carries."""
@@ -850,16 +870,18 @@ def resolve(
     context: str | None = None,
     env: Mapping[str, str] | None = None,
     is_strict: bool = False,
+    left_keys: Iterable[str] = (),
 ) -> Settings:
     """Merge explicit args, env, and the config file into one Settings object.
 
     `env`: variables to read instead of this process's (the daemon host answers a session's
     read with that session's key and URL: `probe.daemon.host.reads`). The config file is found as always.
-    `is_strict`: a config that exists but cannot be read raises `ConfigUnreadable` instead of reading as empty."""
+    `is_strict`: a config that exists but cannot be read raises `ConfigUnreadable` instead of reading as empty.
+    `left_keys`: fields of the file read as absent (`key_home`)."""
     from .workspace_limit import Source, resolve_limit
 
     env = os.environ if env is None else env
-    file = load_context(context, is_strict=is_strict)
+    file = {field: value for field, value in load_context(context, is_strict=is_strict).items() if field not in left_keys}
     anchor = file.get(WORKSPACE_KEY) if isinstance(file.get(WORKSPACE_KEY), dict) else {}
     limit = resolve_limit(file, env)
     # A job limited by `PROBE_WORKSPACE_LIMIT` files into that workspace too unless
@@ -892,8 +914,10 @@ def resolve(
     # PROBE_BASE_URL must outrank the context file: hosted MCP pods set it
     # (deploy/mcp/k8s.yaml) to the in-cluster service, and a context outranking it would
     # point production at the wrong API while /healthz stays 200 (tests/test_config_contexts.py).
+    if base_url:
+        note_asked_server(base_url)
     base_url = (base_url or env.get(BASE_URL_ENV) or file.get(BASE_URL_KEY) or DEFAULT_BASE_URL).rstrip("/")
-    return Settings(
+    return drop_refused_keys(Settings(
         base_url=base_url,
         token=token or token_env or file.get(TOKEN_KEY),
         # A team API key (probe_svc_): team-scoped and read-only, it reads as the admin who made it.
@@ -915,7 +939,7 @@ def resolve(
         workspace_source=workspace_source,
         project_source=project_source,
         key_limit=(env.get(KEY_LIMIT_ENV) or "").strip() or None,
-    )
+    ), file)
 
 
 # -- probe.init() behaviour (plan 2.5) ----------------------------------------
@@ -935,50 +959,21 @@ class Mode(StrEnum):
     OFFLINE = "offline"
 
 
-def keep_stored_keys_home(
-    settings: Settings, stored: Mapping, context_name: str | None = None, env: Mapping[str, str] | None = None,
-) -> Settings:
-    """Plan D26: a stored key is only ever sent to the address it was stored for. Where `settings`
-    aim elsewhere (an address from the environment, a registry entry, a pinned op), only the
-    environment's own keys go there: the stored login's that `resolve` may have paired with it are
-    dropped. AuthError when no key is left. The one rule for the drain and the box watcher.
-    `env`: the environment `settings` were resolved from, when not this process's (`resolve`)."""
-    from .. import errors
-    from ..session_marker import SIGN_IN_HINT
-    from .hosted import is_same_service
-
-    env = os.environ if env is None else env
-    stored_base = normalize_endpoint(stored.get("base_url") or DEFAULT_BASE_URL)
-    if is_same_service(stored_base, settings.base_url):
-        return settings
-    if settings.token and settings.token == stored.get("token") and not env.get("PROBE_TOKEN"):
-        settings.token = None
-    if (settings.ingest_token and settings.ingest_token == stored.get("ingest_token")
-            and not env.get("PROBE_INGEST_TOKEN")):
-        settings.ingest_token = None
-    if not (settings.token or settings.ingest_token):
-        raise errors.AuthError(
-            f"the login stored for context {context_name or '<default>'} is {stored_base}'s, never sent to "
-            f"{settings.base_url}; set PROBE_TOKEN for that address ({SIGN_IN_HINT})"
-        )
-    return settings
-
-
-def resolve_mode(explicit: str | None = None) -> Mode:
-    """``probe.init(mode=)``, else ``PROBE_MODE``, else online.
+def resolve_mode(explicit: str | None = None, *, token: str | None = None) -> Mode:
+    """``probe.init(mode=)``, else ``PROBE_MODE``, else online; disabled under a read-only seat (`get_seat_mode`).
+    ``token``: the caller's own key, when it is not the one this process finds.
 
     An unknown value RAISES, not falls back to online: ``PROBE_MODE=disable`` must not quietly go online."""
     raw = explicit if explicit is not None else os.environ.get(MODE_ENV, "")
     value = str(raw).strip().lower() or Mode.ONLINE.value
     try:
-        return Mode(value)
+        mode = Mode(value)
     except ValueError:
         from ..errors import ValidationError
 
         choices = ", ".join(mode.value for mode in Mode)
-        raise ValidationError(
-            f"{MODE_ENV}={raw!r} is not a mode; use one of: {choices}"
-        ) from None
+        raise ValidationError(f"{MODE_ENV}={raw!r} is not a mode; use one of: {choices}") from None
+    return get_seat_mode(mode, token)
 
 
 def init_timeout_seconds() -> float:

@@ -425,11 +425,11 @@ class RunSamples:
         self._guard("commit", self._send, {BatchList.COMMITS: [{"step": step, "consumed_at": at}]})
 
     def plan(self, **fields: Any) -> None:
-        """A change to what the run expects (`PlanIn`): `expected_steps`, `producers`, `reward_max`,
-        `max_staleness`, and the owner's terminal manifest `final_step` + `is_closed` (`closed`
-        works too). `unsupported={field: why}` declares the capture fields (`CaptureField`) this producer's framework
-        cannot give a sample, replacing its earlier map. Only the fields given change. With no `reward_max`, the run's
-        first plan write carries `PROBE_PASS_MARK` as `default_reward_max`, which never replaces a mark (D22)."""
+        """A change to what the run expects (`PlanIn`): `expected_steps`, `producers`, `reward_max`, `max_staleness`,
+        and the owner's last `final_step` + `is_closed` (or `closed`). `unsupported={field: why}` declares the
+        `CaptureField`s this producer's framework cannot give a sample, replacing its earlier map; `token_count` says
+        what its `response_tokens` count. Only fields given change. With no `reward_max`, the run's first plan write
+        carries `PROBE_PASS_MARK` as `default_reward_max`, which never replaces a mark (D22)."""
         if "closed" in fields:
             fields.setdefault("is_closed", fields.pop("closed"))
         unknown = sorted(set(fields) - set(PLAN_FIELDS))
@@ -678,8 +678,7 @@ class RunSamples:
                 "heartbeat_at": _get_now(), "start": start, **fields}
         if step is not None:
             part["seal_step"] = step
-        self._beats.record_start(key, {name: part[name] for name in ("task_key", "scenario")
-                                       if part.get(name) is not None})
+        self._beats.record_start(key, part)
         return part
 
     def _send_ends(self, items: list[tuple[str, str, dict]]) -> int:

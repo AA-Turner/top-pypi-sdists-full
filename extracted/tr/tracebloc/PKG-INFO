@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: tracebloc
-Version: 7.2.1
+Version: 7.2.4
 Summary: Build AI with anyone. On data that can't move. SDK for the tracebloc collaborative AI workspace.
 Author-email: tracebloc <lukas@tracebloc.io>
 License-Expression: MIT
@@ -64,7 +64,7 @@ Requires-Dist: torchmetrics==1.9.0; extra == "training"
 Requires-Dist: timm==1.0.26; extra == "training"
 Requires-Dist: pycox==0.3.0; extra == "training"
 Requires-Dist: pytorch-forecasting==1.6.1; extra == "training"
-Requires-Dist: transformers==5.22.2; extra == "training"
+Requires-Dist: transformers==5.25.0; extra == "training"
 Requires-Dist: peft==0.19.1; extra == "training"
 Requires-Dist: torchao==0.17.0; extra == "training"
 Requires-Dist: scikit-learn==1.9.1; extra == "training"

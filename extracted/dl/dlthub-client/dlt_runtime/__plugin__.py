@@ -1,5 +1,4 @@
 # Python internals
-from typing import Optional, Type
 
 # Current package
 from dlthub_dlt_shim import only_host, plugins, run_context_active
@@ -13,7 +12,7 @@ def is_workspace_active() -> bool:
 
 @plugins.hookimpl(specname="plug_cli")
 @only_host("dlthub")
-def plug_cli_login(host: str) -> Optional[Type[plugins.SupportsCliCommand]]:
+def plug_cli_login(host: str) -> type[plugins.SupportsCliCommand] | None:
     if not is_workspace_active():
         return None
     # Current package
@@ -24,7 +23,7 @@ def plug_cli_login(host: str) -> Optional[Type[plugins.SupportsCliCommand]]:
 
 @plugins.hookimpl(specname="plug_cli")
 @only_host("dlthub")
-def plug_cli_logout(host: str) -> Optional[Type[plugins.SupportsCliCommand]]:
+def plug_cli_logout(host: str) -> type[plugins.SupportsCliCommand] | None:
     if not is_workspace_active():
         return None
     # Current package
@@ -35,7 +34,7 @@ def plug_cli_logout(host: str) -> Optional[Type[plugins.SupportsCliCommand]]:
 
 @plugins.hookimpl(specname="plug_cli")
 @only_host("dlthub")
-def plug_cli_run(host: str) -> Optional[Type[plugins.SupportsCliCommand]]:
+def plug_cli_run(host: str) -> type[plugins.SupportsCliCommand] | None:
     if not is_workspace_active():
         return None
     # Current package
@@ -46,7 +45,7 @@ def plug_cli_run(host: str) -> Optional[Type[plugins.SupportsCliCommand]]:
 
 @plugins.hookimpl(specname="plug_cli")
 @only_host("dlthub")
-def plug_cli_serve(host: str) -> Optional[Type[plugins.SupportsCliCommand]]:
+def plug_cli_serve(host: str) -> type[plugins.SupportsCliCommand] | None:
     if not is_workspace_active():
         return None
     # Current package
@@ -57,7 +56,7 @@ def plug_cli_serve(host: str) -> Optional[Type[plugins.SupportsCliCommand]]:
 
 @plugins.hookimpl(specname="plug_cli")
 @only_host("dlthub")
-def plug_cli_workspace(host: str) -> Optional[Type[plugins.SupportsCliCommand]]:
+def plug_cli_workspace(host: str) -> type[plugins.SupportsCliCommand] | None:
     if not is_workspace_active():
         return None
     # Current package
@@ -68,7 +67,7 @@ def plug_cli_workspace(host: str) -> Optional[Type[plugins.SupportsCliCommand]]:
 
 @plugins.hookimpl(specname="plug_cli")
 @only_host("dlthub")
-def plug_cli_deploy(host: str) -> Optional[Type[plugins.SupportsCliCommand]]:
+def plug_cli_deploy(host: str) -> type[plugins.SupportsCliCommand] | None:
     if not is_workspace_active():
         return None
     # Current package
@@ -79,7 +78,7 @@ def plug_cli_deploy(host: str) -> Optional[Type[plugins.SupportsCliCommand]]:
 
 @plugins.hookimpl(specname="plug_cli")
 @only_host("dlthub")
-def plug_cli_show(host: str) -> Optional[Type[plugins.SupportsCliCommand]]:
+def plug_cli_show(host: str) -> type[plugins.SupportsCliCommand] | None:
     if not is_workspace_active():
         return None
     # Current package
@@ -90,7 +89,7 @@ def plug_cli_show(host: str) -> Optional[Type[plugins.SupportsCliCommand]]:
 
 @plugins.hookimpl(specname="plug_cli")
 @only_host("dlthub")
-def plug_cli_dashboard(host: str) -> Optional[Type[plugins.SupportsCliCommand]]:
+def plug_cli_dashboard(host: str) -> type[plugins.SupportsCliCommand] | None:
     if not is_workspace_active():
         return None
     # Current package
@@ -101,7 +100,7 @@ def plug_cli_dashboard(host: str) -> Optional[Type[plugins.SupportsCliCommand]]:
 
 @plugins.hookimpl(specname="plug_cli")
 @only_host("dlthub")
-def plug_cli_variable(host: str) -> Optional[Type[plugins.SupportsCliCommand]]:
+def plug_cli_variable(host: str) -> type[plugins.SupportsCliCommand] | None:
     if not is_workspace_active():
         return None
     # Current package
@@ -112,7 +111,7 @@ def plug_cli_variable(host: str) -> Optional[Type[plugins.SupportsCliCommand]]:
 
 @plugins.hookimpl(specname="plug_cli")
 @only_host("dlthub")
-def plug_cli_job(host: str) -> Optional[Type[plugins.SupportsCliCommand]]:
+def plug_cli_job(host: str) -> type[plugins.SupportsCliCommand] | None:
     if not is_workspace_active():
         return None
     # Current package
@@ -123,7 +122,7 @@ def plug_cli_job(host: str) -> Optional[Type[plugins.SupportsCliCommand]]:
 
 @plugins.hookimpl(specname="plug_cli")
 @only_host("dlthub")
-def plug_cli_job_run(host: str) -> Optional[Type[plugins.SupportsCliCommand]]:
+def plug_cli_job_run(host: str) -> type[plugins.SupportsCliCommand] | None:
     if not is_workspace_active():
         return None
     # Current package
@@ -134,7 +133,7 @@ def plug_cli_job_run(host: str) -> Optional[Type[plugins.SupportsCliCommand]]:
 
 @plugins.hookimpl(specname="plug_cli")
 @only_host("dlthub")
-def plug_cli_job_serve(host: str) -> Optional[Type[plugins.SupportsCliCommand]]:
+def plug_cli_job_serve(host: str) -> type[plugins.SupportsCliCommand] | None:
     if not is_workspace_active():
         return None
     # Current package
@@ -145,7 +144,7 @@ def plug_cli_job_serve(host: str) -> Optional[Type[plugins.SupportsCliCommand]]:
 
 @plugins.hookimpl(specname="plug_cli")
 @only_host("dlthub")
-def plug_cli_pipeline_run(host: str) -> Optional[Type[plugins.SupportsCliCommand]]:
+def plug_cli_pipeline_run(host: str) -> type[plugins.SupportsCliCommand] | None:
     if not is_workspace_active():
         return None
     # Current package
@@ -156,7 +155,7 @@ def plug_cli_pipeline_run(host: str) -> Optional[Type[plugins.SupportsCliCommand
 
 @plugins.hookimpl(specname="plug_cli")
 @only_host("dlthub")
-def plug_cli_pipeline_show(host: str) -> Optional[Type[plugins.SupportsCliCommand]]:
+def plug_cli_pipeline_show(host: str) -> type[plugins.SupportsCliCommand] | None:
     if not is_workspace_active():
         return None
     # Current package

@@ -8,7 +8,7 @@ import contextlib
 import functools
 import json
 import logging
-from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from hashlib import sha256
@@ -36,6 +36,7 @@ from cayu.approvals.user_input import (
     USER_INPUT_RESOLUTION_INTENT_CHECKPOINT_KEY,
     PendingUserInput,
     UserInputPauseState,
+    _user_input_lifecycle_authority_from_owned_checkpoint,
     ambiguous_pending_user_input_from_checkpoint,
     pause_belongs_to_invocation,
     pending_user_input_interruption_payload,
@@ -82,16 +83,26 @@ from cayu.providers.retry_policy import RetryPolicy
 from cayu.releases import release_event_fields
 from cayu.resource_access import ResourceAccessPolicy, resource_recovery
 from cayu.runtime import _approval_support as approval_support
+from cayu.runtime import (
+    _closed_subagent_calls,
+    _owed_copy_back,
+    _sandbox_discard,
+    _unsaved_bind,
+)
 from cayu.runtime import _runtime_records as runtime_records
 from cayu.runtime import _tool_call_replay as tool_call_replay
 from cayu.runtime import _tool_execution as tool_execution
 from cayu.runtime import _tool_round_recovery as tool_round_recovery
-from cayu.runtime._abandoned_session_recovery import orphan_reconciliation_mark
+from cayu.runtime._abandoned_session_recovery import (
+    orphan_reconciliation_mark,
+    reconciles_orphan,
+)
 from cayu.runtime._abandoned_tool_result_publication import (
     AbandonedToolResults,
     publish_abandoned_tool_results,
 )
 from cayu.runtime._completed_producer_turn import recovery_saved_completed_turn
+from cayu.runtime._completion_recovery_check import CopyBackAlreadyFinished
 from cayu.runtime._continuation_task_failure import (
     ApprovalTaskFailureIdentity,
     approval_task_failure_payload,
@@ -131,9 +142,14 @@ from cayu.runtime._event_writer import (
     RuntimeEventWriter,
 )
 from cayu.runtime._execution_profile_continuation import ExecutionProfileContinuation
-from cayu.runtime._failure_ownership import live_failure_owner
+from cayu.runtime._failure_ownership import live_failure_owner, recovering_now
+from cayu.runtime._foreground_child_stop import round_outlived_interaction
 from cayu.runtime._foreground_subagent_recovery import ForegroundSubagentRecoveryRequired
-from cayu.runtime._interruption_coordinator import _PENDING_SESSION_INTERRUPT_CHECKPOINT_KEY
+from cayu.runtime._held_tool_call_stop import TakenRounds, taken_calls
+from cayu.runtime._interruption_coordinator import (
+    _PENDING_INTERRUPTION_CASCADE_CHECKPOINT_KEY,
+    _PENDING_SESSION_INTERRUPT_CHECKPOINT_KEY,
+)
 from cayu.runtime._invocation_lifecycle import (
     InvocationContext,
     reconstruct_invocation_context,
@@ -146,6 +162,7 @@ from cayu.runtime._model_completion_contracts import (
 from cayu.runtime._model_completion_recovery import (
     ModelCompletionRecovery,
 )
+from cayu.runtime._orphan_final_answer import complete_orphaned_final_answer
 from cayu.runtime._pending_profile_adoption import CLOSED_APPROVAL_REPLAY_DEFERRED_CLASSES
 from cayu.runtime._pending_tool_round_recovery import (
     PendingToolRoundRecovery,
@@ -178,14 +195,19 @@ from cayu.runtime._recovery_requests import (
 )
 from cayu.runtime._run_limits import (
     ModelCompletionBudgetSettlementPending,
+    RunLimitController,
     SessionUsageTracker,
     recovered_call_settlement,
 )
 from cayu.runtime._session_abandonment import (
     EXPIRED_APPROVAL_DENIAL_REASON,
     STRANDED_APPROVAL_DENIAL_REASON,
+    InterruptionUnfinished,
+    StagedRetirementConflict,
+    _repair_actions,
     abandoned_session_from_checkpoint,
     abandoned_session_record,
+    has_stored_opaque_difference,
     held_work,
     stranded_approval_denial,
     stranded_approval_failure_event,
@@ -239,6 +261,11 @@ from cayu.runtime._tool_invocation.admission import (
     ToolApprovalRequired,
 )
 from cayu.runtime._transcript_view import DurableTranscript
+from cayu.runtime._unreplayable_tool_round import (
+    checkpoint_without_pending_tool_round,
+    pop_abandoned_round_model_step_pointer,
+    retain_abandoned_unreplayable_tool_round,
+)
 from cayu.runtime._user_input_recovery_evidence import UserInputRecoveryEvidence
 from cayu.runtime._work_attempt_invocation import WorkAttemptInvocationAuthority
 from cayu.runtime._work_attempt_session_mutation import record_work_attempt_execution_stop
@@ -263,6 +290,7 @@ from cayu.runtime.provider_operations import (
     provider_operation_duplicate_request_risk,
     provider_operation_resolution_outcome_event_id,
 )
+from cayu.runtime.tool_completion import ToolCompletionResult
 from cayu.sessions import _completion_finalization as completion_finalization
 from cayu.sessions import _model_completion_publication as model_completion_publication
 from cayu.sessions import _pending_approval_reader as pending_approval_reader
@@ -288,6 +316,10 @@ from cayu.sessions._invocation_lifecycle import (
     invocation_lifecycle_receipt_history_present,
     require_invocation_rebind_lineage,
     require_released_invocation_command_authority,
+)
+from cayu.sessions._invocation_scope import (
+    _activate_session_interaction,
+    _deactivate_session_interaction,
 )
 from cayu.sessions._invocation_terminal_decision import (
     InvocationTerminalDecision,
@@ -337,6 +369,7 @@ from cayu.sessions.recovery import (
     IncompleteSessionRecoveryResult,
     IncompleteSessionsRecoveryPage,
     IncompleteSessionsRecoveryRequest,
+    SessionRunEnding,
     _active_unexpired_incomplete_recovery_claim_id,
     _incomplete_recovery_claim_from_checkpoint,
 )
@@ -357,7 +390,6 @@ from cayu.workspaces.observation_recovery import (
     workspace_observations_from_checkpoint,
 )
 
-_ABANDONED_UNREPLAYABLE_TOOL_ROUND_CHECKPOINT_KEY = "abandoned_unreplayable_tool_round"
 # A failed session's retained round: the events that say a call started or how it ended.
 _FAILED_ROUND_LEDGER_EVENT_TYPES = (
     EventType.TOOL_CALL_STARTED,
@@ -517,6 +549,13 @@ class _OrphanedModelCall:
         return record
 
 
+@dataclass
+class _ProviderDispositionAdmission:
+    """The resolution this recovery actually claimed, if any."""
+
+    pending: ProviderOperationPendingDisposition | None = None
+
+
 @dataclass(frozen=True)
 class _OrphanedDisposition:
     """A provider-operation disposition a lost run accepted and didn't finish."""
@@ -541,6 +580,7 @@ class _OrphanedDisposition:
 if TYPE_CHECKING:
     from cayu._application_environment_maintenance import SessionEnvironments
     from cayu.runtime._external_execution_to_wait import _ExternalExecutionToWait
+    from cayu.runtime._held_tool_calls import HeldToolCalls
 
 
 def _recovered_wake_payload(wake: PendingSessionWake) -> dict[str, Any]:
@@ -588,6 +628,18 @@ def _require_undecided_orphan(
             "environment and provider registered."
         )
     return checkpoint
+
+
+def owes_interruption(checkpoint: dict[str, Any] | None) -> bool:
+    """Whether the interruption of an interrupted session is stored but not finished.
+
+    An ending of another kind on top of it would contradict it.
+    """
+
+    return (
+        _PENDING_SESSION_INTERRUPT_CHECKPOINT_KEY in (checkpoint or {})
+        or _session_run_operation_from_checkpoint(checkpoint) is not None
+    )
 
 
 _RECORDED_STOP_ENVIRONMENT_CLASSES = frozenset(
@@ -672,50 +724,6 @@ def _closed_interaction_of_stop(
     ):
         return None
     return decision.predecessor_interaction_event_id
-
-
-def _retain_abandoned_unreplayable_tool_round(
-    checkpoint: dict[str, Any],
-    durable_round: dict[str, Any],
-) -> dict[str, Any]:
-    """Retain every opaque round while making repeated archival idempotent."""
-
-    copied = copy_durable_record(checkpoint, "checkpoint")
-    abandoned = copied.get(_ABANDONED_UNREPLAYABLE_TOOL_ROUND_CHECKPOINT_KEY)
-    if abandoned is None:
-        copied[_ABANDONED_UNREPLAYABLE_TOOL_ROUND_CHECKPOINT_KEY] = {
-            "schema_version": 1,
-            "reason": "opaque_provider_state",
-            "tool_round": durable_round,
-        }
-        return copied
-    if type(abandoned) is not dict or type(abandoned.get("tool_round")) is not dict:
-        raise RuntimeError("Session retains malformed abandoned tool-round evidence.")
-    if abandoned["tool_round"] == durable_round:
-        return copied
-    prior = abandoned.get("prior_tool_rounds", [])
-    if type(prior) is not list or any(type(item) is not dict for item in prior):
-        raise RuntimeError("Session retains malformed abandoned tool-round history.")
-    abandoned["prior_tool_rounds"] = [*prior, abandoned["tool_round"]]
-    abandoned["tool_round"] = durable_round
-    return copied
-
-
-def _pop_abandoned_round_model_step_pointer(
-    checkpoint: dict[str, Any], *, model_step_id: str, tool_round_id: str
-) -> None:
-    """Drop the deferred model-step pointer of a round leaving resumable work."""
-
-    pointer = model_completion_publication.model_step_publication_from_checkpoint(checkpoint)
-    if pointer is None:
-        return
-    if (
-        not pointer.assistant_message_deferred
-        or pointer.logical_step_id != model_step_id
-        or pointer.tool_round_id != tool_round_id
-    ):
-        raise RuntimeError("Abandoned tool round conflicts with its durable model-step pointer.")
-    checkpoint.pop(model_completion_publication.LAST_MODEL_STEP_PUBLICATION_CHECKPOINT_KEY)
 
 
 logger = logging.getLogger(__name__)
@@ -858,6 +866,22 @@ def _require_recovery_max_steps(
     return pending.max_steps
 
 
+def _releasing_workspace_claims(recover: Callable[..., Awaitable[Any]]) -> Callable[..., Any]:
+    """Once a recovery is through, release the workspaces that a lost worker had."""
+
+    @functools.wraps(recover)
+    async def recover_and_release(
+        self: IncompleteSessionRecovery, *, session: Session, **arguments: Any
+    ) -> IncompleteSessionRecoveryResult:
+        result = await recover(self, session=session, **arguments)
+        # A plan changes nothing.
+        if not arguments.get("read_only_environment"):
+            await self._environment_lifecycle.workspace_claims.after_recovery(session.id)
+        return result
+
+    return recover_and_release
+
+
 class IncompleteSessionRecovery:
     """Recover incomplete sessions under shared claim and finalization authority."""
 
@@ -871,6 +895,7 @@ class IncompleteSessionRecovery:
         session_tasks: SessionTaskLifecycle,
         environment_lifecycle: EnvironmentLifecycle,
         event_writer: RuntimeEventWriter,
+        held_calls: HeldToolCalls,
         execution_profile_continuation: ExecutionProfileContinuation,
         loop_policies: tuple[LoopPolicy, ...],
         model_completion_recovery: ModelCompletionRecovery,
@@ -893,6 +918,7 @@ class IncompleteSessionRecovery:
         session_finalization: SessionFinalization,
         session_store: SessionStore,
         resource_access_policy: ResourceAccessPolicy | None,
+        run_limit_controller: RunLimitController,
         task_store: TaskStore | None,
         user_input_evidence: UserInputRecoveryEvidence,
         workspace_observation_recovery: WorkspaceObservationRecovery,
@@ -900,6 +926,7 @@ class IncompleteSessionRecovery:
         unregistered_fork_refusal: Callable[[Session], str | None] | None = None,
     ) -> None:
         self._unregistered_fork_refusal = unregistered_fork_refusal
+        self._held_calls = held_calls
         self._clock = clock
         self._deferred_input = deferred_input
         self._effective_retry_policy = effective_retry_policy
@@ -928,6 +955,7 @@ class IncompleteSessionRecovery:
         self._session_finalization = session_finalization
         self._session_store = session_store
         self._resource_access_policy = resource_access_policy
+        self._run_limit_controller = run_limit_controller
         self._task_store = task_store
         self._user_input_evidence = user_input_evidence
         self._workspace_observation_recovery = workspace_observation_recovery
@@ -1024,6 +1052,7 @@ class IncompleteSessionRecovery:
         _work_attempt: WorkAttemptInvocationAuthority | None = None,
         execution_to_wait: _ExternalExecutionToWait | None = None,
         abandon_unknown_tool_effects: bool = False,
+        open_below: Sequence[dict[str, Any]] | None = None,
         recover_abandoned_model: AbandonedModelRecoveryHook | None = None,
     ) -> IncompleteSessionRecoveryResult:
         """Repair incomplete state, including an exact post-close child continuation.
@@ -1075,9 +1104,12 @@ class IncompleteSessionRecovery:
                 or profile.fingerprint != admitted.source_execution_profile_fingerprint
             ):
                 raise ValueError("Governed recovery session authority changed before admission.")
+        disposition = _ProviderDispositionAdmission()
         recovered = await self.recover_incomplete_session_scoped(
+            disposition_admission=disposition,
             execution_to_wait=execution_to_wait,
             abandon_unknown_tool_effects=abandon_unknown_tool_effects,
+            open_below=open_below,
             recover_abandoned_model=recover_abandoned_model,
             participant_context=participant_context,
             _work_attempt=_work_attempt,
@@ -1094,6 +1126,7 @@ class IncompleteSessionRecovery:
         )
         return await self._finish_provider_operation_disposition_after_recovery(
             recovered,
+            admission=disposition,
             before_mutation=before_mutation,
             invocation_context=retained_invocation_context,
         )
@@ -1119,9 +1152,14 @@ class IncompleteSessionRecovery:
         self,
         recovered: IncompleteSessionRecoveryResult,
         *,
+        admission: _ProviderDispositionAdmission,
         before_mutation: RecoveryMutationHook | None = None,
         invocation_context: InvocationContext | None = None,
     ) -> IncompleteSessionRecoveryResult:
+        # SKIPPED_ACTIVE can mean either a refused claim or a claimed
+        # interruption ready to continue. Only the latter may dispatch.
+        if admission.pending is None:
+            return recovered
         if IncompleteSessionRecoveryAction.PENDING_ALLOCATION_CLEANUP in recovered.actions:
             return recovered
         pending_resolution = await load_pending_provider_operation_disposition(
@@ -1131,6 +1169,8 @@ class IncompleteSessionRecovery:
         if pending_resolution is None:
             return recovered
         pending, result = pending_resolution
+        if pending != admission.pending:
+            return recovered
         (
             task_id,
             requires_typed_continuation,
@@ -1653,7 +1693,7 @@ class IncompleteSessionRecovery:
                 # hides execution presence. Native reservation still
                 # refuses a live publisher or recovery claim.
                 inactive_for_seconds = 0
-        return await self._recover_incomplete_session_fault_isolated(
+        ended = await self._recover_incomplete_session_fault_isolated(
             session=session,
             request=IncompleteSessionsRecoveryRequest(
                 statuses={session.status},
@@ -1665,6 +1705,16 @@ class IncompleteSessionRecovery:
             after_recovery=None,
             reconcile_result=None,
             recover_abandoned_model=None,
+        )
+        return await self.with_files_out_of_reach(ended)
+
+    async def with_files_out_of_reach(
+        self, ended: IncompleteSessionRecoveryResult
+    ) -> IncompleteSessionRecoveryResult:
+        """``ended``, saying when a failed run's files may be lost."""
+
+        return await _sandbox_discard.with_files_out_of_reach(
+            self._environment_lifecycle, self._event_writer, ended
         )
 
     async def _recover_incomplete_session_fault_isolated(
@@ -1721,22 +1771,26 @@ class IncompleteSessionRecovery:
             if before_recovery is not None:
                 await before_recovery(session.id)
             try:
-                result = await self.recover_incomplete_session_scoped(
-                    session=session,
-                    inactive_for_seconds=request.inactive_for_seconds,
-                    reason=request.reason,
-                    metadata=request.metadata,
-                    recover_abandoned_model=recover_abandoned_model,
-                    before_mutation=(
-                        None if before_mutation is None else lambda: before_mutation(session.id)
-                    ),
-                    retain_open_interaction_invocation=(reconcile_result is not None),
-                    retain_invocation_context=(
-                        retain_invocation_context if reconcile_result is not None else None
-                    ),
-                )
+                disposition = _ProviderDispositionAdmission()
+                with recovering_now(session.id, request.inactive_for_seconds):
+                    result = await self.recover_incomplete_session_scoped(
+                        disposition_admission=disposition,
+                        session=session,
+                        inactive_for_seconds=request.inactive_for_seconds,
+                        reason=request.reason,
+                        metadata=request.metadata,
+                        recover_abandoned_model=recover_abandoned_model,
+                        before_mutation=(
+                            None if before_mutation is None else lambda: before_mutation(session.id)
+                        ),
+                        retain_open_interaction_invocation=(reconcile_result is not None),
+                        retain_invocation_context=(
+                            retain_invocation_context if reconcile_result is not None else None
+                        ),
+                    )
                 result = await self._finish_provider_operation_disposition_after_recovery(
                     result,
+                    admission=disposition,
                     before_mutation=(
                         None if before_mutation is None else lambda: before_mutation(session.id)
                     ),
@@ -1771,6 +1825,9 @@ class IncompleteSessionRecovery:
                 reloaded = await self._session_store.load(session.id)
             except Exception:
                 reloaded = None
+            way_on = await _owed_copy_back.way_on_after_failed_recovery(
+                self._session_store, session.id
+            )
             return IncompleteSessionRecoveryResult(
                 session_id=session.id,
                 previous_status=session.status,
@@ -1778,10 +1835,12 @@ class IncompleteSessionRecovery:
                 actions=(IncompleteSessionRecoveryAction.FAILED,),
                 message=bound_diagnostic_text(
                     f"Recovery failed: {diagnostic.error_type}: {diagnostic.message}"
-                ),
+                )
+                + (f" {way_on}" if way_on else ""),
             )
 
     @resource_recovery
+    @_releasing_workspace_claims
     async def recover_incomplete_session_scoped(
         self,
         *,
@@ -1797,6 +1856,7 @@ class IncompleteSessionRecovery:
         provider_disposition_task_worker_id: str | None = None,
         provider_disposition_task_handoff_id: str | None = None,
         provider_disposition_after_admission: RecoveryMutationHook | None = None,
+        disposition_admission: _ProviderDispositionAdmission | None = None,
         participant_context: CollaborationAccessContext | None = None,
         interrupt_for_manual_tool_recovery: bool = False,
         preserve_interaction_id: str | None = None,
@@ -1804,6 +1864,7 @@ class IncompleteSessionRecovery:
         execution_to_wait: _ExternalExecutionToWait | None = None,
         recover_abandoned_model: AbandonedModelRecoveryHook | None = None,
         abandon_unknown_tool_effects: bool = False,
+        open_below: Sequence[dict[str, Any]] | None = None,
         read_only_environment: bool = False,
         on_unvalidated_recorded_stop: Callable[[], None] | None = None,
     ) -> IncompleteSessionRecoveryResult:
@@ -1844,7 +1905,8 @@ class IncompleteSessionRecovery:
                     ),
                 )
 
-        if execution_to_wait is None:
+        # Finishing an interruption someone already asked for runs nothing of the turn.
+        if execution_to_wait is None and session.status is not SessionStatus.INTERRUPTING:
             from cayu.external_wait_tasks import turn_held_by_task_wait
 
             held_by = await turn_held_by_task_wait(
@@ -1874,12 +1936,18 @@ class IncompleteSessionRecovery:
             await before_mutation()
             mutation_admitted = True
 
-        async def recover_owned(target: Session) -> IncompleteSessionRecoveryResult:
+        async def recover_owned(
+            target: Session,
+            *,
+            initial_checkpoint: dict[str, Any] | None = None,
+            initial_checkpoint_loaded: bool = False,
+        ) -> IncompleteSessionRecoveryResult:
             hook_events: list[Event] = []
             result = await self._recover_incomplete_session_owned(
                 approval_hook_events=hook_events,
                 recover_abandoned_model=recover_abandoned_model,
                 abandon_unknown_tool_effects=abandon_unknown_tool_effects,
+                open_below=open_below,
                 execution_to_wait=execution_to_wait,
                 _work_attempt=_work_attempt,
                 preserve_interaction_id=preserve_interaction_id,
@@ -1896,9 +1964,12 @@ class IncompleteSessionRecovery:
                 provider_disposition_task_worker_id=provider_disposition_task_worker_id,
                 provider_disposition_task_handoff_id=provider_disposition_task_handoff_id,
                 provider_disposition_after_admission=provider_disposition_after_admission,
+                disposition_admission=disposition_admission,
                 participant_context=participant_context,
                 interrupt_for_manual_tool_recovery=interrupt_for_manual_tool_recovery,
                 on_unvalidated_recorded_stop=on_unvalidated_recorded_stop,
+                initial_checkpoint=initial_checkpoint,
+                initial_checkpoint_loaded=initial_checkpoint_loaded,
             )
             if not hook_events:
                 return result
@@ -1924,10 +1995,50 @@ class IncompleteSessionRecovery:
             session, read_only=read_only_environment
         ):
             source_checkpoint = await self._session_store.load_checkpoint(session.id)
+            checkpoint_mutated = False
+            if taken_calls(source_checkpoint):
+                await admit_once()
+                await self._held_calls.withdraw_taken(session.id)
+                checkpoint_mutated = True
             source_failure = invocation_terminal_decision_from_checkpoint(source_checkpoint) or (
                 settled_invocation_terminal_decision_from_checkpoint(source_checkpoint)
             )
-            result = await recover_owned(session)
+            closed_round = (
+                await self._close_round_its_interaction_left(
+                    session=session,
+                    inactive_for_seconds=inactive_for_seconds,
+                    before_mutation=admit_once,
+                    checkpoint=source_checkpoint,
+                    checkpoint_loaded=not checkpoint_mutated,
+                )
+                if execution_to_wait is None and not interrupt_for_manual_tool_recovery
+                else None
+            )
+            if closed_round is None:
+                result = await recover_owned(
+                    session,
+                    initial_checkpoint=source_checkpoint,
+                    initial_checkpoint_loaded=(
+                        not checkpoint_mutated and execution_to_wait is None
+                    ),
+                )
+            elif closed_round.actions != (IncompleteSessionRecoveryAction.REPAIRED_TOOL_ROUND,):
+                return closed_round
+            else:
+                rest = await recover_owned(
+                    await self._recovery_ownership.require_session(session.id)
+                )
+                skipped = IncompleteSessionRecoveryAction.SKIPPED_TERMINAL
+                result = rest.model_copy(
+                    update={
+                        "actions": (
+                            *closed_round.actions,
+                            *(action for action in rest.actions if action is not skipped),
+                        ),
+                        "events": (*closed_round.events, *rest.events),
+                        "message": closed_round.message,
+                    }
+                )
             current = await self._recovery_ownership.require_session(session.id)
             if (
                 source_failure is None
@@ -1952,6 +2063,94 @@ class IncompleteSessionRecovery:
                     "events": tuple(events.values()),
                 }
             )
+
+    async def save_files_of_lost_run(
+        self,
+        ended: IncompleteSessionRecoveryResult,
+        *,
+        reason: str,
+        metadata: dict[str, Any],
+        before_mutation: RecoveryMutationHook | None,
+    ) -> IncompleteSessionRecoveryResult:
+        """Copy back what a lost run left, once recovery has ended it and settled its turn.
+
+        If that fails, the session has still ended and keeps what it waits for. It owes the
+        files then, and nothing goes on from it before they are saved or given up.
+        """
+
+        from cayu.runtime._abandoned_session_recovery import abandoned_execution_takeover
+
+        ended = await self.with_files_out_of_reach(ended)
+        if (
+            ended.previous_status in _RECOVERY_RESUMABLE_SESSION_STATUSES
+            or ended.status not in _RECOVERY_RESUMABLE_SESSION_STATUSES
+        ):
+            return ended
+        session = await self._recovery_ownership.require_session(ended.session_id)
+        if (
+            session.status is not ended.status
+            # The continuation that takes it over saves its files itself, after this.
+            or abandoned_execution_takeover(session)
+            or not completion_finalization.lost_run_owes_files(
+                session.status, await self._session_store.load_checkpoint(session.id)
+            )
+        ):
+            return ended
+        try:
+            environment = self._resolve_registered_environment(session.environment_name)
+            agent = self._resolve_registered_agent(session.agent_name)
+        except KeyError:
+            return ended  # A recovery where it is registered saves them.
+        if (
+            environment is not None
+            and _sandbox_discard.requested_discard(session) is None
+            and await self._pending_tool_round_recovery.recoverable_allocation_is_disposed(
+                session=session, registered_agent=agent, registered_environment=environment
+            )
+        ):
+            gone = "The sandbox of its lost run is gone, and the files in it are lost."
+            return ended.model_copy(
+                update={"message": f"{ended.message} {gone} {_owed_copy_back.GO_ON_WITHOUT_FILES}"}
+            )
+        try:
+            # The row that was just checked: a turn that began since is not this one's to end.
+            saved = await self.recover_incomplete_session_scoped(
+                session=session,
+                inactive_for_seconds=0,
+                reason=reason,
+                metadata=metadata,
+                before_mutation=before_mutation,
+            )
+        except Exception as error:
+            diagnostic = exception_diagnostic(error, redactor=self._secret_redactor)
+            way_on = await _owed_copy_back.way_on_after_failed_recovery(
+                self._session_store, session.id
+            )
+            logger.warning(
+                "Session %s: the files of its lost run could not be saved (%s).",
+                session.id,
+                diagnostic.error_type,
+            )
+            return ended.model_copy(
+                update={
+                    "actions": (*ended.actions, IncompleteSessionRecoveryAction.FAILED),
+                    "message": bound_diagnostic_text(
+                        f"{ended.message} The files of its lost run could not be saved. "
+                        f"{way_on} {diagnostic.error_type}: {diagnostic.message}"
+                    ),
+                }
+            )
+        skipped = IncompleteSessionRecoveryAction.SKIPPED_TERMINAL
+        actions = (*ended.actions, *(action for action in saved.actions if action is not skipped))
+        events = {event.id: event for event in (*ended.events, *saved.events)}
+        return ended.model_copy(
+            update={
+                "status": saved.status,
+                "actions": tuple(dict.fromkeys(actions)),
+                "events": tuple(events.values()),
+                "message": f"{ended.message} {saved.message}",
+            }
+        )
 
     async def has_unfinished_linked_failure_binding(
         self,
@@ -2129,6 +2328,7 @@ class IncompleteSessionRecovery:
         provider_disposition_task_worker_id: str | None = None,
         provider_disposition_task_handoff_id: str | None = None,
         provider_disposition_after_admission: RecoveryMutationHook | None = None,
+        disposition_admission: _ProviderDispositionAdmission | None = None,
         participant_context: CollaborationAccessContext | None = None,
         interrupt_for_manual_tool_recovery: bool = False,
         preserve_interaction_id: str | None = None,
@@ -2136,7 +2336,10 @@ class IncompleteSessionRecovery:
         execution_to_wait: _ExternalExecutionToWait | None = None,
         recover_abandoned_model: AbandonedModelRecoveryHook | None = None,
         abandon_unknown_tool_effects: bool = False,
+        open_below: Sequence[dict[str, Any]] | None = None,
         on_unvalidated_recorded_stop: Callable[[], None] | None = None,
+        initial_checkpoint: dict[str, Any] | None = None,
+        initial_checkpoint_loaded: bool = False,
     ) -> IncompleteSessionRecoveryResult:
 
         external_recovery_record = None
@@ -2181,7 +2384,11 @@ class IncompleteSessionRecovery:
                 return committed
             raise RuntimeError("Zero-work interruption authority changed before publication.")
 
-        checkpoint = await self._session_store.load_checkpoint(session.id)
+        checkpoint = (
+            initial_checkpoint
+            if initial_checkpoint_loaded and execution_to_wait is None
+            else await self._session_store.load_checkpoint(session.id)
+        )
         # A published linked failure reads as terminal to the public projection while
         # its owner may still be fanning it out or running AFTER_SESSION_FAILED hooks.
         # Replaying it would release that live owner's invocation.
@@ -2346,7 +2553,15 @@ class IncompleteSessionRecovery:
             raise RuntimeError(
                 "Active invocation execution profile does not match the recovery epoch."
             )
-        pending_allocations = await self._environment_lifecycle.pending_allocation_names(session)
+        pending_allocations = tuple(
+            name
+            for name in await self._environment_lifecycle.pending_allocation_names(
+                session, checkpoint=checkpoint
+            )
+            if not _sandbox_discard.removes_allocation(
+                self._environment_lifecycle, checkpoint, name
+            )
+        )
         unsettled_environment_lifecycle = await self._environment_lifecycle.has_unsettled_progress(
             session_id=session.id,
             interaction_id=(
@@ -2400,20 +2615,22 @@ class IncompleteSessionRecovery:
                 or post_action.wait.child_session_instance_id != session.instance_id
             ):
                 raise RuntimeError("Post-action continuation targets another child session.")
-            parent = await self._session_store.load(post_action.wait.parent_effect.session_id)
-            if (
-                parent is None
-                or parent.id != session.parent_session_id
-                or parent.instance_id != post_action.wait.parent_effect.session_instance_id
-            ):
-                raise RuntimeError("Post-action continuation lost its parent incarnation.")
-            parent_effect = await ToolEffectStateOwner(self._session_store).resolve_call(
-                parent,
-                tool_round_id=post_action.wait.parent_effect.tool_round_id,
-                tool_call_id=post_action.wait.parent_effect.tool_call_id,
-            )
-            if parent_effect is None or parent_effect.intent != post_action.wait.parent_effect:
-                raise RuntimeError("Post-action continuation lost its exact parent effect.")
+            # A stopped parent can be deleted, which detaches this session from it.
+            if session.parent_session_id is not None:
+                parent = await self._session_store.load(post_action.wait.parent_effect.session_id)
+                if (
+                    parent is None
+                    or parent.id != session.parent_session_id
+                    or parent.instance_id != post_action.wait.parent_effect.session_instance_id
+                ):
+                    raise RuntimeError("Post-action continuation lost its parent incarnation.")
+                parent_effect = await ToolEffectStateOwner(self._session_store).resolve_call(
+                    parent,
+                    tool_round_id=post_action.wait.parent_effect.tool_round_id,
+                    tool_call_id=post_action.wait.parent_effect.tool_call_id,
+                )
+                if parent_effect is None or parent_effect.intent != post_action.wait.parent_effect:
+                    raise RuntimeError("Post-action continuation lost its exact parent effect.")
             close_receipt = await self._session_store.load_runtime_publication_receipt(
                 session.id, post_action.close_publication_id
             )
@@ -2460,6 +2677,10 @@ class IncompleteSessionRecovery:
                         "Post-action continuation was already claimed or changed."
                     )
                 updated = copy_json_value(current, "post_action.claimed_checkpoint")
+                if post_action_round is None:
+                    # Settlement under a different runtime owns no next model step.
+                    updated.pop(FOREGROUND_CHILD_POST_ACTION_CONTINUATION_KEY)
+                    return updated
                 # Keep the marker across claim acknowledgement loss or process
                 # death before the next model dispatch. The closed round is not
                 # pending work and must never be republished or replayed.
@@ -2500,6 +2721,9 @@ class IncompleteSessionRecovery:
         # The hooks that a published one still owes; they run only once recovery may write.
         owed_approval_hooks: _OwedApprovalHooks | None = None
         terminal_binding_finalization = None
+        left_behind_marker: dict[str, Any] | None = None
+        # What a run that was lost before its end left without a marker.
+        lost_marker: dict[str, Any] | None = None
         if session.status in _RECOVERY_RESUMABLE_SESSION_STATUSES:
             terminal_repair = await self.terminal_finalization.repair_required(
                 session=session,
@@ -2580,6 +2804,17 @@ class IncompleteSessionRecovery:
                     )
                 if terminal_binding_finalization is not None:
                     pending_completion_finalization = terminal_binding_finalization.marker()
+                    has_pending_work = True
+            if pending_completion_finalization is None:
+                lost_marker = await _unsaved_bind.lost_run_marker(
+                    self._session_store, session, checkpoint
+                )
+                if lost_marker is None:
+                    left_behind_marker = await _sandbox_discard.left_behind_marker(
+                        self._environment_lifecycle, session, checkpoint
+                    )
+                if lost_marker is not None or left_behind_marker is not None:
+                    pending_completion_finalization = lost_marker or left_behind_marker
                     has_pending_work = True
             if (
                 owed_terminal_decision is not None
@@ -2668,6 +2903,30 @@ class IncompleteSessionRecovery:
                     if approval_failure_unpublished
                     else ""
                 ),
+            )
+        if (
+            execution_to_wait is not None
+            and not external_recovery_cleanup
+            and session.status is SessionStatus.INTERRUPTING
+        ):
+            # Its stop is recorded and only has to be settled, which ordinary recovery does.
+            # A turn that went on here couldn't end, and would leave the session running.
+            from cayu.sessions.external_waits import ExternalWaitUnavailable
+
+            raise ExternalWaitUnavailable("The session is being stopped; recover it once it is.")
+        budgeted_recovery = None
+        if (
+            execution_to_wait is not None
+            and external_recovery_record is not None
+            and not external_recovery_cleanup
+            # A turn that is parked already was accepted whole, whatever its last step was.
+            and external_recovery_record.ticket.state == "ARMING"
+            and session.status in {SessionStatus.INTERRUPTED, SessionStatus.FAILED}
+        ):
+            # Before the claim, which would leave the session running, and before what
+            # only a turn that goes on needs: its environment, provider and profile.
+            budgeted_recovery = await execution_to_wait.require_recoverable_result(
+                session, checkpoint, external_recovery_record, registered_agent
             )
         orphaned_work_without_environment = False
         try:
@@ -2892,6 +3151,34 @@ class IncompleteSessionRecovery:
                         before_mutation=admit_before_mutation,
                     )
             budget_policy_snapshot = copy_budget_policy(self._resolve_budget_policy())
+            owes_its_end = (
+                active_invocation_profile is not None
+                and not active_invocation_execution_profile_is_released(
+                    active_invocation_profile, session_id=session.id, run_epoch=session.run_epoch
+                )
+            )
+            if (
+                budgeted_recovery is not None
+                and active_model_completion is None
+                # The process that ended the turn is gone, and still holds its run. Going on
+                # releases that, and ends at the budget again; the next poll is refused.
+                and not owes_its_end
+            ):
+                # What the turn itself still held is settled above. Its budgets come before the
+                # claim, so a poll that they refuse writes nothing.
+                assert execution_to_wait is not None
+                await execution_to_wait.require_budget(
+                    budgeted_recovery,
+                    session=session,
+                    controller=self._run_limit_controller,
+                    policy=budget_policy_snapshot,
+                    registered_agent=registered_agent,
+                    registered_provider=registered_provider,
+                    routed=(
+                        active_invocation_profile is not None
+                        and active_invocation_profile.profile.model_failover is not None
+                    ),
+                )
             pending_disposition = (
                 None if pending_provider_disposition is None else pending_provider_disposition[0]
             )
@@ -3040,7 +3327,9 @@ class IncompleteSessionRecovery:
                 upgrade_takeover = (
                     active_invocation_profile is not None
                     and is_takeover_of(session)
-                    and await invocation_runtime_changed(self._session_store, session)
+                    and await invocation_runtime_changed(
+                        self._session_store, session, active=active_invocation_profile
+                    )
                 )
                 # Publishing a decided stop runs no model or tool of this session. Work
                 # that recovery settles first does need the exact profile: a retained
@@ -3054,12 +3343,23 @@ class IncompleteSessionRecovery:
                     and _records_stop_of_invocation(session, checkpoint, active_invocation_profile)
                     and not await self._model_call_was_sent(session, active_model_completion)
                 )
+                # An abandoned or closed session never continues: its recovery
+                # only publishes terminal evidence and releases the environment
+                # binding, dispatching neither provider nor tools, so a session
+                # stranded by a changed profile can still be finalized.
+                finalizes_abandonment = (
+                    session.status is SessionStatus.FAILED
+                    and abandoned_session_from_checkpoint(checkpoint) is not None
+                )
+                reconciles_orphan = bool(orphan_reconciliation_mark(session))
                 try:
                     execution_profile_snapshot = await validate_continuation(
                         record_rejection=(
                             record_profile_rejection
                             and not publishes_recorded_stop
                             and not upgrade_takeover
+                            and not finalizes_abandonment
+                            and not reconciles_orphan
                             and closed_approval is None
                         )
                     )
@@ -3086,17 +3386,10 @@ class IncompleteSessionRecovery:
                         if (
                             record_profile_rejection
                             and not upgrade_takeover
+                            and not reconciles_orphan
                             and not owes_approval_failure
                         ):
                             await validate_continuation(record_rejection=True)
-                    # An abandoned or closed session never continues: its recovery
-                    # only publishes terminal evidence and releases the environment
-                    # binding, dispatching neither provider nor tools, so a session
-                    # stranded by a changed profile can still be finalized.
-                    finalizes_abandonment = (
-                        session.status is SessionStatus.FAILED
-                        and abandoned_session_from_checkpoint(checkpoint) is not None
-                    )
                     # Publishing the stop still finalizes the saved environment binding,
                     # so a changed environment refuses as before.
                     finalizes_recorded_stop = (
@@ -3116,8 +3409,14 @@ class IncompleteSessionRecovery:
                             != (ExecutionProfileComponentClass.RUNTIME,)
                         )
                     ):
+                        # Orphan reconciliation abandons a mismatch whose stored profile
+                        # is opaque; recording a rejection here would refresh
+                        # last_activity_at and defeat the atomic inactivity guard on the
+                        # abandonment claim that follows.
+                        opaque_orphan = reconciles_orphan and has_stored_opaque_difference(mismatch)
                         if (
-                            (upgrade_takeover or publishes_recorded_stop)
+                            (upgrade_takeover or publishes_recorded_stop or reconciles_orphan)
+                            and not opaque_orphan
                             and record_profile_rejection
                             and not owes_approval_failure
                         ):
@@ -3158,6 +3457,9 @@ class IncompleteSessionRecovery:
                         if active_invocation_profile is None:
                             raise
                         execution_profile_snapshot = active_invocation_profile
+                        # The claim still validates the closed action. Only a validated
+                        # continuation can start the next model step.
+                        post_action_round = None
                         if finalizes_recorded_stop and on_unvalidated_recorded_stop is not None:
                             on_unvalidated_recorded_stop()
                 except RuntimeError:
@@ -3340,6 +3642,12 @@ class IncompleteSessionRecovery:
                         () if execution_to_wait is None else execution_to_wait.request_loop_policies
                     ),
                 )
+            if disposition_admission is not None:
+                disposition_admission.pending = (
+                    None
+                    if pending_provider_disposition is None
+                    else pending_provider_disposition[0]
+                )
             if provider_disposition_after_admission is not None:
                 await provider_disposition_after_admission()
 
@@ -3435,6 +3743,30 @@ class IncompleteSessionRecovery:
                         invocation_context=invocation_context,
                         expected=terminal_binding_finalization,
                     )
+                if lost_marker is not None:
+                    owed = lost_marker
+                    await self._replace_owed_marker(
+                        session=claim.session,
+                        claim_id=claim.claim_id,
+                        marker=None,
+                        replace=lambda current: (
+                            completion_finalization.checkpoint_with_owed_copy_back(current, owed)
+                        ),
+                    )
+                if left_behind_marker is not None:
+                    given_up = await _sandbox_discard.decide_left_behind(
+                        self._environment_lifecycle, claim.session, left_behind_marker
+                    )
+                    await self._replace_owed_marker(
+                        session=claim.session,
+                        claim_id=claim.claim_id,
+                        marker=None,
+                        replace=lambda current: (
+                            completion_finalization.checkpoint_with_owed_copy_back(
+                                current, given_up
+                            )
+                        ),
+                    )
                 external_cleanup = False
                 if execution_to_wait is not None:
                     if invocation_context is None:
@@ -3458,7 +3790,7 @@ class IncompleteSessionRecovery:
                             registered_environment=registered_environment,
                         )
                     )
-                    semantics = await execution_to_wait.require_recovered_result(
+                    semantics, _ = await execution_to_wait.recovered_result(
                         invocation_context, boundary
                     )
                     if (
@@ -3479,6 +3811,10 @@ class IncompleteSessionRecovery:
                         )
 
                         raise TaskTurnNotFinished()
+                    transcript = DurableTranscript.from_snapshot(
+                        await self._session_store.load_transcript_snapshot(session.id)
+                    )
+                    execution_to_wait.require_time_left(claim.session)
                     resumed = await self._event_writer.emit(
                         Event(
                             type=EventType.SESSION_RESUMED,
@@ -3496,9 +3832,7 @@ class IncompleteSessionRecovery:
                         RecoverySessionRunRequest(
                             session=claim.session,
                             invocation_context=invocation_context,
-                            transcript=DurableTranscript.from_snapshot(
-                                await self._session_store.load_transcript_snapshot(session.id)
-                            ),
+                            transcript=transcript,
                             messages_to_append=[],
                             max_steps=semantics.max_steps,
                             limits=semantics.limits,
@@ -3523,14 +3857,15 @@ class IncompleteSessionRecovery:
                     async with _close_delegated_event_stream(stream) as owned:
                         async for event in owned:
                             events.append(event)
-                    current = await self._recovery_ownership.require_session(session.id)
-                    return IncompleteSessionRecoveryResult(
-                        session_id=session.id,
+                    return await self._continued_run_recovery_result(
+                        session=session,
                         previous_status=previous_status,
-                        status=current.status,
-                        actions=(IncompleteSessionRecoveryAction.INTERRUPTED_ABANDONED,),
-                        events=tuple(events),
-                        message="Recovered the external wait's committed whole-turn result.",
+                        actions=(),
+                        events=events,
+                        completed_action=IncompleteSessionRecoveryAction.INTERRUPTED_ABANDONED,
+                        completed_message="Recovered the external wait's committed whole-turn result.",
+                        interrupted_action=IncompleteSessionRecoveryAction.INTERRUPTED_ABANDONED,
+                        interrupted_message="Recovered the external wait's committed whole-turn result.",
                     )
                 if (
                     not external_cleanup
@@ -3580,14 +3915,15 @@ class IncompleteSessionRecovery:
                         return updated
 
                     await self._session_store.transform_checkpoint(session.id, retire_close_marker)
-                    current_session = await self._recovery_ownership.require_session(session.id)
-                    return IncompleteSessionRecoveryResult(
-                        session_id=session.id,
+                    return await self._continued_run_recovery_result(
+                        session=session,
                         previous_status=previous_status,
-                        status=current_session.status,
-                        actions=(IncompleteSessionRecoveryAction.REPAIRED_TOOL_ROUND,),
-                        events=tuple(events),
-                        message="Continued the foreground child after its committed action close.",
+                        actions=(),
+                        events=events,
+                        completed_action=IncompleteSessionRecoveryAction.REPAIRED_TOOL_ROUND,
+                        completed_message="Continued the foreground child after its committed action close.",
+                        interrupted_action=IncompleteSessionRecoveryAction.REPAIRED_TOOL_ROUND,
+                        interrupted_message="Continued the foreground child after its committed action close.",
                     )
                 if pending_allocations:
                     if (
@@ -3632,9 +3968,22 @@ class IncompleteSessionRecovery:
                 # round owner's exact recorded/staged evidence before inspecting
                 # missing command results. Completed sibling tools need not
                 # implement command recovery; unknown effects remain fenced.
-                pending = pending_round_reader.pending_tool_round_from_checkpoint(
-                    await self._session_store.load_checkpoint(claim.session.id)
-                )
+                pending = None
+                if (
+                    not interrupt_for_manual_tool_recovery
+                    and registered_environment is not None
+                    and registered_environment.factory_backed
+                    and invocation_context is not None
+                ):
+                    from cayu.sessions import _page_reads as page_reads
+
+                    pending = pending_round_reader.pending_tool_round_from_checkpoint(
+                        await page_reads.load_checkpoint_fields_or_full(
+                            self._session_store,
+                            claim.session.id,
+                            (pending_rounds.PENDING_TOOL_ROUND_CHECKPOINT_KEY,),
+                        )
+                    )
                 settled_call_ids: set[str] = set()
                 if (
                     not interrupt_for_manual_tool_recovery
@@ -3777,6 +4126,7 @@ class IncompleteSessionRecovery:
                 recovered = await self._recover_incomplete_session(
                     recover_abandoned_model=recover_abandoned_model,
                     abandon_unknown_tool_effects=abandon_unknown_tool_effects,
+                    open_below=open_below,
                     external_cleanup=external_cleanup,
                     retain_cleanup_context=retain_cleanup_context,
                     preserve_interaction_id=preserve_interaction_id,
@@ -3799,6 +4149,7 @@ class IncompleteSessionRecovery:
                     provider_disposition_task_handoff_id=(provider_disposition_task_handoff_id),
                     interrupt_for_manual_tool_recovery=(interrupt_for_manual_tool_recovery),
                 )
+                recovered = _sandbox_discard.with_answer(recovered)
                 if (
                     registered_environment is not None
                     and not pending_allocations
@@ -4550,7 +4901,22 @@ class IncompleteSessionRecovery:
     ) -> None:
         """Clear a marker whose copy-back is durably done, under this recovery's live claim."""
 
-        def retire(
+        def settled(checkpoint: dict[str, Any]) -> dict[str, Any]:
+            return completion_finalization.checkpoint_with_settled_copy_back(checkpoint, marker)
+
+        await self._replace_owed_marker(
+            session=session, claim_id=claim_id, marker=marker, replace=settled
+        )
+
+    async def _replace_owed_marker(
+        self,
+        *,
+        session: Session,
+        claim_id: str,
+        marker: dict[str, Any] | None,
+        replace: Callable[[dict[str, Any]], dict[str, Any]],
+    ) -> None:
+        def replaced(
             current: Session, checkpoint: dict[str, Any] | None, store_now: datetime
         ) -> dict[str, Any]:
             claim = _incomplete_recovery_claim_from_checkpoint(checkpoint)
@@ -4565,12 +4931,10 @@ class IncompleteSessionRecovery:
                 )
                 != marker
             ):
-                raise SessionRunFenced("Recovery lost the finished copy-back it was retiring.")
-            copied = copy_durable_record(checkpoint, "checkpoint")
-            copied.pop(completion_finalization.PENDING_COMPLETION_FINALIZATION_CHECKPOINT_KEY)
-            return copied
+                raise SessionRunFenced("Recovery lost the copy-back it was settling.")
+            return replace(copy_durable_record(checkpoint, "checkpoint"))
 
-        await self._session_store.transform_checkpoint_with_store_time(session.id, retire)
+        await self._session_store.transform_checkpoint_with_store_time(session.id, replaced)
 
     async def _recover_pending_completion_finalization(
         self,
@@ -4587,16 +4951,20 @@ class IncompleteSessionRecovery:
         retain_cleanup_context: Callable[[InvocationContext], None],
         pending_approval_id: str | None = None,
         pending_user_input_id: str | None = None,
+        marker_was_stored: bool = True,
     ) -> IncompleteSessionRecoveryResult:
-        """Reconnect and retry finalization without changing its terminal outcome."""
+        """Reconnect and retry finalization without changing its terminal outcome.
+
+        ``marker_was_stored`` is false for a marker that only a closed turn's receipt has.
+        """
 
         stopping = session.status is SessionStatus.INTERRUPTING
-        # A stop that won over the completion ends the session, not the linked task.
         stopped = stopping or session.status is SessionStatus.INTERRUPTED
-        completing = marker["outcome"] == "completed" and not stopped
+        completing = completion_finalization.fails_its_task(marker, session.status)
         terminal_status = (
             SessionStatus.INTERRUPTED
-            if stopped or marker["outcome"] == "interrupted"
+            if stopped
+            or (marker["outcome"] == "interrupted" and session.status is not SessionStatus.FAILED)
             else SessionStatus.FAILED
         )
         terminal_event_type = {
@@ -4643,10 +5011,12 @@ class IncompleteSessionRecovery:
                         "Completion finalization recovery lost its exact durable marker."
                     )
                 copied = copy_durable_record(checkpoint, "checkpoint")
-                copied[completion_finalization.PENDING_COMPLETION_FINALIZATION_CHECKPOINT_KEY] = (
-                    marker
-                )
-                return copied
+                if marker_was_stored and completion_finalization.copy_back_finished(
+                    checkpoint, marker
+                ):
+                    # The worker thought lost finished it since the marker was read.
+                    return copied
+                return completion_finalization.checkpoint_with_owed_copy_back(copied, marker)
 
             if stopping:
                 await self._session_store.transform_checkpoint_with_store_time(
@@ -4662,134 +5032,185 @@ class IncompleteSessionRecovery:
         elif session.status is not terminal_status:
             raise RuntimeError("Pending finalization conflicts with the session terminal outcome.")
 
-        completion_recovery = await self._environment_lifecycle.authorize_completion_recovery(
-            session=session, invocation_context=invocation_context, marker=marker
-        )
         events: list[Event] = []
+        discard = _sandbox_discard.requested_discard(session)
+        if discard is not None and _owed_copy_back.still_has_files_to_copy(marker):
+            given_up = await _sandbox_discard.marker_given_up(
+                self._environment_lifecycle, session, marker, discard
+            )
+
+            def give_up(checkpoint: dict[str, Any]) -> dict[str, Any]:
+                return completion_finalization.checkpoint_with_owed_copy_back(checkpoint, given_up)
+
+            await self._replace_owed_marker(
+                session=session, claim_id=claim_id, marker=marker, replace=give_up
+            )
+            marker = given_up
+        discarded = marker.get(completion_finalization.DISCARD_KEY)
         resolved_environment = registered_environment
         resolved_context = invocation_context
         authoritative_error: BaseException | None = None
         finalized: EnvironmentBindingFinalizeResult | None = None
+        finished_by_lost_worker = disposal_recovered = False
         try:
-            # A marker that is kept only for its task has no environment left to dispose of.
-            disposal_recovered = (
-                completion_finalization.COPY_BACK_ENDED_KEY not in marker
-                and await self._environment_lifecycle.recover_completion_disposal(
-                    session=session,
-                    registered_agent=registered_agent,
-                    registered_environment=resolved_environment,
-                    execution_profile=execution_profile,
-                    marker=marker,
-                    completion_recovery=completion_recovery,
-                    invocation_context=resolved_context,
-                )
-            )
-            if not disposal_recovered and not await copy_back_is_done(
-                self._session_store, session.id, marker
-            ):
-                factory_started = await self._environment_lifecycle.emit_factory_started(
-                    session=session,
-                    registered_agent=registered_agent,
-                    registered_environment=resolved_environment,
-                    execution_profile=execution_profile,
-                    invocation_context=resolved_context,
-                )
-                if factory_started is not None:
-                    events.append(factory_started)
-                factory_resolution = await self._environment_lifecycle.resolve_factory(
-                    session=session,
-                    registered_agent=registered_agent,
-                    registered_environment=resolved_environment,
-                    started_event=factory_started,
-                    operation=EnvironmentFactoryOperation.RECONNECT,
-                    execution_profile=execution_profile,
-                    invocation_context=resolved_context,
-                    completion_recovery=completion_recovery,
-                )
-                events.extend(factory_resolution.events)
-                resolved_environment = factory_resolution.registered_environment
-                if resolved_environment is None:
-                    raise RuntimeError("Completion finalization recovery resolved no environment.")
-                resolved_context = resolved_context.with_registered_environment(
-                    resolved_environment,
-                    validated_profile=execution_profile,
-                )
-                retain_cleanup_context(resolved_context)
-                if factory_resolution.error is not None:
-                    raise factory_resolution.error
-                binding_started = await self._environment_lifecycle.emit_binding_started(
-                    session=session,
-                    registered_agent=registered_agent,
-                    registered_environment=resolved_environment,
-                    execution_profile=execution_profile,
-                    invocation_context=resolved_context,
-                )
-                if binding_started is not None:
-                    events.append(binding_started)
-                binding_result = await self._environment_lifecycle.bind(
-                    session=session,
-                    registered_agent=registered_agent,
-                    registered_environment=resolved_environment,
-                    started_event=binding_started,
-                    execution_profile=execution_profile,
-                    invocation_context=resolved_context,
-                    completion_recovery=completion_recovery,
-                )
-                events.extend(binding_result.events)
-                resolved_environment = binding_result.registered_environment
-                if resolved_environment is None:
-                    raise RuntimeError(
-                        "Completion finalization recovery lost its bound environment."
+            try:
+                completion_recovery = (
+                    await self._environment_lifecycle.authorize_completion_recovery(
+                        session=session, invocation_context=invocation_context, marker=marker
                     )
-                resolved_context = resolved_context.with_registered_environment(
-                    resolved_environment,
-                    validated_profile=execution_profile,
                 )
-                retain_cleanup_context(resolved_context)
-                if binding_result.error is not None:
-                    raise binding_result.error
-                finalized = await self._environment_lifecycle.finalize_terminal_event(
-                    event=Event(
-                        type=terminal_event_type,
-                        session_id=session.id,
-                        agent_name=registered_agent.spec.name,
-                        environment_name=resolved_environment.spec.name,
-                        payload={
-                            "completion_finalization_recovery": True,
-                            **await recorded_terminal_tool_completion_payload(
-                                self._session_store, session
-                            ),
-                        },
-                    ),
-                    session=session,
-                    registered_environment=resolved_environment,
-                    execution_profile=execution_profile,
-                    invocation_context=resolved_context,
-                )
-                events.extend(finalized.events)
-                finalize_error = finalized.event.payload.get("binding_finalize_error")
-                if type(finalize_error) is dict:
-                    if stopping:
-                        logger.warning(
-                            "Session %s stays interrupting: copying back its closed turn's "
-                            "workspace failed (%s).",
-                            session.id,
-                            finalize_error.get("error_type"),
+                if completion_finalization.DISCARD_KEY in marker:
+                    marker = await _sandbox_discard.remove_sandbox(
+                        self._environment_lifecycle, session, resolved_context, marker
+                    )
+                    events.append(
+                        await _sandbox_discard.record_discard(
+                            self._event_writer,
+                            session,
+                            marker,
+                            outcome=copied_back_outcome(marker),
+                            execution_profile=execution_profile,
                         )
-                    return IncompleteSessionRecoveryResult(
-                        session_id=session.id,
-                        previous_status=previous_status,
-                        status=session.status,
-                        actions=(IncompleteSessionRecoveryAction.FAILED,),
-                        events=tuple(events),
-                        message=(
-                            "Workspace finalization remains pending; the session stays "
-                            "interrupting until it succeeds."
-                            if stopping
-                            else "Workspace finalization remains pending; the terminal "
-                            "session was not re-executed."
-                        ),
                     )
+                # A marker that is kept only for its task has no environment left to dispose of.
+                disposal_recovered = (
+                    completion_finalization.COPY_BACK_ENDED_KEY not in marker
+                    and await self._environment_lifecycle.recover_completion_disposal(
+                        session=session,
+                        registered_agent=registered_agent,
+                        registered_environment=resolved_environment,
+                        execution_profile=execution_profile,
+                        marker=marker,
+                        completion_recovery=completion_recovery,
+                        invocation_context=resolved_context,
+                    )
+                )
+                if not disposal_recovered and not await copy_back_is_done(
+                    self._session_store, session.id, marker
+                ):
+                    factory_started = await self._environment_lifecycle.emit_factory_started(
+                        session=session,
+                        registered_agent=registered_agent,
+                        registered_environment=resolved_environment,
+                        execution_profile=execution_profile,
+                        invocation_context=resolved_context,
+                    )
+                    if factory_started is not None:
+                        events.append(factory_started)
+                    factory_resolution = await self._environment_lifecycle.resolve_factory(
+                        session=session,
+                        registered_agent=registered_agent,
+                        registered_environment=resolved_environment,
+                        started_event=factory_started,
+                        operation=EnvironmentFactoryOperation.RECONNECT,
+                        execution_profile=execution_profile,
+                        invocation_context=resolved_context,
+                        completion_recovery=completion_recovery,
+                    )
+                    events.extend(factory_resolution.events)
+                    if factory_resolution.registered_environment is None:
+                        raise RuntimeError(
+                            "Completion finalization recovery resolved no environment."
+                        )
+                    resolved_environment = factory_resolution.registered_environment
+                    resolved_context = resolved_context.with_registered_environment(
+                        resolved_environment,
+                        validated_profile=execution_profile,
+                    )
+                    retain_cleanup_context(resolved_context)
+                    if factory_resolution.error is not None:
+                        raise factory_resolution.error
+                    binding_started = await self._environment_lifecycle.emit_binding_started(
+                        session=session,
+                        registered_agent=registered_agent,
+                        registered_environment=resolved_environment,
+                        execution_profile=execution_profile,
+                        invocation_context=resolved_context,
+                    )
+                    if binding_started is not None:
+                        events.append(binding_started)
+                    binding_result = await self._environment_lifecycle.bind(
+                        session=session,
+                        registered_agent=registered_agent,
+                        registered_environment=resolved_environment,
+                        started_event=binding_started,
+                        execution_profile=execution_profile,
+                        invocation_context=resolved_context,
+                        completion_recovery=completion_recovery,
+                    )
+                    events.extend(binding_result.events)
+                    if binding_result.registered_environment is None:
+                        raise RuntimeError(
+                            "Completion finalization recovery lost its bound environment."
+                        )
+                    resolved_environment = binding_result.registered_environment
+                    resolved_context = resolved_context.with_registered_environment(
+                        resolved_environment,
+                        validated_profile=execution_profile,
+                    )
+                    retain_cleanup_context(resolved_context)
+                    if binding_result.error is not None:
+                        raise binding_result.error
+                    copy_back = self._environment_lifecycle.note_completion_marker(
+                        session.id, marker
+                    )
+                    finalized = await self._environment_lifecycle.finalize_terminal_event(
+                        event=Event(
+                            type=terminal_event_type,
+                            session_id=session.id,
+                            agent_name=registered_agent.spec.name,
+                            environment_name=resolved_environment.spec.name,
+                            payload={
+                                "completion_finalization_recovery": True,
+                                **await recorded_terminal_tool_completion_payload(
+                                    self._session_store, session
+                                ),
+                            },
+                        ),
+                        session=session,
+                        registered_environment=resolved_environment,
+                        execution_profile=execution_profile,
+                        invocation_context=resolved_context,
+                    )
+                    events.extend(finalized.events)
+                    finalize_error = finalized.event.payload.get("binding_finalize_error")
+                    if type(finalize_error) is dict:
+                        if stopping:
+                            logger.warning(
+                                "Session %s stays interrupting: copying back its closed turn's "
+                                "workspace failed (%s).",
+                                session.id,
+                                finalize_error.get("error_type"),
+                            )
+                        return IncompleteSessionRecoveryResult(
+                            session_id=session.id,
+                            previous_status=previous_status,
+                            status=session.status,
+                            actions=(IncompleteSessionRecoveryAction.FAILED,),
+                            events=tuple(events),
+                            message=(
+                                "Workspace finalization remains pending; the session stays "
+                                "interrupting until it succeeds."
+                                if stopping
+                                else "Workspace finalization remains pending; the terminal "
+                                "session was not re-executed."
+                            ),
+                        )
+                    # The lost worker can also finish while recovery waits to copy.
+                    finished_by_lost_worker = copy_back is not None and copy_back.settled
+            except CopyBackAlreadyFinished:
+                # Nothing is left to copy. What follows is the same as when only the
+                # disposal was left.
+                finished_by_lost_worker = True
+                self._environment_lifecycle.retire_failed_recovery_bind(session.id)
+            if finished_by_lost_worker or disposal_recovered:
+                # Whoever finished it may have kept the marker for the task that is failed below.
+                marker = (
+                    completion_finalization.pending_completion_finalization_from_checkpoint(
+                        await self._session_store.load_checkpoint(session.id)
+                    )
+                    or marker
+                )
             if completing:
                 task_failed_event = await self._settle_recovered_completion_task(
                     session=session,
@@ -4816,7 +5237,7 @@ class IncompleteSessionRecovery:
                     ),
                 )
                 events.extend(terminal_repair.events)
-            elif not any(
+            elif marker.get(completion_finalization.COPY_BACK_ENDED_KEY) != "lost" and not any(
                 event.type is EventType.ENVIRONMENT_BINDING_FINALIZE_COMPLETED for event in events
             ):
                 # Only the disposal was left, or the event of this copy-back was not stored.
@@ -4841,9 +5262,16 @@ class IncompleteSessionRecovery:
             )
         except BaseException as exc:
             authoritative_error = exc
+            if isinstance(exc, Exception) and (
+                way_on := await _owed_copy_back.way_on_after_failed_recovery(
+                    self._session_store, session.id
+                )
+            ):
+                exc.add_note(way_on)
             raise
         finally:
             if authoritative_error is not None:
+                self._environment_lifecycle.retire_failed_recovery_bind(session.id)
                 try:
                     await self._environment_lifecycle.abort_environment_setup(
                         session_id=session.id,
@@ -4857,7 +5285,11 @@ class IncompleteSessionRecovery:
                             "Completion finalization recovery and cleanup failed.",
                             [authoritative_error, cleanup_error],
                         ) from cleanup_error
-        actions = [IncompleteSessionRecoveryAction.REPAIRED_WORKSPACE_FINALIZATION]
+        actions = [
+            IncompleteSessionRecoveryAction.REPAIRED_WORKSPACE_FINALIZATION
+            if discarded is None
+            else IncompleteSessionRecoveryAction.DISCARDED_SANDBOX
+        ]
         if pending_approval_id is not None:
             actions.append(IncompleteSessionRecoveryAction.PENDING_APPROVAL)
         if pending_user_input_id is not None:
@@ -4871,11 +5303,56 @@ class IncompleteSessionRecovery:
             pending_approval_id=pending_approval_id,
             pending_user_input_id=pending_user_input_id,
             message=(
-                "Recovered committed workspace output without re-running model or tool effects."
-                if marker.get(completion_finalization.COPY_BACK_ENDED_KEY) != "lost"
+                "The session goes on or ends without the files that were given up."
+                if discarded is not None
                 else "Finished the failure of a session whose workspace output was lost."
+                if marker.get(completion_finalization.COPY_BACK_ENDED_KEY) == "lost"
+                else "The earlier worker finished saving the workspace; recovery settled the session."
+                if finished_by_lost_worker
+                else "Recovered committed workspace output without re-running model or tool effects."
             ),
         )
+
+    async def _closed_round_completion(
+        self,
+        session: Session,
+        boundary,
+        semantics,
+        invocation_context: InvocationContext,
+        registered_agent: runtime_records.RegisteredAgentState,
+    ) -> tuple[bool, ToolCompletionResult | None]:
+        """Whether a recovered closed tool round completed its turn, and any final-tool result."""
+
+        stage = boundary.completed_stage
+        assert stage is not None
+        structured = await self._model_completion_recovery.load_closed_structured_output_events(
+            session,
+            stage,
+            invocation_context,
+            boundary.closed_tool_receipt,
+            expected_spec=semantics.structured_output,
+        )
+        if any(event.type is EventType.STRUCTURED_OUTPUT_VALIDATED for event in structured):
+            return True, None
+        policy = semantics.tool_completion
+        if policy is not None:
+            policy = await load_recorded_tool_completion_policy(
+                self._session_store,
+                session,
+                execution_profile=invocation_context.profile,
+                max_steps=semantics.max_steps,
+                limits=semantics.limits,
+                retry_policy=semantics.retry_policy,
+                context=semantics,
+            )
+        completion = await recorded_tool_completion_result(
+            self._session_store,
+            session,
+            policy=policy,
+            execution_profile=invocation_context.profile,
+            registered_agent=registered_agent,
+        )
+        return completion is not None, completion
 
     async def _closed_round_completes_turn(
         self,
@@ -4892,25 +5369,10 @@ class IncompleteSessionRecovery:
         round is followed by another model step.
         """
 
-        stage = boundary.completed_stage
-        assert stage is not None
-        structured = await self._model_completion_recovery.load_closed_structured_output_events(
-            session,
-            stage,
-            invocation_context,
-            boundary.closed_tool_receipt,
-            expected_spec=semantics.structured_output,
+        completes, _ = await self._closed_round_completion(
+            session, boundary, semantics, invocation_context, registered_agent
         )
-        if any(event.type is EventType.STRUCTURED_OUTPUT_VALIDATED for event in structured):
-            return True
-        completion = await recorded_tool_completion_result(
-            self._session_store,
-            session,
-            policy=semantics.tool_completion,
-            execution_profile=invocation_context.profile,
-            registered_agent=registered_agent,
-        )
-        return completion is not None
+        return completes
 
     async def _recover_incomplete_session(
         self,
@@ -4938,6 +5400,7 @@ class IncompleteSessionRecovery:
         preserve_interaction_id: str | None = None,
         recover_abandoned_model: AbandonedModelRecoveryHook | None = None,
         abandon_unknown_tool_effects: bool = False,
+        open_below: Sequence[dict[str, Any]] | None = None,
     ) -> IncompleteSessionRecoveryResult:
         if (execution_profile_snapshot is None) != (invocation_context is None):
             raise RuntimeError(
@@ -4960,23 +5423,13 @@ class IncompleteSessionRecovery:
             completion_finalization.pending_completion_finalization_from_checkpoint(checkpoint)
         )
         provider_interrupt_payload = _provider_cancellation_interrupt_payload(checkpoint)
-        pending_approval = pending_approval_reader.pending_approval_from_checkpoint(
+        pending_approval, pending_user_input, pending_tool_round = self._read_checkpoint_gates(
             checkpoint,
-            redactor=self._secret_redactor,
-            consume_on_rejection=True,
-        )
-        pending_user_input, _resolution_intent = user_input_lifecycle_authority_from_checkpoint(
-            checkpoint,
-            redactor=self._secret_redactor,
-            consume_on_rejection=True,
-            current_run_epoch=session.run_epoch,
-            runtime_session=session,
-        )
-        pending_tool_round = pending_round_reader.pending_tool_round_from_checkpoint(
-            checkpoint,
-            redactor=self._secret_redactor,
-            consume_on_rejection=True,
-            runtime_session=session,
+            session=session,
+            approval_consume_on_rejection=True,
+            user_input_consume_on_rejection=True,
+            round_consume_on_rejection=True,
+            round_runtime_session=session,
         )
         environment_name = _environment_name(registered_environment)
         closed_event_id = _closed_interaction_of_stop(
@@ -4997,6 +5450,10 @@ class IncompleteSessionRecovery:
             # Retrying copy-back leaves that continuation untouched.
             if provider_interrupt_payload is not None or (
                 pending_completion_finalization["outcome"] != "interrupted"
+                # A turn that has ended may leave its round open. That one waits for a person.
+                and session.status is SessionStatus.RUNNING
+                # Files that were given up conflict with nothing.
+                and completion_finalization.DISCARD_KEY not in pending_completion_finalization
                 and (
                     pending_approval is not None
                     or pending_user_input is not None
@@ -5047,6 +5504,8 @@ class IncompleteSessionRecovery:
             elif (
                 # Both of these are finished below, which does not copy again either.
                 owed_finalization.get("disposal_state") is None
+                # Files that were given up are still to be recorded, and the sandbox removed.
+                and completion_finalization.DISCARD_KEY not in owed_finalization
                 and not self._environment_lifecycle.owns_environment_setup(session.id)
                 and await copy_back_is_done(self._session_store, session.id, owed_finalization)
             ):
@@ -5063,6 +5522,7 @@ class IncompleteSessionRecovery:
                     previous_status=previous_status,
                     claim_id=claim_id,
                     marker=owed_finalization,
+                    marker_was_stored=pending_completion_finalization is not None,
                     registered_agent=registered_agent,
                     registered_environment=registered_environment,
                     execution_profile=invocation_context.profile,
@@ -5072,7 +5532,7 @@ class IncompleteSessionRecovery:
                 if IncompleteSessionRecoveryAction.FAILED in copied.actions:
                     return copied
                 events.extend(copied.events)
-                copied_back = (IncompleteSessionRecoveryAction.REPAIRED_WORKSPACE_FINALIZATION,)
+                copied_back = copied.actions[:1]
             checkpoint = await self._session_store.load_checkpoint(session.id)
 
         if interrupt_for_manual_tool_recovery:
@@ -5417,9 +5877,17 @@ class IncompleteSessionRecovery:
             # The native recovery claim has checked inactivity and fenced the old
             # owner. Settle only eligible ordinary dispatches under that same claim,
             # before generic recovery encounters their missing terminal response.
-            events.extend(await recover_abandoned_model(session, invocation_context))
+            abandoned_events = await recover_abandoned_model(session, invocation_context)
+            events.extend(abandoned_events)
+            previous_session = session
             session = await self._recovery_ownership.require_session(session.id)
-            checkpoint = await self._session_store.load_checkpoint(session.id)
+            if (
+                abandoned_events
+                or session.status is not previous_session.status
+                or session.run_epoch != previous_session.run_epoch
+                or previous_session.status is not SessionStatus.RUNNING
+            ):
+                checkpoint = await self._session_store.load_checkpoint(session.id)
             model_interrupted = session.status is SessionStatus.INTERRUPTED
             if model_interrupted:
                 actions.append(IncompleteSessionRecoveryAction.INTERRUPTED_ABANDONED)
@@ -5531,8 +5999,10 @@ class IncompleteSessionRecovery:
                 is not None
             )
             session = await self._recovery_ownership.require_session(session.id)
-        active_model_stage = await self._session_store.load_active_model_completion_stage(
-            session.id
+        active_model_stage = (
+            await self._session_store.load_active_model_completion_stage(session.id)
+            if provider_operation_addressed
+            else None
         )
         if decided_stop_call is not None:
             model_boundary = ModelCompletionBoundaryReconciliation(state="none", session=session)
@@ -5554,6 +6024,8 @@ class IncompleteSessionRecovery:
                     registered_agent=registered_agent,
                     registered_provider=registered_provider,
                     registered_environment=registered_environment,
+                    initial_checkpoint=checkpoint,
+                    initial_checkpoint_loaded=not provider_operation_addressed,
                 )
             )
         session = model_boundary.session
@@ -5571,6 +6043,10 @@ class IncompleteSessionRecovery:
                 ),
             )
         if model_boundary.state == "provider_operation_unavailable":
+            if active_model_stage is None:
+                active_model_stage = await self._session_store.load_active_model_completion_stage(
+                    session.id
+                )
             if active_model_stage is None:
                 raise RuntimeError(
                     "Unavailable provider operation has no active model-completion stage."
@@ -5666,16 +6142,19 @@ class IncompleteSessionRecovery:
             and model_boundary.completion_event is not None
         ):
             events.append(copy_event(model_boundary.completion_event))
-        checkpoint = await self._session_store.load_checkpoint(session.id)
-        pending_approval = pending_approval_reader.pending_approval_from_checkpoint(checkpoint)
-        pending_user_input, _resolution_intent = user_input_lifecycle_authority_from_checkpoint(
-            checkpoint,
-            redactor=self._secret_redactor,
-            consume_on_rejection=True,
-            current_run_epoch=session.run_epoch,
-            runtime_session=session,
+        checkpoint = (
+            model_boundary.checkpoint
+            if model_boundary.checkpoint_loaded
+            else await self._session_store.load_checkpoint(session.id)
         )
-        pending_tool_round = pending_round_reader.pending_tool_round_from_checkpoint(checkpoint)
+        pending_approval, pending_user_input, pending_tool_round = self._read_checkpoint_gates(
+            checkpoint,
+            session=session,
+            approval_consume_on_rejection=False,
+            user_input_consume_on_rejection=True,
+            round_consume_on_rejection=False,
+            round_runtime_session=None,
+        )
         pending_wake = pending_session_wake_from_checkpoint(checkpoint)
         if pending_user_input is not None:
             pause_state = await self._user_input_evidence.classify_pause(
@@ -5754,21 +6233,15 @@ class IncompleteSessionRecovery:
                 async with _close_delegated_event_stream(stream) as owned:
                     async for event in owned:
                         events.append(event)
-                current = await self._recovery_ownership.require_session(session.id)
-                return IncompleteSessionRecoveryResult(
-                    session_id=session.id,
+                return await self._continued_run_recovery_result(
+                    session=session,
                     previous_status=previous_status,
-                    status=current.status,
-                    actions=(
-                        *actions,
-                        IncompleteSessionRecoveryAction.REPAIRED_TERMINAL_EVIDENCE
-                        if current.status is SessionStatus.COMPLETED
-                        else IncompleteSessionRecoveryAction.INTERRUPTED_ABANDONED
-                        if current.status is SessionStatus.INTERRUPTED
-                        else IncompleteSessionRecoveryAction.FAILED,
+                    actions=actions,
+                    events=events,
+                    completed_action=IncompleteSessionRecoveryAction.REPAIRED_TERMINAL_EVIDENCE,
+                    completed_message=(
+                        "Replayed the retained producer model result without provider redispatch."
                     ),
-                    events=tuple(events),
-                    message="Replayed the retained producer model result without provider redispatch.",
                 )
 
         if (
@@ -5806,6 +6279,29 @@ class IncompleteSessionRecovery:
             actions.append(IncompleteSessionRecoveryAction.REPAIRED_TOOL_ROUND)
 
         if (
+            session.status is SessionStatus.INTERRUPTING
+            and pending_tool_round is not None
+            and pending_approval is None
+            and pending_user_input is None
+        ):
+            # The owner of a stop was lost before it closed the round that waited.
+            closing = self._pending_tool_round_recovery.close_round_a_stop_ended(
+                session=session,
+                registered_agent=registered_agent,
+                registered_environment=registered_environment,
+                execution_profile=(
+                    None if invocation_context is None else invocation_context.profile
+                ),
+                invocation_context=invocation_context,
+            )
+            events.extend([event async for event in closing])
+            checkpoint, pending_tool_round = await pending_round_reader.load_pending_tool_round(
+                self._session_store, session.id
+            )
+            if pending_tool_round is None:
+                actions.append(IncompleteSessionRecoveryAction.REPAIRED_TOOL_ROUND)
+
+        if (
             pending_tool_round is not None
             and pending_approval is None
             and pending_user_input is None
@@ -5831,6 +6327,55 @@ class IncompleteSessionRecovery:
                         f"statuses={','.join(statuses)})."
                     ),
                 )
+
+        if reconciles_orphan(session):
+            orphan_completed = await complete_orphaned_final_answer(
+                session_store=self._session_store,
+                task_store=self._task_store,
+                environment_lifecycle=self._environment_lifecycle,
+                session_finalization=self._session_finalization,
+                pending_tool_round_recovery=self._pending_tool_round_recovery,
+                recovery_ownership=self._recovery_ownership,
+                terminal_event_publication=self._terminal_events,
+                run_limit_controller=self._run_limit_controller,
+                event_writer=self._event_writer,
+                secret_redactor=self._secret_redactor,
+                clock=self._clock,
+                app_loop_policies=self._loop_policies,
+                closed_round_completion=self._closed_round_completion,
+                external_cleanup=external_cleanup,
+                session=session,
+                previous_status=previous_status,
+                checkpoint=checkpoint,
+                registered_agent=registered_agent,
+                registered_provider=registered_provider,
+                registered_environment=registered_environment,
+                budget_policy=budget_policy,
+                environment_name=environment_name,
+                invocation_context=invocation_context,
+                claim_id=claim_id,
+                model_boundary=model_boundary,
+                pending_approval=pending_approval,
+                pending_user_input=pending_user_input,
+                pending_tool_round=pending_tool_round,
+                pending_wake=pending_wake,
+                actions=actions,
+                events=events,
+            )
+            if orphan_completed is not None:
+                return orphan_completed
+            session = await self._recovery_ownership.require_session(session.id)
+            checkpoint = await self._session_store.load_checkpoint(session.id)
+            pending_approval = pending_approval_reader.pending_approval_from_checkpoint(checkpoint)
+            pending_user_input, _ = user_input_lifecycle_authority_from_checkpoint(
+                checkpoint,
+                redactor=self._secret_redactor,
+                consume_on_rejection=True,
+                current_run_epoch=session.run_epoch,
+                runtime_session=session,
+            )
+            pending_tool_round = pending_round_reader.pending_tool_round_from_checkpoint(checkpoint)
+            pending_wake = pending_session_wake_from_checkpoint(checkpoint)
 
         if (
             # Stopping an external wait recovers its session by interruption only: it
@@ -5918,17 +6463,19 @@ class IncompleteSessionRecovery:
                     async with _close_delegated_event_stream(stream) as owned:
                         async for event in owned:
                             events.append(event)
-                    current = await self._recovery_ownership.require_session(session.id)
-                    return IncompleteSessionRecoveryResult(
-                        session_id=session.id,
+                    return await self._continued_run_recovery_result(
+                        session=session,
                         previous_status=previous_status,
-                        status=current.status,
-                        actions=(
-                            *actions,
-                            IncompleteSessionRecoveryAction.REPAIRED_TERMINAL_EVIDENCE,
+                        actions=actions,
+                        events=events,
+                        completed_action=IncompleteSessionRecoveryAction.REPAIRED_TERMINAL_EVIDENCE,
+                        completed_message=(
+                            "Completed from the recorded final tool without another tool or "
+                            "provider dispatch."
                         ),
-                        events=tuple(events),
-                        message="Completed from the recorded final tool without another tool or provider dispatch.",
+                        interrupted_message=(
+                            "Interrupted while completing from the recorded final tool."
+                        ),
                     )
 
         failed_with_recoverable_tool_round = (
@@ -6011,19 +6558,32 @@ class IncompleteSessionRecovery:
                         message="Session changed during recovery; recovery skipped.",
                     )
                 raise
-            session = await self._recovery_ownership.require_session(session.id)
             checkpoint = await self._session_store.load_checkpoint(session.id)
-            pending_approval = pending_approval_reader.pending_approval_from_checkpoint(
-                checkpoint,
-                redactor=self._secret_redactor,
-                consume_on_rejection=True,
-            )
-            pending_tool_round = pending_round_reader.pending_tool_round_from_checkpoint(
-                checkpoint,
-                redactor=self._secret_redactor,
-                consume_on_rejection=True,
-                runtime_session=session,
-            )
+            if checkpoint is None:
+                pending_approval = None
+                pending_tool_round = None
+            else:
+                copied_checkpoint = copy_durable_json_value(checkpoint, "checkpoint")
+                try:
+                    pending_approval = (
+                        pending_approval_reader._pending_approval_from_owned_checkpoint(
+                            checkpoint,
+                            copied_checkpoint,
+                            redactor=self._secret_redactor,
+                            consume_on_rejection=True,
+                        )
+                    )
+                    pending_tool_round = (
+                        pending_round_reader._pending_tool_round_from_owned_checkpoint(
+                            checkpoint,
+                            copied_checkpoint,
+                            redactor=self._secret_redactor,
+                            consume_on_rejection=True,
+                            runtime_session=session,
+                        )
+                    )
+                finally:
+                    copied_checkpoint = None
 
         workspace_recovery_events = (
             await self._workspace_observation_recovery.recover_workspace_observations(
@@ -6129,8 +6689,11 @@ class IncompleteSessionRecovery:
                     abandoned = await self._abandon_unknown_tool_round(
                         session=session,
                         pending_round=pending_tool_round,
+                        emitted=events,
+                        claim_id=claim_id,
                         reason=reason,
                         metadata=metadata,
+                        open_below=open_below,
                     )
                     if abandoned is not None:
                         return self._abandoned_round_result(
@@ -6242,6 +6805,20 @@ class IncompleteSessionRecovery:
                 )
                 if pending_child_ids:
                     actions.append(IncompleteSessionRecoveryAction.PENDING_SUBAGENT)
+            elif pending_tool_round is not None:
+                await self._pending_tool_round_recovery.elect_approved_tool_call_replay(
+                    session=session,
+                    registered_agent=registered_agent,
+                    registered_environment=registered_environment,
+                    pending_round=pending_tool_round,
+                    pending_approval=pending_approval,
+                    checkpoint=checkpoint,
+                    execution_profile=(
+                        None
+                        if execution_profile_snapshot is None
+                        else execution_profile_snapshot.profile
+                    ),
+                )
             if session.status == SessionStatus.FAILED:
                 interrupt_payload = {
                     "model_step_id": pending_approval.model_step_id,
@@ -6298,8 +6875,11 @@ class IncompleteSessionRecovery:
                     session=session,
                     pending_round=pending_tool_round,
                     pending_approval=pending_approval,
+                    emitted=events,
+                    claim_id=claim_id,
                     reason=reason,
                     metadata=metadata,
+                    open_below=open_below,
                 )
                 if abandoned is not None:
                     return self._abandoned_round_result(
@@ -6404,6 +6984,7 @@ class IncompleteSessionRecovery:
                     pending_user_input=pending_user_input,
                     reason=reason,
                     metadata=metadata,
+                    open_below=open_below,
                 )
                 if abandoned is not None:
                     return self._abandoned_round_result(
@@ -6494,9 +7075,12 @@ class IncompleteSessionRecovery:
             copied, durable_round = self._checkpoint_without_pending_tool_round(
                 current_session, checkpoint, pending_round
             )
-            return _retain_abandoned_unreplayable_tool_round(copied, durable_round)
+            return retain_abandoned_unreplayable_tool_round(copied, durable_round)
 
-        await self._session_store.transform_checkpoint(session.id, archive)
+        taken = TakenRounds(self._session_store, session.id)
+        await taken.look()
+        await self._session_store.transform_checkpoint(session.id, taken.of(archive))
+        await taken.withdraw(self._held_calls)
 
     @staticmethod
     def _abandoned_round_result(
@@ -6517,6 +7101,7 @@ class IncompleteSessionRecovery:
                     if action is not IncompleteSessionRecoveryAction.PENDING_TOOL_EFFECT
                 ),
                 IncompleteSessionRecoveryAction.ABANDONED_TOOL_EFFECT,
+                *(a for a in _repair_actions(events) if a not in actions),
             ),
             events=tuple(events),
             message="Abandoned the session; its unknown tool outcomes were not dispatched again.",
@@ -6530,26 +7115,9 @@ class IncompleteSessionRecovery:
     ) -> tuple[dict[str, Any], dict[str, Any]]:
         """Remove one exact round, and its deferred assistant step, from resumable work."""
 
-        expected_identity = pending_rounds.pending_tool_round_identity(pending_round)
-        current = pending_round_reader.pending_tool_round_from_checkpoint(
-            checkpoint,
-            redactor=self._secret_redactor,
-            consume_on_rejection=True,
-            runtime_session=session,
+        return checkpoint_without_pending_tool_round(
+            session, checkpoint, pending_round, redactor=self._secret_redactor
         )
-        if (
-            current is None
-            or pending_rounds.pending_tool_round_identity(current) != expected_identity
-        ):
-            raise RuntimeError("Pending tool round changed before it was abandoned.")
-        copied = copy_durable_record(checkpoint, "checkpoint")
-        durable_round = copied.pop(pending_rounds.PENDING_TOOL_ROUND_CHECKPOINT_KEY)
-        _pop_abandoned_round_model_step_pointer(
-            copied,
-            model_step_id=expected_identity.model_step_id,
-            tool_round_id=expected_identity.tool_round_id,
-        )
-        return copied, durable_round
 
     def _checkpoint_without_pending_approval_round(
         self,
@@ -6573,6 +7141,7 @@ class IncompleteSessionRecovery:
         copied.pop(pending_approval_reader.PENDING_TOOL_APPROVAL_CHECKPOINT_KEY)
         copied.pop(pending_approval_reader.APPROVAL_RESOLUTION_INTENT_CHECKPOINT_KEY, None)
         copied.pop(pending_approval_reader.APPROVAL_RESOLUTION_REQUEST_CHECKPOINT_KEY, None)
+        copied.pop(pending_approval_reader.APPROVAL_AUTOMATIC_ATTEMPT_CHECKPOINT_KEY, None)
         return copied, durable_round
 
     def _checkpoint_without_pending_user_input_round(
@@ -6595,23 +7164,86 @@ class IncompleteSessionRecovery:
         copied = copy_durable_record(checkpoint, "checkpoint")
         durable_round = copied.pop(PENDING_USER_INPUT_CHECKPOINT_KEY)
         copied.pop(USER_INPUT_RESOLUTION_INTENT_CHECKPOINT_KEY, None)
-        _pop_abandoned_round_model_step_pointer(
+        pop_abandoned_round_model_step_pointer(
             copied,
             model_step_id=pending_user_input.model_step_id,
             tool_round_id=pending_user_input.tool_round_id,
         )
         return copied, durable_round
 
+    async def _retire_staged_round(
+        self,
+        session: Session,
+        pending_round: pending_rounds.PendingToolRound,
+        commit: Callable[[Session, str, AbandonedToolResults], Awaitable[Session]],
+        *,
+        claim_id: str | None = None,
+        inactive_for_seconds: int = 0,
+    ) -> Session:
+        """Keep ownership from the first stage write through retirement of the round."""
+
+        async def publish(fenced: Session, owner: str) -> Session:
+            results = await self._publish_abandoned_round(fenced, owner, pending_round)
+            return await commit(fenced, owner, results)
+
+        if claim_id is not None:
+            return await publish(session, claim_id)
+        # Direct close and environment-free abandonment have no recovery owner.
+        # Claim the exact pause at store time, including its inactivity guard.
+        claim = await self._recovery_ownership.claim(
+            session=session,
+            required_run_epoch=session.run_epoch,
+            inactive_for_seconds=inactive_for_seconds,
+        )
+        if claim is None:
+            raise SessionStatusConflict("Session changed before its staged results were closed.")
+        failure: BaseException | None = None
+        try:
+            return await self._recovery_ownership.run_with_heartbeat(
+                claim=claim, recovery=lambda: publish(claim.session, claim.claim_id)
+            )
+        except BaseException as exc:
+            failure = exc
+            raise
+        finally:
+            await self._recovery_ownership.cleanup_claim(
+                authority=claim.require_authority(),
+                authoritative_failure=failure,
+                claim_has_not_dispatched_work=True,
+            )
+
+    async def _publish_abandoned_round(
+        self, session: Session, owner: str, pending_round: pending_rounds.PendingToolRound
+    ) -> AbandonedToolResults:
+        try:
+            environment = self._resolve_registered_environment(session.environment_name)
+        except KeyError:
+            environment = None
+        return await publish_abandoned_tool_results(
+            session=session,
+            claim_id=owner,
+            pending_round=pending_round,
+            session_store=self._session_store,
+            event_writer=self._event_writer,
+            redactor=self._secret_redactor,
+            workspace_observation_recovery=self._workspace_observation_recovery,
+            registered_environment=environment,
+        )
+
     async def _abandon_unknown_tool_round(
         self,
         *,
+        emitted: list[Event] | None = None,
         session: Session,
         pending_round: pending_rounds.PendingToolRound | None,
         reason: str,
         metadata: dict[str, Any],
         pending_approval: PendingToolApproval | None = None,
         pending_user_input: PendingUserInput | None = None,
+        claim_id: str | None = None,
+        inactive_for_seconds: int = 0,
         admit: Callable[[Session, dict[str, Any] | None, datetime], None] | None = None,
+        open_below: Sequence[dict[str, Any]] | None = None,
     ) -> Session | None:
         """Fail an interrupted session whose round holds unknown tool outcomes.
 
@@ -6621,6 +7253,8 @@ class IncompleteSessionRecovery:
         terminal evidence and releases the environment binding. A round held
         by an approval or a user-input pause leaves together with that gate
         and its resolution claim, so nothing can resolve it afterwards.
+        ``open_below`` comes from a close, which this write then is: it names what the close
+        still owes, and nothing is written about that later.
         """
 
         held = pending_round if pending_user_input is None else pending_user_input
@@ -6632,6 +7266,16 @@ class IncompleteSessionRecovery:
         unknown_tool_calls = await self._unknown_tool_calls(session, tool_round_id, tool_calls)
         if not unknown_tool_calls:
             return None
+        closed: dict[str, Any] | None = None
+        if open_below is not None:
+            closed = {"tool_round_id": tool_round_id}
+            if pending_user_input is not None:
+                closed["input_id"] = pending_user_input.input_id
+            elif pending_approval is not None:
+                closed["approval_id"] = pending_approval.approval_id
+
+        published: list[dict[str, str]] = []
+        publication_owner: str | None = None
 
         def abandon(
             current_session: Session,
@@ -6655,13 +7299,47 @@ class IncompleteSessionRecovery:
                 )
             if ABANDONED_SESSION_CHECKPOINT_KEY in copied:
                 raise RuntimeError("Session already retains abandonment evidence.")
+            if publication_owner is not None:
+                claim = _incomplete_recovery_claim_from_checkpoint(copied)
+                if claim is None or claim[0] != publication_owner:
+                    raise SessionStatusConflict("Recovery changed before the round was closed.")
             copied[ABANDONED_SESSION_CHECKPOINT_KEY] = abandoned_session_record(
                 reason=reason,
                 metadata=metadata,
                 tool_round=durable_round,
+                published_tool_calls=published,
                 unknown_tool_calls=unknown_tool_calls,
+                closed=closed,
+                open_below=open_below,
             )
             return copied
+
+        if pending_round is not None and pending_round.staged_terminals:
+
+            async def retire(
+                fenced: Session, owner: str, fenced_round: AbandonedToolResults
+            ) -> Session:
+                nonlocal session, pending_round, publication_owner
+                session = fenced
+                pending_round = fenced_round.pending_round
+                publication_owner = owner
+                if emitted is not None:
+                    emitted.extend(fenced_round.events)
+                published.extend(fenced_round.published_tool_calls)
+                return await self._commit_abandonment(
+                    session,
+                    task_id=task_id,
+                    from_statuses={SessionStatus.INTERRUPTED},
+                    checkpoint_transform=abandon,
+                )
+
+            return await self._retire_staged_round(
+                session,
+                pending_round,
+                retire,
+                claim_id=claim_id,
+                inactive_for_seconds=inactive_for_seconds,
+            )
 
         if admit is None:
             return await self._commit_abandonment(
@@ -6724,11 +7402,12 @@ class IncompleteSessionRecovery:
         """Freeze the session's task set, then fail it with its abandonment evidence."""
 
         from cayu.runtime._session_abandonment_fence import (
-            abandonment_task_plan_id,
             claim_abandonment_task_fence,
         )
         from cayu.sessions._abandonment_checkpoint import abandonment_checkpoint_publication
+        from cayu.tasks._session_retention_fence import new_abandonment_plan
 
+        plan_id = new_abandonment_plan(session.id)
         tasks = self._session_tasks.task_store
 
         async def release_uncommitted_abandonment() -> None:
@@ -6740,6 +7419,8 @@ class IncompleteSessionRecovery:
             # Release this plan's claim at the unchanged epoch, so a retry can claim
             # again. A store that can't release one plan fences the epoch instead.
             plan_release = tasks.supports_session_retention_plan_release
+            if not plan_release and not acquired:
+                return
             while True:
                 predecessor = await tasks.load_session_retention_epoch(session.id)
                 current, checkpoint = await load_runtime_session_checkpoint_snapshot(
@@ -6757,7 +7438,7 @@ class IncompleteSessionRecovery:
                             session.id,
                             session_instance_id=session.instance_id,
                             run_epoch=session.run_epoch,
-                            release_plan_id=abandonment_task_plan_id(session.id),
+                            release_plan_id=plan_id,
                             expected_session_instance_id=expected,
                         )
                     else:
@@ -6771,10 +7452,18 @@ class IncompleteSessionRecovery:
                     continue
                 return
 
+        taken = TakenRounds(self._session_store, session.id)
+        await taken.look()
+        if checkpoint_transform is not None:
+            checkpoint_transform = taken.of(checkpoint_transform)
+        if store_time_checkpoint_transform is not None:
+            store_time_checkpoint_transform = taken.of(store_time_checkpoint_transform)
+        acquired = False
         try:
-            await claim_abandonment_task_fence(tasks, session, task_id=task_id)
+            await claim_abandonment_task_fence(tasks, session, task_id=task_id, plan_id=plan_id)
+            acquired = True
             with abandonment_checkpoint_publication():
-                return await self._session_store.transition_status_and_checkpoint(
+                failed = await self._session_store.transition_status_and_checkpoint(
                     session.id,
                     from_statuses=from_statuses,
                     to_status=SessionStatus.FAILED,
@@ -6787,6 +7476,8 @@ class IncompleteSessionRecovery:
                 steps=(("release_uncommitted_abandonment", release_uncommitted_abandonment),),
             )
             raise
+        await taken.withdraw(self._held_calls)
+        return failed
 
     @staticmethod
     def _require_no_owed_copy_back(checkpoint: dict[str, Any] | None) -> None:
@@ -6795,20 +7486,109 @@ class IncompleteSessionRecovery:
         if completion_finalization.PENDING_COMPLETION_FINALIZATION_CHECKPOINT_KEY in (
             checkpoint or {}
         ):
+            if not _owed_copy_back.still_has_files_to_copy(
+                completion_finalization.pending_completion_finalization_from_checkpoint(checkpoint)
+            ):
+                raise SessionStatusConflict(
+                    "Session still has to finish the cleanup of its last turn; recover it first "
+                    "(recover_incomplete_session), then close it."
+                )
             raise SessionStatusConflict(
                 "Session still has to copy its workspace back; recover it first "
-                "(recover_incomplete_session), then close it."
+                "(recover_incomplete_session), then close it. "
+                + _owed_copy_back.GO_ON_WITHOUT_FILES
             )
+
+    async def settle_closed_subagent_calls(
+        self,
+        session: Session,
+        record: dict[str, Any],
+        *,
+        superseded: Callable[[Session], Awaitable[bool]],
+    ) -> None:
+        """See ``_closed_subagent_calls.settle_closed_subagent_calls``."""
+
+        await _closed_subagent_calls.settle_closed_subagent_calls(
+            store=self._session_store,
+            writer=self._event_writer,
+            session=session,
+            record=record,
+            superseded=superseded,
+        )
+
+    async def finish_interruption(self, session: Session) -> bool:
+        """Publish what an interrupted session's stopped process left of its interruption.
+
+        Closing would write a failure over it, and the evidence would contradict itself. This
+        publishes what is already decided, so it needs neither the environment nor the
+        execution profile. Returns whether there was anything to finish; the session's run
+        epoch has moved then. Raises ``InterruptionUnfinished`` while somebody else finishes it.
+        """
+
+        if session.status is not SessionStatus.INTERRUPTED or not owes_interruption(
+            await self._session_store.load_checkpoint(session.id)
+        ):
+            return False
+        if self._session_control.has_active_tasks(session.id, exclude_current_control_task=True):
+            raise InterruptionUnfinished
+        try:
+            repaired = await self.terminal_finalization.repair_owned(
+                session=session,
+                inactive_for_seconds=None,
+                previous_status=session.status,
+                required_run_epoch=session.run_epoch,
+                raises_while_ending=True,
+            )
+        except SessionRunEnding as ending:
+            raise InterruptionUnfinished from ending
+        if IncompleteSessionRecoveryAction.REPAIRED_TERMINAL_EVIDENCE not in repaired.actions:
+            raise InterruptionUnfinished
+        return True
+
+    async def require_finishable_interruption(
+        self, session: Session, checkpoint: dict[str, Any] | None
+    ) -> None:
+        """Refuse what ``finish_interruption`` would refuse now, changing nothing."""
+
+        if session.status is not SessionStatus.INTERRUPTED or not owes_interruption(checkpoint):
+            return
+        if self._session_control.has_active_tasks(session.id, exclude_current_control_task=True):
+            raise InterruptionUnfinished
+        free = False
+
+        def look(
+            _current_session: Session, current: dict[str, Any] | None, store_now: datetime
+        ) -> None:
+            nonlocal free
+            free = _active_unexpired_incomplete_recovery_claim_id(current, now=store_now) is None
+            return None  # Writes nothing.
+
+        try:
+            # The conditions a recovery claims it under, read at store time.
+            await self._session_store.reserve_stalled_run_recovery(
+                session.id,
+                statuses={session.status},
+                inactive_for_seconds=None,
+                checkpoint_transform=look,
+            )
+        except SessionRunEnding as ending:
+            raise InterruptionUnfinished from ending
+        if not free:
+            raise InterruptionUnfinished
 
     async def close_waiting_session(
         self,
         session_id: str,
         *,
+        emitted: list[Event] | None = None,
         reason: str,
         metadata: dict[str, Any],
         waiting_on: str | None = None,
         check_only: bool = False,
+        publishes_owed_outcome: bool = False,
         unanswered_at_run_epoch: int | None = None,
+        open_below: Sequence[dict[str, Any]] | None = None,
+        as_found: Session | None = None,
     ) -> Session:
         """Fail a pending or interrupted session that nothing will continue.
 
@@ -6828,11 +7608,17 @@ class IncompleteSessionRecovery:
         or input, so a pause that replaced it is not closed instead. A sleeping
         session is refused; its interruption cancels the wake. Raises
         ``SessionStatusConflict`` otherwise. ``check_only`` runs these checks and
-        returns the session without changing it.
+        returns the session without changing it; ``publishes_owed_outcome`` says that the
+        caller publishes the outcome of a turn whose process died before it closes the session.
 
         ``unanswered_at_run_epoch`` closes only what nobody answered and nothing can
         continue: the session is still interrupted at that run epoch, no decision has been
         claimed, and it holds nothing except the approval ``waiting_on`` names.
+
+        ``open_below`` names the sessions that were open below it, which the caller
+        closes next; the record keeps them for a close that stops before that, and is empty
+        if that is somebody else's to do. ``as_found``
+        is the session as a close above it read it: one that went on since isn't closed.
         """
 
         from cayu.sessions import _foreground_child_checkpoint as foreground_child_checkpoint
@@ -6846,6 +7632,11 @@ class IncompleteSessionRecovery:
                 f"Only a pending or interrupted session can be closed; this one is "
                 f"{session.status.value}."
             )
+        if as_found is not None and (session.instance_id, session.run_epoch) != (
+            as_found.instance_id,
+            as_found.run_epoch,
+        ):
+            raise SessionStatusConflict("Session went on before it was closed.")
         checkpoint = await self._session_store.load_checkpoint(session.id)
 
         def require_unanswered(session: Session, checkpoint: dict[str, Any] | None) -> None:
@@ -6869,7 +7660,21 @@ class IncompleteSessionRecovery:
             raise SessionStatusConflict("Session was already abandoned.")
         if PENDING_WAKE_CHECKPOINT_KEY in (checkpoint or {}):
             raise SessionStatusConflict("A sleeping session is interrupted, not closed.")
+        if _PENDING_INTERRUPTION_CASCADE_CHECKPOINT_KEY in (checkpoint or {}):
+            raise SessionStatusConflict(
+                "Session has an incomplete background interruption cascade. "
+                "Retry the interruption before closing it."
+            )
         self._require_no_owed_copy_back(checkpoint)
+        if (
+            not publishes_owed_outcome
+            and owed_decision_of_status(checkpoint, session.status) is not None
+        ):
+            # The store refuses the close until then. A parent asks before it closes itself.
+            raise SessionStatusConflict(
+                "The session has just stopped, and its outcome isn't published yet; "
+                "close it again in a moment."
+            )
         pending_user_input, _intent = user_input_lifecycle_authority_from_checkpoint(
             checkpoint,
             redactor=self._secret_redactor,
@@ -6931,8 +7736,15 @@ class IncompleteSessionRecovery:
                 and action.tool_call_id not in named
             )
 
+        published: list[dict[str, str]] = []
+        publication_owner: str | None = None
+
         def close(current_session: Session, current: dict[str, Any] | None) -> dict[str, Any]:
-            if current_session.run_epoch != session.run_epoch:
+            assert session is not None
+            if (current_session.instance_id, current_session.run_epoch) != (
+                session.instance_id,
+                session.run_epoch,
+            ):
                 raise SessionStatusConflict("Session changed before it was closed.")
             require_unanswered(current_session, current)
             if pending_user_input is not None:
@@ -6962,17 +7774,67 @@ class IncompleteSessionRecovery:
                 copied, durable_round = copy_durable_record(current or {}, "checkpoint"), {}
             if ABANDONED_SESSION_CHECKPOINT_KEY in copied:
                 raise SessionStatusConflict("Session was already abandoned.")
+            if _PENDING_INTERRUPTION_CASCADE_CHECKPOINT_KEY in copied:
+                raise SessionStatusConflict(
+                    "Session has an incomplete background interruption cascade. "
+                    "Retry the interruption before closing it."
+                )
+            if owes_interruption(copied):
+                raise InterruptionUnfinished
             self._require_no_owed_copy_back(copied)
             # Its children are closed next; nothing will deliver to this wait.
             copied.pop(foreground_child_checkpoint.FOREGROUND_CHILD_WAIT_KEY, None)
+            if publication_owner is not None:
+                claim = _incomplete_recovery_claim_from_checkpoint(copied)
+                if claim is None or claim[0] != publication_owner:
+                    raise SessionStatusConflict("Recovery changed before the round was closed.")
             copied[ABANDONED_SESSION_CHECKPOINT_KEY] = abandoned_session_record(
                 reason=reason,
                 metadata=metadata,
                 tool_round=durable_round,
+                published_tool_calls=published,
                 unknown_tool_calls=unknown_tool_calls,
                 closed=closed,
+                # Decided by a person whose process was lost before an event said so.
+                approval_decision=(
+                    None
+                    if pending_approval is None
+                    else approval_support.claimed_decision_record(
+                        pending_approval, current, self._clock()
+                    )
+                ),
+                open_below=open_below,
             )
             return copied
+
+        if pending_round is not None and pending_round.staged_terminals:
+
+            async def retire(
+                fenced: Session, owner: str, fenced_round: AbandonedToolResults
+            ) -> Session:
+                nonlocal session, pending_round, publication_owner
+                nonlocal unanswered_at_run_epoch
+                if unanswered_at_run_epoch is not None:
+                    unanswered_at_run_epoch = fenced.run_epoch
+                session = fenced
+                pending_round = fenced_round.pending_round
+                publication_owner = owner
+                if emitted is not None:
+                    emitted.extend(fenced_round.events)
+                published.extend(fenced_round.published_tool_calls)
+                return await self._commit_abandonment(
+                    session,
+                    task_id=fenced_round.pending_round.task_id,
+                    from_statuses=closable,
+                    checkpoint_transform=close,
+                )
+
+            try:
+                return await self._retire_staged_round(session, pending_round, retire)
+            except SessionStatusConflict as exc:
+                if publication_owner is not None:
+                    raise StagedRetirementConflict(str(exc)) from exc
+                raise
 
         try:
             return await self._commit_abandonment(
@@ -6989,6 +7851,7 @@ class IncompleteSessionRecovery:
         self,
         expected: Session,
         *,
+        emitted: list[Event] | None = None,
         reason: str,
         metadata: dict[str, Any],
         inactive_for_seconds: int,
@@ -7105,6 +7968,8 @@ class IncompleteSessionRecovery:
                 reason=reason,
                 metadata=metadata,
                 admit=admit,
+                emitted=emitted,
+                inactive_for_seconds=inactive_for_seconds,
             )
         except RuntimeError as exc:
             # The session resumed, its pause changed, or another recovery claimed it.
@@ -7306,7 +8171,8 @@ class IncompleteSessionRecovery:
 
         ``live`` when this process runs the session or the store records a live owner
         for the run; ``lost`` when it records an owner for this run whose lease lapsed
-        or whose process died; ``unattested`` when it records none (a custom store,
+        or whose process died, or only the expired claim of the recovery that fenced it;
+        ``unattested`` when it records none (a custom store,
         or a run an older release started), which proves nothing either way.
         """
 
@@ -7331,12 +8197,14 @@ class IncompleteSessionRecovery:
         metadata: dict[str, Any],
         inactive_for_seconds: int,
         closed: dict[str, str] | None = None,
+        open_below: Sequence[dict[str, Any]] | None = None,
     ) -> tuple[Session, AbandonedToolResults | None]:
         """Fail a running session whose owner is gone and whose environment isn't here.
 
         For a session a lost worker left ``running`` or ``interrupting`` (for example
         one a deploy cut off) where ordinary recovery can't take it over because this
-        application has no registration of its environment or of its provider. The
+        application has no registration of its environment or of its provider, or
+        because the session's execution profile changed. The
         caller has proved the owner gone (``execution_owner`` is ``lost``, or every task
         of the session finished).
         The session's run is fenced under a recovery claim, which a live owner or
@@ -7353,7 +8221,7 @@ class IncompleteSessionRecovery:
         publish is published (``publish_abandoned_tool_results``), with its result
         withheld when its after-tool hooks hadn't run. The abandonment record lists each, and
         the session fails as abandoned in the same fenced transition, which
-        ``closed`` marks as a person's close. Its terminal ``session.failed`` is
+        ``closed`` marks as a person's close, with ``open_below``, what that still owes. Its terminal ``session.failed`` is
         published under the same claim, and settling the run's interaction then
         settles the abandoned model call's stage. Abandoning continues nothing, so it
         needs neither the environment nor a model: the environment binding and any
@@ -7373,7 +8241,7 @@ class IncompleteSessionRecovery:
             raise KeyError(f"Session not found: {expected.id}")
         if (session.instance_id, session.run_epoch) != (expected.instance_id, expected.run_epoch):
             raise SessionStatusConflict("Session changed before it was abandoned.")
-        unavailable = self._unavailable_registration(session)
+        unavailable = self.unavailable_here(session)
         running = {SessionStatus.RUNNING, SessionStatus.INTERRUPTING}
         if session.status not in running:
             raise SessionStatusConflict(
@@ -7442,6 +8310,7 @@ class IncompleteSessionRecovery:
                     reason=reason,
                     metadata=metadata,
                     closed=closed,
+                    open_below=open_below,
                     require_undecided=require_undecided,
                 ),
             )
@@ -7581,7 +8450,7 @@ class IncompleteSessionRecovery:
         }
         return windows <= finalized
 
-    def _unavailable_registration(self, session: Session) -> str:
+    def unavailable_here(self, session: Session) -> str:
         """Name what this application lacks that ordinary recovery of ``session`` needs."""
 
         if session.environment_name is not None:
@@ -7592,9 +8461,11 @@ class IncompleteSessionRecovery:
                     f"The session's environment {session.environment_name!r} isn't "
                     "registered in this application"
                 )
-        return (
-            f"The session's provider {session.provider_name!r} isn't registered in this application"
-        )
+        try:
+            self._resolve_registered_provider(session.provider_name)
+        except ProviderNotRegistered:
+            return f"The session's provider {session.provider_name!r} isn't registered in this application"
+        return "The session's execution profile changed"
 
     async def _orphaned_model_call(
         self, session: Session, *, unavailable: str
@@ -7733,12 +8604,13 @@ class IncompleteSessionRecovery:
         reason: str,
         metadata: dict[str, Any],
         closed: dict[str, str] | None,
+        open_below: Sequence[dict[str, Any]] | None,
         require_undecided: CheckpointTransform,
     ) -> tuple[Session, AbandonedToolResults | None]:
         """Under ``claim``, fail the fenced run as abandoned and publish its evidence."""
 
         fenced = claim.session
-        unavailable = self._unavailable_registration(fenced)
+        unavailable = self.unavailable_here(fenced)
         # The lost run may have started, dispatched or finished model work after the
         # first check and before the fence; now that its epoch is fenced it can do
         # nothing more. A run that moved on may still be live, so it is left alone.
@@ -7785,23 +8657,8 @@ class IncompleteSessionRecovery:
         unknown_tool_calls: list[dict[str, str]] = []
         tool_results: AbandonedToolResults | None = None
         if pending_round is not None:
-            try:
-                registered_environment = self._resolve_registered_environment(
-                    fenced.environment_name
-                )
-            except KeyError:
-                registered_environment = None
-            # Results the lost run staged and didn't publish are published, not lost
-            # with the round it retires.
-            tool_results = await publish_abandoned_tool_results(
-                session=fenced,
-                claim_id=claim.claim_id,
-                pending_round=pending_round,
-                session_store=self._session_store,
-                event_writer=self._event_writer,
-                redactor=self._secret_redactor,
-                workspace_observation_recovery=self._workspace_observation_recovery,
-                registered_environment=registered_environment,
+            tool_results = await self._publish_abandoned_round(
+                fenced, claim.claim_id, pending_round
             )
             pending_round = tool_results.pending_round
             calls = tuple(call.tool_call_id for call in pending_round.tool_calls)
@@ -7859,6 +8716,7 @@ class IncompleteSessionRecovery:
                     None if tool_results is None else list(tool_results.published_tool_calls)
                 ),
                 closed=closed_record,
+                open_below=open_below,
                 model_call=(
                     None if model_call is None else model_call.record(cancellation=cancellation)
                 ),
@@ -7936,6 +8794,8 @@ class IncompleteSessionRecovery:
             ):
                 raise refusal
             require_review(request, session, checkpoint, accepted_request=True)
+            if taken_calls(checkpoint):
+                await self._held_calls.withdraw_taken(session.id)
             return await self._publish_stranded_approval_denial(session, denial)
         if session.status is not SessionStatus.INTERRUPTED or session.environment_name is not None:
             raise refusal
@@ -8050,6 +8910,13 @@ class IncompleteSessionRecovery:
             "denied_at": self._clock().isoformat(),
         }
 
+        prepare_review = getattr(require_review, "prepare", None)
+        check_review = (
+            await prepare_review(session, checkpoint)
+            if prepare_review is not None and request.review_reference is not None
+            else require_review
+        )
+
         def end_with_denial(
             current_session: Session, current: dict[str, Any] | None
         ) -> dict[str, Any]:
@@ -8063,7 +8930,7 @@ class IncompleteSessionRecovery:
             ):
                 raise RuntimeError("Tool approval was claimed before its denial ended the session.")
             require_expired_session_deadline(current_session)
-            require_review(request, current_session, current)
+            check_review(request, current_session, current)
             copied, durable_round = self._checkpoint_without_pending_approval_round(
                 current_session, current, pending_round, pending_approval
             )
@@ -8082,16 +8949,19 @@ class IncompleteSessionRecovery:
 
         from cayu.sessions._abandonment_checkpoint import abandonment_checkpoint_publication
 
+        taken = TakenRounds(self._session_store, session.id)
+        await taken.look()
         try:
             with abandonment_checkpoint_publication():
                 session = await self._session_store.transition_status_and_checkpoint(
                     session.id,
                     from_statuses={SessionStatus.INTERRUPTED},
                     to_status=SessionStatus.FAILED,
-                    checkpoint_transform=end_with_denial,
+                    checkpoint_transform=taken.of(end_with_denial),
                 )
         except (RuntimeError, SessionStatusConflict) as conflict:
             raise refusal from conflict
+        await taken.withdraw(self._held_calls)
         return await self._publish_stranded_approval_denial(session, denial)
 
     async def _publish_stranded_approval_denial(
@@ -8180,27 +9050,63 @@ class IncompleteSessionRecovery:
             tool_call_ids=tuple(call.tool_call_id for call in pending.tool_calls),
         )
 
+    def _read_checkpoint_gates(
+        self,
+        checkpoint: dict[str, Any] | None,
+        *,
+        session: Session,
+        approval_consume_on_rejection: bool,
+        user_input_consume_on_rejection: bool,
+        round_consume_on_rejection: bool,
+        round_runtime_session: Session | None,
+    ) -> tuple[
+        PendingToolApproval | None,
+        PendingUserInput | None,
+        pending_rounds.PendingToolRound | None,
+    ]:
+        if checkpoint is None:
+            return None, None, None
+        copied = copy_durable_json_value(checkpoint, "checkpoint")
+        try:
+            approval = pending_approval_reader._pending_approval_from_owned_checkpoint(
+                checkpoint,
+                copied,
+                redactor=self._secret_redactor if approval_consume_on_rejection else None,
+                consume_on_rejection=approval_consume_on_rejection,
+            )
+            user_input, _ = _user_input_lifecycle_authority_from_owned_checkpoint(
+                checkpoint,
+                copied,
+                redactor=self._secret_redactor,
+                consume_on_rejection=user_input_consume_on_rejection,
+                current_run_epoch=session.run_epoch,
+                runtime_session=session,
+            )
+            pending_round = pending_round_reader._pending_tool_round_from_owned_checkpoint(
+                checkpoint,
+                copied,
+                redactor=self._secret_redactor if round_consume_on_rejection else None,
+                consume_on_rejection=round_consume_on_rejection,
+                runtime_session=round_runtime_session,
+            )
+            return approval, user_input, pending_round
+        finally:
+            checkpoint = None
+            copied = None
+
     def _retained_work_from_checkpoint(
         self,
         checkpoint: dict[str, Any] | None,
         *,
         session: Session,
     ) -> _RetainedWork:
-        approval = pending_approval_reader.pending_approval_from_checkpoint(
-            checkpoint, redactor=self._secret_redactor, consume_on_rejection=True
-        )
-        user_input, _intent = user_input_lifecycle_authority_from_checkpoint(
+        approval, user_input, round_now = self._read_checkpoint_gates(
             checkpoint,
-            redactor=self._secret_redactor,
-            consume_on_rejection=True,
-            current_run_epoch=session.run_epoch,
-            runtime_session=session,
-        )
-        round_now = pending_round_reader.pending_tool_round_from_checkpoint(
-            checkpoint,
-            redactor=self._secret_redactor,
-            consume_on_rejection=True,
-            runtime_session=session,
+            session=session,
+            approval_consume_on_rejection=True,
+            user_input_consume_on_rejection=True,
+            round_consume_on_rejection=True,
+            round_runtime_session=session,
         )
         wake = pending_session_wake_from_checkpoint(checkpoint)
         if wake is not None and (
@@ -8412,8 +9318,15 @@ class IncompleteSessionRecovery:
 
     async def _record_stopped_turn(self, session: Session) -> list[Event]:
         """Record the turn a decided stop ended, if its worker died before doing so."""
+        from cayu.sessions import _page_reads as page_reads
+        from cayu.sessions.checkpoints import INVOCATION_TERMINAL_DECISION_CHECKPOINT_KEY
+
         decision = invocation_terminal_decision_from_checkpoint(
-            await self._session_store.load_checkpoint(session.id)
+            await page_reads.load_checkpoint_fields_or_full(
+                self._session_store,
+                session.id,
+                (INVOCATION_TERMINAL_DECISION_CHECKPOINT_KEY,),
+            )
         )
         if decision is None or decision.outcome is not InvocationTerminalOutcome.INTERRUPTED:
             return []
@@ -8448,6 +9361,94 @@ class IncompleteSessionRecovery:
         )
         turn = event_with_runtime_nested_payload_authority(turn, ("interaction_ids", "*"))
         return [await self._event_writer.emit(turn)]
+
+    async def _close_round_its_interaction_left(
+        self,
+        *,
+        session: Session,
+        inactive_for_seconds: int | None,
+        before_mutation: RecoveryMutationHook,
+        checkpoint: dict[str, Any] | None = None,
+        checkpoint_loaded: bool = False,
+    ) -> IncompleteSessionRecoveryResult | None:
+        """Close the round of an interrupted session whose interaction has already ended.
+
+        Nothing can continue that round, and while it is open the session takes no message.
+        Its interaction gets no second end. Closing it runs no model and no tool, so the
+        profile the round ran under is all it needs.
+        """
+
+        if session.status is not SessionStatus.INTERRUPTED:
+            return None
+        if not checkpoint_loaded:
+            from cayu.sessions import _page_reads as page_reads
+            from cayu.sessions.checkpoints import ACTIVE_INVOCATION_EXECUTION_PROFILE_CHECKPOINT_KEY
+
+            checkpoint = await page_reads.load_checkpoint_fields_or_full(
+                self._session_store,
+                session.id,
+                (
+                    ACTIVE_INVOCATION_EXECUTION_PROFILE_CHECKPOINT_KEY,
+                    pending_approval_reader.PENDING_TOOL_APPROVAL_CHECKPOINT_KEY,
+                    PENDING_USER_INPUT_CHECKPOINT_KEY,
+                    USER_INPUT_RESOLUTION_INTENT_CHECKPOINT_KEY,
+                    pending_rounds.PENDING_TOOL_ROUND_CHECKPOINT_KEY,
+                ),
+            )
+        profile = await round_outlived_interaction(self._session_store, session, checkpoint)
+        if profile is None:
+            return None
+        try:
+            registered_agent = self._resolve_registered_agent(session.agent_name)
+            registered_environment = self._resolve_registered_environment(session.environment_name)
+        except KeyError:
+            return None
+        await before_mutation()
+
+        async def close(claimed: Session) -> list[Event]:
+            _activate_session_interaction(claimed.id, profile.interaction_id)
+            try:
+                return [
+                    event
+                    async for event in self._pending_tool_round_recovery.close_round_a_stop_ended(
+                        session=claimed,
+                        registered_agent=registered_agent,
+                        registered_environment=registered_environment,
+                        execution_profile=profile.profile,
+                    )
+                ]
+            finally:
+                _deactivate_session_interaction(claimed.id)
+
+        events: list[Event] = []
+        result = await self._settle_terminal_invocation_closure_owned(
+            session=session,
+            inactive_for_seconds=inactive_for_seconds,
+            previous_status=session.status,
+            execution_profile_snapshot=profile,
+            owed_hooks=close,
+            hook_events=events,
+        )
+        if result.actions == (IncompleteSessionRecoveryAction.SKIPPED_ACTIVE,):
+            return result
+        _, still_open = await pending_round_reader.load_pending_tool_round(
+            self._session_store, session.id
+        )
+        return result.model_copy(
+            update={
+                "actions": (
+                    IncompleteSessionRecoveryAction.REPAIRED_TOOL_ROUND
+                    if still_open is None
+                    else IncompleteSessionRecoveryAction.PENDING_TOOL_EFFECT,
+                ),
+                "events": tuple(events),
+                "message": (
+                    "Closed the tool round that the session's ended interaction left open."
+                    if still_open is None
+                    else "External effect requires explicit receipt reconciliation."
+                ),
+            }
+        )
 
     async def _finalize_interrupting_for_recovery(
         self,
@@ -8690,3 +9691,96 @@ class IncompleteSessionRecovery:
             if record is not None and record.state == "outcome_unknown":
                 return False
         return True
+
+    async def _continued_run_recovery_result(
+        self,
+        *,
+        session: Session,
+        previous_status: SessionStatus,
+        actions: Sequence[IncompleteSessionRecoveryAction],
+        events: Sequence[Event],
+        completed_action: IncompleteSessionRecoveryAction,
+        completed_message: str,
+        interrupted_action: IncompleteSessionRecoveryAction = (
+            IncompleteSessionRecoveryAction.INTERRUPTED_ABANDONED
+        ),
+        interrupted_message: str | None = None,
+    ) -> IncompleteSessionRecoveryResult:
+        current = await self._recovery_ownership.require_session(session.id)
+        if current.status is SessionStatus.FAILED:
+            error_type, error = _failed_continuation_diagnostic(events)
+            way_on = await _owed_copy_back.way_on_after_failed_recovery(
+                self._session_store, session.id
+            )
+            failure_text = (
+                bound_diagnostic_text(f"Recovery failed: {error_type}: {error}")
+                if error_type is not None and error is not None
+                else "Recovery failed."
+            )
+            return IncompleteSessionRecoveryResult(
+                session_id=session.id,
+                previous_status=previous_status,
+                status=current.status,
+                actions=(*actions, IncompleteSessionRecoveryAction.FAILED),
+                events=tuple(events),
+                message=failure_text + (f" {way_on}" if way_on else ""),
+            )
+        if current.status is SessionStatus.INTERRUPTED:
+            error_type, error = _failed_continuation_diagnostic(events)
+            way_on = await _owed_copy_back.way_on_after_failed_recovery(
+                self._session_store, session.id
+            )
+            base_message = interrupted_message or completed_message
+            if error_type is not None and error is not None:
+                diagnostic_text = bound_diagnostic_text(
+                    f"Workspace copy-back failed: {error_type}: {error}"
+                )
+                message = f"{base_message} {diagnostic_text}" + (f" {way_on}" if way_on else "")
+            else:
+                message = base_message + (f" {way_on}" if way_on else "")
+            return IncompleteSessionRecoveryResult(
+                session_id=session.id,
+                previous_status=previous_status,
+                status=current.status,
+                actions=(*actions, interrupted_action),
+                events=tuple(events),
+                message=message,
+            )
+        return IncompleteSessionRecoveryResult(
+            session_id=session.id,
+            previous_status=previous_status,
+            status=current.status,
+            actions=(*actions, completed_action),
+            events=tuple(events),
+            message=completed_message,
+        )
+
+
+def _failed_continuation_diagnostic(events: Sequence[Event]) -> tuple[str | None, str | None]:
+    for event in reversed(events):
+        if event.type not in {
+            EventType.SESSION_FAILED,
+            EventType.ENVIRONMENT_BINDING_FINALIZE_FAILED,
+        }:
+            continue
+        error_type = event.payload.get("error_type")
+        error = event.payload.get("error")
+        if (
+            isinstance(error_type, str)
+            and error_type.strip()
+            and isinstance(error, str)
+            and error.strip()
+        ):
+            return error_type, error
+        finalize_error = event.payload.get("binding_finalize_error")
+        if isinstance(finalize_error, dict):
+            nested_type = finalize_error.get("error_type")
+            nested_error = finalize_error.get("error")
+            if (
+                isinstance(nested_type, str)
+                and nested_type.strip()
+                and isinstance(nested_error, str)
+                and nested_error.strip()
+            ):
+                return nested_type, nested_error
+    return None, None

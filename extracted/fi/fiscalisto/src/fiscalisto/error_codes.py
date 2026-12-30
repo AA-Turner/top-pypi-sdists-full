@@ -351,7 +351,7 @@ class ErrorCode:
     """La llave tiene permisos por recurso y no tiene el que pide la ruta: lectura para un GET (o un POST que solo revisa), escritura para lo que cambia algo. El mensaje dice qué recurso y qué permiso."""
 
     KEY_RESTRICTED: Final = "key_restricted"
-    """La llave está limitada a algunos emisores y la solicitud toca otro (o crea uno nuevo, o usa algo de toda la cuenta como webhooks)."""
+    """La llave está limitada a algunos emisores y la solicitud toca otro (o crea uno nuevo, o usa algo de toda la cuenta como webhooks). Los eventos de sus emisores sí los lee, en GET /v1/events."""
 
     LIVEMODE_MISMATCH: Final = "livemode_mismatch"
     """El objeto es del otro modo: una llave fk_test_ solo ve lo de pruebas y una fk_live_ lo de producción."""
@@ -534,7 +534,7 @@ class ErrorCode:
     """Solo se marca como pagada una factura de ingreso recibida y vigente: una PPD que siga por pagar, o una PUE para anotar de dónde salió el dinero. El mensaje dice por qué esta no."""
 
     SAT_REFRESH_TOO_SOON: Final = "sat_refresh_too_soon"
-    """Las declaraciones de ese emisor se consultaron en el SAT hace menos de 10 minutos (cada consulta entra al SAT con su e.firma). Retry-After dice cuántos segundos faltan; lo que ya trajo está en GET /v1/sat_declarations."""
+    """Lo que pidió de ese emisor se consultó en el SAT hace menos de 10 minutos, o su consulta anterior de CFDI cancelados sigue en proceso. No se usó ningún timbre. Retry-After dice en cuántos segundos reintentar; lo que ya trajo se lee sin timbres."""
 
     SAT_REQUEST_REJECTED: Final = "sat_request_rejected"
     """El SAT rechazó la solicitud de descarga. El mensaje trae su motivo, por ejemplo que ya se pidió el mismo periodo con los mismos filtros demasiadas veces (el SAT pone un límite de por vida)."""

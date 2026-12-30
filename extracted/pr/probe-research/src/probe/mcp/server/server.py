@@ -563,7 +563,7 @@ def _register_entity_and_metrics(mcp, svc):
         4. `record` = the raw source record, any kind, pageable
 
         ### VIEW OPTION DESCRIPTIONS:
-        1. `grep` = transcript/content: literal, case-insensitive; not with `start_line`
+        1. `grep` = transcript/content: literal, case-insensitive; `a|b` = either
         2. `context_lines` = transcript/content: lines around each hit (max 20)
         3. `start_line` = transcript/content: read from line N; continue with `cursor`; `last_lines`: the last N
         4. `field` = record only: a dotted field ("metadata.summary") or a path list

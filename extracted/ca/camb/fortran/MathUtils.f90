@@ -701,6 +701,11 @@
             g(j) = g0
             g0 = g1
         end do
+        if (.not. abs(g0) < huge(g0)) then
+            ! NaN or infinite integrand: no point refining
+            if (print_fortran_warnings) write(*, *) 'Warning: Integrate_Romberg: integral is not finite'
+            exit
+        end if
         if (abstol) then
             error = abs(gmax - g0)
         else
@@ -936,48 +941,84 @@
 
     subroutine Gauss_Legendre(x, w, n)
     ! Get n-point Gauss-Legendre nodes x and weights w on [-1, 1].
+    ! (called directly from python, so keep this interface)
+    use constants, only: dl
+    integer, intent(in) :: n
+    real(dl), intent(out) :: x(n), w(n)
+
+    call Gauss_Legendre_Outer(x, w, n, -1._dl)
+
+    end subroutine Gauss_Legendre
+
+    subroutine Gauss_Legendre_Outer(x, w, n, xmin)
+    ! Get n-point Gauss-Legendre nodes x and weights w on [-1, 1].
+    ! If xmin > 0, only the nodes with |x| >= xmin are calculated (with a margin of
+    ! a few nodes); the others are returned as x = w = 0.
+    ! Each node is found by Newton iteration, evaluating P_n by its three-term recurrence (O(n) per node).
+    ! Blocks of nblock nodes are iterated together, so the recurrences are independent and vectorize.
 
     use constants, only: dl, const_pi
     implicit none
 
     integer, intent(in) :: n
     real(dl), intent(out) :: x(n), w(n)
+    real(dl), intent(in) :: xmin
 
     real(dl), parameter :: tol = 1.0e-15_dl
     integer, parameter :: max_iter = 50
+    integer, parameter :: nblock = 8
 
-    integer  :: i, j, k, m, iter
-    real(dl) :: p1, p2, p3, pp, z, dz, wi
-    logical  :: failed
+    integer :: i, i0, j, k, m, mcalc, iter, nb
+    real(dl), dimension(nblock) :: p1, p2, p3, pp, z, dz
+    logical :: done(nblock)
+    real(dl), allocatable :: rec_a(:), rec_b(:)
+    logical :: failed
 
     if (n < 1) error stop "Gauss_Legendre: n must be positive"
 
     m = (n + 1)/2
+    mcalc = m
+    if (xmin > 0._dl) then
+        ! root i is at angle close to pi*(i - 0.25)/(n + 0.5)
+        mcalc = min(m, int(acos(min(xmin, 1._dl))*(n + 0.5_dl)/const_pi + 0.25_dl) + 3)
+        x = 0._dl
+        w = 0._dl
+    end if
     failed = .false.
 
-!$OMP PARALLEL DO DEFAULT(NONE), SCHEDULE(STATIC), IF(n >= MATHUTILS_OMP_GAUSS_THRESHOLD) &
-!$OMP PRIVATE(i, j, k, iter, p1, p2, p3, pp, z, dz, wi) &
-!$OMP SHARED(x, w, n, m, failed)
-    do i = 1, m
+    ! P_j(z) = rec_a(j) z P_{j-1}(z) - rec_b(j) P_{j-2}(z)
+    allocate(rec_a(n), rec_b(n))
+    do j = 1, n
+        rec_a(j) = real(2*j - 1, dl)/j
+        rec_b(j) = real(j - 1, dl)/j
+    end do
 
-        z = cos(const_pi*(real(i, dl) - 0.25_dl)/ &
-            (real(n, dl) + 0.5_dl))
+!$OMP PARALLEL DO DEFAULT(NONE), SCHEDULE(STATIC), IF(n >= MATHUTILS_OMP_GAUSS_THRESHOLD) &
+!$OMP PRIVATE(i, i0, j, k, iter, nb, p1, p2, p3, pp, z, dz, done) &
+!$OMP SHARED(x, w, n, mcalc, failed, rec_a, rec_b)
+    do i0 = 1, mcalc, nblock
+        nb = min(nblock, mcalc - i0 + 1)
+        ! lanes beyond nb repeat the last node (results discarded)
+        do k = 1, nblock
+            z(k) = cos(const_pi*(real(i0 + min(k, nb) - 1, dl) - 0.25_dl)/(real(n, dl) + 0.5_dl))
+        end do
+        done = .false.
 
         do iter = 1, max_iter
             p1 = 1._dl
             p2 = 0._dl
-
             do j = 1, n
                 p3 = p2
                 p2 = p1
-                p1 = ((2*j - 1)*z*p2 - (j - 1)*p3)/j
+                p1 = rec_a(j)*z*p2 - rec_b(j)*p3
             end do
 
             pp = real(n, dl)*(z*p1 - p2)/(z*z - 1._dl)
             dz = p1/pp
-            z = z - dz
-
-            if (abs(dz) <= tol) exit
+            ! each node stops at its own convergence, as when found on its own
+            where (.not. done) z = z - dz
+            where (abs(dz) <= tol) done = .true.
+            if (all(done)) exit
         end do
 
         ! cannot error stop inside the parallel region, so flag and stop after it
@@ -986,21 +1027,21 @@
             failed = .true.
         end if
 
-        k = n + 1 - i
-        wi = 2._dl/((1._dl - z*z)*pp*pp)
-
-        x(i) = -z
-        x(k) = z
-        w(i) = wi
-        w(k) = wi
-
-        if (i == k) x(i) = 0._dl
+        do k = 1, nb
+            i = i0 + k - 1
+            x(i) = -z(k)
+            x(n + 1 - i) = z(k)
+            ! pp is P_n' at the node, or within tol of it
+            w(i) = 2._dl/((1._dl - z(k)*z(k))*pp(k)*pp(k))
+            w(n + 1 - i) = w(i)
+            if (i == n + 1 - i) x(i) = 0._dl
+        end do
     end do
 !$OMP END PARALLEL DO
 
     if (failed) error stop "Gauss_Legendre: Newton iteration failed"
 
-    end subroutine Gauss_Legendre
+    end subroutine Gauss_Legendre_Outer
 
     subroutine Legendre_Table(x, P, dP, lmax, npoints)
     ! Legendre polynomials P_l(x_i) and derivatives dP_l(x_i)/dx for all 0 <= l <= lmax
@@ -1096,6 +1137,12 @@
     end if
 
     nfin = l1max - l1min + 1
+
+    if (m2 == 0 .and. m3 == 0) then
+        call GetThreeJsZeroM(thrcof, l2in, l3in, int(nfin))
+        return
+    end if
+
     m32 = m3 - m2
     dv0 = (l3*(l3 + 1) - l2*(l2 + 1))*m1
 
@@ -1265,6 +1312,48 @@
 
     end subroutine GetThreeJs
 
+    subroutine GetThreeJsZeroM(thrcof, l2, l3, nfin)
+    ! 3j-coeffs (l1,l2,l3\\ 0,0,0) for l1 = |l2-l3| to l2+l3 (nfin values, more than one), for GetThreeJs.
+    ! The recursion then only relates every other l1 (the rest are zero), so that the squares are cumulative products
+    ! which need no matching of forward and backward recursions.
+    integer, intent(in) :: l2, l3, nfin
+    real(dl), intent(out) :: thrcof(nfin)
+    real(dl) :: d2, s2, a, b, l, norm
+    integer :: i, n, l1min
+
+    l1min = abs(l2 - l3)
+    d2 = real(l1min, dl)**2
+    s2 = real(l2 + l3 + 1, dl)**2
+    n = (nfin + 1)/2
+
+    ! the first n elements are used for the squares of the non-zero values, relative to the first
+    thrcof(1) = 1
+    !$OMP SIMD PRIVATE(l, a, b)
+    do i = 2, n
+        l = l1min + 2*(i - 1)
+        a = (l - 1)**2
+        b = l**2
+        thrcof(i) = ((a - d2)*(s2 - a))/((b - d2)*(s2 - b))
+    end do
+    norm = 2*l1min + 1
+    do i = 2, n
+        thrcof(i) = thrcof(i)*thrcof(i - 1)
+        norm = norm + (2*(l1min + 2*(i - 1)) + 1)*thrcof(i)
+    end do
+    norm = 1/norm
+    !$OMP SIMD
+    do i = 1, n
+        thrcof(i) = sqrt(thrcof(i)*norm)
+    end do
+
+    ! spread out, with sign (-1)**((l1+l2+l3)/2)
+    do i = n, 1, -1
+        thrcof(2*i - 1) = merge(-thrcof(i), thrcof(i), btest(max(l2, l3) + i - 1, 0))
+        if (i < n) thrcof(2*i) = 0
+    end do
+
+    end subroutine GetThreeJsZeroM
+
     function GetChiSquared(c_inv, Y, n) result(chi2)
     ! get dot_product(matmul(C_inv,Y), Y) efficiently assuming c_inv symmetric
     integer, intent(in) :: n
@@ -1284,67 +1373,220 @@
     end function GetChiSquared
 
     subroutine integrate_3j(W, lmax_w, n, dopol, M, lmax)
-    !$ use omp_lib, only: omp_get_thread_num, omp_get_max_threads
-    ! Get coupling matrix, eg for pesudo-CL
+    ! Get symmetric coupling matrices, eg for pseudo-Cl,
+    !   M(l2, l1) = sum_l W(l) (l1 l2 l; s -s 0) (l1 l2 l; s' -s' 0)
+    ! for spins s, s' that are zero (TT), 0 and 2 (TE), or both 2 (EE for even l1+l2+l, EB for odd).
+    !
+    ! These are the matrix elements of a function of angle between Wigner d functions d^l_{s,+-s'}, so M commutes with
+    ! multiplication by cos(theta), which couples l to l-1 and l+1. This gives a recursion for M(:, l2+1) from
+    ! M(:, l2) and M(:, l2-1) that is independent of W, costing O(lmax^2) without any 3j symbols or sums over l:
+    !   [c(l1+1) M(l1+1,l2) + c(l1) M(l1-1,l2)]/(2*l1+1) + b(l1) M(l1,l2) = (same with l1 and l2 swapped)
+    ! where c(l) = sqrt((l^2-s^2)(l^2-s'^2))/l and b(l) = +-s s'/(l(l+1)). Elements with l1 >= l2 only need those from
+    ! starting columns with l1 up to 2*lmax. For spin 2, rounding errors grow as (l2/start)^4, so the recursion is
+    ! restarted from directly-summed columns at a few l2, which also gives blocks of l2 that can be done in parallel.
     integer, intent(in) :: lmax, lmax_w, n
     real(dl), intent(in) :: W(0:lmax_w, n)
     logical, intent(in) :: dopol
     ! n is the number of input mask weight spectra; when dopol the output has the
-    ! four TT, TE, EE, EB couplings whatever the number of masks (n is 1 or 3)
+    ! four TT, TE, EE, EB couplings for the three input masks
     real(dl), intent(out) :: M(0:lmax, 0:lmax, merge(4, n, dopol))
-    integer l1, l2, lplus, lminus, thread_ix, ix, nthread
-    real(dl), allocatable :: threejj0(:, :), threejj2(:, :)
+    integer, parameter :: restart_ratio = 8, block_size = 64
+    integer :: l1, l2, i, j, ix, col, nstart, ngroup, nout, l2_start(20), l2_end
+    real(dl), allocatable :: start(:, :, :, :)
 
-    nthread = 1
-    !$ nthread = OMP_GET_MAX_THREADS()
+    nout = merge(4, n, dopol)
 
-    allocate(threejj0(0:2*lmax, nthread))
-    if (dopol) then
-        allocate(threejj2(0:2*lmax, nthread))
+    ! columns to start from, ending with l2 = 2 (as spin 2 is zero for l2 < 2)
+    nstart = 1
+    l2_start(1) = lmax/restart_ratio
+    do while (l2_start(nstart) > 2)
+        l2_start(nstart + 1) = l2_start(nstart)/restart_ratio
+        nstart = nstart + 1
+    end do
+    l2_start(nstart) = 2
+    allocate(start(0:2*lmax + 3, 0:1, nout, nstart))
+
+    ! TT, TE and the coupled EE and EB can be done independently
+    ngroup = merge(3, n, dopol)
+
+    M(:, 0:min(1, lmax), :) = 0
+
+    !$OMP PARALLEL DEFAULT(SHARED), PRIVATE(l1, l2, i, j, ix, col, l2_end)
+    !$OMP DO SCHEDULE(DYNAMIC, 8), COLLAPSE(2)
+    do i = 1, nstart
+        do l1 = 0, 2*lmax + 3
+            start(l1, :, :, i) = 0
+            do col = 0, 1
+                l2 = l2_start(i) - 1 + col
+                if (l1 >= l2 .and. l1 <= min(2*lmax - l2, l2 + lmax_w)) call direct_sum(l1, l2, start(l1, col, :, i))
+            end do
+        end do
+    end do
+    !$OMP END DO
+
+    !$OMP DO SCHEDULE(DYNAMIC, 1), COLLAPSE(2)
+    do i = 1, nstart
+        do j = ngroup, 1, -1
+            l2_end = lmax
+            if (i > 1) l2_end = l2_start(i - 1) - 1
+            if (i == nstart .and. (j == 1 .or. .not. dopol)) then
+                ! (l1 0 l1; 0 0 0)^2 = 1/(2*l1+1)
+                do l1 = 0, min(lmax, lmax_w)
+                    M(l1, 0, j) = W(l1, j)/(2*l1 + 1)
+                end do
+                if (lmax >= 1) M(1:lmax, 1, j) = start(1:lmax, 0, j, i)
+            end if
+            if (dopol .and. j == 3) then
+                call recurse_EE_EB(start(0, 0, 3, i), start(0, 0, 4, i), l2_start(i), l2_end)
+            else
+                call recurse_spin_zero(start(0, 0, j, i), l2_start(i), l2_end, merge(2, 0, dopol .and. j == 2), &
+                    M(0, 0, j))
+            end if
+        end do
+    end do
+    !$OMP END DO
+
+    ! fill in l1 < l2 by symmetry, in blocks for cache efficiency
+    !$OMP DO SCHEDULE(DYNAMIC), COLLAPSE(2)
+    do ix = 1, nout
+        do i = 0, lmax, block_size
+            do j = 0, i, block_size
+                do l1 = i, min(i + block_size - 1, lmax)
+                    do l2 = j, min(j + block_size, l1) - 1
+                        M(l2, l1, ix) = M(l1, l2, ix)
+                    end do
+                end do
+            end do
+        end do
+    end do
+    !$OMP END DO
+    !$OMP END PARALLEL
+
+    contains
+
+    subroutine direct_sum(l1, l2, res)
+    ! Couplings for l1 >= l2 by summing 3j symbols
+    integer, intent(in) :: l1, l2
+    real(dl), intent(out) :: res(nout)
+    real(dl) :: threejj0(2*l2 + 1), threejj2(2*l2 + 1)
+    integer :: ix, lminus, nl
+
+    lminus = l1 - l2
+    nl = min(lmax_w, l1 + l2) - lminus + 1
+    res = 0
+    ! the m=0 3j vanishes unless l1+l2+l is even, and lminus has the parity of
+    ! l1+l2, so only every other entry from lminus is non-zero
+    call GetThreeJs(threejj0, l1, l2, 0, 0)
+    do ix = 1, ngroup
+        if (dopol .and. ix > 1) exit
+        res(ix) = sum(W(lminus:lminus + nl - 1:2, ix)*threejj0(1:nl:2)**2)
+    end do
+    if (dopol .and. l2 >= 2) then
+        call GetThreeJs(threejj2, l1, l2, -2, 2)
+        res(2) = sum(W(lminus:lminus + nl - 1:2, 2)*threejj0(1:nl:2)*threejj2(1:nl:2)) ! TE
+        res(3) = sum(W(lminus:lminus + nl - 1:2, 3)*threejj2(1:nl:2)**2) ! EE
+        res(4) = sum(W(lminus + 1:lminus + nl - 1:2, 3)*threejj2(2:nl:2)**2) ! EB
     end if
 
-    ! entries left untouched below (l<2 for polarization, or |l1-l2| > lmax_w) are zero
-    M = 0
+    end subroutine direct_sum
 
-    !$OMP PARALLEL DO PRIVATE(l1, l2, lminus, lplus, thread_ix, ix), SCHEDULE(DYNAMIC)
-    do l1 = 0, lmax
-        thread_ix = 1
-        !$ thread_ix = OMP_GET_THREAD_NUM() + 1
-        do l2 = 0, l1
-            lminus = abs(l1 - l2)
-            if (lminus > lmax_w) cycle ! no overlap with the mask power, coupling is zero
-            lplus = min(lmax_w, l1 + l2)
+    subroutine recurse_spin_zero(x, lstart, lend, s, res)
+    ! Set l1 >= l2 for lstart <= l2 <= lend, from columns x at l2 = lstart-1, lstart, for spins 0 and s
+    integer, intent(in) :: lstart, lend, s
+    real(dl), intent(inout) :: x(0:2*lmax + 3, 0:1)
+    real(dl), intent(inout) :: res(0:lmax, 0:lmax)
+    real(dl) :: c(0:2*lmax + 3), up(0:2*lmax + 2), down(0:2*lmax + 2), f, g
+    integer :: l, l1, l2, new, old
 
-            call GetThreeJs(threejj0(lminus:, thread_ix), l1, l2, 0, 0)
-
-            if (dopol .and. l1 >= 2 .and. l2 >= 2) then
-                ! note that lminus is correct, want max(abs(l1-l2),abs(m1)) where m1=0 here
-                ! (polarization coupling depends on lowest multipoles of the mask)
-                call GetThreeJs(threejj2(lminus:, thread_ix), l1, l2, -2, 2)
-                M(l2, l1, 2) = sum(W(lminus:lplus:2, 2)*threejj0(lminus:lplus:2, thread_ix) &
-                    *threejj2(lminus:lplus:2, thread_ix)) ! TE
-                M(l2, l1, 3) = sum(W(lminus:lplus:2, 3)*threejj2(lminus:lplus:2, thread_ix)**2) ! EE
-                M(l2, l1, 4) = sum(W(lminus + 1:lplus:2, 3)*threejj2(lminus + 1:lplus:2, thread_ix)**2) ! EB
-            end if
-            ! the m=0 3j vanishes unless l1+l2+l is even, and lminus has the parity of
-            ! l1+l2, so only every other entry from lminus is non-zero
-            if (n > 1 .and. .not. dopol) then
-                threejj0(lminus:lplus:2, thread_ix) = threejj0(lminus:lplus:2, thread_ix)**2
-                do ix = 1, n
-                    M(l2, l1, ix) = sum(W(lminus:lplus:2, ix)*threejj0(lminus:lplus:2, thread_ix))
-                end do
-            else
-                M(l2, l1, 1) = sum(W(lminus:lplus:2, 1)*threejj0(lminus:lplus:2, thread_ix)**2)
-            end if
+    do l = 0, 2*lmax + 3
+        c(l) = sqrt(max(0, l - s)*real(l + s, dl))
+    end do
+    do l = 0, 2*lmax + 2
+        up(l) = c(l + 1)/(2*l + 1)
+        down(l) = c(l)/(2*l + 1)
+    end do
+    old = 1
+    do l2 = lstart, lend
+        res(l2:lmax, l2) = x(l2:lmax, old)
+        if (l2 == lend) exit
+        new = 1 - old
+        f = (2*l2 + 1)/c(l2 + 1)
+        g = c(l2)/c(l2 + 1)
+        !$OMP SIMD
+        do l1 = l2 + 1, min(2*lmax - l2 - 1, l2 + 1 + lmax_w)
+            x(l1, new) = f*(up(l1)*x(l1 + 1, old) + down(l1)*x(l1 - 1, old)) - g*x(l1, new)
         end do
+        old = new
     end do
 
-    do l1 = 0, lmax
-        do l2 = l1 + 1, lmax
-            M(l2, l1, :) = M(l1, l2, :)
-        end do
+    end subroutine recurse_spin_zero
+
+    subroutine recurse_EE_EB(e, b, lstart, lend)
+    ! As recurse_spin_zero for EE and EB, which are half the sum and difference for spins (2, 2) and (2, -2)
+    integer, intent(in) :: lstart, lend
+    real(dl), intent(inout), dimension(0:2*lmax + 3, 0:1) :: e, b
+    real(dl) :: c(0:2*lmax + 3), up(0:2*lmax + 2), down(0:2*lmax + 2), diag(0:2*lmax + 2), f, g, d
+    integer :: l, l1, l2, new, old
+
+    c(0:1) = 0
+    diag(0:min(1, 2*lmax + 2)) = 0
+    do l = 2, 2*lmax + 3
+        c(l) = (l - 2)*real(l + 2, dl)/l
     end do
+    do l = 0, 2*lmax + 2
+        up(l) = c(l + 1)/(2*l + 1)
+        down(l) = c(l)/(2*l + 1)
+        if (l > 1) diag(l) = 4/(l*real(l + 1, dl))
+    end do
+    old = 1
+    do l2 = lstart, lend
+        M(l2:lmax, l2, 3) = e(l2:lmax, old)
+        M(l2:lmax, l2, 4) = b(l2:lmax, old)
+        if (l2 == lend) exit
+        new = 1 - old
+        f = (2*l2 + 1)/c(l2 + 1)
+        g = c(l2)/c(l2 + 1)
+        !$OMP SIMD PRIVATE(d)
+        do l1 = l2 + 1, min(2*lmax - l2 - 1, l2 + 1 + lmax_w)
+            d = diag(l1) - diag(l2)
+            e(l1, new) = f*(up(l1)*e(l1 + 1, old) + down(l1)*e(l1 - 1, old) + d*b(l1, old)) - g*e(l1, new)
+            b(l1, new) = f*(up(l1)*b(l1 + 1, old) + down(l1)*b(l1 - 1, old) + d*e(l1, old)) - g*b(l1, new)
+        end do
+        old = new
+    end do
+
+    end subroutine recurse_EE_EB
 
     end subroutine integrate_3j
+
+    subroutine cubic_spline_second_derivs_rows(x, n, ld, nrow, y, y2)
+    ! Natural cubic spline second derivatives y2(i, :) of y(i, :), sampled at x(1:n), for rows i = 1 to nrow of
+    ! arrays with first dimension ld. Same as cubic_spline_second_derivs for each row, but vectorized over rows.
+    integer, intent(in) :: n, ld, nrow
+    real(dl), intent(in) :: x(n), y(ld, *)
+    real(dl), intent(inout) :: y2(ld, *)
+    real(dl) :: c(n), sig, p, fac_left, fac_right
+    integer :: i, k
+
+    y2(1:nrow, 1) = 0
+    y2(1:nrow, n) = 0
+    c(1) = 0
+    do k = 2, n - 1
+        sig = (x(k) - x(k - 1))/(x(k + 1) - x(k - 1))
+        p = 1/(sig*c(k - 1) + 2)
+        c(k) = (sig - 1)*p
+        fac_left = 6*p/((x(k + 1) - x(k - 1))*(x(k) - x(k - 1)))
+        fac_right = 6*p/((x(k + 1) - x(k - 1))*(x(k + 1) - x(k)))
+        do i = 1, nrow
+            y2(i, k) = fac_right*(y(i, k + 1) - y(i, k)) - fac_left*(y(i, k) - y(i, k - 1)) - sig*p*y2(i, k - 1)
+        end do
+    end do
+    do k = n - 1, 2, -1
+        do i = 1, nrow
+            y2(i, k) = y2(i, k) + c(k)*y2(i, k + 1)
+        end do
+    end do
+
+    end subroutine cubic_spline_second_derivs_rows
 
     end module MathUtils

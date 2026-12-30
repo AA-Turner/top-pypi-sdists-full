@@ -1,8 +1,10 @@
+# Python internals
 from http import HTTPStatus
 from typing import Any
 from urllib.parse import quote
 from uuid import UUID
 
+# Other libraries
 import httpx
 
 from ... import errors
@@ -16,6 +18,7 @@ def _get_kwargs(
     workspace_id: UUID,
     job_run_id: UUID,
 ) -> dict[str, Any]:
+
     _kwargs: dict[str, Any] = {
         "method": "get",
         "url": "/api/v1/workspaces/{workspace_id}/external-job-runs/{job_run_id}".format(
@@ -89,8 +92,6 @@ def sync_detailed(
 
     Gets a run of an externally controlled job by ID; never carries a bootstrap.
 
-    Requires the viewer role (or higher) in the workspace.
-
     Args:
         workspace_id (UUID):
         job_run_id (UUID):
@@ -126,8 +127,6 @@ def sync(
 
     Gets a run of an externally controlled job by ID; never carries a bootstrap.
 
-    Requires the viewer role (or higher) in the workspace.
-
     Args:
         workspace_id (UUID):
         job_run_id (UUID):
@@ -157,8 +156,6 @@ async def asyncio_detailed(
     Preview: may change before it joins the public API.
 
     Gets a run of an externally controlled job by ID; never carries a bootstrap.
-
-    Requires the viewer role (or higher) in the workspace.
 
     Args:
         workspace_id (UUID):
@@ -192,8 +189,6 @@ async def asyncio(
     Preview: may change before it joins the public API.
 
     Gets a run of an externally controlled job by ID; never carries a bootstrap.
-
-    Requires the viewer role (or higher) in the workspace.
 
     Args:
         workspace_id (UUID):

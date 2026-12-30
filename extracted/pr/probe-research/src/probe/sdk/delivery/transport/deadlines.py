@@ -301,13 +301,15 @@ class RetryPolicyMixin:
     # -- deadline -------------------------------------------------------------
     def _attempt_timeout(self, requested: float | None, what: str) -> tuple[Any, bool]:
         """``(timeout kwarg value, clamped)`` for one attempt. Outside a
-        :func:`deadline_scope`: ``requested`` untouched (None keeps the client-wide budget),
+        :func:`deadline_scope`: ``requested``, its connect phase still capped (None keeps the client-wide budget),
         ``clamped`` False. Inside: ``min(requested or self.timeout, remaining)``, with
         ``clamped`` saying the deadline set the bound. Raises
         :class:`errors.DeadlineExceeded` when nothing is left: the request is never sent."""
         deadline = _request_deadline.get()
         if deadline is None:
-            return requested, False
+            if requested is None:
+                return None, False
+            return httpx.Timeout(requested, connect=min(requested, _DEFAULT_CONNECT_TIMEOUT)), False
         left = deadline - time.monotonic()
         if left <= 0:
             raise errors.DeadlineExceeded(f"{what}: deadline passed before it was sent")

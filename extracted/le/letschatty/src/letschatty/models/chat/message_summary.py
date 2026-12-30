@@ -67,6 +67,14 @@ class MessageSummary(_SummaryBase):
     template_name: Optional[str] = Field(default=None)
     workflow_id: Optional[str] = Field(default=None)
     caption: Optional[str] = Field(default=None)
+    #: What the person commented on Instagram, when this message of the business answers that comment.
+    comment_text: Optional[str] = Field(default=None)
+
+    def to_document(self) -> Dict[str, Any]:
+        document = super().to_document()
+        if self.comment_text is None:
+            del document["comment_text"]
+        return document
 
     @classmethod
     def from_message(cls, message: ChattyMessage) -> "MessageSummary":
@@ -82,6 +90,8 @@ class MessageSummary(_SummaryBase):
             template_name=message.context.template_name,
             workflow_id=message.context.workflow_id,
             caption=(getattr(message.content, "caption", None) or None) and message.content.caption[:PREVIEW_MAX_CHARS],
+            comment_text=(message.context.instagram_comment.text[:PREVIEW_MAX_CHARS]
+                          if message.context.instagram_comment and not message.is_incoming_message else None),
         )
 
     @property
@@ -94,7 +104,9 @@ class MessageSummary(_SummaryBase):
 
     def old_format(self) -> Dict[str, Any]:
         """La forma que leen la web y la app en las previews (`{is_incoming, type, content, datetime, status}`)."""
+        comment = {"comment": self.comment_text} if self.comment_text else {}
         return {
+            **comment,
             "is_incoming": self.is_incoming_message,
             "type": self.type.value,
             "content": self.preview,

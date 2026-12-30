@@ -44,6 +44,11 @@ def _parse_response(*, client: AuthenticatedClient | Client, response: httpx.Res
 
         return response_401
 
+    if response.status_code == 403:
+        response_403 = Error.from_dict(response.json())
+
+        return response_403
+
     if response.status_code == 429:
         response_429 = Error.from_dict(response.json())
 
@@ -77,6 +82,9 @@ def sync_detailed(
      The pending invitations addressed to the **caller's verified email**, across every organization. Any
     authenticated user may read their own invitations — no per-org permission is required (you are not
     yet a member of the inviting org). An API-key principal has no inbox and receives an empty list.
+    With a sign-in from a reseller's panel, only open invitations from that panel's own organizations
+    are listed, and a person who is not a member there yet needs a sign-in from the last 15 minutes
+    (`403 STEP_UP_REQUIRED` otherwise).
 
     Args:
         cursor (str | Unset):
@@ -113,6 +121,9 @@ def sync(
      The pending invitations addressed to the **caller's verified email**, across every organization. Any
     authenticated user may read their own invitations — no per-org permission is required (you are not
     yet a member of the inviting org). An API-key principal has no inbox and receives an empty list.
+    With a sign-in from a reseller's panel, only open invitations from that panel's own organizations
+    are listed, and a person who is not a member there yet needs a sign-in from the last 15 minutes
+    (`403 STEP_UP_REQUIRED` otherwise).
 
     Args:
         cursor (str | Unset):
@@ -144,6 +155,9 @@ async def asyncio_detailed(
      The pending invitations addressed to the **caller's verified email**, across every organization. Any
     authenticated user may read their own invitations — no per-org permission is required (you are not
     yet a member of the inviting org). An API-key principal has no inbox and receives an empty list.
+    With a sign-in from a reseller's panel, only open invitations from that panel's own organizations
+    are listed, and a person who is not a member there yet needs a sign-in from the last 15 minutes
+    (`403 STEP_UP_REQUIRED` otherwise).
 
     Args:
         cursor (str | Unset):
@@ -178,6 +192,9 @@ async def asyncio(
      The pending invitations addressed to the **caller's verified email**, across every organization. Any
     authenticated user may read their own invitations — no per-org permission is required (you are not
     yet a member of the inviting org). An API-key principal has no inbox and receives an empty list.
+    With a sign-in from a reseller's panel, only open invitations from that panel's own organizations
+    are listed, and a person who is not a member there yet needs a sign-in from the last 15 minutes
+    (`403 STEP_UP_REQUIRED` otherwise).
 
     Args:
         cursor (str | Unset):

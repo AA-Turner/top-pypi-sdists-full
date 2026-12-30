@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: bashkit
-Version: 0.25.0
+Version: 0.26.0
 Classifier: Development Status :: 4 - Beta
 Classifier: Intended Audience :: Developers
 Classifier: License :: OSI Approved :: MIT License
@@ -127,7 +127,9 @@ bash = Bash(
     cwd="/home/agent",
     env={"LANG": "en_US.UTF-8"},
     max_commands=1000,
-    max_loop_iterations=10000,
+    max_loop_iterations=10000,  # per loop
+    max_total_loop_iterations=100_000,  # over all loops of a call
+    max_input_bytes=1_000_000,  # largest script
     max_memory=10 * 1024 * 1024,
     timeout_seconds=30,
     max_exec_calls=20_000,  # session-wide execute() cap (default 1,000)
@@ -384,8 +386,10 @@ bash.execute_sync("/mcp/crm/tools/find_contact --email a@example.com")
 
 Each server has exactly one of `url` (optional `bearer` or `headers`, injected by
 the host so scripts never see them) or `request`, a sync callable
-`request(method, params) -> result` for in-process servers. `"single": True`
-mounts one server at the root. `BashTool(mcp=...)` adds a usage line to the
+`request(method, params) -> result` for in-process servers. A `request` server can
+add `stream(method, params)`, a generator that pushes
+[MCP Events](https://github.com/everruns/bashkit/blob/main/crates/bashkit/docs/mcpfs.md#events-from-a-host-callback)
+to `/mcp/crm/events/<type>/subscribe`. `"single": True` mounts one server at the root. `BashTool(mcp=...)` adds a usage line to the
 system prompt. See the [mcpfs guide](https://github.com/everruns/bashkit/blob/main/crates/bashkit/docs/mcpfs.md).
 
 ## Error Handling
@@ -653,7 +657,9 @@ When you use `await bash.execute(...)` or `await bash_tool.execute(...)`,
 async callbacks are scheduled back onto the caller's active asyncio loop, so
 loop-bound primitives like `asyncio.Event` and framework-owned clients keep
 working. `execute_sync()` still supports async callbacks, but it drives them on
-an internal private loop and should not be called from an async endpoint.
+an internal private loop and should not be called from an async endpoint. The
+commands of one pipeline run at the same time on that loop too, so
+`producer | consumer` works with two commands from `add_command`.
 
 ## ScriptedTool
 
@@ -803,9 +809,13 @@ also tee combined output to a VFS file:
 - `from_snapshot(data: bytes, **kwargs) -> Bash`
 - `from_snapshot_keyed(data: bytes, key: bytes, **kwargs) -> Bash`
 - constructor kwarg: `network={"allow": [...], "block_private_ips": True, "timeout_seconds": 30}` or `network={"allow_all": True}`, optionally with `credentials=[...]` and `credential_placeholders=[...]`
-- `mount(vfs_path: str, fs: FileSystem)`
+- `commit(...)` / `checkout(...)` / `capabilities()`, snapshot history (see [Snapshotting](https://github.com/everruns/bashkit/blob/main/docs/snapshotting.md))
+- `add_command(name, callback)`, register a streaming command that reads and writes chunks
+- `set_env(key: str, value: str)`
+- `shell_state() -> ShellState`
+- `mount(vfs_path: str, fs: FileSystem, *, read_only: bool = False)`
 - `unmount(vfs_path: str)`
-- Direct VFS helpers: `read_file`, `write_file`, `append_file`, `mkdir`, `remove`, `exists`, `stat`, `read_dir`, `ls`, `glob`, `copy`, `rename`, `symlink`, `chmod`, `read_link`
+- Direct VFS helpers: `read_file`, `write_file`, `append_file`, `mkdir`, `remove`, `exists`, `stat`, `read_dir`, `ls`, `glob`, `symlink`, `chmod`, `read_link`; `fs()` returns the [FileSystem](#filesystem), which adds `copy` and `rename`
 - `analyze(script: str) -> ScriptAnalysis`, static, pre-execution introspection (see [Script Analysis](#script-analysis))
 
 ### BashTool
@@ -858,7 +868,7 @@ Returned by `analyze(script)`.
 - `symlink(target, link)`
 - `chmod(path, mode)`
 - `read_link(path) -> str`
-- `FileSystem.real(host_path, writable=False) -> FileSystem`
+- `FileSystem.real(host_path, writable=False, max_file_size=None) -> FileSystem`; `max_file_size` is the largest file a read may return (default 10,000,000 bytes)
 - `FileSystem.from_capsule(capsule) -> FileSystem`
 - `FileSystem.to_capsule() -> object`
 

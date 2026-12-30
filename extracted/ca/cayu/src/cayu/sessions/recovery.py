@@ -64,6 +64,8 @@ class IncompleteSessionRecoveryAction(StrEnum):
     # A running session whose owner was provably gone failed as abandoned.
     ABANDONED_ORPHANED_RUN = "abandoned_orphaned_run"
     CLOSED = "closed"
+    # A person gave up the files that a sandbox still owed, and the sandbox with them.
+    DISCARDED_SANDBOX = "discarded_sandbox"
     FINALIZED_INTERRUPT = "finalized_interrupt"
     FAILED = "failed"
 
@@ -486,6 +488,7 @@ class RecoveryBlockerCode(StrEnum):
     ACTIVE_RECOVERY_CLAIM = "active_recovery_claim"
     ACTIVE_EXECUTION_OWNER = "active_execution_owner"
     ACTIVE_TASK_CLAIM = "active_task_claim"
+    BUDGET_SETTLEMENT_PENDING = "budget_settlement_pending"
     MODEL_EFFECT_OUTCOME_UNKNOWN = "model_effect_outcome_unknown"
     TOOL_EFFECT_OUTCOME_UNKNOWN = "tool_effect_outcome_unknown"
     TOOL_EFFECT_CONTINUATION_REQUIRED = "tool_effect_continuation_required"
@@ -935,6 +938,30 @@ __all__ = [
 
 
 _INCOMPLETE_RECOVERY_CLAIM_CHECKPOINT_KEY = "incomplete_session_recovery_claim"
+# In the claim: the run epoch that the recovery's own fence starts.
+_CLAIMED_RUN_EPOCH_KEY = "run_epoch"
+# In the claim: the run it takes over, when only the claim that it replaces showed its loss.
+_LOST_RUN_EPOCH_KEY = "lost_run_epoch"
+
+
+def _recovery_of_run_is_lost(claim: Any, *, run_epoch: int, now: datetime) -> bool:
+    """Whether the recovery that fenced exactly this run let its claim expire.
+
+    A recovery stores the claim in the write that fences the run, and its owner only after that.
+    One whose process died in between left this as the only evidence. A claim about another run,
+    or a reservation whose fence never came, says nothing about this one, unless it replaced a
+    claim that did.
+    """
+
+    if not isinstance(claim, Mapping) or run_epoch not in (
+        claim.get(_CLAIMED_RUN_EPOCH_KEY),
+        claim.get(_LOST_RUN_EPOCH_KEY),
+    ):
+        return False
+    parsed = _incomplete_recovery_claim_from_checkpoint(
+        {_INCOMPLETE_RECOVERY_CLAIM_CHECKPOINT_KEY: dict(claim)}
+    )
+    return parsed is not None and parsed[1] <= now
 
 
 def _incomplete_recovery_claim_from_checkpoint(
@@ -1019,6 +1046,92 @@ class SessionExecutionInProgress(SessionStatusConflict):
             "has stopped before calling app.recover_incomplete_session("
             "IncompleteSessionRecoveryRequest(session_id=...))."
         )
+
+
+class SessionRunEnding(SessionExecutionInProgress):
+    """The run that paused or ended the session has not let go of it yet.
+
+    Nothing was changed. The text says what to do, and that depends on ``status``, which is
+    ``running`` for a decision that came before the run had stored its pause, and on
+    ``task``, the session's running task:
+
+    - ``None``: it has none. The same call is accepted once that run has let go.
+    - ``"run"``: the run has it, without a worker. The same call is accepted then too.
+    - ``"worker"``: a worker has it. Once the run has let go, that worker hands the task off
+      or keeps it, which nothing stored says yet. The decision then needs the authority of a
+      claim of the continuation, or that worker's own.
+    """
+
+    def __init__(
+        self,
+        session_id: str,
+        status: SessionStatus,
+        *,
+        task: Literal["run", "worker"] | None = None,
+    ) -> None:
+        self.session_id = session_id
+        self.status = status
+        self.task = task
+        still = (
+            f"Session {session_id!r} waits for this decision, but the run that asked for it is "
+            "still pausing."
+            if status is SessionStatus.RUNNING
+            else f"Session {session_id!r} is {status.value}, but its last run is still "
+            "finishing, for example copying its workspace back."
+        )
+        again = (
+            "then look at the session's task, which a worker has. If that worker has handed it "
+            "off, as run_task_worker does, claim the continuation and send the decision with "
+            "that claim's task_worker_id and task_handoff_id. If it keeps the task, send the "
+            "decision with that worker's own, while its lease lasts."
+            if task == "worker"
+            else "or send the same call again shortly."
+        )
+        lost = (
+            "the call is accepted once the run's execution lease has expired."
+            if task is None and status is SessionStatus.RUNNING
+            else "recover_incomplete_session(...) finishes the run once its execution lease has "
+            "expired; call it first."
+        )
+        if task == "worker":
+            lost += (
+                " A task worker that recovers interrupted handoffs then hands the task off, "
+                "once the task's lease has expired."
+            )
+        SessionStatusConflict.__init__(
+            self,
+            f"{still} Finish reading that run's stream, {again} If the run's process is gone, "
+            f"{lost}",
+        )
+
+
+GO_ON_WITHOUT_FILES = (
+    "If its sandbox is gone for good, or you have copied out of it by hand what you need, give "
+    "those files up: "
+    "CayuApp.discard_session_sandbox(session_id, reason=...), or `cayu session discard-sandbox`."
+)
+
+
+class SessionOwesFiles(SessionStatusConflict):
+    """The session's last turn left files that still have to be copied to its workspace.
+
+    A turn that began now would bind the workspace without them and delete them, so nothing
+    was changed: a pending approval, question or wake is still open. Waiting doesn't help.
+    The same call is accepted once the files are copied back or given up.
+    """
+
+    def __init__(self, session_id: str, status: SessionStatus) -> None:
+        self.session_id = session_id
+        self.status = status
+        super().__init__(
+            f"Session {session_id!r} is {status.value} and still has to copy its workspace "
+            "back, and nobody is doing that now. Recover it first: "
+            "CayuApp.recover_incomplete_session(IncompleteSessionRecoveryRequest("
+            f"session_id=...)). {GO_ON_WITHOUT_FILES}"
+        )
+
+    def __reduce__(self):
+        return type(self), (self.session_id, self.status)
 
 
 _INTERRUPTION_CASCADE_ATTEMPT_ID_MAX_CHARS = 128

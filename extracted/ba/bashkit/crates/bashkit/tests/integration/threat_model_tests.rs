@@ -2558,6 +2558,80 @@ pub(crate) mod resource_exhaustion {
         }
     }
 
+    /// TM-DOS-026: a value read by arithmetic can be a reference whose
+    /// subscript is arithmetic again. All of it shares one depth and one fuel.
+    /// Before, each reference started with a full budget, and the overflowing
+    /// stack ended the host process.
+    #[test]
+    #[cfg_attr(
+        not(unix),
+        ignore = "Unix child-process harness (signals, pipes, CLI layout)"
+    )]
+    fn reference_cycles_in_subscripts_end_in_bounded_child() {
+        let targets = [
+            "u[${[}z]",
+            "i[z[z]]",
+            "i[u[z]]",
+            "i[${]:-z}]",
+            "i[${#u[z]}]",
+            "i[${c[$z]}]",
+            "u[${u[${z}]}]",
+            "r[${z[0]}]",
+        ];
+        let uses = [
+            "z=; $z",
+            "z=1",
+            "z+=1",
+            "echo $((z))",
+            "echo ${z:-1} ${z#a} ${z@Q} ${z:0:1}",
+            "echo ${c[$z]}",
+            "u[z]=1",
+            "read z <<< 1",
+            "let z++",
+            "declare -i z=z",
+            "for z in 1; do :; done",
+            "[[ z -eq 1 ]]",
+        ];
+        let mut scripts: Vec<(String, bool)> = Vec::new();
+        for target in targets {
+            for usage in uses {
+                scripts.push((
+                    format!(
+                        "i=(5 6); declare -A c; r='{target}'; t='{target}'; \
+                         declare -n z=\"$t\"; {usage}"
+                    ),
+                    target == "i[z[z]]" && usage == "echo $((z))",
+                ));
+            }
+        }
+        // A key inside a key, as text.
+        let deep = "$(printf '${c[%.0s' {1..20000})$(printf ']%.0s' {1..20000})";
+        for usage in ["read \"c[$t]\" <<< 1", "test -v \"c[$t]\""] {
+            scripts.push((format!("declare -A c; t={deep}; {usage}"), false));
+        }
+        // Not deep, but each level reads the next one twice.
+        let chain: String = (0..40)
+            .map(|n| format!("declare -n v{n}='u[v{0}+v{0}]'\n", n + 1))
+            .collect();
+        scripts.push((format!("i=(5 6)\n{chain}echo $((v0))"), false));
+        for (script, reports) in &scripts {
+            let run = run_cli_bounded(script, Duration::from_secs(20));
+            let shown: String = script.chars().take(200).collect();
+            assert!(!run.timed_out, "hung: {shown}");
+            assert!(
+                matches!(run.exit_code, Some(0 | 1)),
+                "{:?} for {shown}: {}",
+                run.exit_code,
+                run.stderr
+            );
+            assert!(
+                !reports || run.stderr.contains("expression recursion level exceeded"),
+                "{shown}: {}",
+                run.stderr
+            );
+        }
+    }
+
     /// Layout regression for the CLI lookup, over synthetic trees rather
     /// than this run's own: the live tree only ever has the one layout its
     /// toolchain produces, so the other would go uncovered until a nightly
@@ -6535,6 +6609,23 @@ mod session_limits {
         assert!(hit_limit, "should eventually hit session command limit");
     }
 
+    /// TM-DOS-059: every `&` of a replacement is the match, so two values of
+    /// 100 KB would make 10 GB.
+    #[tokio::test]
+    async fn tm_dos_059_ampersands_in_a_replacement_are_bounded() {
+        let mut bash = Bash::new();
+        let error = bash
+            .exec("r=$(printf '&%.0s' {1..100000}); y=${r//&/x}; x=${y//*/$r}; echo ${#x}")
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("limit"), "{error}");
+        let result = bash
+            .exec("r='&&'; y=ab; echo ${y//*/$r} ${y//b/<&>}")
+            .await
+            .unwrap();
+        assert_eq!(result.stdout, "abab a<b>\n");
+    }
+
     /// TM-DOS-059: exec() call count limit.
     #[tokio::test]
     async fn tm_dos_059_exec_call_count_limit() {
@@ -6846,26 +6937,17 @@ f
             .session_limits(SessionLimits::unlimited())
             .build();
 
-        let script = r#"
-local arr=(a b c)
-printf "%s\n" "${#arr[@]}"
-f() {
-    local inner=(x y z)
-    printf "%s\n" "${#inner[@]}"
-}
-f
-"#;
-        let result = bash.exec(script).await.unwrap();
-
-        assert_eq!(result.exit_code, 0);
-        let counts: Vec<usize> = result
-            .stdout
-            .lines()
-            .map(|line| line.parse::<usize>().unwrap())
-            .collect();
+        for script in ["local arr=(a b c)", "f() { local inner=(x y z); }; f"] {
+            let error = bash.exec(script).await.unwrap_err();
+            assert!(error.to_string().contains("array entry limit (1)"));
+        }
+        let result = bash.exec("echo ${#arr[@]} ${#inner[@]}").await.unwrap();
         // At most the one budgeted entry is stored, never all three.
-        assert_eq!(counts.len(), 2);
-        assert!(counts.iter().all(|c| *c <= 1), "counts: {counts:?}");
+        assert!(
+            matches!(result.stdout.trim(), "0 0" | "1 0"),
+            "{}",
+            result.stdout
+        );
     }
 
     /// TM-INF-023: bare local declarations must shadow stale global array bindings.
@@ -6948,16 +7030,15 @@ printf "%s %s\n" "${#arr[@]}" "${#extra[@]}"
             .session_limits(SessionLimits::unlimited())
             .build();
 
-        let script = r#"
-arr=(x{1..1000})
-echo "${#arr[@]}"
-unset arr
-declare -a d=("y"{1..1000} z{a,b})
-echo "${#d[@]}"
-"#;
-        let result = bash.exec(script).await.unwrap();
-
-        assert_eq!(result.stdout.trim(), "3\n3");
+        for script in ["arr=(x{1..1000})", "declare -a d=(\"y\"{1..1000} z{a,b})"] {
+            let error = bash.exec(script).await.unwrap_err();
+            assert!(error.to_string().contains("array entry limit (3)"));
+        }
+        let result = bash
+            .exec("echo $((${#arr[@]} + ${#d[@]} <= 3))")
+            .await
+            .unwrap();
+        assert_eq!(result.stdout.trim(), "1");
     }
 
     /// TM-DOS-060: arithmetic writes to array elements are charged to the budget.
@@ -6997,15 +7078,14 @@ f() {
     printf "inside=%s\n" "${#arr[@]}"
 }
 f
-printf "outside=%s:%s\n" "${#arr[@]}" "${arr[*]}"
 "#;
-        let result = bash.exec(script).await.unwrap();
-
-        assert_eq!(result.exit_code, 0);
-        assert_eq!(
-            result.stdout.lines().collect::<Vec<_>>(),
-            vec!["inside=0", "outside=3:a b c"]
-        );
+        let error = bash.exec(script).await.unwrap_err();
+        assert!(error.to_string().contains("array entry limit (3)"));
+        let result = bash
+            .exec(r#"printf "outside=%s:%s\n" "${#arr[@]}" "${arr[*]}""#)
+            .await
+            .unwrap();
+        assert_eq!(result.stdout, "outside=3:a b c\n");
     }
 
     /// TM-DOS-060: saved local associative-array shadows must stay charged.
@@ -7027,15 +7107,14 @@ f() {
     printf "inside=%s\n" "${#map[@]}"
 }
 f
-printf "outside=%s:%s\n" "${#map[@]}" "${map[a]}${map[b]}${map[c]}"
 "#;
-        let result = bash.exec(script).await.unwrap();
-
-        assert_eq!(result.exit_code, 0);
-        assert_eq!(
-            result.stdout.lines().collect::<Vec<_>>(),
-            vec!["inside=0", "outside=3:123"]
-        );
+        let error = bash.exec(script).await.unwrap_err();
+        assert!(error.to_string().contains("array entry limit (3)"));
+        let result = bash
+            .exec(r#"printf "outside=%s:%s\n" "${#map[@]}" "${map[a]}${map[b]}${map[c]}""#)
+            .await
+            .unwrap();
+        assert_eq!(result.stdout, "outside=3:123\n");
     }
 
     /// TM-DOS-060: re-shadowing the same local array in one frame must release
@@ -7190,8 +7269,12 @@ for i in $(seq 1 50); do
 done
 echo "done"
 "#;
-        let result = bash.exec(script).await.unwrap();
-        assert_eq!(result.exit_code, 0);
+        // Refused out loud: a definition that is skipped quietly turns into
+        // "command not found" somewhere else (#3201).
+        let error = bash.exec(script).await.unwrap_err();
+        assert!(error.to_string().contains("function count limit (10)"));
+        let result = bash.exec("func_10; type func_11").await.unwrap();
+        assert_eq!(result.stdout, "10\n");
     }
 
     /// TM-DOS-060: Normal scripts unaffected by default limits.

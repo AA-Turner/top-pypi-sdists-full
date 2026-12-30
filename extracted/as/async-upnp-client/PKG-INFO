@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: async_upnp_client
-Version: 0.49.2
+Version: 0.49.3
 Summary: Async UPnP Client
 Author-email: Steven Looman <steven.looman@gmail.com>
 License-Expression: Apache-2.0
@@ -22,7 +22,7 @@ Description-Content-Type: text/x-rst
 License-File: LICENSE.txt
 Requires-Dist: aiohttp<4.0,>=3.12.14
 Requires-Dist: defusedxml>=0.6.0
-Requires-Dist: python-didl-lite~=1.5.0
+Requires-Dist: python-didl-lite~=1.6.0
 Requires-Dist: voluptuous>=0.15.2
 Dynamic: license-file
 

@@ -9,9 +9,9 @@ the conformance evidence, the Operator's session objects staying current — is
 driven by events the runtime emits to ai-agents after each turn:
 
 ``POST {DATALAYER_AI_AGENTS_URL}/api/ai-agents/v1/agents/sessions/{address}/events``
-(`EVENTS_PATH`) with ``{kind, at, turn?, usage?, title?, question?, error?,
+(`EVENTS_PATH`) with ``{kind, at, turn?, usage?, name?, question?, error?,
 run?, tool?, outcome?, decision?, because?, command?, via?}`` and the kinds
-`KINDS`: ``turn.completed`` (the turn's number, the usage so far, the title
+`KINDS`: ``turn.completed`` (the turn's number, the usage so far, the name
 once set, and ``via``, which way the turn came — one of `VIAS`),
 ``question.asked`` (the agent waits for the person: the question's words
 and type), ``question.answered``, ``run.failed`` (a sentence, and ``via``),
@@ -228,7 +228,7 @@ async def send_event(
     """Send one event, now: whether ai-agents took it. A failure is one
     warning, never an exception. Nothing is sent, and ``False`` answered,
     on a runtime with no platform URL. ``deployment_uid`` names the
-    deployment the session runs for, when it runs for one: without a
+    deployment the session is of, when it is of one: without a
     bearer, the event is sent as its principal (`_destination`).
 
     Raises

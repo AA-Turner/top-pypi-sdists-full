@@ -19,6 +19,9 @@ DATA_DIR = os.path.join(
 def quiet_parameters(**kwargs):
     parameters = psr.OptimizeParameters()
     parameters.verbosity_level = 0
+    # In anytime mode, the algorithms keep improving until the time limit
+    # unless the bound proves the solution optimal.
+    parameters.optimization_mode = psr.OptimizationMode.NotAnytimeSequential
     for name, value in kwargs.items():
         setattr(parameters, name, value)
     return parameters
@@ -208,8 +211,12 @@ def test_add_type_invalid_keyword():
     instance_builder = psr.InstanceBuilder()
     with pytest.raises(ValueError):
         instance_builder.add_item_type(5, 5, copies=0)
-    with pytest.raises(ValueError):
-        instance_builder.add_bin_type(5, 5, copies=2, copies_min=3)
+    # 'copies_min' > 'copies' is checked when the instance is built.
+    bin_instance_builder = psr.InstanceBuilder()
+    bin_instance_builder.add_bin_type(5, 5, copies=2, copies_min=3)
+    bin_instance_builder.add_item_type(5, 5)
+    with pytest.raises(ValueError, match="copies_min"):
+        bin_instance_builder.build()
     with pytest.raises(TypeError):
         instance_builder.add_item_type(5, 5, unknown=1)
     # Only the dimensions are positional.
@@ -475,7 +482,8 @@ def test_linear_programming_algorithms(algorithm):
 
 def test_keyboard_interrupt():
     instance = large_knapsack_instance(500)
-    parameters = quiet_parameters()
+    parameters = quiet_parameters(
+            optimization_mode=psr.OptimizationMode.Anytime)
     timer = threading.Timer(0.5, _thread.interrupt_main)
     timer.start()
     try:

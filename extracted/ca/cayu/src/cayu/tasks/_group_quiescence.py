@@ -6,7 +6,7 @@ positive execution obligations independently of mutable task lifecycle fields.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from hashlib import sha256
@@ -54,6 +54,25 @@ def validate_reconciliation_page(after_group_id: str | None, limit: int) -> None
         raise ValueError("Group reconciliation pages must contain at most 100 identities.")
 
 
+def validate_group_list_page(
+    quiescence_statuses: Sequence[Q] | None,
+    after_group_id: str | None,
+    limit: int,
+) -> tuple[Q, ...] | None:
+    validate_reconciliation_page(after_group_id, limit)
+    if quiescence_statuses is None:
+        return None
+    if isinstance(quiescence_statuses, (str, bytes)):
+        raise ValueError("quiescence_statuses must be a sequence of TaskGroupQuiescenceStatus.")
+    validated: list[Q] = []
+    for item in quiescence_statuses:
+        if type(item) is not Q:
+            raise ValueError("quiescence_statuses must contain TaskGroupQuiescenceStatus values.")
+        if item not in validated:
+            validated.append(item)
+    return tuple(validated)
+
+
 def prepare_resolution(
     request: TaskGroupQuiescenceResolution,
 ) -> tuple[TaskGroupQuiescenceResolution, str]:
@@ -97,6 +116,27 @@ def reconciliation_is_complete(snapshot: TaskGroupSnapshot) -> bool:
         and snapshot.quiescence.finalizer_status in {F.ABSENT, F.INELIGIBLE, F.SETTLED}
         and all(member.status in GRAPH_TERMINAL_STATUSES for member in snapshot.members)
     )
+
+
+def exited_worker_claim(task: Task, execution: TaskGroupExecutionObligation) -> Task:
+    """Restore the settlement identity retained when a task lost its worker.
+
+    Only use after proving the run named by the execution has exited. A
+    terminal task no longer names the worker. All three identity fields
+    must come from the same retained execution, even for a reclaimed task.
+    """
+    if execution.task_id != task.id or execution.worker_id is None:
+        raise TaskGroupConflict("Missing worker execution for this task.")
+    claim = task.model_copy(
+        update={
+            "claim_generation": execution.claim_generation,
+            "worker_id": execution.worker_id,
+            "started_at": execution.started_at,
+        }
+    )
+    if not claim_holds_execution(execution, claim):
+        raise TaskGroupConflict("The exited worker did not own this execution.")
+    return claim
 
 
 def claim_holds_execution(execution: TaskGroupExecutionObligation, claim: Task) -> bool:

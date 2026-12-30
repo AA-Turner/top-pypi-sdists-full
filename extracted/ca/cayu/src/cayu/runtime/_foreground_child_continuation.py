@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 from cayu._validation import canonical_durable_json_bytes
 from cayu.approvals.user_input import user_input_lifecycle_authority_from_checkpoint
 from cayu.approvals.wakes import pending_session_wake_from_checkpoint
+from cayu.environments._workspace_claiming import WorkspaceInUse
 from cayu.events import Event, EventType
 from cayu.runtime._child_session_identity import ChildSessionKind, generate_child_session_id
 from cayu.runtime._foreground_child_wait import owned_delegated_wait
@@ -29,6 +30,7 @@ from cayu.sessions._foreground_child_checkpoint import (
 from cayu.sessions.event_queries import EventQuery
 from cayu.sessions.pending_actions import pending_action_evidence_round_from_checkpoint
 from cayu.sessions.records import Session, SessionStatus
+from cayu.sessions.recovery import SessionOwesFiles, SessionRunEnding
 from cayu.sessions.store import SessionStore
 from cayu.tasks.records import TaskClaimLost, TaskStatus
 
@@ -42,7 +44,7 @@ ContinuationRunner = Callable[
 ]
 
 
-async def _has_unsettled_parent_spawn(
+async def has_unsettled_parent_spawn(
     child: Session, parent: Session, *, store: SessionStore
 ) -> bool:
     """Retain delivery before wait persistence; this never authorizes execution."""
@@ -159,7 +161,7 @@ async def deliver_foreground_child_terminal(
             # A child may resolve after observation but before the parent commits
             # its wait. Acknowledge only once its exact original effect settles;
             # otherwise keep the store-backed wakeup eligible across process loss.
-            return not await _has_unsettled_parent_spawn(child, parent, store=store)
+            return not await has_unsettled_parent_spawn(child, parent, store=store)
         if attached.terminal.event_id != event.id:
             return True
         selected = attached.terminal
@@ -360,6 +362,7 @@ async def continue_foreground_parent(
     """
 
     from cayu.resource_access import recovery_access
+    from cayu.runtime._session_checkpoint_admission import _PredecessorNotReleased
     from cayu.tasks.session_wakes import _leaves_parent_to_its_wake
 
     if await _leaves_parent_to_its_wake(app, event.session_id):
@@ -400,17 +403,24 @@ async def continue_foreground_parent(
         )
 
     control = app._session_control
-    return await deliver_foreground_child_terminal(
-        event,
-        store=store,
-        has_active_tasks=lambda session_id: (
-            control.has_active_tasks(session_id)
-            or control.is_interruption_request_active(session_id)
-            or control.is_emitting_interrupted(session_id)
-            or app._foreground_child_delivery_owner.active(session_id)
-        ),
-        resume=resume,
-        refresh=refresh,
-        settle=settle,
-        task_store=app.task_store,
-    )
+    try:
+        return await deliver_foreground_child_terminal(
+            event,
+            store=store,
+            has_active_tasks=lambda session_id: (
+                control.has_active_tasks(session_id)
+                or control.is_interruption_request_active(session_id)
+                or control.is_emitting_interrupted(session_id)
+                or app._foreground_child_delivery_owner.active(session_id)
+            ),
+            resume=resume,
+            refresh=refresh,
+            settle=settle,
+            task_store=app.task_store,
+        )
+    except (SessionRunEnding, SessionOwesFiles, WorkspaceInUse, _PredecessorNotReleased):
+        # The parent's last run hasn't let go of it, for example because another process
+        # still copies its workspace back, or its files couldn't be copied back. The event
+        # stays owed, as while that run is active here. The same goes for a parent whose
+        # workspace another session has.
+        return False

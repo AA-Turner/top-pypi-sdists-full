@@ -21,7 +21,7 @@
 //! a `Vec<Block>`. All HTML state-machine bookkeeping is encapsulated inside
 //! [`BlockBuilder::feed_content`].
 
-use crate::utils::html_block::TYPE_1_BLOCK_ELEMENTS;
+use crate::utils::html_block::{TYPE_1_BLOCK_ELEMENTS, has_end_tag, parse_html_block_start};
 
 /// A semantic block in a list item, ready for the reflow renderer.
 ///
@@ -56,6 +56,8 @@ pub(super) enum Block {
     /// A semantic marker (NOTE:, WARNING:, …) preserved on its own line.
     SemanticLine {
         content: String,
+        /// Original indent of the line.
+        indent: usize,
         /// Whether a blank line preceded this line in the source.
         has_preceding_blank: bool,
         /// Whether a blank line followed this line in the source.
@@ -64,12 +66,16 @@ pub(super) enum Block {
     /// An MkDocs snippet delimiter (`-8<-`) preserved verbatim.
     SnippetLine {
         content: String,
+        /// Original indent of the line.
+        indent: usize,
         /// Whether a blank line preceded this line in the source.
         has_preceding_blank: bool,
     },
     /// A Quarto/Pandoc div marker (`:::` opening or closing) preserved verbatim.
     DivMarker {
         content: String,
+        /// Original indent of the line.
+        indent: usize,
         /// Whether a blank line preceded this line in the source.
         has_preceding_blank: bool,
     },
@@ -155,7 +161,6 @@ const BLOCK_LEVEL_TAGS: &[&str] = &[
     "dl",
     "dt",
     "dd",
-    "pre",
     "blockquote",
     "figure",
     "figcaption",
@@ -170,8 +175,6 @@ const BLOCK_LEVEL_TAGS: &[&str] = &[
     "h4",
     "h5",
     "h6",
-    "style",
-    "script",
     "noscript",
 ];
 
@@ -184,16 +187,9 @@ fn block_html_opening_tag(line: &str) -> Option<String> {
         return Some("!--".to_string());
     }
 
-    if trimmed.starts_with('<') && !trimmed.starts_with("</") && !trimmed.starts_with("<!") {
-        let after_bracket = &trimmed[1..];
-        if let Some(end) = after_bracket.find(|c: char| c.is_whitespace() || c == '>' || c == '/') {
-            let tag_name = after_bracket[..end].to_lowercase();
-            if BLOCK_LEVEL_TAGS.contains(&tag_name.as_str()) {
-                return Some(tag_name);
-            }
-        }
-    }
-    None
+    let (tag_name, closing) = parse_html_block_start(trimmed)?;
+    (!closing && (BLOCK_LEVEL_TAGS.contains(&tag_name.as_str()) || TYPE_1_BLOCK_ELEMENTS.contains(&tag_name.as_str())))
+        .then_some(tag_name)
 }
 
 /// If `line` starts with a closing tag of a block-level element, return the
@@ -203,7 +199,8 @@ fn block_html_closing_tag(line: &str) -> Option<String> {
     let after_slash = line.trim().strip_prefix("</")?;
     let end = after_slash.find(|c: char| c.is_whitespace() || c == '>')?;
     let tag_name = after_slash[..end].to_lowercase();
-    BLOCK_LEVEL_TAGS.contains(&tag_name.as_str()).then_some(tag_name)
+    (BLOCK_LEVEL_TAGS.contains(&tag_name.as_str()) || TYPE_1_BLOCK_ELEMENTS.contains(&tag_name.as_str()))
+        .then_some(tag_name)
 }
 
 /// Whether the HTML block a line opening `tag_name` starts ends on the line
@@ -358,11 +355,22 @@ impl BlockBuilder {
         self.current_line += 1;
     }
 
+    /// Feed a line of a content tab or a PyMdown block, which is kept as written.
+    /// One inside an HTML block is a line of that block, which goes on below it.
+    pub(super) fn feed_kept_line(&mut self, content: &str, indent: usize) {
+        if self.in_html_block {
+            self.feed_content(content, indent);
+        } else {
+            self.feed_code_line(content, indent);
+        }
+    }
+
     /// Feed a standalone semantic marker (NOTE:, WARNING:, …).
-    pub(super) fn feed_semantic_line(&mut self, content: &str) {
+    pub(super) fn feed_semantic_line(&mut self, content: &str, indent: usize) {
         self.flush_for_new_block();
         self.blocks.push(Block::SemanticLine {
             content: content.to_string(),
+            indent,
             has_preceding_blank: self.had_preceding_blank,
             has_following_blank: false,
         });
@@ -371,10 +379,11 @@ impl BlockBuilder {
     }
 
     /// Feed an MkDocs snippet delimiter (`-8<-`).
-    pub(super) fn feed_snippet_line(&mut self, content: &str) {
+    pub(super) fn feed_snippet_line(&mut self, content: &str, indent: usize) {
         self.flush_for_new_block();
         self.blocks.push(Block::SnippetLine {
             content: content.to_string(),
+            indent,
             has_preceding_blank: self.had_preceding_blank,
         });
         self.had_preceding_blank = false;
@@ -382,10 +391,11 @@ impl BlockBuilder {
     }
 
     /// Feed a Quarto/Pandoc div marker (`:::` opening or closing).
-    pub(super) fn feed_div_marker(&mut self, content: &str) {
+    pub(super) fn feed_div_marker(&mut self, content: &str, indent: usize) {
         self.flush_for_new_block();
         self.blocks.push(Block::DivMarker {
             content: content.to_string(),
+            indent,
             has_preceding_blank: self.had_preceding_blank,
         });
         self.had_preceding_blank = false;
@@ -547,6 +557,17 @@ impl BlockBuilder {
     fn extend_html_block(&mut self, content: &str, indent: usize) {
         self.current_html_block.push((content.to_string(), indent));
 
+        // A different Type-1 end tag lets Markdown resume but can leave
+        // the browser inside the element, where wrapping changes its text.
+        if let Some(tag) = self.html_tag_stack.first()
+            && TYPE_1_BLOCK_ELEMENTS.contains(&tag.as_str())
+        {
+            if has_end_tag(content, tag) {
+                self.flush_html();
+            }
+            return;
+        }
+
         // Track HTML block boundaries via the tag stack: a closing tag for
         // the topmost element pops the stack; nested opening tags push.
         let last_tag = match self.html_tag_stack.last() {
@@ -579,6 +600,16 @@ impl BlockBuilder {
         self.html_block_has_preceding_blank = self.had_preceding_blank;
         self.current_html_block.push((content.to_string(), indent));
         match tag_name {
+            Some(tag_name) if TYPE_1_BLOCK_ELEMENTS.contains(&tag_name.as_str()) => {
+                let start = content.trim_start();
+                if crate::utils::html_elements::start_tag_end(start)
+                    .is_some_and(|end| has_end_tag(&start[end..], &tag_name))
+                {
+                    self.flush_html();
+                } else {
+                    self.html_tag_stack.push(tag_name);
+                }
+            }
             Some(tag_name) if is_self_closing_tag(content) => {
                 if ends_at_closing_tag(&tag_name) {
                     self.flush_html();
@@ -638,6 +669,7 @@ mod tests {
     fn semantic(content: &str, has_preceding_blank: bool, has_following_blank: bool) -> Block {
         Block::SemanticLine {
             content: content.to_string(),
+            indent: 0,
             has_preceding_blank,
             has_following_blank,
         }
@@ -763,7 +795,7 @@ mod tests {
         let mut b = BlockBuilder::new();
         b.feed_admonition_header("!!! warn", 0);
         b.feed_admonition_content("body", 4);
-        b.feed_semantic_line("NOTE:");
+        b.feed_semantic_line("NOTE:", 0);
         b.feed_content("after", 0);
         let blocks = finalize_test(b);
         assert_eq!(blocks.len(), 3);
@@ -776,10 +808,10 @@ mod tests {
     fn semantic_line_records_the_blank_lines_around_it() {
         let mut b = BlockBuilder::new();
         b.feed_content("para", 0);
-        b.feed_semantic_line("NOTE: tight");
+        b.feed_semantic_line("NOTE: tight", 0);
         b.feed_content("more", 0);
         b.feed_blank_line();
-        b.feed_semantic_line("NOTE: spaced");
+        b.feed_semantic_line("NOTE: spaced", 0);
         b.feed_blank_line();
         b.feed_content("after", 0);
         assert_eq!(
@@ -798,9 +830,9 @@ mod tests {
     fn snippet_div_and_semantic_each_flush_for_new_block() {
         let mut b = BlockBuilder::new();
         b.feed_content("para", 0);
-        b.feed_snippet_line("--8<--");
-        b.feed_div_marker(":::");
-        b.feed_semantic_line("NOTE:");
+        b.feed_snippet_line("--8<--", 0);
+        b.feed_div_marker(":::", 0);
+        b.feed_semantic_line("NOTE:", 0);
         let blocks = finalize_test(b);
         assert_eq!(
             blocks,
@@ -808,10 +840,12 @@ mod tests {
                 paragraph(&["para"], false),
                 Block::SnippetLine {
                     content: "--8<--".to_string(),
+                    indent: 0,
                     has_preceding_blank: false,
                 },
                 Block::DivMarker {
                     content: ":::".to_string(),
+                    indent: 0,
                     has_preceding_blank: false,
                 },
                 semantic("NOTE:", false, false),
@@ -824,10 +858,10 @@ mod tests {
         let mut b = BlockBuilder::new();
         b.feed_content("para", 0);
         b.feed_blank_line();
-        b.feed_snippet_line("--8<--");
+        b.feed_snippet_line("--8<--", 0);
         b.feed_blank_line();
-        b.feed_div_marker(":::");
-        b.feed_div_marker(":::");
+        b.feed_div_marker(":::", 0);
+        b.feed_div_marker(":::", 0);
         let blocks = finalize_test(b);
         assert_eq!(
             blocks,
@@ -835,14 +869,17 @@ mod tests {
                 paragraph(&["para"], false),
                 Block::SnippetLine {
                     content: "--8<--".to_string(),
+                    indent: 0,
                     has_preceding_blank: true,
                 },
                 Block::DivMarker {
                     content: ":::".to_string(),
+                    indent: 0,
                     has_preceding_blank: true,
                 },
                 Block::DivMarker {
                     content: ":::".to_string(),
+                    indent: 0,
                     has_preceding_blank: false,
                 },
             ]
@@ -909,6 +946,37 @@ mod tests {
             finalize_test(b),
             vec![html(&["<pre>", "x", "</pre>"], false), paragraph(&["after"], false)]
         );
+    }
+
+    #[test]
+    fn raw_text_in_an_item_ends_at_its_own_complete_end_tag() {
+        for tag in ["pre", "SCRIPT", "style", "Textarea"] {
+            let open = format!("<{tag}>");
+            let same_line = format!("<{tag}>text</{}>tail", tag.to_ascii_uppercase());
+            let mut b = BlockBuilder::new();
+            b.feed_content(&same_line, 0);
+            b.feed_content("after", 0);
+            assert_eq!(
+                finalize_test(b),
+                vec![html(&[&same_line], false), paragraph(&["after"], false)]
+            );
+
+            let end = format!("abc</{}>tail", tag.to_ascii_uppercase());
+            let other = if tag == "pre" { "</STYLE>" } else { "</pre>" };
+            let raw = [&*open, "<div>", "</presto>", other, &*end];
+            let mut b = BlockBuilder::new();
+            for text in raw {
+                b.feed_content(text, 0);
+            }
+            b.feed_content("after", 0);
+            assert_eq!(finalize_test(b), vec![html(&raw, false), paragraph(&["after"], false)]);
+
+            let spaced = format!("<{tag} />");
+            let mut b = BlockBuilder::new();
+            b.feed_content(&spaced, 0);
+            b.feed_content("raw", 0);
+            assert_eq!(finalize_test(b), vec![html(&[&spaced, "raw"], false)]);
+        }
     }
 
     #[test]
@@ -1145,9 +1213,9 @@ mod tests {
                 FeedAction::Blank => b.feed_blank_line(),
                 FeedAction::Content(s) => b.feed_content(s, 0),
                 FeedAction::Code(s, i) => b.feed_code_line(s, *i),
-                FeedAction::Semantic(s) => b.feed_semantic_line(s),
-                FeedAction::Snippet(s) => b.feed_snippet_line(s),
-                FeedAction::DivMarker(s) => b.feed_div_marker(s),
+                FeedAction::Semantic(s) => b.feed_semantic_line(s, 0),
+                FeedAction::Snippet(s) => b.feed_snippet_line(s, 0),
+                FeedAction::DivMarker(s) => b.feed_div_marker(s, 0),
                 FeedAction::AdmonitionHeader(s, i) => b.feed_admonition_header(s, *i),
                 FeedAction::AdmonitionContent(s, i) => b.feed_admonition_content(s, *i),
                 FeedAction::Table(s, i) => b.feed_table_line(s, *i),
@@ -1263,15 +1331,18 @@ mod tests {
                 ..
             } => Block::SemanticLine {
                 content,
+                indent: 0,
                 has_preceding_blank: false,
                 has_following_blank,
             },
             Block::SnippetLine { content, .. } => Block::SnippetLine {
                 content,
+                indent: 0,
                 has_preceding_blank: false,
             },
             Block::DivMarker { content, .. } => Block::DivMarker {
                 content,
+                indent: 0,
                 has_preceding_blank: false,
             },
             admonition @ Block::Admonition { .. } => admonition,

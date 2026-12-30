@@ -7,7 +7,7 @@ from pathlib import Path
 from shipmill.policy.direction import GoalForm
 
 from . import line_files
-from .repo_scripts import script
+from .repo_scripts import cli
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "skills" / "github-issue-triage" / "scripts" / "specs.py"
@@ -21,8 +21,8 @@ DECISIONS = (
 
 
 def specs(cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    """`script specs <args>` run on cwd in this process; test_repo_scripts runs the script as a process"""
-    return script(cwd, "specs", *args)
+    """`shipmill spec <args>` run on cwd in this process; test_repo_scripts runs the script as a process"""
+    return cli(cwd, "spec", *args)
 
 
 def spec(
@@ -60,25 +60,25 @@ def repo(tmp_path: Path, **files: str) -> Path:
 
 def test_new_numbers_specs_in_order_from_the_template(tmp_path: Path) -> None:
     root = repo(tmp_path)
-    assert specs(root, "new", "dry-run").stdout == "docs/specs/001-dry-run.md\n"
-    assert specs(root, "new", "--title", "Undo a run", "undo").stdout == "docs/specs/002-undo.md\n"
+    assert specs(root, "new", "--unreserved", "dry-run").stdout == "docs/specs/001-dry-run.md\n"
+    assert specs(root, "new", "--unreserved", "--title", "Undo a run", "undo").stdout == "docs/specs/002-undo.md\n"
     text = (root / "docs" / "specs" / "002-undo.md").read_text()
     assert text.startswith("# S-002: Undo a run\n")
     assert "- S-002-1: <a statement" in text
     assert (root / "docs" / "specs" / "001-dry-run.md").read_text().startswith("# S-001: Dry run\n")
     assert specs(root, "check").returncode == 0
-    assert specs(root, "new", "undo").returncode == 2
-    assert specs(root, "new", "Bad_Slug").returncode == 2
+    assert specs(root, "new", "--unreserved", "undo").returncode == 2
+    assert specs(root, "new", "--unreserved", "Bad_Slug").returncode == 2
 
 
 def test_new_uses_the_repo_template_and_the_builtin_one_matches_ours(tmp_path: Path) -> None:
     root = repo(tmp_path)
-    assert specs(root, "new", "first").returncode == 0
+    assert specs(root, "new", "--unreserved", "first").returncode == 0
     builtin = (root / "docs" / "specs" / "001-first.md").read_text()
     ours = (ROOT / "docs" / "specs" / "TEMPLATE.md").read_text()
     assert builtin == ours.replace("S-NNN", "S-001").replace("<title>", "First")
     (root / "docs" / "specs" / "TEMPLATE.md").write_text(ours.replace("Who needs this", "Who asks"))
-    assert specs(root, "new", "second").returncode == 0
+    assert specs(root, "new", "--unreserved", "second").returncode == 0
     assert "Who asks" in (root / "docs" / "specs" / "002-second.md").read_text()
 
 
@@ -183,7 +183,7 @@ def test_no_specs_folder_passes_check_and_coverage(tmp_path: Path) -> None:
 
 def fresh(root: Path, slug: str, status: str) -> Path:
     """A spec straight from `specs.py new`, its status set to status"""
-    path = root / specs(root, "new", slug).stdout.strip()
+    path = root / specs(root, "new", "--unreserved", slug).stdout.strip()
     path.write_text(path.read_text().replace("status: draft", f"status: {status}"))
     return path
 
@@ -250,7 +250,7 @@ def test_status_is_required_and_a_built_spec_is_verified(tmp_path: Path) -> None
     assert "004-unverified.md:1: built, but lists no build issues" in out
     assert "004-unverified.md:1: built, but Verification doesn't name S-004-2" in out
     assert "S-004-1" not in out
-    specs(root, "new", "next")
+    specs(root, "new", "--unreserved", "next")
     assert "\nstatus: draft\n" in (root / "docs" / "specs" / "005-next.md").read_text()
 
 
@@ -781,7 +781,7 @@ def test_1007_the_same_decisions_in_another_shape_land_on_the_answer(tmp_path: P
     assert out.stdout.endswith("\n## Decisions relied on\n  + D-1\n")
 
 
-def test_1007_a_claimed_decision_renumbered_lands_on_the_answer(tmp_path: Path) -> None:
+def test_s177_20_a_claimed_decision_renumbered_asks_again(tmp_path: Path) -> None:
     claim = "\n## D-3: Ours\n\n- Decided: 2026-10-03, in o/r#3\n- Rule: r\n- Why: w\n- Applies to: x\n"
     claim += "- Enforced by: review\n"
     citing = ANSWERED.replace("as D-2 says", "as D-3 says").replace("- D-2: New", "- D-2: New\n- D-3: Ours")
@@ -791,15 +791,11 @@ def test_1007_a_claimed_decision_renumbered_lands_on_the_answer(tmp_path: Path) 
     theirs = claim.replace("D-3: Ours", "D-3: Theirs").replace("o/r#3", "o/r#4")
     commit(root, {"docs/decisions.md": DECISIONS + theirs})
     git(root, "switch", "-q", "-c", "rebuilt")
-    renumbered = citing.replace("D-3", "D-4")
     commit(root, {"docs/decisions.md": DECISIONS + theirs + claim.replace("D-3", "D-4")})
-    commit(root, {SPEC_PATH: renumbered})
-    assert same(root, answered).returncode == 0
-    # a D-n the PR doesn't claim, changed in the spec, is no renumbering
-    commit(root, {SPEC_PATH: renumbered.replace("as D-4 says", "as D-1 says")})
+    commit(root, {SPEC_PATH: citing.replace("D-3", "D-4")})
     out = same(root, answered)
     assert out.returncode == 1
-    assert "## Behaviour\n" in out.stdout
+    assert "## Behaviour\n" in out.stdout and out.stdout.endswith("## Decisions relied on\n  - D-3\n  + D-4\n")
 
 
 def test_1007_a_changed_criterion_asks_again(tmp_path: Path) -> None:

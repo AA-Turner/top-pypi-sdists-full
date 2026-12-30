@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: vininfo
-Version: 2.0.0
+Version: 2.1.0
 Summary: Extracts useful information from Vehicle Identification Number (VIN)
 Project-URL: Homepage, https://github.com/idlesign/vininfo
 Author-email: Igor Starikov <idlesign@yandex.ru>

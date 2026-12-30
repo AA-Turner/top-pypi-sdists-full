@@ -16,17 +16,21 @@ video schedule (ModelSamplingAV); forward() undoes that scale and converts the
 velocity back, so _forward only ever sees the stream's own latent.
 """
 
+import contextlib
 import math
 
 import torch
 import torch.nn as nn
+from comfy_kitchen.backends import eager
 
 import dinkster_inference.ldm.common_dit
+import dinkster_inference.ldm.modules.torus
 import dinkster_inference.model_management
 import dinkster_inference.model_prefetch
 import dinkster_inference.ops
 import dinkster_inference.patcher_extension
 import dinkster_inference.quant_ops
+from dinkster_inference import sampling_seed
 from dinkster_inference.ldm.minimax import reference_pruning
 from dinkster_inference.ldm.modules.attention import ComfyAttention, AttentionTensorContainer, optimized_attention
 
@@ -189,13 +193,13 @@ class Attention(nn.Module):
             # fused per-head RMSNorm + partial split-half rope, in place on the qkv buffer
             q = q.view(1, s, self.heads, self.head_dim)
             k = k.view(1, s, self.heads, self.head_dim)
-            qw = dinkster_inference.model_management.cast_to(self.q_norm.weight, device=x.device)
-            kw = dinkster_inference.model_management.cast_to(self.k_norm.weight, device=x.device)
             rot = rope_freqs.shape[-3] * 2
             if dinkster_inference.model_management.in_training:
-                q, k = dinkster_inference.quant_ops.ck.rms_rope_split_half(
-                    q, k, rope_freqs, qw, kw, epsilon=self.q_norm.eps, rot_dim=rot)
+                with self.q_norm.cast_weight(q) as (qw, _), self.k_norm.cast_weight(k) as (kw, _):
+                    q, k = eager.rms_rope_split_half(q, k, rope_freqs, qw, kw, epsilon=self.q_norm.eps, rot_dim=rot)
             else:
+                qw = dinkster_inference.model_management.cast_to(self.q_norm.weight, device=x.device)
+                kw = dinkster_inference.model_management.cast_to(self.k_norm.weight, device=x.device)
                 dinkster_inference.quant_ops.ck.rms_rope_split_half_(
                     q, k, rope_freqs, qw, kw, epsilon=self.q_norm.eps, rot_dim=rot)
             q = q[0]
@@ -231,9 +235,11 @@ class AdalnProj(nn.Module):
         self.apply_silu = apply_silu
         self.linear = operations.Linear(t_dim, expand * hidden * modalities, bias=True, dtype=dtype, device=device)
 
-    def forward(self, t_emb):
-        # [M, t_dim] -> expand tensors of [M*modalities, hidden]
+    def forward(self, t_emb, dtype=None):
+        # [M, t_dim] -> expand tensors of [M*modalities, hidden], cast together when `dtype` is given
         x = self.linear(nn.functional.silu(t_emb) if self.apply_silu else t_emb)
+        if dtype is not None:
+            x = x.to(dtype)
         x = x.view(x.shape[0] * self.modalities, self.expand * self.hidden)
         return x.chunk(self.expand, dim=-1)
 
@@ -260,16 +266,21 @@ def _mod_row(vecs, row, dtype):
 
 
 def _mod_scale_shift(h, shift, scale, segments):
-    # segments: [(start, stop, mod_row)] covering h contiguously.
+    # segments: [(start, stop, mod_row)] covering h contiguously. The tables hold a few mod rows:
+    # they are cast and offset whole, once, and a segment only picks its rows.
+    scale, shift = 1.0 + scale.to(h.dtype), shift.to(h.dtype)
     for a, b, row in segments:
-        h[a:b].mul_(1.0 + _mod_row(scale, row, h.dtype)).add_(_mod_row(shift, row, h.dtype))
+        h[a:b].mul_(scale[row]).add_(shift[row])
     return h
 
 
 def _mod_gate(x, gate, other, segments):
     # other is the fresh attn/mlp output: accumulate the gated residual into the stream in place, one fused kernel per segment
+    if dinkster_inference.model_management.in_training:
+        x = x.clone()
+    gate = gate.to(x.dtype)
     for a, b, row in segments:
-        x[a:b].addcmul_(other[a:b], _mod_row(gate, row, x.dtype))
+        x[a:b].addcmul_(other[a:b], gate[row])
     return x
 
 
@@ -317,11 +328,11 @@ class DiTBlock(nn.Module):
 
     def forward(self, x, t_emb, mod_segments, rope_freqs, transformer_options={}, attention=None):
         attention = self.attn if attention is None else attention
-        shift_msa, scale_msa, gate_msa, shift_mlp, scale_mlp, gate_mlp = self.adaln_proj(t_emb)
+        shift_msa, scale_msa, gate_msa, shift_mlp, scale_mlp, gate_mlp = self.adaln_proj(t_emb, x.dtype)
         h = _mod_scale_shift(self.norm1(x), shift_msa, scale_msa, mod_segments)
         x = _mod_gate(x, gate_msa, attention(h, rope_freqs=rope_freqs, transformer_options=transformer_options), mod_segments)
         h = _mod_scale_shift(self.norm2(x), shift_mlp, scale_mlp, mod_segments)
-        if h.shape[0] <= MLP_CHUNK_TOKENS:
+        if h.shape[0] <= MLP_CHUNK_TOKENS or dinkster_inference.model_management.in_training:
             return _mod_gate(x, gate_mlp, self.mlp(h), mod_segments)
         # halves the [tokens, 2 * ffn] fc1 buffer
         for hs in h.tensor_split(2):
@@ -590,7 +601,7 @@ class MiniMaxH3Model(nn.Module):
         for z in payload.get("cond_video_latents", []):
             r = patchify_video(z.to(torch.float32), self.patch_size)
             if aug < 1.0:
-                gen = torch.Generator("cpu").manual_seed(seed)
+                gen = sampling_seed.generator(seed)
                 noise = torch.randn(r.shape, generator=gen, dtype=torch.float32)
                 r = aug * r + (1.0 - aug) * noise.to(r.device)
             rows.append(r.to(device))
@@ -599,11 +610,11 @@ class MiniMaxH3Model(nn.Module):
     def _cond_audio_rows(self, payload, device):
         rows = []
         aug = payload.get("audio_cond_noise_aug", AUDIO_COND_TIMESTEP)
-        seed = int(payload.get("seed", 0)) + 1
+        seed = sampling_seed.offset_seed(int(payload.get("seed", 0)), 1)
         for z in payload.get("cond_audio_latents", []):
             r = pack_audio(z.to(torch.float32))
             if aug < 1.0:
-                gen = torch.Generator("cpu").manual_seed(seed)
+                gen = sampling_seed.generator(seed)
                 noise = torch.randn(r.shape, generator=gen, dtype=torch.float32)
                 r = aug * r + (1.0 - aug) * noise.to(r.device)
             rows.append(r.to(device))
@@ -668,14 +679,29 @@ class MiniMaxH3Model(nn.Module):
 
     def _run_blocks(self, h, t_emb, mod_segments, layout, transformer_options):
         device = h.device
+        angles = self.rope_freqs(layout.position_ids, device)
         # rotation table computed once per forward, consumed by the kitchen split-half rope
-        rope_freqs = rope_rotation_table(self.rope_freqs(layout.position_ids, device), h.dtype)
+        rope_freqs = rope_rotation_table(angles, h.dtype)
+
+        tiling = transformer_options.get("seamless_tiling")
+        if tiling:
+            # image rows on the target's grid wrap with it, text and audio move with each block
+            _, latent_t, lat_h, lat_w, _ = layout.signature
+            va, vb, _ = layout.segments[-1]
+            n = (vb - va) // latent_t
+            frame = layout.position_ids[va:va + n, 1:]
+            grids = [(va, latent_t)] + [(a, (b - a) // n) for a, b, k in layout.segments[:-1]
+                                        if k in ("cond", "ref_img") and (b - a) % n == 0 and torch.equal(layout.position_ids[a:b, 1:], frame.repeat((b - a) // n, 1))]
+            texts = [(a, b) for a, b, k in layout.segments if k in ("text", "audio", "cond_audio", "ref_audio")]
+            frame_pe = rope_rotation_table(angles[va:va + n], torch.float32)[0, :, 0]
+            transformer_options = {**transformer_options, "torus": [dinkster_inference.ldm.modules.torus.torus_layout(layout.seq_len, grids, texts, (latent_t, lat_h // self.patch_size[1], lat_w // self.patch_size[2]), tiling, frame_pe, split_half=True)]}
 
         patches_replace = transformer_options.get("patches_replace", {})
         blocks_replace = patches_replace.get("dit", {})
-        prefetch_queue = dinkster_inference.model_prefetch.make_prefetch_queue(list(self.blocks), device, transformer_options)
-        for i, block in enumerate(self.blocks):
-            dinkster_inference.model_prefetch.prefetch_queue_pop(prefetch_queue, device, block, malloc_scope="block")
+        group_size = dinkster_inference.model_prefetch.diffusion_graph_group_size(self.blocks, device, transformer_options)
+
+        def run_block(i, block, graph):
+            nonlocal h
             transformer_options["block_index"] = i
             if ("double_block", i) in blocks_replace:
                 def block_wrap(args):
@@ -686,8 +712,17 @@ class MiniMaxH3Model(nn.Module):
                      "layout": layout, "transformer_options": transformer_options},
                     {"original_block": block_wrap})["img"]
             else:
-                h = block(h, t_emb, mod_segments, rope_freqs, transformer_options=transformer_options)
-        dinkster_inference.model_prefetch.prefetch_queue_pop(prefetch_queue, device, None, malloc_scope="block")
+                output = block(h, t_emb, mod_segments, rope_freqs, transformer_options=transformer_options)
+                if graph:
+                    h.copy_(output)
+                else:
+                    h = output
+
+        dinkster_inference.model_prefetch.run_prefetch_blocks(
+            self.blocks, device, h.dtype if dinkster_inference.model_prefetch.diffusion_graph_layout_compatible(self.blocks) else None,
+            transformer_options, run_block, group_size,
+            graph_inputs=(h, t_emb, mod_segments, rope_freqs),
+        )
         return h
 
     def forward(self, x, timestep, context, transformer_options={}, minimax_payload=None, denoise_mask=None, audio_denoise_mask=None, **kwargs):
@@ -706,20 +741,19 @@ class MiniMaxH3Model(nn.Module):
         compile_allocations = dinkster_inference.model_prefetch.malloc_graph_enabled(x[0].device)
         if compile_allocations:
             out = [torch.empty_like(x[0]), torch.empty_like(x[1])]
-            dinkster_inference.model_prefetch.malloc_graph_begin(x[0].device)
-        graph_out = dinkster_inference.patcher_extension.WrapperExecutor.new_class_executor(
-            self._forward,
-            self,
-            dinkster_inference.patcher_extension.get_all_wrappers(dinkster_inference.patcher_extension.WrappersMP.DIFFUSION_MODEL, transformer_options)
-        ).execute(x, timestep, context, transformer_options, minimax_payload=minimax_payload,
-                  denoise_mask=denoise_mask, audio_denoise_mask=audio_denoise_mask, **kwargs)
-        if compile_allocations:
-            out[0].copy_(graph_out[0])
-            out[1].copy_(graph_out[1])
-            del graph_out
-            dinkster_inference.model_prefetch.malloc_graph_end()
-        else:
-            out = graph_out
+        with dinkster_inference.model_prefetch.malloc_graph_scope(x[0].device) if compile_allocations else contextlib.nullcontext():
+            graph_out = dinkster_inference.patcher_extension.WrapperExecutor.new_class_executor(
+                self._forward,
+                self,
+                dinkster_inference.patcher_extension.get_all_wrappers(dinkster_inference.patcher_extension.WrappersMP.DIFFUSION_MODEL, transformer_options)
+            ).execute(x, timestep, context, transformer_options, minimax_payload=minimax_payload,
+                      denoise_mask=denoise_mask, audio_denoise_mask=audio_denoise_mask, **kwargs)
+            if compile_allocations:
+                out[0].copy_(graph_out[0])
+                out[1].copy_(graph_out[1])
+                del graph_out
+            else:
+                out = graph_out
 
         # Masked rows predict at mask * sigma; scale their velocity to match the outer x0 conversion.
         if denoise_mask is not None:

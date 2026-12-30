@@ -1,7 +1,7 @@
 Metadata-Version: 2.5
 Name: opensandbox-server
-Version: 1.3.1
-Summary: FastAPI control plane for OpenSandbox that manages sandbox lifecycle on Docker (ready) and Kubernetes (planned) runtimes.
+Version: 1.3.2
+Summary: FastAPI control plane for OpenSandbox that manages sandbox lifecycle on Docker and Kubernetes runtimes.
 Project-URL: Homepage, https://github.com/opensandbox-group/OpenSandbox
 Project-URL: Repository, https://github.com/opensandbox-group/OpenSandbox
 Project-URL: Issues, https://github.com/opensandbox-group/OpenSandbox/issues
@@ -34,9 +34,7 @@ Requires-Dist: opentelemetry-sdk
 Requires-Dist: protobuf>=7.35.1
 Requires-Dist: psycopg[binary,pool]<4,>=3.2
 Requires-Dist: pydantic
-Requires-Dist: pydantic-settings>=2.14.2
 Requires-Dist: pyjwt[crypto]>=2.14.0
-Requires-Dist: python-multipart>=0.0.31
 Requires-Dist: pyyaml
 Requires-Dist: redis>=5
 Requires-Dist: starlette>=1.3.1

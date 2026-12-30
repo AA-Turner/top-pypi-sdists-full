@@ -1,7 +1,10 @@
+from collections.abc import Sequence
+
 from folium.elements import JSCSSMixin
-from folium.map import Marker
+from folium.features import DivIcon
+from folium.map import Icon, Marker, Popup, Tooltip
 from folium.template import Template
-from folium.utilities import remove_empty
+from folium.utilities import TypeJsonValue, remove_empty
 
 
 class BoatMarker(JSCSSMixin, Marker):
@@ -19,6 +22,8 @@ class BoatMarker(JSCSSMixin, Marker):
         If None, then no wind is represented.
     wind_speed: int, default 0
         Speed of the wind in knots.
+    tooltip: str or folium.Tooltip, optional
+        Text to display when hovering over the boat.
 
     https://github.com/thomasbrueggemann/leaflet.boatmarker
 
@@ -44,22 +49,27 @@ class BoatMarker(JSCSSMixin, Marker):
 
     default_js = [
         (
-            "markerclusterjs",
-            "https://unpkg.com/leaflet.boatmarker/leaflet.boatmarker.min.js",
+            "boatmarkerjs",
+            "https://cdn.jsdelivr.net/gh/thomasbrueggemann/leaflet.boatmarker@1193728f0626ae0cc55fbbd5912893446581332f/leaflet.boatmarker.min.js",
         ),
     ]
 
+    heading: int
+    wind_heading: int | None
+    wind_speed: int
+
     def __init__(
         self,
-        location,
-        popup=None,
-        icon=None,
-        heading=0,
-        wind_heading=None,
-        wind_speed=0,
-        **kwargs,
+        location: Sequence[float] | None,
+        popup: Popup | str | None = None,
+        icon: Icon | DivIcon | None = None,
+        heading: int = 0,
+        wind_heading: int | None = None,
+        wind_speed: int = 0,
+        tooltip: Tooltip | str | None = None,
+        **kwargs: TypeJsonValue,
     ):
-        super().__init__(location, popup=popup, icon=icon)
+        super().__init__(location, popup=popup, icon=icon, tooltip=tooltip)
         self._name = "BoatMarker"
         self.heading = heading
         self.wind_heading = wind_heading

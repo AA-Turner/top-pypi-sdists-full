@@ -19,7 +19,7 @@ pub fn register_class(m: &Bound<'_, PyModule>) -> PyResult<()> {
     Ok(())
 }
 
-#[pyclass(str)]
+#[pyclass(str, from_py_object)]
 #[derive(Debug, Clone, Default)]
 pub struct Frontiers(loro::Frontiers);
 
@@ -78,7 +78,7 @@ impl From<&Frontiers> for loro::Frontiers {
     }
 }
 
-#[pyclass(str)]
+#[pyclass(str, from_py_object)]
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct VersionRange(loro::VersionRange);
 
@@ -92,14 +92,10 @@ impl VersionRange {
     #[classmethod]
     pub fn from_map(_cls: &Bound<'_, PyType>, map: Bound<'_, PyDict>) -> PyLoroResult<Self> {
         let mut ans = Self::new();
-        for peer in map.keys() {
-            let peer = peer.extract::<PeerID>().unwrap();
-            let (start, end) = map
-                .get_item(peer)?
-                .unwrap()
-                .extract::<(Counter, Counter)>()
-                .unwrap();
-            ans.insert(peer, start, end);
+        // A copy, because iterating panics if another thread changes the dict meanwhile.
+        for (peer, span) in map.copy()? {
+            let (start, end) = span.extract::<(Counter, Counter)>()?;
+            ans.insert(peer.extract()?, start, end);
         }
         Ok(ans)
     }
@@ -178,7 +174,7 @@ impl From<loro::VersionRange> for VersionRange {
     }
 }
 
-#[pyclass(str)]
+#[pyclass(str, from_py_object)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VersionVector(loro::VersionVector);
 
@@ -358,7 +354,7 @@ impl From<loro::VersionVector> for VersionVector {
     }
 }
 
-#[pyclass(str, get_all)]
+#[pyclass(str, get_all, from_py_object)]
 #[derive(Debug, Clone)]
 pub struct VersionVectorDiff {
     pub retreat: VersionRange,

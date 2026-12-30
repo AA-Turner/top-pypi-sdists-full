@@ -9,12 +9,12 @@
 use async_trait::async_trait;
 
 use super::arg_parser::{OptArg, gnu_getopt};
-use super::limits::{
-    EXPAND_MAX_OUTPUT_BYTES as MAX_OUTPUT_BYTES, EXPAND_MAX_TAB_STOP as MAX_TAB_STOP,
-};
+use super::input_pieces::TextPieces;
+use super::limits::EXPAND_MAX_TAB_STOP as MAX_TAB_STOP;
 use super::{Builtin, BuiltinHelper, Context, resolve_path};
 use crate::error::Result;
 use crate::interpreter::ExecResult;
+use crate::limits::BudgetedString;
 
 /// Parsed tab stops (GNU `tab_list` + `extend_size` + `increment_size`).
 #[derive(Default, Debug)]
@@ -151,23 +151,23 @@ async fn read_inputs<H: BuiltinHelper>(
     ctx: &Context<'_>,
     files: &[String],
     errors: &mut super::OperandErrors,
-) -> std::result::Result<String, Box<ExecResult>> {
+) -> TextPieces {
     if files.is_empty() {
-        return Ok(ctx.stdin.map(ToString::to_string).unwrap_or_default());
+        return TextPieces::new(ctx.take_stdin().into_iter().collect());
     }
-    let mut buf = String::new();
+    let mut inputs = Vec::new();
     for file in files {
         if file == "-" {
-            buf.push_str(ctx.stdin.map(|s| &**s).unwrap_or_default());
+            inputs.extend(ctx.take_stdin());
             continue;
         }
         let path = resolve_path(ctx.cwd, file);
         match ctx.fs.read_file(&path).await {
-            Ok(bytes) => buf.push_str(&crate::StreamData::from(bytes).to_string()),
+            Ok(bytes) => inputs.push(bytes.into()),
             Err(e) => errors.add(H::err_path(file, crate::error::io_error_reason(&e), 1)),
         }
     }
-    Ok(buf)
+    TextPieces::new(inputs)
 }
 
 /// The expand builtin command.
@@ -189,6 +189,89 @@ impl Builtin for Expand {
         let result = self.run(ctx, &mut errors).await?;
         Ok(errors.finish(result))
     }
+}
+
+/// Expanded text is handed to the budgeted output in pieces of this size.
+const FLUSH_BYTES: usize = 16 * 1024;
+
+/// A piece of input as text, as [`read_inputs`] has the whole.
+fn text_of(piece: &[u8]) -> String {
+    crate::StreamData::from(piece.to_vec()).to_string()
+}
+
+/// Where `expand` is in the current line.
+struct Expansion {
+    col: usize,
+    idx: usize,
+    convert: bool,
+}
+
+impl Default for Expansion {
+    fn default() -> Self {
+        Self {
+            col: 0,
+            idx: 0,
+            convert: true,
+        }
+    }
+}
+
+impl Expansion {
+    fn push(&mut self, ch: char, stops: &TabStops, initial: bool, out: &mut String) {
+        if self.convert && ch == '\t' {
+            let next = stops.next(self.col, &mut self.idx).unwrap_or(self.col + 1);
+            out.extend(std::iter::repeat_n(' ', next - self.col));
+            self.col = next;
+            return;
+        }
+        match ch {
+            '\n' => *self = Self::default(),
+            '\x08' if self.convert => {
+                self.col = self.col.saturating_sub(1);
+                self.idx = self.idx.saturating_sub(1);
+            }
+            _ if self.convert => {
+                self.col += 1;
+                self.convert = !(initial && ch != ' ' && ch != '\t');
+            }
+            _ => {}
+        }
+        out.push(ch);
+    }
+}
+
+/// `expand` of a stdin that is still arriving.
+async fn expand_live(ctx: &Context<'_>, stops: &TabStops, initial: bool) -> Result<ExecResult> {
+    let out = ctx.stdout_stream();
+    let budget = ctx
+        .execution_budget()
+        .map(|budget| budget.try_with(Clone::clone))
+        .transpose()
+        .map_err(|_| crate::Error::Cancelled)?;
+    let mut kept = BudgetedString::new(budget.as_ref())?;
+    let mut input = super::InputChunks::stdin(ctx)?;
+    let mut state = Expansion::default();
+    while let Some(piece) = input.next(super::cut_records(b'\n')).await? {
+        let text = text_of(&piece);
+        let mut chars = text.chars().peekable();
+        let mut pending = String::new();
+        while let Some(ch) = chars.next() {
+            state.push(ch, stops, initial, &mut pending);
+            // THREAT[TM-DOS-058]: a piece of tabs is not expanded at once.
+            if pending.len() < FLUSH_BYTES && chars.peek().is_some() {
+                continue;
+            }
+            match &out {
+                Some(out) if !out.write(pending.as_bytes()).await? => {
+                    return Ok(super::broken_pipe());
+                }
+                Some(_) => {}
+                None => kept.try_push_str(&pending)?,
+            }
+            pending.clear();
+        }
+    }
+    Ok(ExecResult::ok(kept.into_inner()))
 }
 
 impl Expand {
@@ -237,50 +320,34 @@ impl Expand {
             return Ok(Self::err(e, 1));
         }
 
-        let input = match read_inputs::<Self>(&ctx, &files, errors).await {
-            Ok(t) => t,
-            Err(e) => return Ok(*e),
-        };
-
-        let too_big = || Self::err(format!("output exceeds byte limit ({MAX_OUTPUT_BYTES})"), 1);
-        let mut output = String::new();
-        let mut col = 0usize;
-        let mut idx = 0usize;
-        let mut convert = true;
-        for ch in input.chars() {
-            if convert && ch == '\t' {
-                let next = stops.next(col, &mut idx).unwrap_or(col + 1);
-                let spaces = next - col;
-                if output.len().saturating_add(spaces) > MAX_OUTPUT_BYTES {
-                    return Ok(too_big());
-                }
-                output.extend(std::iter::repeat_n(' ', spaces));
-                col = next;
-                continue;
-            }
-            if output.len() >= MAX_OUTPUT_BYTES {
-                return Ok(too_big());
-            }
-            match ch {
-                '\n' => {
-                    col = 0;
-                    idx = 0;
-                    convert = true;
-                }
-                '\x08' if convert => {
-                    col = col.saturating_sub(1);
-                    idx = idx.saturating_sub(1);
-                }
-                _ if convert => {
-                    col += 1;
-                    convert = !(initial && ch != ' ' && ch != '\t');
-                }
-                _ => {}
-            }
-            output.push(ch);
+        if ctx.stdin_stream().is_some() {
+            return expand_live(&ctx, &stops, initial).await;
         }
+        let input = read_inputs::<Self>(&ctx, &files, errors).await;
 
-        Ok(ExecResult::ok(output))
+        // THREAT[TM-DOS-058]: a tab may become `EXPAND_MAX_TAB_STOP` spaces, so
+        // output is charged to the live-memory budget before it is allocated.
+        // No fixed cap: it cut ordinary files at 1 MiB (#3229).
+        let budget = ctx
+            .execution_budget()
+            .map(|budget| budget.try_with(Clone::clone))
+            .transpose()
+            .map_err(|_| crate::Error::Cancelled)?;
+        let mut output = BudgetedString::new(budget.as_ref())?;
+        let mut pending = String::new();
+        let mut state = Expansion::default();
+        for text in input {
+            for ch in text.chars() {
+                if pending.len() >= FLUSH_BYTES {
+                    output.try_push_str(&pending)?;
+                    pending.clear();
+                }
+                state.push(ch, &stops, initial, &mut pending);
+            }
+        }
+        output.try_push_str(&pending)?;
+
+        Ok(ExecResult::ok(output.into_inner()))
     }
 }
 
@@ -358,10 +425,22 @@ impl Unexpand {
             return Ok(Self::err(e, 1));
         }
 
-        let input = match read_inputs::<Self>(&ctx, &files, errors).await {
-            Ok(t) => t,
-            Err(e) => return Ok(*e),
-        };
+        if ctx.stdin_stream().is_some() {
+            let cut = super::cut_records(b'\n');
+            let printed = super::filter_live(&ctx, cut, |piece, out| {
+                let mut text = String::new();
+                for line in text_of(piece).split_inclusive('\n') {
+                    unexpand_line(line, &stops, all, &mut text);
+                }
+                out.extend_from_slice(text.as_bytes());
+                true
+            });
+            return Ok(match printed.await? {
+                Some(rest) => ExecResult::ok_bytes(rest),
+                None => super::broken_pipe(),
+            });
+        }
+        let input: String = read_inputs::<Self>(&ctx, &files, errors).await.collect();
 
         let mut output = String::with_capacity(input.len());
         for line in input.split_inclusive('\n') {
@@ -514,13 +593,26 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_expand_rejects_output_amplification_over_cap() {
-        let input = "\t".repeat((MAX_OUTPUT_BYTES / MAX_TAB_STOP) + 1);
-        let result = run_expand(&["-t", &MAX_TAB_STOP.to_string()], Some(&input)).await;
-        assert_eq!(result.exit_code, 1);
-        assert_eq!(
-            result.stderr,
-            format!("expand: output exceeds byte limit ({MAX_OUTPUT_BYTES})\n")
+    async fn test_expand_output_past_one_mebibyte_is_whole() {
+        // #3229: a fixed 1 MiB cap refused this and returned nothing.
+        let line = "a\tb\n";
+        let result = run_expand(&[], Some(&line.repeat(200_000))).await;
+        assert_eq!(result.exit_code, 0);
+        assert_eq!(result.stdout.len(), "a       b\n".len() * 200_000);
+    }
+
+    #[tokio::test]
+    async fn test_expand_amplification_stops_at_the_memory_budget() {
+        // THREAT[TM-DOS-058]: 4,000 tabs ask for 40 MB of spaces. The live
+        // budget stops the script, as it does for any other command.
+        let mut bash = crate::Bash::new();
+        let error = bash
+            .exec("printf '\\t%.0s' {1..4000} > f; expand -t 10000 f > out; echo went on")
+            .await
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("live intermediate"),
+            "unexpected error: {error}"
         );
     }
 

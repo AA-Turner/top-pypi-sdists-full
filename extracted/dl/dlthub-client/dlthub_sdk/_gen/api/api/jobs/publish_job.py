@@ -1,8 +1,10 @@
+# Python internals
 from http import HTTPStatus
 from typing import Any
 from urllib.parse import quote
 from uuid import UUID
 
+# Other libraries
 import httpx
 
 from ... import errors
@@ -16,6 +18,7 @@ def _get_kwargs(
     workspace_id: UUID,
     job_id: UUID,
 ) -> dict[str, Any]:
+
     _kwargs: dict[str, Any] = {
         "method": "post",
         "url": "/api/v1/workspaces/{workspace_id}/jobs/{job_id}/-publish".format(
@@ -96,8 +99,6 @@ def sync_detailed(
     is archived. An externally controlled job answers 409 with `externally_controlled`: it has
     no public URL, and a deploy that makes a job externally controlled clears its URL.
 
-    Requires the developer role (or higher) in the workspace.
-
     Args:
         workspace_id (UUID):
         job_id (UUID):
@@ -135,8 +136,6 @@ def sync(
     is archived. An externally controlled job answers 409 with `externally_controlled`: it has
     no public URL, and a deploy that makes a job externally controlled clears its URL.
 
-    Requires the developer role (or higher) in the workspace.
-
     Args:
         workspace_id (UUID):
         job_id (UUID):
@@ -168,8 +167,6 @@ async def asyncio_detailed(
     `public_secret`, invalidating any previous public URL. The URL does not work while the job
     is archived. An externally controlled job answers 409 with `externally_controlled`: it has
     no public URL, and a deploy that makes a job externally controlled clears its URL.
-
-    Requires the developer role (or higher) in the workspace.
 
     Args:
         workspace_id (UUID):
@@ -205,8 +202,6 @@ async def asyncio(
     `public_secret`, invalidating any previous public URL. The URL does not work while the job
     is archived. An externally controlled job answers 409 with `externally_controlled`: it has
     no public URL, and a deploy that makes a job externally controlled clears its URL.
-
-    Requires the developer role (or higher) in the workspace.
 
     Args:
         workspace_id (UUID):

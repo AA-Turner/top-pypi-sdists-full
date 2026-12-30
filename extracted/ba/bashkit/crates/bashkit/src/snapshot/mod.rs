@@ -85,7 +85,7 @@
 //! - Environment variables
 //! - Current working directory
 //! - Last exit code (`$?`)
-//! - Shell functions (AST plus original source when available)
+//! - Shell functions (as source text)
 //! - Shell aliases
 //! - Trap handlers
 //! - VFS contents (files, directories, symlinks)
@@ -159,7 +159,7 @@ pub struct Snapshot {
 pub struct SnapshotOptions {
     /// Skip virtual filesystem contents and capture shell state only.
     pub exclude_filesystem: bool,
-    /// Skip shell functions and avoid cloning AST-backed function state.
+    /// Skip shell functions and avoid cloning their source text.
     pub exclude_functions: bool,
 }
 
@@ -478,6 +478,10 @@ impl crate::Bash {
         // leave the instance in a half-restored state.
         self.interpreter
             .validate_shell_state_restore_limits(&snap.shell)?;
+        let functions = self
+            .interpreter
+            .restored_functions(&snap.shell)
+            .collect::<crate::Result<_>>()?;
         if let Some(ref vfs) = snap.vfs {
             self.fs.vfs_restore(vfs)?;
         }
@@ -487,7 +491,7 @@ impl crate::Bash {
         self.interpreter.reset_builtin_session_state();
         // Shell state cannot fail past validation, and the VFS has already
         // been restored atomically (or rejected) above.
-        self.interpreter.restore_shell_state(&snap.shell);
+        self.interpreter.apply_shell_state(&snap.shell, functions);
         // Session counters are part of session accounting. Merge them
         // monotonically: authenticated snapshot/resume carries used budget
         // forward, while tampered unkeyed bytes cannot lower live counters.

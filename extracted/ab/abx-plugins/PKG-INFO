@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: abx-plugins
-Version: 1.14.496
+Version: 1.14.537
 Summary: ArchiveBox-compatible plugin suite (hooks, configs, binaries manifests)
 Project-URL: Homepage, https://plugins.archivebox.io/
 Project-URL: Source, https://github.com/ArchiveBox/abx-plugins
@@ -20,14 +20,16 @@ Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
 Requires-Python: <3.15,>=3.12
-Requires-Dist: abxbus==2.5.114
-Requires-Dist: abxpkg==1.13.252
+Requires-Dist: abxbus==2.5.117
+Requires-Dist: abxpkg==1.13.259
 Requires-Dist: certifi>=2026.10.19
+Requires-Dist: dnspython>=2.6
 Requires-Dist: imagesize>=2.0.0
 Requires-Dist: psutil!=7.2.2,>=7.2.1
 Requires-Dist: rich-click>=1.9.7
 Requires-Dist: uv>=0.14.0
 Requires-Dist: warcio<2,>=1.8.2
+Requires-Dist: zeroconf>=0.140
 Provides-Extra: opencode
 Requires-Dist: httpx>=0.28.1; extra == 'opencode'
 Requires-Dist: requests>=2.32.3; extra == 'opencode'
@@ -277,7 +279,8 @@ Optional fields: `ready() -> bool`, `bind: (host, port)`, `process_name`,
 `templates/<slot>.html` contributes UI through `{% plugin_ui slot %}`;
 `{% plugin_ui plugin slot %}` selects one plugin. Collection slots: `navigation`,
 `add`, `importers_actions`, `importer_sessions`, `snapshot_head`,
-`admin_archive_results_cards`, `admin_environment_cards`.
+`admin_archive_results_cards`, `admin_machine_cards`, `admin_storage_cards`,
+`admin_network_cards`, `admin_environment_cards`.
 Output slots: `icon`, `card`, `full`. Static assets stay inside the plugin.
 Templates and `template_context` receive the existing context, including Django
 models and `request` when supplied by the view.
@@ -408,9 +411,9 @@ Set `"enabled": true` to include an optional plugin in the default capture.
 Ordinary plugins need no recipe.
 
 The yt-dlp example uses a public HTML video demo so its gallery does not depend on
-YouTube allowing anonymous CI downloads. TLSNotary uses the small Example Domain
-response so the gallery can show a complete verified proof within its normal
-response-size budget. Both still require real successful captures.
+YouTube allowing anonymous CI downloads. TLSNotary uses the [ArchiveBox test
+page](https://archivebox.io/tests/) so the entire response fits within the
+proof size limit. Both require successful captures.
 
 Recipes travel in the plugin package. Neither website needs a plugin allowlist,
 and adding an example requires no workflow changes or separate screenshot job.
@@ -551,7 +554,7 @@ Semantics:
 Rules:
 
 - `on_CrawlSetup__*` hooks should communicate only through side effects such as files, sockets, long-lived processes, or the background readiness record
-- `on_Snapshot__*` hooks should not emit `Machine`, `Process`, or `Binary` records
+- `on_Snapshot__*` hooks can emit `Process` with `status: "ready"` for background readiness. Leave `Machine` and `Binary` records to the runner
 
 ### Base plugin utilities
 
@@ -616,7 +619,7 @@ from abx_plugins.plugins.base.testing import (
   - status `skipped` only if config prevented execution (e.g. `YTDLP_ENABLED=False`)
   - status `failed` if any hard dependencies are missing/invalid (e.g. chrome), if the process exited non-0 / raised an unexpected exception, or for navigation, missing-control and invalid-content errors
   - return a short, meaningful `output_str` e.g. the page title, mimetype, return status code, or the relative path of the primary output file produced like `output.pdf` or `0 modals closed` or `The Page Title Verbatim` or `favicon.io` or `Not a git URL`
-  - define execution order solely using lexicographic sort order of hook filenames
+  - declare prerequisites with `after` and saved files with `inputs`. The runner orders ready hooks by number and then by name
   - use bg hooks for either short-lived tasks that can run in parallel, or long-lived tasks that run for the whole duration of the snapshot and get killed for cleanup/final output at the end
   - treat `bg` vs `fg` as the only programmatic hook distinction; words like `daemon` and `finite` in hook filenames are human hints only
   - background hooks emit the readiness record when the next hook can launch. Write startup diagnostics to stderr.

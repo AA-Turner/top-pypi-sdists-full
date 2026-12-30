@@ -49,28 +49,29 @@ cdef extern from "SpiceUsr.h" nogil:
     cdef const int SPICEFALSE = 0
     cdef const int SPICETRUE = 1
 
-    # Cells
-    # TODO I was overriding stuff in here with this enum! rename each kind to a unique name
-    # cdef enum SpiceCellDataType:
-    #     char = 0,
-    #     double = 1,
-    #     int = 2,
-    #     time = 3,
-    #     bool = 4
+    # Cells. The layout comes from SpiceCel.h; cyice only passes whole cells to
+    # CSPICE, which reads and updates them, so no fields are listed. They match
+    # the ctypes SpiceCell in spiceypy.utils.support_types, whose size cyice
+    # checks on import.
+    ctypedef struct SpiceCell:
+        pass
 
-    # cdef struct _SpiceCell:
-    #     SpiceCellDataType dtype
-    #     SpiceInt           length
-    #     SpiceInt           size
-    #     SpiceInt           card
-    #     SpiceBoolean       isSet
-    #     SpiceBoolean       adjust
-    #     SpiceBoolean       init
-    #     void * base
-    #     void * data
+    # DLA and DSK descriptors. The layouts come from SpiceDLA.h and SpiceDSK.h;
+    # cyice only passes whole descriptors, so no fields are listed. They match
+    # the ctypes SpiceDLADescr and SpiceDSKDescr in spiceypy.utils.support_types,
+    # whose sizes cyice checks on import.
+    ctypedef struct SpiceDLADescr:
+        pass
 
-    # ctypedef _SpiceCell SpiceCell
-    # ctypedef const SpiceCell ConstSpiceCell
+    ctypedef const SpiceDLADescr ConstSpiceDLADescr
+
+    ctypedef struct SpiceDSKDescr:
+        pass
+
+    # sizes of the dskxsi_c dc and ic outputs
+    enum:
+        SPICE_DSKXSI_DCSIZE
+        SPICE_DSKXSI_ICSIZE
 
     # A
 
@@ -98,7 +99,39 @@ cdef extern from "SpiceUsr.h" nogil:
 
     cdef SpiceDouble b1950_c()
 
+    cdef void bodc2n_c(SpiceInt        code,
+                       SpiceInt        namelen,
+                       SpiceChar     * name,
+                       SpiceBoolean  * found)
+
+    cdef SpiceBoolean bodfnd_c(SpiceInt         body,
+                               ConstSpiceChar * item)
+
+    cdef void bodn2c_c(ConstSpiceChar * name,
+                       SpiceInt       * code,
+                       SpiceBoolean   * found)
+
+    cdef void bodvrd_c(ConstSpiceChar * body,
+                       ConstSpiceChar * item,
+                       SpiceInt         maxn,
+                       SpiceInt       * dim,
+                       SpiceDouble    * values)
+
     #C
+
+    cdef void cidfrm_c(SpiceInt        cent,
+                       SpiceInt        lenout,
+                       SpiceInt      * frcode,
+                       SpiceChar     * frname,
+                       SpiceBoolean  * found)
+
+    cdef void ckcov_c(ConstSpiceChar * ck,
+                      SpiceInt         idcode,
+                      SpiceBoolean     needav,
+                      ConstSpiceChar * level,
+                      SpiceDouble      tol,
+                      ConstSpiceChar * timsys,
+                      SpiceCell      * cover)
 
     cdef void ckgp_c(SpiceInt            inst,
                      SpiceDouble         sclkdp,
@@ -118,7 +151,16 @@ cdef extern from "SpiceUsr.h" nogil:
                        SpiceDouble       * clkout,
                        SpiceBoolean      * found)
 
+    cdef void ckobj_c(ConstSpiceChar * ck,
+                      SpiceCell      * ids)
+
     cdef SpiceDouble clight_c()
+
+    cdef void cnmfrm_c(ConstSpiceChar * cname,
+                       SpiceInt         lenout,
+                       SpiceInt       * frcode,
+                       SpiceChar      * frname,
+                       SpiceBoolean   * found)
 
     cdef void conics_c(ConstSpiceDouble[8]  elts,
                        SpiceDouble          et,
@@ -156,6 +198,62 @@ cdef extern from "SpiceUsr.h" nogil:
                        SpiceDouble    * delta)
 
     cdef SpiceDouble dpr_c()
+
+    cdef void dskobj_c(ConstSpiceChar * dsk,
+                       SpiceCell      * bodids)
+
+    cdef void dskp02_c(SpiceInt             handle,
+                       ConstSpiceDLADescr * dladsc,
+                       SpiceInt             start,
+                       SpiceInt             room,
+                       SpiceInt           * n,
+                       void               * plates)
+
+    cdef void dsksrf_c(ConstSpiceChar * dsk,
+                       SpiceInt         bodyid,
+                       SpiceCell      * srfids)
+
+    cdef void dskv02_c(SpiceInt             handle,
+                       ConstSpiceDLADescr * dladsc,
+                       SpiceInt             start,
+                       SpiceInt             room,
+                       SpiceInt           * n,
+                       void               * vrtces)
+
+    cdef void dskxsi_c(SpiceBoolean         pri,
+                       ConstSpiceChar     * target,
+                       SpiceInt             nsurf,
+                       ConstSpiceInt      * srflst,
+                       SpiceDouble          et,
+                       ConstSpiceChar     * fixref,
+                       ConstSpiceDouble[3]  vertex,
+                       ConstSpiceDouble[3]  raydir,
+                       SpiceInt             maxd,
+                       SpiceInt             maxi,
+                       SpiceDouble[3]       xpt,
+                       SpiceInt           * handle,
+                       SpiceDLADescr      * dladsc,
+                       SpiceDSKDescr      * dskdsc,
+                       SpiceDouble        * dc,
+                       SpiceInt           * ic,
+                       SpiceBoolean       * found)
+
+    cdef void dskxv_c(SpiceBoolean       pri,
+                      ConstSpiceChar   * target,
+                      SpiceInt           nsurf,
+                      ConstSpiceInt    * srflst,
+                      SpiceDouble        et,
+                      ConstSpiceChar   * fixref,
+                      SpiceInt           nrays,
+                      const void       * vtxarr,
+                      const void       * dirarr,
+                      void             * xptarr,
+                      SpiceBoolean     * fndarr)
+
+    cdef void dskz02_c(SpiceInt             handle,
+                       ConstSpiceDLADescr * dladsc,
+                       SpiceInt           * nv,
+                       SpiceInt           * np)
 
     #E
 
@@ -211,6 +309,21 @@ cdef extern from "SpiceUsr.h" nogil:
 
     #G
 
+    cdef void gcpool_c(ConstSpiceChar * name,
+                       SpiceInt         start,
+                       SpiceInt         room,
+                       SpiceInt         lenout,
+                       SpiceInt       * n,
+                       void           * cvals,
+                       SpiceBoolean   * found)
+
+    cdef void gdpool_c(ConstSpiceChar * name,
+                       SpiceInt         start,
+                       SpiceInt         room,
+                       SpiceInt       * n,
+                       SpiceDouble    * values,
+                       SpiceBoolean   * found)
+
     cdef void georec_c(SpiceDouble    lon,
                        SpiceDouble    lat,
                        SpiceDouble    alt,
@@ -224,9 +337,180 @@ cdef extern from "SpiceUsr.h" nogil:
                        SpiceDouble * epoch,
                        SpiceDouble * elems)
 
+    cdef void getfov_c(SpiceInt         instid,
+                       SpiceInt         room,
+                       SpiceInt         shapelen,
+                       SpiceInt         framelen,
+                       SpiceChar      * shape,
+                       SpiceChar      * frame,
+                       SpiceDouble[3]   bsight,
+                       SpiceInt       * n,
+                       void           * bounds)
+
+    cdef void getfvn_c(ConstSpiceChar * inst,
+                       SpiceInt         room,
+                       SpiceInt         shalen,
+                       SpiceInt         fralen,
+                       SpiceChar      * shape,
+                       SpiceChar      * frame,
+                       SpiceDouble[3]   bsight,
+                       SpiceInt       * n,
+                       void           * bounds)
+
     cdef void getmsg_c(ConstSpiceChar * option,
                        SpiceInt         msglen,
                        SpiceChar      * msg)
+
+    cdef void gfdist_c(ConstSpiceChar * target,
+                       ConstSpiceChar * abcorr,
+                       ConstSpiceChar * obsrvr,
+                       ConstSpiceChar * relate,
+                       SpiceDouble      refval,
+                       SpiceDouble      adjust,
+                       SpiceDouble      step,
+                       SpiceInt         nintvls,
+                       SpiceCell      * cnfine,
+                       SpiceCell      * result)
+
+    cdef void gfilum_c(ConstSpiceChar      * method,
+                       ConstSpiceChar      * angtyp,
+                       ConstSpiceChar      * target,
+                       ConstSpiceChar      * illumn,
+                       ConstSpiceChar      * fixref,
+                       ConstSpiceChar      * abcorr,
+                       ConstSpiceChar      * obsrvr,
+                       ConstSpiceDouble[3]   spoint,
+                       ConstSpiceChar      * relate,
+                       SpiceDouble           refval,
+                       SpiceDouble           adjust,
+                       SpiceDouble           step,
+                       SpiceInt              nintvls,
+                       SpiceCell           * cnfine,
+                       SpiceCell           * result)
+
+    cdef void gfoclt_c(ConstSpiceChar * occtyp,
+                       ConstSpiceChar * front,
+                       ConstSpiceChar * fshape,
+                       ConstSpiceChar * fframe,
+                       ConstSpiceChar * back,
+                       ConstSpiceChar * bshape,
+                       ConstSpiceChar * bframe,
+                       ConstSpiceChar * abcorr,
+                       ConstSpiceChar * obsrvr,
+                       SpiceDouble      step,
+                       SpiceCell      * cnfine,
+                       SpiceCell      * result)
+
+    cdef void gfpa_c(ConstSpiceChar * target,
+                     ConstSpiceChar * illmin,
+                     ConstSpiceChar * abcorr,
+                     ConstSpiceChar * obsrvr,
+                     ConstSpiceChar * relate,
+                     SpiceDouble      refval,
+                     SpiceDouble      adjust,
+                     SpiceDouble      step,
+                     SpiceInt         nintvls,
+                     SpiceCell      * cnfine,
+                     SpiceCell      * result)
+
+    cdef void gfposc_c(ConstSpiceChar * target,
+                       ConstSpiceChar * inframe,
+                       ConstSpiceChar * abcorr,
+                       ConstSpiceChar * obsrvr,
+                       ConstSpiceChar * crdsys,
+                       ConstSpiceChar * coord,
+                       ConstSpiceChar * relate,
+                       SpiceDouble      refval,
+                       SpiceDouble      adjust,
+                       SpiceDouble      step,
+                       SpiceInt         nintvls,
+                       SpiceCell      * cnfine,
+                       SpiceCell      * result)
+
+    cdef void gfrfov_c(ConstSpiceChar      * inst,
+                       ConstSpiceDouble[3]   raydir,
+                       ConstSpiceChar      * rframe,
+                       ConstSpiceChar      * abcorr,
+                       ConstSpiceChar      * obsrvr,
+                       SpiceDouble           step,
+                       SpiceCell           * cnfine,
+                       SpiceCell           * result)
+
+    cdef void gfrr_c(ConstSpiceChar * target,
+                     ConstSpiceChar * abcorr,
+                     ConstSpiceChar * obsrvr,
+                     ConstSpiceChar * relate,
+                     SpiceDouble      refval,
+                     SpiceDouble      adjust,
+                     SpiceDouble      step,
+                     SpiceInt         nintvls,
+                     SpiceCell      * cnfine,
+                     SpiceCell      * result)
+
+    cdef void gfsep_c(ConstSpiceChar * targ1,
+                      ConstSpiceChar * shape1,
+                      ConstSpiceChar * inframe1,
+                      ConstSpiceChar * targ2,
+                      ConstSpiceChar * shape2,
+                      ConstSpiceChar * inframe2,
+                      ConstSpiceChar * abcorr,
+                      ConstSpiceChar * obsrvr,
+                      ConstSpiceChar * relate,
+                      SpiceDouble      refval,
+                      SpiceDouble      adjust,
+                      SpiceDouble      step,
+                      SpiceInt         nintvls,
+                      SpiceCell      * cnfine,
+                      SpiceCell      * result)
+
+    cdef void gfsntc_c(ConstSpiceChar      * target,
+                       ConstSpiceChar      * fixref,
+                       ConstSpiceChar      * method,
+                       ConstSpiceChar      * abcorr,
+                       ConstSpiceChar      * obsrvr,
+                       ConstSpiceChar      * dref,
+                       ConstSpiceDouble[3]   dvec,
+                       ConstSpiceChar      * crdsys,
+                       ConstSpiceChar      * coord,
+                       ConstSpiceChar      * relate,
+                       SpiceDouble           refval,
+                       SpiceDouble           adjust,
+                       SpiceDouble           step,
+                       SpiceInt              nintvls,
+                       SpiceCell           * cnfine,
+                       SpiceCell           * result)
+
+    cdef void gfsubc_c(ConstSpiceChar * target,
+                       ConstSpiceChar * fixref,
+                       ConstSpiceChar * method,
+                       ConstSpiceChar * abcorr,
+                       ConstSpiceChar * obsrvr,
+                       ConstSpiceChar * crdsys,
+                       ConstSpiceChar * coord,
+                       ConstSpiceChar * relate,
+                       SpiceDouble      refval,
+                       SpiceDouble      adjust,
+                       SpiceDouble      step,
+                       SpiceInt         nintvls,
+                       SpiceCell      * cnfine,
+                       SpiceCell      * result)
+
+    cdef void gftfov_c(ConstSpiceChar * inst,
+                       ConstSpiceChar * target,
+                       ConstSpiceChar * tshape,
+                       ConstSpiceChar * tframe,
+                       ConstSpiceChar * abcorr,
+                       ConstSpiceChar * obsrvr,
+                       SpiceDouble      step,
+                       SpiceCell      * cnfine,
+                       SpiceCell      * result)
+
+    cdef void gipool_c(ConstSpiceChar * name,
+                       SpiceInt         start,
+                       SpiceInt         room,
+                       SpiceInt       * n,
+                       SpiceInt       * ivals,
+                       SpiceBoolean   * found)
 
     #H
 
@@ -313,6 +597,14 @@ cdef extern from "SpiceUsr.h" nogil:
                        SpiceDouble *  colat,
                        SpiceDouble *  slon)
 
+    cdef void latsrf_c(ConstSpiceChar * method,
+                       ConstSpiceChar * target,
+                       SpiceDouble      et,
+                       ConstSpiceChar * fixref,
+                       SpiceInt         npts,
+                       const void     * lonlat,
+                       void           * srfpts)
+
     cdef void limbpt_c(ConstSpiceChar      * method,
                        ConstSpiceChar      * target,
                        SpiceDouble           et,
@@ -359,6 +651,13 @@ cdef extern from "SpiceUsr.h" nogil:
 
     #P
 
+    cdef void pckcov_c(ConstSpiceChar * pck,
+                       SpiceInt         idcode,
+                       SpiceCell      * cover)
+
+    cdef void pckfrm_c(ConstSpiceChar * pck,
+                       SpiceCell      * ids)
+
     cdef void pgrrec_c(ConstSpiceChar * body,
                        SpiceDouble      lon,
                        SpiceDouble      lat,
@@ -379,6 +678,12 @@ cdef extern from "SpiceUsr.h" nogil:
                        ConstSpiceChar *  tostring,
                        SpiceDouble       et,
                        SpiceDouble[3][3] xform)
+
+    cdef void pxfrm2_c(ConstSpiceChar *  frame_from,
+                       ConstSpiceChar *  frame_to,
+                       SpiceDouble       etfrom,
+                       SpiceDouble       etto,
+                       SpiceDouble[3][3] rotate)
 
     #Q
     cdef void qcktrc_c(SpiceInt    tracelen,
@@ -597,6 +902,13 @@ cdef extern from "SpiceUsr.h" nogil:
                        SpiceDouble[6]        state,
                        SpiceDouble         * lt)
 
+    cdef void spkcov_c(ConstSpiceChar * spk,
+                       SpiceInt         idcode,
+                       SpiceCell      * cover)
+
+    cdef void spkobj_c(ConstSpiceChar * spk,
+                       SpiceCell      * ids)
+
     cdef void sincpt_c(ConstSpiceChar      * method,
                        ConstSpiceChar      * target,
                        SpiceDouble           et,
@@ -614,6 +926,36 @@ cdef extern from "SpiceUsr.h" nogil:
                        SpiceDouble   lon,
                        SpiceDouble   lat,
                        SpiceDouble[3]   rectan)
+
+    cdef void srfc2s_c(SpiceInt        code,
+                       SpiceInt        bodyid,
+                       SpiceInt        srflen,
+                       SpiceChar     * srfstr,
+                       SpiceBoolean  * isname)
+
+    cdef void srfcss_c(SpiceInt         code,
+                       ConstSpiceChar * bodstr,
+                       SpiceInt         srflen,
+                       SpiceChar      * srfstr,
+                       SpiceBoolean   * isname)
+
+    cdef void srfnrm_c(ConstSpiceChar * method,
+                       ConstSpiceChar * target,
+                       SpiceDouble      et,
+                       ConstSpiceChar * fixref,
+                       SpiceInt         npts,
+                       const void     * srfpts,
+                       void           * normls)
+
+    cdef void srfs2c_c(ConstSpiceChar * srfstr,
+                       ConstSpiceChar * bodstr,
+                       SpiceInt       * code,
+                       SpiceBoolean   * found)
+
+    cdef void srfscc_c(ConstSpiceChar * surfce,
+                       SpiceInt         bodyid,
+                       SpiceInt       * surfid,
+                       SpiceBoolean   * found)
 
     cdef void subpnt_c(ConstSpiceChar * method,
                        ConstSpiceChar * target,

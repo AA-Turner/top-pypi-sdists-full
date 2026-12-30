@@ -197,7 +197,7 @@ def test_a_vercel_ai_chat_opens_a_session_and_goes_on_with_it(
     assert one["session_uid"] == chat
     assert one["address"] == f"{agent_uid_of(AGENT)}:{chat}"
     assert (one["turns"], one["state"], one["turn"]) == (1, "open", "idle")
-    assert one["title"] == "Tell me about the fleet"
+    assert one["name"] == "Tell me about the fleet"
     assert one["kind"] == "runtime-agent"
     active = one["last_activity_at"]
     # The same chat again: the same session, its conversation the store's.
@@ -207,7 +207,7 @@ def test_a_vercel_ai_chat_opens_a_session_and_goes_on_with_it(
     assert second == "Heard 2: And now?"
     [one] = _listed(web)
     assert (one["session_uid"], one["turns"]) == (chat, 2)
-    assert one["title"] == "Tell me about the fleet"
+    assert one["name"] == "Tell me about the fleet"
     assert one["last_activity_at"] >= active
     # What the session API reads of it is what the chat said.
     thread = web.get(f"{S(AGENT)}/{chat}/messages", headers=as_("ada"))
@@ -243,7 +243,7 @@ def test_a_chat_that_comes_with_a_past_opens_its_session_with_it(
     )
     assert answered == "Heard 2: And its size?"
     [one] = _listed(web)
-    assert (one["session_uid"], one["turns"], one["title"]) == (
+    assert (one["session_uid"], one["turns"], one["name"]) == (
         chat,
         2,
         "Name the fleet",
@@ -334,7 +334,7 @@ def test_an_ag_ui_run_at_the_agents_own_address_is_a_session(
     first = answer_of(run([{"id": "u0", "role": "user", "content": "Hello"}]))
     assert first == "Heard 1: Hello"
     [one] = _listed(web)
-    assert (one["session_uid"], one["turns"], one["title"]) == (thread, 1, "Hello")
+    assert (one["session_uid"], one["turns"], one["name"]) == (thread, 1, "Hello")
     # A thread named otherwise is the session derived from its name.
     run([{"id": "u0", "role": "user", "content": "Hi"}], "thread-9c")
     assert {s["session_uid"] for s in _listed(web)} == {
@@ -409,6 +409,47 @@ def test_an_ag_ui_chat_goes_on_with_a_session_its_runtime_no_longer_holds(
     )
     assert theirs.status_code in (404, 409), theirs.text
     assert _listed(web)[0]["turns"] == 2
+
+
+def test_a_chat_going_on_with_a_session_datalayer_never_heard_of_opens_it_there(
+    steward: Said, web: TestClient, cloud: Runtimes
+) -> None:
+    from agent_runtimes.agents import sessions as held
+
+    # One per transport: kept in the store, held by nobody, unknown to the
+    # Operator (imported onto this runtime).
+    for thread, go_on in (
+        (uid("agui-imported"), lambda t: _agui(web, t, ["Hello", "Back?"])),
+        (
+            uid("vercel-imported"),
+            lambda t: _vercel(web, t, ["Hello", "Back?"], ["Heard 1: Hello"]),
+        ),
+    ):
+        assert _agui(web, thread, ["Hello"]).status_code == 200
+        assert held._SESSIONS.pop(thread, None) is not None
+        cloud.calls.clear()
+        cloud.known = set()
+        # The Operator does not take its opening: the chat is refused in a
+        # sentence, and the session is not held.
+        cloud.refuses = True
+        refused = go_on(thread)
+        assert refused.status_code == 502, refused.text
+        assert "did not take its opening" in refused.text
+        assert held.session_of(thread) is None
+        # It takes it: opened there once, as its person, before the run.
+        cloud.refuses = False
+        cloud.calls.clear()
+        again = go_on(thread)
+        assert again.status_code == 200, again.text
+        assert [(c["method"], c["authorization"]) for c in cloud.calls][:2] == [
+            ("PATCH", "Bearer ada"),
+            ("POST", "Bearer ada"),
+        ]
+        [opened] = cloud.of("POST")
+        assert opened["body"]["session_uid"] == thread
+        assert thread in cloud.known
+        live = held.session_of(thread)
+        assert live is not None and live.state == "open"
 
 
 def test_a_vercel_ai_request_is_refused_while_a_turn_of_its_session_runs(

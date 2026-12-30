@@ -3,6 +3,7 @@ import platform
 import re
 import shutil
 import subprocess
+import tempfile
 
 is_windows = platform.system() == "Windows"
 
@@ -27,6 +28,15 @@ def get_gfortran_version(command="gfortran"):
     if ver and "." not in ver:
         ver = call_command(command + " -dumpfullversion")
     return ver
+
+
+def supports_assembler_flag(compiler, flag):
+    """Whether gfortran can assemble with the given flag (e.g. -Wa,-option), which depends on the binutils version"""
+    with tempfile.TemporaryDirectory() as tmpdir:
+        source = os.path.join(tmpdir, "empty.s")
+        with open(source, "w"):
+            pass
+        return call_command(f'{compiler} {flag} -c "{source}" -o "{os.path.join(tmpdir, "empty.o")}"') is not None
 
 
 def check_ifort():
@@ -99,7 +109,7 @@ def check_gfortran(version=gfortran_min, msg=False, retry=False):
         ok = "x86_64" in version_str
     if not ok and msg:
         raise RuntimeError(
-            f"You need ifort or gfortran {version} or higher to compile (found: {gfortran_version}).\n"
+            f"You need gfortran {version} or higher (or ifort, ifx or flang) to compile (found: {gfortran_version}).\n"
             "See https://camb.readthedocs.io/en/latest/fortran_compilers.htm\n"
             "or install from pypi using pip ('pip install camb') to just use pre-built binary wheels."
         )
@@ -120,7 +130,7 @@ def makefile_dict(filename):
         if "?=" in line:
             key, _ = line.split("?=")
             if env := os.environ.get(key.strip(), None):
-                vals[key] = env
+                vals[key.strip()] = env
                 lastval = None
                 append = False
                 continue

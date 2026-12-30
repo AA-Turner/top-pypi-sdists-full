@@ -11,7 +11,7 @@
     use SpherBessels, only: phi_recurs, phi_derivative, phi_first_peak_chi, phi_first_peak_amplitude
     use classes
     use Interpolation
-    use RungeKuttaDP45Module, only: RungeKuttaDP45Settings
+    use RungeKutta75Module, only: TRungeKutta75, rk75_nwork
     use Bispectrum, only: TBispectrumParams, TBispectrumResult
     implicit none
 
@@ -31,6 +31,9 @@
         type(c_ptr) Delta_p_l_k
         integer l_size
         type(c_ptr) ls
+        integer cmb_ix_size
+        type(c_ptr) cmb_ix
+        integer num_window_sources
         ! skip limber for now...
     end type c_ClTransferData
 
@@ -357,42 +360,67 @@
 
     end function CAMBdata_GetTransfers
 
-    function CAMBdata_GetBispectrum(Data, Params, BParams, BResult, output_root) result(error)
+    function CAMBdata_GetBispectrum(Data, Params, BParams, BResult, output_root, slices, &
+        slice_fields, slice_lmax, num_slices, num_types) result(error)
     type(CAMBdata) :: Data
     type(CAMBParams) :: Params
     type(TBispectrumParams) :: BParams
     type(TBispectrumResult) :: BResult
     character(len=*), intent(in) :: output_root
+    integer, intent(in) :: slice_fields, slice_lmax, num_slices, num_types
+    real(dl), intent(inout) :: slices(slice_fields, slice_fields, slice_fields, 0:slice_lmax, num_slices, num_types)
     integer :: error
 
     error = 0
-    call CAMB_GetResults(Data, Params, error, .false., .false., BParams, BResult, output_root)
+    call CAMB_GetResults(Data, Params, error, .false., .false., BParams, BResult, output_root, slices)
 
     end function CAMBdata_GetBispectrum
 
-    function CAMB_BispectrumFisherCompiled() result(compiled)
-    integer :: compiled
-
-#ifdef FISHER
-    compiled = 1
-#else
-    compiled = 0
-#endif
-
-    end function CAMB_BispectrumFisherCompiled
-
     function CAMBdata_CalcBackgroundTheory(Data, P) result(error)
     use CAMBmain, only: InitVars
-    type(CAMBdata) :: Data
-    type(CAMBParams) :: P
+    type(CAMBdata), target :: Data
+    type(CAMBParams), target :: P
     integer error
 
     global_error_flag = 0
+    ! Transfer functions and power spectra from previous parameters are not valid for new ones
+    if (.not. c_associated(c_loc(P), c_loc(Data%CP))) call Data%Free()
     call Data%SetParams(P)
     if (global_error_flag == 0) call InitVars(Data) ! calculate thermal history, e.g. z_drag etc.
     error = global_error_flag
 
     end function CAMBdata_CalcBackgroundTheory
+
+    function CAMBdata_TestBatchedDerivs(Data, q, taus, ntau, err_derivs, err_sources, regimes, batchable) result(error)
+    ! Testing: compare the batched scalar derivative kernel with derivs for batch_width modes q evolved together
+    ! (requires calc_background to have been called for Data).
+    ! batchable = 0 (nothing compared, not an error) if the modes would not be evolved as one batch
+    use GaugeInterface, only: SetActiveState
+    use GaugeInterfaceBatch, only: TestBatchedDerivs, batch_width, test_num_regimes
+    type(CAMBdata), target :: Data
+    integer, intent(in) :: ntau
+    real(dl), intent(in) :: q(batch_width), taus(ntau)
+    real(dl), intent(out) :: err_derivs(ntau), err_sources(ntau)
+    integer, intent(out) :: regimes(test_num_regimes, ntau)
+    integer, intent(out) :: batchable
+    integer error
+    logical can_batch
+
+    global_error_flag = 0
+    call SetActiveState(Data)
+    call TestBatchedDerivs(q, taus, ntau, err_derivs, err_sources, regimes, can_batch)
+    batchable = merge(1, 0, can_batch)
+    error = global_error_flag
+
+    end function CAMBdata_TestBatchedDerivs
+
+    function CAMB_BatchWidth() result(width)
+    use GaugeInterfaceBatch, only: batch_width
+    integer width
+
+    width = batch_width
+
+    end function CAMB_BatchWidth
 
     subroutine CAMBdata_GetSigma8(Data, s8, i)
     type(CAMBdata) :: Data
@@ -459,7 +487,6 @@
     cData%num_q_trans = Data%MT%num_q_trans
     cData%q_trans = c_loc(Data%MT%q_trans)
     cData%TransferData = c_loc(Data%MT%TransferData)
-    cData%q_trans = c_loc(Data%MT%q_trans)
 
     end subroutine CAMBdata_MatterTransferData
 
@@ -470,6 +497,7 @@
 
     if (i == 0) then
         call Convert_ClTransferData(Data%CLdata%CTransScal, cData)
+        cData%num_window_sources = Data%num_redshiftwindows + Data%num_extra_redshiftwindows
     else if (i == 1) then
         call Convert_ClTransferData(Data%CLdata%CTransVec, cData)
     else if (i == 2) then
@@ -497,8 +525,19 @@
     else
         cData%delta_size = 0
     end if
-    cData%l_size = CTrans%ls%nl
-    cData%ls = c_loc(CTrans%ls%l)
+    if (allocated(CTrans%ls%l)) then
+        cData%l_size = CTrans%ls%nl
+        cData%ls = c_loc(CTrans%ls%l)
+    else
+        cData%l_size = 0
+    end if
+    if (allocated(CTrans%ls%cmb_ix)) then
+        cData%cmb_ix_size = size(CTrans%ls%cmb_ix)
+        cData%cmb_ix = c_loc(CTrans%ls%cmb_ix)
+    else
+        cData%cmb_ix_size = 0
+    end if
+    cData%num_window_sources = 0
 
     end subroutine Convert_ClTransferData
 
@@ -511,6 +550,16 @@
     call Transfer_GetUnsplinedPower(Data, Data%MT, PK, var1, var2, hubble_units)
 
     end subroutine CAMBdata_GetLinearMatterPower
+
+    subroutine CAMBdata_ResetNonLinear(Data)
+    ! Initialize a changed non-linear model, and drop the ratios cached using the previous one
+    type(CAMBdata) :: Data
+
+    global_error_flag = 0
+    if (allocated(Data%CAMB_PK)) deallocate(Data%CAMB_PK)
+    if (allocated(Data%CP%NonLinearModel)) call Data%CP%NonLinearModel%Init(Data)
+
+    end subroutine CAMBdata_ResetNonLinear
 
     subroutine CAMBdata_GetNonLinearMatterPower(Data, PK, var1, var2, hubble_units)
     type(CAMBdata) :: Data
@@ -536,6 +585,19 @@
 
     end subroutine CAMBdata_GetMatterPower
 
+    logical function ClsAvailable(Data, scalar, lensed, tensor, scalar_array) result(OK)
+    ! Whether the requested CMB power spectra have been calculated (else a global error)
+    type(CAMBdata) :: Data
+    logical, intent(in) :: scalar, lensed, tensor, scalar_array
+
+    OK = .not. ((scalar .and. .not. allocated(Data%CLdata%Cl_scalar)) .or. &
+        (lensed .and. .not. allocated(Data%CLdata%Cl_lensed)) .or. &
+        (tensor .and. .not. allocated(Data%CLdata%Cl_tensor)) .or. &
+        (scalar_array .and. .not. allocated(Data%CLdata%Cl_Scalar_Array)))
+    if (.not. OK) call GlobalError('CMB power spectra have not been calculated', error_unsupported_params)
+
+    end function ClsAvailable
+
     subroutine CAMB_SetTotCls(Data, lmax, tot_scalar_cls)
     type(CAMBdata) Data
     integer, intent(in) :: lmax
@@ -543,6 +605,8 @@
     integer l
 
     tot_scalar_cls = 0
+    if (.not. ClsAvailable(Data, Data%CP%WantScalars .and. .not. Data%CP%DoLensing, &
+        Data%CP%WantScalars .and. Data%CP%DoLensing, Data%CP%WantTensors, .false.)) return
     do l = Data%CP%Min_l, lmax
         if (Data%CP%WantScalars .and. l <= Data%CP%Max_l) then
             if (Data%CP%DoLensing) then
@@ -568,6 +632,7 @@
     integer l
 
     unlensed_cls = 0
+    if (.not. ClsAvailable(Data, Data%CP%WantScalars, .false., Data%CP%WantTensors, .false.)) return
     do l = Data%CP%Min_l, lmax
         if (Data%CP%WantScalars .and. l <= Data%CP%Max_l) then
             unlensed_cls(1:2, l) = Data%CLdata%Cl_scalar(l, C_Temp:C_E)
@@ -588,9 +653,12 @@
     integer, intent(in) :: lmax
     real(dl), intent(out) :: cls(3, 0:lmax) ! phi-phi, phi-T, phi-E
     integer l
+    logical has_phi
 
     cls = 0
-    if (Data%CP%WantScalars .and. Data%CP%DoLensing) then
+    has_phi = Data%CP%WantScalars .and. Data%CP%WantLateTimeSources()
+    if (.not. ClsAvailable(Data, has_phi, .false., .false., .false.)) return
+    if (has_phi) then
         do l = Data%CP%Min_l, min(lmax, Data%CP%Max_l)
             cls(1, l) = Data%CLdata%Cl_scalar(l, C_Phi)*(real(l + 1, dl)/l)**2/const_twopi
             cls(2:3, l) = Data%CLdata%Cl_scalar(l, C_PhiTemp:C_PhiE) &
@@ -607,6 +675,7 @@
     integer lmx
 
     scalar_Cls = 0
+    if (.not. ClsAvailable(Data, Data%CP%WantScalars, .false., .false., .false.)) return
     if (Data%CP%WantScalars) then
         lmx = min(Data%CP%Max_l, lmax)
         scalar_Cls(1:2, Data%CP%Min_l:lmx) = &
@@ -623,6 +692,7 @@
     integer lmx
 
     lensed_Cls = 0
+    if (.not. ClsAvailable(Data, .false., Data%CP%WantScalars .and. Data%CP%DoLensing, .false., .false.)) return
     if (Data%CP%WantScalars .and. Data%CP%DoLensing) then
         lmx = min(lmax, Data%CLdata%lmax_lensed)
         lensed_Cls(1:4, Data%CP%Min_l:lmx) = &
@@ -638,6 +708,7 @@
     integer lmx
 
     tensor_Cls = 0
+    if (.not. ClsAvailable(Data, .false., .false., Data%CP%WantTensors, .false.)) return
     if (Data%CP%WantTensors) then
         lmx = min(lmax, Data%CP%Max_l_tensor)
         tensor_Cls(1:4, Data%CP%Min_l:lmx) = &
@@ -653,6 +724,7 @@
     integer l
 
     ScalarArray = 0
+    if (.not. ClsAvailable(Data, .false., .false., .false., Data%CP%WantScalars)) return
     if (Data%CP%WantScalars) then
         do l = Data%CP%Min_l, min(lmax, Data%CP%Max_l)
             ScalarArray(1:n, 1:n, l) = Data%CLdata%Cl_Scalar_Array(l, 1:n, 1:n)
@@ -666,17 +738,23 @@
     type(CAMBdata) :: Data
     integer, intent(in) :: n
     real(dl), intent(out) :: outputs(4, n)
-    integer i
+    integer i, n_calculated
 
-    if (allocated(Data%CP%z_outputs)) then
-        do i = 1, size(Data%CP%z_outputs)
-            outputs(1, i) = Data%BackgroundOutputs%rs_by_D_v(i)
-            outputs(2, i) = Data%BackgroundOutputs%H(i)*c/1e3_dl
-            outputs(3, i) = Data%BackgroundOutputs%DA(i)
-            outputs(4, i) = (1 + Data%CP%z_outputs(i))* &
-                Data%BackgroundOutputs%DA(i)*Data%BackgroundOutputs%H(i) ! F_AP parameter
-        end do
+    outputs = 0
+    n_calculated = 0
+    if (allocated(Data%BackgroundOutputs%H)) n_calculated = size(Data%BackgroundOutputs%H)
+    if (n_calculated /= n) then
+        call GlobalError('Outputs have not been calculated for these z_outputs (needs WantDerivedParameters)', &
+            error_unsupported_params)
+        return
     end if
+    do i = 1, n
+        outputs(1, i) = Data%BackgroundOutputs%rs_by_D_v(i)
+        outputs(2, i) = Data%BackgroundOutputs%H(i)*c/1e3_dl
+        outputs(3, i) = Data%BackgroundOutputs%DA(i)
+        outputs(4, i) = (1 + Data%CP%z_outputs(i))* &
+            Data%BackgroundOutputs%DA(i)*Data%BackgroundOutputs%H(i) ! F_AP parameter
+    end do
 
     end subroutine CAMB_GetBackgroundOutputs
 
@@ -698,8 +776,8 @@
     integer, intent(in) :: nsources, ncustomsources
     real(dl) tau, tol1, tauend, taustart
     integer j, ind
-    type(RungeKuttaDP45Settings) :: rk_settings
-    real(dl) w(EV%nvar, 9), y(EV%nvar), cs2, opacity
+    type(TRungeKutta75) :: rk
+    real(dl) w(EV%nvar, rk75_nwork), y(EV%nvar), cs2, opacity
     real(dl) yprime(EV%nvar), ddelta, delta, adotoa, growth, a
     real(dl), target :: sources(nsources), custom_sources(ncustomsources)
     real, target :: Arr(Transfer_max)
@@ -707,17 +785,20 @@
 
     w = 0
     y = 0
-    taustart = GetTauStart(min(500._dl, EV%q))
+    taustart = min(times(1), GetTauStart(min(500._dl, EV%q)))
+    ! No dense output; set explicitly since EV is an OpenMP private copy (not reliably default-initialized)
+    EV%tau_dense_limit = 0
     call initial(EV, y, taustart)
 
     tau = taustart
     ind = 1
     tol1 = base_tol/exp(CP%Accuracy%AccuracyBoost*CP%Accuracy%IntTolBoost - 1)
+    ! Smaller tolerance as for high precision transfer functions, as steps are long at late times and at high k: they are not
+    ! limited by stability, and the late-time photon multipoles, which can be output, are tiny
+    tol1 = min(tol1, max(tol1/100, 1.e-8_dl))
     do j = 1, size(times)
         tauend = times(j)
-        if (tauend < taustart) cycle
-
-        call GaugeInterface_EvolveScal(EV, tau, y, tauend, tol1, ind, rk_settings, w)
+        call GaugeInterface_EvolveScal(EV, tau, y, tauend, tol1, ind, rk, w)
         yprime = 0
         EV%OutputTransfer => Arr
         EV%OutputSources => sources
@@ -739,14 +820,19 @@
             outputs(Transfer_max + 5, j, EV%q_ix) = y(EV%g_ix + 1) ! v_g
             if (EV%TightCoupling) then
                 outputs(Transfer_max + 6, j, EV%q_ix) = EV%pig
-                outputs(Transfer_max + 7, j, EV%q_ix) = EV%pig/4 ! just first order result
+                outputs(Transfer_max + 7, j, EV%q_ix) = EV%pig/4 - 5._dl/8*EV%pigdot/opacity
             else
                 outputs(Transfer_max + 6, j, EV%q_ix) = y(EV%g_ix + 2) ! pi_g
                 outputs(Transfer_max + 7, j, EV%q_ix) = y(EV%polind + 2) ! E_2
             end if
+        else
+            ! late-time approximation, as in equations_scalar.f90 (the others are zero), using clxcdot = -k*z
+            outputs(Transfer_max + 5, j, EV%q_ix) = 4*yprime(ix_clxc)/(3*EV%k_buf)
         end if
         if (.not. EV%no_nu_multpoles) then
             outputs(Transfer_max + 8, j, EV%q_ix) = y(EV%r_ix + 1) ! v_r
+        else
+            outputs(Transfer_max + 8, j, EV%q_ix) = 4*yprime(ix_clxc)/(3*EV%k_buf)
         end if
         outputs(Transfer_max + 9:Transfer_max + 9 + nsources - 1, j, EV%q_ix) = sources
         if (ncustomsources > 0) then
@@ -785,10 +871,15 @@
     real(dl) taustart
     type(EvolutionVars) :: EV
     type(TCustomSourceParams) :: Old
+    logical :: want_tensors, want_vectors
+    type(TThermoState), allocatable :: Saved
 
     global_error_flag = 0
     outputs = 0
-    if (.not. RequireThermoData(this, 'CAMB_TimeEvolution')) then
+    if (this%closed .and. nint(minval(q)*this%curvature_radius) < 3) &
+        call GlobalError('Wavenumber below the lowest mode of the closed model, q = 3/curvature radius', &
+        error_unsupported_params)
+    if (global_error_flag /= 0 .or. .not. RequireThermoData(this, 'CAMB_TimeEvolution')) then
         err = global_error_flag
         return
     end if
@@ -801,13 +892,29 @@
     end if
 
     taustart = min(times(1), GetTauStart(maxval(q)))
-    if (taustart < this%ThermoData%tauminn) call this%ThermoData%Init(this, taustart)
+    if (taustart < this%ThermoData%tauminn) then
+        ! Starting earlier changes the time steps and (slightly) everything else set from the thermal history, so
+        ! restore them afterwards: other results, and any saved time sources, are for the original ones
+        allocate(Saved)
+        call Saved%Save(this)
+        call this%ThermoData%Init(this, taustart)
+    end if
+    ! Scalar modes only: with WantTensors, GetNumEqns would set up the tensor indices in the same EV,
+    ! overwriting the scalar g_ix and r_ix (as in CAMB_TransfersToPowers)
+    want_tensors = this%CP%WantTensors
+    want_vectors = this%CP%WantVectors
+    this%CP%WantTensors = .false.
+    this%CP%WantVectors = .false.
+    ! Neutrino switch times etc. are module variables, so may be from a different calculation done since
+    call GaugeInterface_Init
+    max_sound_k_aH = unlimited_sound_k_aH ! as can output the dark energy perturbations
     !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(DYNAMIC), PRIVATE(EV, q_ix)
     do q_ix = 1, nq
         if (global_error_flag == 0) then
             EV%q_ix = q_ix
             EV%q = q(q_ix)
             EV%TransferOnly = .false.
+            EV%EarlyOutput = any(times < this%taurend)
             EV%q2 = EV%q**2
             EV%ThermoData => this%ThermoData
             call GetNumEqns(EV)
@@ -815,7 +922,10 @@
         end if
     end do
     !$OMP END PARALLEL DO
+    this%CP%WantTensors = want_tensors
+    this%CP%WantVectors = want_vectors
     if (ncustomsources > 0) State%CP%CustomSources = Old
+    if (allocated(Saved)) call Saved%Restore(this)
     err = global_error_flag
 
     end function CAMB_TimeEvolution

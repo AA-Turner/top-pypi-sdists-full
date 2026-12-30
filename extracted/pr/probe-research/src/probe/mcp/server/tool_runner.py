@@ -17,6 +17,7 @@ from ...sdk import errors
 from ...sdk.settings import workspace_limit
 from ...foundation.request_identity.surface import Surface, tool_scope
 from ...foundation.server_messages import render_server_message
+from ...sdk.settings.deployment import get_support_contact
 from ..delivery import accounting, delivery as continuation
 from ...foundation.token_budget.token_budget import serialize
 from probe.mcp.server.limits import _QUEUE_TIMEOUT_S, _QUEUE_WARN_S, _WEB_TOOLS, _limiters, _web_limiter
@@ -287,7 +288,7 @@ def _get_server_message_text(exc: BaseException) -> str | None:
         seen.add(id(current))
         message = getattr(current, "server_message", None)
         if message is not None and message.is_registered and message.text:
-            return render_server_message(message, Surface.MCP)
+            return render_server_message(message, Surface.MCP, support=get_support_contact())
         # `raise ... from` only: a refusal already handled in an `except` is not this error.
         current = current.__cause__
     return None

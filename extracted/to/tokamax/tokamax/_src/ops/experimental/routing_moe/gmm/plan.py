@@ -36,6 +36,7 @@ from tokamax._src.ops.experimental.routing_moe.common import layout_util
 from tokamax._src.ops.experimental.routing_moe.common import out_format as out_format_lib
 from tokamax._src.ops.experimental.routing_moe.common import spec as tensor_spec
 from tokamax._src.ops.experimental.routing_moe.gmm import spec as gmm_spec_lib
+from tokamax._src.ops.experimental.routing_moe.gmm import sram_estimate
 
 
 @dataclass_util.require_none_default
@@ -75,6 +76,8 @@ class RoutingGmmPlan:
   weight_lookahead: bool | None = None
   # Keep small x in VMEM outside the kernel so rows gather in VMEM.
   prefetched_x: bool | None = None
+  # Delay copy_out of the previous tile past k2 slice 0 when k2-tiled.
+  delay_copy_out: bool | None = None
 
   # Meta tuning fields that influence how other tuning fields are chosen.
   # ----------------------------------------------------------------------------
@@ -124,11 +127,13 @@ class RoutingGmmPlan:
         "smem_indices",
         "weight_lookahead",
         "prefetched_x",
+        "delay_copy_out",
         "max_num_w_buffers",
     ),
     internal=(
         "base_num_xo_buffers",
         "base_num_w_buffers",
+        "delay_copy_out_min_tile_m",
     ),
 )
 @dataclasses.dataclass(frozen=True, kw_only=True)
@@ -152,6 +157,8 @@ class GmmPlanDefaults:
   base_num_xo_buffers: int
   # Starting weight buffer count before spare-VMEM growth.
   base_num_w_buffers: int
+  # Minimum tile_m at which copy_out is delayed past k2 slice 0 by default.
+  delay_copy_out_min_tile_m: int
 
   @classmethod
   def create(
@@ -186,6 +193,7 @@ class GmmPlanDefaults:
         dma_floor_divisor=16,
         base_num_xo_buffers=3,
         base_num_w_buffers=2,
+        delay_copy_out_min_tile_m=64,
     )
 
 
@@ -193,7 +201,6 @@ def _resolve_smem_indices(
     plan: RoutingGmmPlan,
     *,
     spec: gmm_spec_lib.RoutingGmmSpec,
-    live_group_walk: bool,
     tpu_info: extended_tpu_info.ExtendedTpuInfo,
 ) -> bool:
   """Resolves whether routing indices reside entirely in SMEM."""
@@ -206,7 +213,6 @@ def _resolve_smem_indices(
   min_tile_m = plan.tile_m or tpu_info.num_sublanes
   allocs = _estimate_smem_allocations(
       spec,
-      live_group_walk=live_group_walk,
       tile_m=min_tile_m,
       smem_indices=True,
       num_sent_slots=4,
@@ -251,11 +257,11 @@ def _resolve_vmem_limit_bytes(
   """Resolves the kernel VMEM limit in bytes."""
   vmem_budget = tpu_info.vmem_budget_bytes
   if prefetched_x and plan.vmem_limit_bytes is None:
-    sublanes = tpu_info.num_sublanes
-    padded_m = pl.cdiv(spec.x.row_size, sublanes) * sublanes
-    x_bytes = padded_m * spec.x.num_physical_chunks * tpu_info.sublane_bytes
-    # Leave headroom outside scoped VMEM so XLA can stage `x` in VMEM.
-    return (vmem_budget - 2 * x_bytes) & ~4095
+    return sram_estimate.prefetched_x_vmem_limit_bytes(
+        x_row_size=spec.x.row_size,
+        x_num_physical_chunks=spec.x.num_physical_chunks,
+        tpu_info=tpu_info,
+    )
   return min(plan.vmem_limit_bytes or vmem_budget, vmem_budget)
 
 
@@ -298,6 +304,7 @@ class ResolvedGmmPlan:
   smem_indices: bool
   weight_lookahead: bool
   prefetched_x: bool
+  delay_copy_out: bool
 
   @property
   def w_tile_n(self) -> int:
@@ -362,16 +369,19 @@ class ResolvedGmmPlan:
     defaults = GmmPlanDefaults.create(tpu_info)
 
     matmul_dtype, acc_dtype, x_quant_block_size = _resolve_dtypes(
-        plan, defaults=defaults, x=spec.x, w=spec.w, tpu_info=tpu_info
+        plan,
+        defaults=defaults,
+        x=spec.x,
+        w=spec.w,
+        out_format=out_format,
+        tpu_info=tpu_info,
     )
     num_stash_buffers, stash_dtype = _resolve_stash(
         plan, defaults=defaults, out_quant=out_format.quant
     )
 
     live_group_walk = _resolve_live_group_walk(plan, spec=spec)
-    smem_indices = _resolve_smem_indices(
-        plan, spec=spec, live_group_walk=live_group_walk, tpu_info=tpu_info
-    )
+    smem_indices = _resolve_smem_indices(plan, spec=spec, tpu_info=tpu_info)
     prefetched_x = _resolve_prefetched_x(
         plan, spec=spec, smem_indices=smem_indices, tpu_info=tpu_info
     )
@@ -441,13 +451,18 @@ class ResolvedGmmPlan:
           num_stash_buffers=num_stash_buffers,
           stash_dtype=stash_dtype,
           fuse_up_and_down=fuse_up_and_down,
-          live_group_walk=live_group_walk,
           smem_indices=smem_indices,
           spec=spec,
           out_format=out_format,
           vmem_limit_bytes=effective_vmem_limit_bytes,
           tpu_info=tpu_info,
       )
+    # Keep copy_out on slice 0 for small-m tiles to avoid delaying decode.
+    delay_copy_out = (
+        tiling.tile_m >= defaults.delay_copy_out_min_tile_m
+        if plan.delay_copy_out is None
+        else plan.delay_copy_out
+    )
     return cls(
         tile_m=tiling.tile_m,
         tile_k=tiling.tile_k,
@@ -468,21 +483,21 @@ class ResolvedGmmPlan:
         smem_indices=smem_indices,
         weight_lookahead=weight_lookahead,
         prefetched_x=prefetched_x,
+        delay_copy_out=delay_copy_out,
     )
 
 
 def check_smem(
-    allocations: dict[str, int], tpu_info: extended_tpu_info.ExtendedTpuInfo
+    allocations: dict[str, int],
+    tpu_info: extended_tpu_info.ExtendedTpuInfo,
+    *,
+    kernel_name: str = "Routing gmm",
 ) -> None:
   """Raises if the kernel's SMEM `allocations` (bytes) exceed the budget."""
-  total = sum(allocations.values())
-  budget = tpu_info.smem_budget_bytes
-  if total <= budget:
-    return
-  raise ValueError(
-      f"Routing gmm SMEM allocations {allocations} total {total} bytes, over"
-      f" the budget of {budget} bytes. Reduce the tokens, or set"
-      " live_group_walk=False if row_group is large."
+  sram_estimate.check_smem(
+      allocations,
+      tpu_info=tpu_info,
+      kernel_name=kernel_name,
   )
 
 
@@ -645,6 +660,44 @@ def _tile_m_candidates(
   return sorted(candidates, reverse=True)
 
 
+def k2_slice_holds_whole_scale_words(
+    tile_k2: int, size_k2: int, w2: tensor_spec.WeightSpec
+) -> bool:
+  """Whether a k2 slice holds whole packed subchannel scale words.
+
+  A slice that covers all of k2 always does.
+
+  Args:
+    tile_k2: Size of the k2 slice.
+    size_k2: Full k2 size.
+    w2: Spec of w2, which must use subchannel quantization.
+
+  Returns:
+    Whether the slice holds whole packed scale words.
+  """
+  assert isinstance(w2.quant, tensor_spec.SubchannelQuantSpec)
+  if tile_k2 == size_k2:
+    return True
+  # A slice narrower than a block still loads one block's scale.
+  num_blocks = max(1, tile_k2 // w2.quant.block_size)
+  return num_blocks % w2.scale_packing == 0
+
+
+def _tile_k2_fits_w2_quant(
+    tile_k2: int, size_k2: int, w2: tensor_spec.WeightSpec
+) -> bool:
+  """Whether a k2 slice of `tile_k2` is compatible with w2's quantization."""
+  if w2.quant is None:
+    return True
+  if not isinstance(w2.quant, tensor_spec.SubchannelQuantSpec):
+    return False
+  sizes = (tile_k2, w2.quant.block_size)
+  if max(sizes) % min(sizes) != 0:
+    return False
+  # A slice must hold whole packed scale words unless it covers all of k2.
+  return k2_slice_holds_whole_scale_words(tile_k2, size_k2, w2)
+
+
 def _tile_k2_candidates(
     size_k2: int,
     w2: tensor_spec.WeightSpec,
@@ -658,13 +711,8 @@ def _tile_k2_candidates(
     tile_k2 = size_k2 // num_k2_tiles
     if tile_k2 % tpu_info.num_lanes != 0:
       continue
-    if w2.quant is not None:
-      if not isinstance(w2.quant, tensor_spec.SubchannelQuantSpec):
-        continue
-      sizes = (tile_k2, w2.quant.block_size)
-      if max(sizes) % min(sizes) != 0:
-        continue
-    candidates.append(tile_k2)
+    if _tile_k2_fits_w2_quant(tile_k2, size_k2, w2):
+      candidates.append(tile_k2)
   return candidates
 
 
@@ -685,12 +733,21 @@ def dequantizes_w_before_matmul(
     tpu_info: extended_tpu_info.ExtendedTpuInfo,
     is_prequant: bool = False,
 ) -> bool:
-  """Returns whether w is dequantized in VMEM before the matmul."""
+  """Returns whether `w` is dequantized into `matmul_dtype` before matmul."""
   return (
       not is_prequant
       and matmul_dtype == x_dtype
       and _w_has_small_quant_block(w, tpu_info)
   )
+
+
+def check_block_scaled_matmul_dtype(dtype: jnp.dtype, name: str) -> None:
+  """Raises `ValueError` if `dtype` is not a supported block-scaled LHS."""
+  if dtype not in block_scaled.FP8_DTYPES:
+    raise ValueError(
+        f"Block-scaled {name} must be in {block_scaled.FP8_DTYPES}."
+        f" Got {dtype}."
+    )
 
 
 def preferred_matmul_x_dtype(
@@ -730,7 +787,9 @@ def preferred_matmul_x_dtype(
     return resolved_x_dtype
   match w.quant:
     case tensor_spec.BlockScaledQuantSpec():
-      return w.dtype
+      if w.dtype in block_scaled.FP8_DTYPES:
+        return w.dtype
+      return jnp.dtype(jnp.float8_e4m3fn)
     case tensor_spec.SubchannelQuantSpec():
       if _w_has_small_quant_block(w, tpu_info):
         return resolved_x_dtype
@@ -821,6 +880,7 @@ def _resolve_dtypes(
     defaults: GmmPlanDefaults,
     x: tensor_spec.ActivationSpec,
     w: tensor_spec.WeightSpec,
+    out_format: out_format_lib.ResolvedActivationFormat,
     tpu_info: extended_tpu_info.ExtendedTpuInfo,
 ) -> tuple[jnp.dtype, jnp.dtype, int | None]:
   """Resolves execution dtypes and `x` quantization block size."""
@@ -846,6 +906,8 @@ def _resolve_dtypes(
   matmul_dtype = preferred_matmul_x_dtype(
       plan, x_dtype=x.dtype, w=w, tpu_info=tpu_info, x_quant=x.quant
   )
+  if isinstance(w.quant, tensor_spec.BlockScaledQuantSpec):
+    check_block_scaled_matmul_dtype(matmul_dtype, "matmul_dtype")
   x_quant_block_size = _default_x_quant_block_size(
       x_quant_block_size,
       enabled=x.quant is None,
@@ -855,11 +917,14 @@ def _resolve_dtypes(
       defaults=defaults,
   )
 
-  acc_dtype = (
-      defaults.acc_dtype
-      if plan.acc_dtype is None
-      else jnp.dtype(plan.acc_dtype)
-  )
+  if plan.acc_dtype is not None:
+    acc_dtype = jnp.dtype(plan.acc_dtype)
+  elif out_format.quant is None and not extended_tpu_info.fits_in(
+      out_format.dtype, defaults.acc_dtype
+  ):
+    acc_dtype = jnp.float32.dtype
+  else:
+    acc_dtype = defaults.acc_dtype
   return matmul_dtype, acc_dtype, x_quant_block_size
 
 
@@ -876,13 +941,12 @@ def _resolve_live_group_walk(
     # group_size groups exactly when size_out_m < num_global_groups, under TP
     # or EP alike. This also keeps row_group, one int32 per routed row in
     # SMEM, small.
-    live_group_walk = spec.size_out_m < spec.num_global_groups
-  if live_group_walk and not spec.size_row_group:
-    if plan.live_group_walk:
-      raise ValueError("live_group_walk requires the row_group input.")
-    # The walk reads row_group; without it, use the sorted walk.
-    live_group_walk = False
-  return live_group_walk
+    return spec.size_row_group > 0 and spec.size_out_m < spec.num_global_groups
+  if not live_group_walk:
+    return False
+  if not spec.size_row_group:
+    raise ValueError("live_group_walk requires the row_group input.")
+  return True
 
 
 def _resolve_stash(
@@ -930,7 +994,10 @@ def _resolve_w2_matmul_dtype(
   if w2 is None:
     return None
   if plan.w2_matmul_dtype is not None:
-    return jnp.dtype(plan.w2_matmul_dtype)
+    resolved_w2 = jnp.dtype(plan.w2_matmul_dtype)
+    if isinstance(w2.quant, tensor_spec.BlockScaledQuantSpec):
+      check_block_scaled_matmul_dtype(resolved_w2, "w2_matmul_dtype")
+    return resolved_w2
   if plan.matmul_dtype is not None:
     return matmul_dtype
   # On small tiles, dynamically quantizing the intermediate activation costs
@@ -1221,46 +1288,50 @@ def _fused_tiling(
   return None
 
 
+def metadata_smem_estimate(
+    spec: gmm_spec_lib.RoutingGmmSpec, plan: ResolvedGmmPlan
+) -> dict[str, int]:
+  """Estimates SMEM allocation sizes in bytes for the metadata helper kernel."""
+  return sram_estimate.metadata_smem_bytes(
+      num_global_groups=spec.num_global_groups,
+      size_local_groups=spec.size_local_groups,
+      size_out_m=spec.size_out_m,
+      tile_m=plan.tile_m,
+      live_group_walk=plan.live_group_walk,
+      size_row_group=spec.size_row_group,
+  )
+
+
 def _estimate_smem_allocations(
     spec: gmm_spec_lib.RoutingGmmSpec,
     *,
-    live_group_walk: bool,
     tile_m: int,
     smem_indices: bool,
     num_sent_slots: int,
     num_idx_buffers: int = 0,
     idx_buffer_size: int = 0,
 ) -> dict[str, int]:
-  """Estimates SMEM allocation sizes in bytes for routing GMM."""
-
-  # NOTE: This is EXTREMELY hacky and needs to be refactored.
-  allocs = {}
-  allocs["group_sizes"] = 4 * spec.num_global_groups
-  allocs["group_offset"] = 4
-  if live_group_walk and spec.size_row_group:
-    allocs["row_group"] = 4 * spec.size_row_group
-
-  max_num_gm = spec.size_local_groups + pl.cdiv(spec.size_out_m, tile_m)
-  allocs["gm_id_to_group_id"] = 4 * max_num_gm
-  allocs["gm_id_to_m_offset"] = 4 * max_num_gm
-  allocs["gm_id_to_num_rows"] = 4 * max_num_gm
-  allocs["num_gm"] = 4
-
-  # smem_indices covers indices passed as SMEM kernel inputs.
-  for name, routing in (
-      ("gather_idx", spec.gather),
-      ("scatter_idx", spec.scatter),
-  ):
-    if routing is not None:
-      if smem_indices:
-        allocs[name] = 4 * routing.num_indices
-      else:
-        allocs[f"{name}_buffers"] = 4 * num_idx_buffers * idx_buffer_size
-
-  if spec.scatter is not None and spec.scatter.remote_axis is not None:
-    allocs["sent_counts"] = 4 * num_sent_slots * spec.size_ep
-
-  return allocs
+  """Estimates SMEM allocations in bytes for the main routing GMM kernel."""
+  gather_num_indices = None if spec.gather is None else spec.gather.num_indices
+  scatter_num_indices = (
+      None if spec.scatter is None else spec.scatter.num_indices
+  )
+  is_remote_scatter = (
+      spec.scatter is not None and spec.scatter.remote_axis is not None
+  )
+  return sram_estimate.kernel_smem_bytes(
+      size_local_groups=spec.size_local_groups,
+      size_out_m=spec.size_out_m,
+      tile_m=tile_m,
+      smem_indices=smem_indices,
+      num_sent_slots=num_sent_slots,
+      gather_num_indices=gather_num_indices,
+      scatter_num_indices=scatter_num_indices,
+      is_remote_scatter=is_remote_scatter,
+      size_ep=spec.size_ep,
+      num_idx_buffers=num_idx_buffers,
+      idx_buffer_size=idx_buffer_size,
+  )
 
 
 def smem_estimate(
@@ -1269,7 +1340,7 @@ def smem_estimate(
     *,
     smem_indices: bool | None = None,
 ) -> dict[str, int]:
-  """Estimates SMEM allocation sizes in bytes for routing GMM.
+  """Estimates SMEM allocation sizes in bytes for the main routing GMM kernel.
 
   Args:
     spec: Problem spec.
@@ -1278,13 +1349,12 @@ def smem_estimate(
       `plan.smem_indices`.
 
   Returns:
-    SMEM bytes of each kernel allocation, keyed by name.
+    SMEM bytes of each main-kernel allocation, keyed by name.
   """
   if smem_indices is None:
     smem_indices = plan.smem_indices
   return _estimate_smem_allocations(
       spec,
-      live_group_walk=plan.live_group_walk,
       tile_m=plan.tile_m,
       smem_indices=smem_indices,
       num_idx_buffers=plan.num_idx_buffers,
@@ -1298,55 +1368,45 @@ def _matmul_vmem_bytes(
     *,
     x_dtype: jnp.dtype,
     lhs_dtype: jnp.dtype,
-    acc_bits: int,
+    acc_dtype: jnp.dtype,
     tile_m: int,
     k_tile: int,
     n_tile: int,
     num_w_buffers: int,
     num_w_refs: int,
     tpu_info: extended_tpu_info.ExtendedTpuInfo,
-    is_prequant: bool = False,
+    x_quant_block_size: int | None = None,
 ) -> int:
-  """Estimates VMEM bytes for one matmul's weights, scales, and accumulators."""
-  w_bits = jax.dtypes.itemsize_bits(weight.dtype)
-  w_vmem = num_w_refs * num_w_buffers * k_tile * n_tile * w_bits // 8
-  scale_vmem = 0
-  bytes_per_fp32 = 4
+  """Estimates VMEM bytes for one matmul's weights, scales, and VREG spills."""
+  w_quant_block_size = None
+  w_scale_dtype = None
+  w_is_block_scaled = False
   match weight.quant:
     case None:
       pass
     case tensor_spec.SubchannelQuantSpec(block_size=block_size):
-      num_blocks = pl.cdiv(k_tile, block_size)
-      scale_vmem = (
-          num_w_refs * num_w_buffers * num_blocks * n_tile * bytes_per_fp32
-      )
+      w_quant_block_size = block_size
+      w_scale_dtype = weight.scale_dtype
     case tensor_spec.BlockScaledQuantSpec():
-      scale_vmem = (
-          num_w_refs
-          * num_w_buffers
-          * block_scaled.kernel_scale_rows(k_tile, dtype=weight.dtype)
-          * n_tile
-      )
-  bias_vmem = 0
-  if weight.has_bias:
-    bias_vmem = num_w_refs * num_w_buffers * n_tile * bytes_per_fp32
-  acc_vmem = num_w_refs * tile_m * n_tile * acc_bits // 8
-  lhs_bits = jax.dtypes.itemsize_bits(lhs_dtype)
-  if lhs_dtype != x_dtype:
-    acc_vmem += tile_m * k_tile * lhs_bits // 8
-    if isinstance(weight.quant, tensor_spec.BlockScaledQuantSpec):
-      acc_vmem += block_scaled.activation_scale_vmem_bytes(
-          tile_m, k_tile, weight.dtype
-      )
-  elif dequantizes_w_before_matmul(
+      w_is_block_scaled = True
+  return sram_estimate.matmul_vmem_bytes(
+      w_dtype=weight.dtype,
       x_dtype=x_dtype,
-      matmul_dtype=lhs_dtype,
-      w=weight,
+      lhs_dtype=lhs_dtype,
+      acc_dtype=acc_dtype,
+      tile_m=tile_m,
+      k_tile=k_tile,
+      n_tile=n_tile,
+      num_w_buffers=num_w_buffers,
+      num_w_refs=num_w_refs,
       tpu_info=tpu_info,
-      is_prequant=is_prequant,
-  ):
-    acc_vmem += num_w_refs * k_tile * n_tile * lhs_bits // 8
-  return w_vmem + scale_vmem + bias_vmem + acc_vmem
+      x_quant_block_size=x_quant_block_size,
+      w_quant_block_size=w_quant_block_size,
+      w_scale_dtype=w_scale_dtype,
+      w_is_block_scaled=w_is_block_scaled,
+      w_has_global_scale=weight.has_global_scale,
+      w_has_bias=weight.has_bias,
+  )
 
 
 # SMEM is estimated from the spec and plan by smem_estimate, and checked
@@ -1373,51 +1433,44 @@ def _vmem_estimate(
     tpu_info: extended_tpu_info.ExtendedTpuInfo,
 ) -> int:
   """Estimates VMEM usage in bytes for routing GMM."""
-  acc_bits = jax.dtypes.itemsize_bits(acc_dtype)
   act_dtype = inter_dtype(x)
-
-  # Chunk size equals the bytes of a single sublane.
-  chunk_bytes = tpu_info.sublane_bytes
   # NOTE: x_chunk size stays as-is since we don't support K tiling yet.
-  x_chunks = layout_util.to_bank_conflict_aware_stride(
-      x.num_physical_chunks,
-      bank_size=tpu_info.num_vmem_banks,
-      num_steps=tpu_info.num_sublanes,
+  x_vmem = sram_estimate.x_vmem_bytes(
+      tile_m=tile_m,
+      x_num_physical_chunks=x.num_physical_chunks,
+      num_xo_buffers=num_xo_buffers,
+      tpu_info=tpu_info,
   )
-  out_chunk_cols = layout_util.get_packing(out_dtype) * tpu_info.num_lanes
-  out_logical_chunks = pl.cdiv(tile_n, out_chunk_cols)
-  out_physical_chunks = out_logical_chunks + (1 if out_quant is not None else 0)
-  out_chunks = layout_util.to_bank_conflict_aware_stride(
-      out_physical_chunks,
-      bank_size=tpu_info.num_vmem_banks,
-      num_steps=tpu_info.num_sublanes,
+  out_vmem = sram_estimate.out_vmem_bytes(
+      tile_m=tile_m,
+      tile_n=tile_n,
+      out_dtype=out_dtype,
+      has_out_quant=out_quant is not None,
+      num_xo_buffers=num_xo_buffers,
+      num_stash_buffers=num_stash_buffers,
+      stash_dtype=stash_dtype,
+      tpu_info=tpu_info,
   )
-  x_vmem = num_xo_buffers * tile_m * x_chunks * chunk_bytes
-  out_vmem = num_xo_buffers * tile_m * out_chunks * chunk_bytes
-  if out_quant is not None:
-    assert num_stash_buffers is not None and stash_dtype is not None
-    out_bits = jax.dtypes.itemsize_bits(out_dtype)
-    stash_bits = jax.dtypes.itemsize_bits(stash_dtype)
-    stash_ratio = max(stash_bits // out_bits, 1)
-    stash_cols = out_logical_chunks * out_chunk_cols
-    out_vmem += num_stash_buffers * tile_m * stash_cols * stash_bits // 8
-    out_vmem += num_stash_buffers * (1 + stash_ratio) * tile_m * chunk_bytes
-
   num_w1_refs = 2 if is_fused_act else 1
   w1_n_tile = tile_n if w2 is None else tile_k2
   assert w1_n_tile is not None
+  x_quant_block_size = (
+      x.quant.block_size
+      if isinstance(x.quant, tensor_spec.SubchannelQuantSpec)
+      else None
+  )
   matmul_vmem = _matmul_vmem_bytes(
       w,
       x_dtype=x.dtype,
       lhs_dtype=matmul_dtype,
-      acc_bits=acc_bits,
+      acc_dtype=acc_dtype,
       tile_m=tile_m,
       k_tile=tile_k,
       n_tile=w1_n_tile,
       num_w_buffers=num_w_buffers,
       num_w_refs=num_w1_refs,
       tpu_info=tpu_info,
-      is_prequant=x.quant is not None,
+      x_quant_block_size=x_quant_block_size,
   )
   if w2 is not None:
     assert tile_k2 is not None
@@ -1426,20 +1479,21 @@ def _vmem_estimate(
         w2,
         x_dtype=act_dtype,
         lhs_dtype=w2_lhs_dtype,
-        acc_bits=acc_bits,
+        acc_dtype=acc_dtype,
         tile_m=tile_m,
         k_tile=tile_k2,
         n_tile=tile_n,
         num_w_buffers=num_w_buffers,
         num_w_refs=1,
         tpu_info=tpu_info,
-        is_prequant=False,
     )
-    matmul_vmem += tile_m * tile_k2 * jax.dtypes.itemsize_bits(act_dtype) // 8
-    if tile_k2 < w2.in_size:
-      # Output accumulator kept across k2 slices (PipelineAllocs.out_acc).
-      matmul_vmem += tile_m * tile_n * acc_bits // 8
-
+    matmul_vmem += sram_estimate.fused_out_acc_vmem_bytes(
+        tile_m=tile_m,
+        tile_k2=tile_k2,
+        w2_in_size=w2.in_size,
+        tile_n=tile_n,
+        acc_dtype=acc_dtype,
+    )
   return x_vmem + out_vmem + matmul_vmem
 
 
@@ -1669,7 +1723,6 @@ def _grow_num_xo_buffers(
     num_stash_buffers: int | None,
     stash_dtype: jnp.dtype | None,
     fuse_up_and_down: bool,
-    live_group_walk: bool,
     smem_indices: bool,
     spec: gmm_spec_lib.RoutingGmmSpec,
     out_format: out_format_lib.ResolvedActivationFormat,
@@ -1737,7 +1790,6 @@ def _grow_num_xo_buffers(
     # Mirrors `ResolvedGmmPlan.{num_idx_buffers,idx_buffer_size,num_sent_slots}`
     smem_allocs = _estimate_smem_allocations(
         spec,
-        live_group_walk=live_group_walk,
         tile_m=tiling.tile_m,
         smem_indices=smem_indices,
         num_sent_slots=4,

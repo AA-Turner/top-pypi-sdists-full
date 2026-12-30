@@ -7,6 +7,7 @@ class ContainerBuildFailureCode(StrEnum):
     BRANCH_NOT_FOUND = "branch_not_found"
     BUILD_MEMORY = "build_memory"
     CODE_ERROR = "code_error"
+    FOLDER_MISSING = "folder_missing"
     LOCKFILE = "lockfile"
     MISSING_LIBRARY = "missing_library"
     MODULE_MISSING = "module_missing"

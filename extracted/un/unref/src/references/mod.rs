@@ -10,6 +10,7 @@ mod scopes;
 mod type_strings;
 mod types;
 
+use ruff_python_ast::name::Name;
 use ruff_python_ast::visitor::{
     Visitor, walk_except_handler, walk_expr, walk_pattern, walk_stmt, walk_type_param,
     walk_with_item,
@@ -17,7 +18,7 @@ use ruff_python_ast::visitor::{
 use ruff_python_ast::{
     self as ast, CmpOp, ExceptHandler, Expr, ExprContext, Pattern, Stmt, TypeParam,
 };
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::definitions::Definition;
 use crate::positions::SourcePositions;
@@ -30,7 +31,8 @@ use scopes::{Scope, ScopeKind, Target};
 
 pub(crate) use types::{
     Binding, Bindings, ClassString, ConfigObject, FileReads, Hints, Implementer, Import,
-    ImportedRead, Index, ModulePattern, NAME_GAP, Owner, Read, Receiver, References, WholeRead,
+    ImportedRead, Index, LazyReads, ModulePattern, NAME_GAP, Owner, Read, ReadSets, Receiver,
+    References, WholeRead, unordered_hash,
 };
 
 /// A bare name or a name qualified by a single identifier, as in `typing.cast`.
@@ -58,18 +60,20 @@ fn simple_name(expr: &Expr) -> Option<(&str, &str)> {
 /// `symbols_only` leaves out the reads of names and attributes, for a module outside the project,
 /// whose definitions and imports are kept but whose code is not checked.
 ///
-/// Returns the definitions, in the order of the file, the references, and the hints for frameworks.
+/// Returns the definitions, in the order of the file, the references, the reads, and the hints for
+/// frameworks.
 pub(crate) fn walk_module(
     module: &ast::ModModule,
     positions: &SourcePositions,
     symbols_only: bool,
-) -> (Vec<Definition>, References, Hints) {
+) -> (Vec<Definition>, References, FileReads, Hints) {
     let mut walker = Walker {
         positions,
         symbols_only,
         definitions: Vec::new(),
         classes: FxHashMap::default(),
         references: References::default(),
+        reads: ReadSets::default(),
         hints: Hints::default(),
         scopes: vec![Scope {
             defined_in: Some(0),
@@ -80,12 +84,19 @@ pub(crate) fn walk_module(
         owner: None,
         in_signature: false,
         setting: String::new(),
+        loader_aliases: FxHashSet::default(),
     };
     walker.visit_body(&module.body);
+    walker.keep_unbound_all();
     // What reaches the module is read from the module itself, or from what it imports.
     walker.close(0, Target::Module);
     walker.definitions.shrink_to_fit();
-    (walker.definitions, walker.references, walker.hints)
+    (
+        walker.definitions,
+        walker.references,
+        walker.reads.into(),
+        walker.hints,
+    )
 }
 
 /// Walk a module once, and add what it defines and refers to.
@@ -100,6 +111,8 @@ struct Walker<'p, 'a> {
     classes: FxHashMap<String, Index>,
     /// The references to add to.
     references: References,
+    /// The reads to add to.
+    reads: ReadSets,
     /// The hints for frameworks to add to.
     hints: Hints,
     /// The active scopes, from the module to the innermost scope.
@@ -120,6 +133,8 @@ struct Walker<'p, 'a> {
     /// such as `MIDDLEWARE` for `MIDDLEWARE += [...]`, which is the setting of a settings module of
     /// Django, or an empty string.
     setting: String,
+    /// The other names that the module imports `import_module` and `run_module` by, in any scope.
+    loader_aliases: FxHashSet<Name>,
 }
 
 impl<'a> Visitor<'a> for Walker<'_, '_> {
@@ -411,7 +426,7 @@ mod tests {
             "def other(first): pass\n",
         );
         let parsed = ruff_python_parser::parse_module(source).expect("valid source");
-        let (_, _, hints) = walk_module(parsed.syntax(), &SourcePositions::new(source), false);
+        let (_, _, _, hints) = walk_module(parsed.syntax(), &SourcePositions::new(source), false);
         assert!(hints.has_parameter(Index::new(0), "last"));
         assert!(!hints.has_parameter(Index::new(0), "second"));
         assert!(hints.has_parameter(Index::new(1), "second"));
@@ -428,9 +443,10 @@ mod tests {
             "    [skip(rows) for rows in rows]\n",
         );
         let parsed = ruff_python_parser::parse_module(source).expect("valid source");
-        let (_, references, _) = walk_module(parsed.syntax(), &SourcePositions::new(source), false);
+        let (_, _, file_reads, _) =
+            walk_module(parsed.syntax(), &SourcePositions::new(source), false);
         let reads = |reader| {
-            references
+            file_reads
                 .whole_reads
                 .iter()
                 .any(|read| read.value == "Row" && read.reader.as_deref() == Some(reader))

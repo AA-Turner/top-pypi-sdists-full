@@ -52,7 +52,7 @@ class WeightVersionIn(WeightVersion.project("policy_id", "version", "after_step"
 
 class PlanIn(Plan.project(
     "expected_steps", "producers", "reward_max", "max_staleness", "final_step", "is_closed", "capabilities",
-    "refusals", "adapter_hooks_missing", "training", "unsupported",
+    "refusals", "adapter_hooks_missing", "training", "unsupported", "token_count",
     producers=(list[Producer] | None, Field(default=None, max_length=MAX_PRODUCERS)),
     reward_max=(FiniteFloat | None, None),
     is_closed=(bool | None, None),
@@ -67,7 +67,8 @@ class PlanIn(Plan.project(
     kinds it cannot do (it replaces that producer's map). `adapter_hooks_missing` is also
     about THIS batch's producer: true adds it to the plan row's list (never removed). `training`: what this producer
     says about its per-sample metrics (it replaces that producer's declaration). `unsupported` is what THIS
-    producer's framework cannot give a sample, with why (it replaces that producer's map). `default_reward_max` is a
+    producer's framework cannot give a sample, with why (it replaces that producer's map). `token_count` is what THIS
+    producer's token counts mean; kept only for a run it is true of from its first sample. `default_reward_max` is a
     pass mark that only fills a run with none yet (a job's `PROBE_PASS_MARK`): `reward_max`, a mark in code, always
     replaces it, so code wins across processes."""
 

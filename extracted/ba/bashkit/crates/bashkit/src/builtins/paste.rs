@@ -5,10 +5,12 @@
 //! nothing, as GNU paste does. `\0` in a delimiter list means "no delimiter".
 //! Lines are bytes, so non-UTF-8 input is kept (see `byte_text`).
 
+use std::borrow::Cow;
+
 use async_trait::async_trait;
 
 use super::arg_parser::{OptArg, gnu_getopt};
-use super::byte_text::records;
+use super::byte_text::{LiveLines, records};
 use super::{Builtin, Context, read_operand};
 use crate::error::Result;
 use crate::interpreter::ExecResult;
@@ -94,23 +96,37 @@ struct Inputs<'a> {
     sources: Vec<Source<'a>>,
     stdin: Vec<&'a [u8]>,
     stdin_pos: usize,
+    /// Stdin while it is still arriving, instead of `stdin`.
+    live: Option<LiveLines<'a>>,
 }
 
 impl<'a> Inputs<'a> {
-    fn next(&mut self, idx: usize) -> Option<&'a [u8]> {
-        match &mut self.sources[idx] {
+    async fn next(&mut self, idx: usize) -> Result<Option<Cow<'a, [u8]>>> {
+        let line = match &mut self.sources[idx] {
             Source::Lines(lines, pos) => {
                 let line = lines.get(*pos).copied();
                 *pos += 1;
                 line
             }
             Source::Stdin => {
+                if let Some(live) = &mut self.live {
+                    return Ok(live.next().await?.map(Cow::Owned));
+                }
                 let line = self.stdin.get(self.stdin_pos).copied();
                 self.stdin_pos += 1;
                 line
             }
-        }
+        };
+        Ok(line.map(Cow::Borrowed))
     }
+}
+
+async fn is_directory(ctx: &Context<'_>, file: &str) -> bool {
+    let path = super::resolve_path(ctx.cwd, file);
+    ctx.fs
+        .stat(&path)
+        .await
+        .is_ok_and(|meta| meta.file_type.is_dir())
 }
 
 #[async_trait]
@@ -132,6 +148,7 @@ impl Builtin for Paste {
         }
         let sep = if opts.zero_terminated { b'\0' } else { b'\n' };
 
+        let mut errors = super::OperandErrors::default();
         // `None` is the shared stdin.
         let mut texts = Vec::new();
         for file in &files {
@@ -141,6 +158,14 @@ impl Builtin for Paste {
             }
             match read_operand(&*ctx.fs, ctx.cwd, file, "paste").await {
                 Ok(text) => texts.push(Some(text)),
+                // As GNU: a directory opens and then has nothing to read, and
+                // `-s` handles one file at a time, so the rest still print. In
+                // parallel every file is opened before the first line.
+                Err(e) if is_directory(&ctx, file).await => {
+                    errors.add(*e);
+                    texts.push(Some(crate::StreamData::default()));
+                }
+                Err(e) if opts.serial => errors.add(*e),
                 Err(e) => return Ok(*e),
             }
         }
@@ -154,7 +179,9 @@ impl Builtin for Paste {
                 .collect(),
             stdin: records(ctx.stdin_bytes().unwrap_or_default(), sep).collect(),
             stdin_pos: 0,
+            live: LiveLines::new(&ctx, sep)?,
         };
+        let out = ctx.stdout_stream();
 
         let delims = &opts.delimiters;
         let n = inputs.sources.len();
@@ -165,13 +192,13 @@ impl Builtin for Paste {
             for idx in 0..n {
                 let mut k = 0;
                 let mut first = true;
-                while let Some(line) = inputs.next(idx) {
+                while let Some(line) = inputs.next(idx).await? {
                     if !first {
                         output.extend_from_slice(delims[k % delims.len()].as_bytes());
                         k += 1;
                     }
                     first = false;
-                    output.extend_from_slice(line);
+                    output.extend_from_slice(&line);
                 }
                 output.push(sep);
             }
@@ -181,9 +208,9 @@ impl Builtin for Paste {
                 let mut line: Vec<u8> = Vec::new();
                 let mut any = false;
                 for idx in 0..n {
-                    if let Some(l) = inputs.next(idx) {
+                    if let Some(l) = inputs.next(idx).await? {
                         any = true;
-                        line.extend_from_slice(l);
+                        line.extend_from_slice(&l);
                     }
                     if idx + 1 < n {
                         line.extend_from_slice(delims[idx % delims.len()].as_bytes());
@@ -194,10 +221,18 @@ impl Builtin for Paste {
                 }
                 output.extend_from_slice(&line);
                 output.push(sep);
+                if inputs.live.is_some()
+                    && let Some(out) = &out
+                {
+                    if !out.write(&output).await? {
+                        return Ok(super::broken_pipe());
+                    }
+                    output.clear();
+                }
             }
         }
 
-        Ok(ExecResult::ok_bytes(output))
+        Ok(errors.finish(ExecResult::ok_bytes(output)))
     }
 }
 

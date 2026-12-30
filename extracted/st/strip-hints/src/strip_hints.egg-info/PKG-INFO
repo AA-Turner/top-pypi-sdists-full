@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: strip-hints
-Version: 0.2.0
+Version: 0.2.1
 Summary: Function and command-line program to strip Python type hints.
 Author-email: Allen Barker <Allen.L.Barker@gmail.com>
 License-Expression: MIT
@@ -36,6 +36,10 @@ Dynamic: license-file
 
 strip-hints
 ===========
+
+.. image:: https://github.com/abarker/strip-hints/actions/workflows/tests.yml/badge.svg
+   :target: https://github.com/abarker/strip-hints/actions/workflows/tests.yml
+   :alt: Tests
 
 This package provides a command-line command and a corresponding importable
 function that strips type hints from Python code files.  The stripping process
@@ -315,7 +319,8 @@ A similar situation can occur in return type specifications:
                    int]:
        pass
 
-This is handled by moving the colon up to the line with the closing paren.  The
+This is handled by moving the colon up to the line with the closing paren, or
+with backslash line continuations if the function body is on the same line.  The
 situation does not occur inside function parameter lists because they are
 always nested inside parentheses.
 

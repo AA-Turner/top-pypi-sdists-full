@@ -1,6 +1,7 @@
 # Python internals
 import argparse
-from typing import Any, Callable, Optional
+from collections.abc import Callable
+from typing import Any
 
 # Current package
 from dlthub_dlt_shim import (
@@ -26,6 +27,14 @@ SCOPE_OPTIONS: TProfileOptions = {
     },
 }
 """`--profile` names the variable scope of a profile, `--workspace` the workspace-wide scope."""
+VARIABLE_OPTIONS: TProfileOptions = {
+    **SCOPE_OPTIONS,
+    "subcommands": {
+        "set": {**SCOPE_OPTIONS, "required": True},
+        "delete": {**SCOPE_OPTIONS, "required": True},
+    },
+}
+"""A read takes either scope; a write needs one explicitly."""
 
 
 def _apply_timestamps(args: argparse.Namespace) -> None:
@@ -149,7 +158,7 @@ class LoginCommand(SupportsCliCommand):
         " run `dlthub workspace connect`. By default, the login opens your browser."
         " On a remote session, use `--device` for the device-code flow."
     )
-    docs_url: Optional[str] = None
+    docs_url: str | None = None
     # the login belongs to the user, not to a profile
     profile_options: TProfileOptions = NO_PROFILE_OPTIONS
 
@@ -190,7 +199,7 @@ class LogoutCommand(SupportsCliCommand):
     command = "logout"
     help_string = "Log out from dltHub"
     description = "Log out from dltHub"
-    docs_url: Optional[str] = None
+    docs_url: str | None = None
     profile_options: TProfileOptions = NO_PROFILE_OPTIONS
 
     def configure_parser(self, parser: argparse.ArgumentParser) -> None:
@@ -215,7 +224,7 @@ class RunCommand(SupportsCliCommand):
         " file. If the file exposes no jobs, dlt deploys it and runs it remotely as a"
         " job. Alias for `dlthub job run`."
     )
-    docs_url: Optional[str] = None
+    docs_url: str | None = None
     profile_options: TProfileOptions = ENVIRONMENT_OPTIONS
 
     def configure_parser(self, parser: argparse.ArgumentParser) -> None:
@@ -255,11 +264,13 @@ class ServeCommand(SupportsCliCommand):
     )
     description = (
         "Deploy the current workspace and serve an interactive job as a read-only data"
-        " app. You can also pass a plain `.py` file, for example a marimo notebook, a"
-        " Streamlit app or a FastMCP server. dlt deploys it and serves it remotely as a"
-        " job. Alias for `dlthub job serve`."
+        " app. When the CLI is interactive, dlt opens the data app URL in a browser."
+        " `--non-interactive` (also implied when stdin is not a tty) prints the URL and"
+        " does not open a browser. You can also pass a plain `.py` file, for example a"
+        " marimo notebook, a Streamlit app or a FastMCP server. dlt deploys it and"
+        " serves it remotely as a job. Alias for `dlthub job serve`."
     )
-    docs_url: Optional[str] = None
+    docs_url: str | None = None
     profile_options: TProfileOptions = ENVIRONMENT_OPTIONS
 
     def configure_parser(self, parser: argparse.ArgumentParser) -> None:
@@ -292,7 +303,7 @@ class ServeCommand(SupportsCliCommand):
 class JobRunCommand(RunCommand):
     """`dlthub job run`, the canonical form of the `dlthub run` alias."""
 
-    parent: Optional[str] = "job"
+    parent: str | None = "job"
     help_string = "Deploy code and configuration, then run a batch job"
     description = (
         "Deploy the current workspace and run a batch job remotely. Use -f/--follow"
@@ -305,13 +316,15 @@ class JobRunCommand(RunCommand):
 class JobServeCommand(ServeCommand):
     """`dlthub job serve`, the canonical form of the `dlthub serve` alias."""
 
-    parent: Optional[str] = "job"
+    parent: str | None = "job"
     help_string = "Deploy and serve an interactive data app"
     description = (
         "Deploy the current workspace and serve an interactive job as a read-only data"
-        " app. You can also pass a plain `.py` file, for example a marimo notebook, a"
-        " Streamlit app or a FastMCP server. dlt deploys it and serves it remotely as a"
-        " job."
+        " app. When the CLI is interactive, dlt opens the data app URL in a browser."
+        " `--non-interactive` (also implied when stdin is not a tty) prints the URL and"
+        " does not open a browser. You can also pass a plain `.py` file, for example a"
+        " marimo notebook, a Streamlit app or a FastMCP server. dlt deploys it and"
+        " serves it remotely as a job."
     )
 
 
@@ -323,7 +336,7 @@ class DeployCommand(SupportsCliCommand):
         " manifest from the deployment module, and reconcile the jobs with the runtime."
         " Use --dry-run to preview the changes."
     )
-    docs_url: Optional[str] = None
+    docs_url: str | None = None
     profile_options: TProfileOptions = ENVIRONMENT_OPTIONS
 
     def configure_parser(self, parser: argparse.ArgumentParser) -> None:
@@ -385,7 +398,7 @@ class ShowCommand(SupportsCliCommand):
     description = (
         "Open the workspace overview for the current remote workspace in the browser."
     )
-    docs_url: Optional[str] = None
+    docs_url: str | None = None
     profile_options: TProfileOptions = ENVIRONMENT_OPTIONS
 
     def configure_parser(self, parser: argparse.ArgumentParser) -> None:
@@ -405,7 +418,7 @@ class DashboardCommand(SupportsCliCommand):
         "Open the workspace dashboard of the current remote workspace, and deploy a"
         " default dashboard if none exists."
     )
-    docs_url: Optional[str] = None
+    docs_url: str | None = None
     profile_options: TProfileOptions = ENVIRONMENT_OPTIONS
 
     def configure_parser(self, parser: argparse.ArgumentParser) -> None:
@@ -426,7 +439,7 @@ class WorkspaceCommand(SupportsCliCommand):
         "Connect the local workspace to a remote dltHub workspace, and manage its"
         " deployments and configurations."
     )
-    docs_url: Optional[str] = None
+    docs_url: str | None = None
     profile_options: TProfileOptions = ENVIRONMENT_OPTIONS
 
     def configure_parser(self, parser: argparse.ArgumentParser) -> None:
@@ -699,16 +712,10 @@ class VariableCommand(SupportsCliCommand):
         " environment variables. Scope a variable to the whole workspace or to one"
         " profile."
     )
-    docs_url: Optional[str] = None
+    docs_url: str | None = None
     # --profile names a profile scope and its environment, --environment the remote
     # workspace and --workspace the workspace scope. A write needs one explicit scope.
-    profile_options: TProfileOptions = {
-        **SCOPE_OPTIONS,
-        "subcommands": {
-            "set": {**SCOPE_OPTIONS, "required": True},
-            "delete": {**SCOPE_OPTIONS, "required": True},
-        },
-    }
+    profile_options: TProfileOptions = VARIABLE_OPTIONS
 
     @staticmethod
     def _add_scope_args(
@@ -843,7 +850,7 @@ class JobCommand(SupportsCliCommand):
         "List and operate on jobs registered in the connected workspace, plus"
         " their runs."
     )
-    docs_url: Optional[str] = None
+    docs_url: str | None = None
     profile_options: TProfileOptions = ENVIRONMENT_OPTIONS
 
     def configure_parser(self, parser: argparse.ArgumentParser) -> None:
@@ -1266,13 +1273,13 @@ class JobCommand(SupportsCliCommand):
 # `dlthub pipeline run` and `show` are subcommands of the `pipeline` command of dlt
 class PipelineRunCommand(SupportsCliCommand):
     command = "run"
-    parent: Optional[str] = "pipeline"
+    parent: str | None = "pipeline"
     compose: TCliCommandCompose = "replace"
     help_string = "Run a job by pipeline name"
     description = (
         "Run a job decorated with @run.pipeline, using pipeline_name: selector"
     )
-    docs_url: Optional[str] = None
+    docs_url: str | None = None
     profile_options: TProfileOptions = ENVIRONMENT_OPTIONS
 
     def configure_parser(self, parser: argparse.ArgumentParser) -> None:
@@ -1306,7 +1313,7 @@ class PipelineRunCommand(SupportsCliCommand):
 
 class PipelineShowCommand(SupportsCliCommand):
     command = "show"
-    parent: Optional[str] = "pipeline"
+    parent: str | None = "pipeline"
     compose: TCliCommandCompose = "replace"
     help_string = "Open the pipeline observability view in the dltHub web app"
     description = (
@@ -1314,7 +1321,7 @@ class PipelineShowCommand(SupportsCliCommand):
         " web app and open it in a browser when interactive. Replaces the"
         " local marimo `pipeline show` of dlt."
     )
-    docs_url: Optional[str] = None
+    docs_url: str | None = None
     profile_options: TProfileOptions = ENVIRONMENT_OPTIONS
 
     def configure_parser(self, parser: argparse.ArgumentParser) -> None:

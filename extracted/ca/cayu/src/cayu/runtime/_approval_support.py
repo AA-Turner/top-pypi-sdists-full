@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime
 from types import MappingProxyType
 from typing import Any, Literal, NamedTuple
@@ -11,9 +11,12 @@ from cayu._validation import (
     copy_durable_json_value,
     copy_durable_metadata,
     copy_durable_record,
+    copy_json_value,
 )
+from cayu.approvals._recorded_decision import ApprovalDecision
 from cayu.approvals.actors import expiry_resolution_actor, recovery_resolution_actor
 from cayu.approvals.authorization_grants import TOOL_AUTHORIZATION_GRANT_METADATA_KEY
+from cayu.approvals.review import HumanReviewCall, HumanReviewPlannedRun
 from cayu.approvals.revisions import (
     APPROVAL_REVISION_METADATA_KEY,
     validate_approval_revision_metadata,
@@ -53,6 +56,7 @@ from cayu.sessions.records import Session
 from cayu.sessions.store import SessionStore
 from cayu.tools import _argument_publication as tool_argument_publication
 from cayu.tools.base import ToolResult
+from cayu.tools.outcomes import HELD_TOOL_CALL_KEY
 from cayu.tools.policy import (
     POLICY_NAME_METADATA_KEY,
     ToolPolicyDecision,
@@ -509,10 +513,18 @@ def bounded_pending_approval_event_payload(
         raw_call.pop("targeted_tool_rejection", None)
         raw_call.pop("literal_redaction_marker", None)
         raw_call.pop("arguments", None)
+        for run in raw_call.get("planned_runs", ()):
+            run.pop("arguments", None)
+            if not publish_policy_output:
+                run.pop("reason", None)
         raw_call[tool_argument_publication.ARGUMENTS_STATE_FIELD] = "quarantined"
         if not publish_policy_output:
             raw_call.pop("reason", None)
             raw_call.pop("metadata", None)
+            if pending_approval_reader.call_is_held(pending_call):
+                # The runtime's own mark, which the call's own terminal publishes too.
+                held_in = pending_call.metadata[HELD_TOOL_CALL_KEY]
+                raw_call["metadata"] = {HELD_TOOL_CALL_KEY: held_in}
             continue
         call_metadata = bounded_resolution_metadata_payload(
             pending_call.metadata,
@@ -648,6 +660,7 @@ async def checkpoint_without_pending_approval(
     copied.pop(pending_approval_reader.PENDING_TOOL_APPROVAL_CHECKPOINT_KEY, None)
     copied.pop(pending_approval_reader.APPROVAL_RESOLUTION_INTENT_CHECKPOINT_KEY, None)
     copied.pop(pending_approval_reader.APPROVAL_RESOLUTION_REQUEST_CHECKPOINT_KEY, None)
+    copied.pop(pending_approval_reader.APPROVAL_AUTOMATIC_ATTEMPT_CHECKPOINT_KEY, None)
     return copied
 
 
@@ -659,12 +672,13 @@ def _checkpoint_with_exact_pending_approval_round(
     runtime_session: Session | None = None,
 ) -> dict[str, Any]:
     copied = {} if checkpoint is None else copy_durable_json_value(checkpoint, "checkpoint")
-    current_approval = pending_approval_reader.pending_approval_from_checkpoint(
-        copied, redactor=redactor
+    current_approval = pending_approval_reader._pending_approval_from_owned_checkpoint(
+        None, copied, redactor=redactor
     )
     if current_approval != approval:
         raise RuntimeError("Pending tool approval changed before exact checkpoint clearing.")
-    current_round = pending_round_reader.pending_tool_round_from_checkpoint(
+    current_round = pending_round_reader._pending_tool_round_from_owned_checkpoint(
+        None,
         copied,
         redactor=redactor,
         runtime_session=runtime_session,
@@ -679,7 +693,7 @@ def _checkpoint_with_exact_pending_approval_round(
         != [call.model_dump(mode="json") for call in approval.tool_calls]
     ):
         raise RuntimeError("Pending tool approval round changed before exact checkpoint clearing.")
-    intent = pending_approval_reader.approval_resolution_intent_from_checkpoint(
+    intent = pending_approval_reader._approval_resolution_intent_from_owned_checkpoint(
         copied, redactor=redactor
     )
     if intent is not None:
@@ -705,6 +719,7 @@ def checkpoint_without_exact_pending_approval(
     copied.pop(pending_approval_reader.PENDING_TOOL_APPROVAL_CHECKPOINT_KEY)
     copied.pop(pending_approval_reader.APPROVAL_RESOLUTION_INTENT_CHECKPOINT_KEY, None)
     copied.pop(pending_approval_reader.APPROVAL_RESOLUTION_REQUEST_CHECKPOINT_KEY, None)
+    copied.pop(pending_approval_reader.APPROVAL_AUTOMATIC_ATTEMPT_CHECKPOINT_KEY, None)
     return copied
 
 
@@ -726,6 +741,7 @@ def checkpoint_without_exact_pending_approval_round(
     copied.pop(pending_approval_reader.PENDING_TOOL_APPROVAL_CHECKPOINT_KEY)
     copied.pop(pending_approval_reader.APPROVAL_RESOLUTION_INTENT_CHECKPOINT_KEY, None)
     copied.pop(pending_approval_reader.APPROVAL_RESOLUTION_REQUEST_CHECKPOINT_KEY, None)
+    copied.pop(pending_approval_reader.APPROVAL_AUTOMATIC_ATTEMPT_CHECKPOINT_KEY, None)
     copied.pop(pending_rounds.PENDING_TOOL_ROUND_CHECKPOINT_KEY)
     return copied
 
@@ -1160,6 +1176,49 @@ def decided_too_late(
     return pending_approval_expired(approval, decided_at or now)
 
 
+def claimed_approval_decision(
+    approval: PendingToolApproval,
+    intent: pending_approval_reader.ApprovalResolutionIntent,
+    now: datetime,
+) -> ApprovalDecision:
+    """What the stored decision on ``approval`` says, before any event does."""
+
+    if decided_too_late(approval, intent, now):
+        return "expired"
+    return "approved" if intent.decision is ToolApprovalDecision.APPROVE else "denied"
+
+
+def claimed_decision_record(
+    approval: PendingToolApproval, checkpoint: dict[str, Any] | None, now: datetime
+) -> dict[str, Any] | None:
+    """The stored decision on ``approval`` for the close that ends it, if there is one."""
+
+    intent = pending_approval_reader.approval_resolution_intent_from_checkpoint(checkpoint)
+    if intent is None:
+        return None
+    decision = claimed_approval_decision(approval, intent, now)
+    # Kept redacted beside the decision. A decision stored without it names nobody.
+    stored = (checkpoint or {}).get(
+        pending_approval_reader.APPROVAL_RESOLUTION_REQUEST_CHECKPOINT_KEY
+    )
+    request = stored.get("request") if type(stored) is dict else None
+    request = request if type(request) is dict else {}
+    actor = request.get("resolved_by")
+    if type(actor) is dict:
+        # Events never carry an actor's claims, which are kept empty here anyway.
+        actor = {key: value for key, value in actor.items() if key != "claims"}
+    expired = decision == "expired"
+    return {
+        "decision": decision,
+        "decided_at": (
+            None if intent.pause_resolved_at is None else intent.pause_resolved_at.isoformat()
+        ),
+        "resolved_by": (resolution_actor_payload(expiry_resolution_actor()) if expired else actor),
+        "reason": None if expired else request.get("reason"),
+        "changed_by_approver": intent.approved_arguments is not None,
+    }
+
+
 def claim_stores_denial(
     decision: ToolApprovalDecision,
     approval: PendingToolApproval,
@@ -1384,6 +1443,7 @@ def validate_round_recovery_target(
     tool_call_id: str,
     input_id: str,
     tool_round_identity: ToolRoundIdentity,
+    staged_terminals: list[tool_round_recovery.StagedToolCallTerminal] | None = None,
 ) -> None:
     # Round terminal events carry no approval_id (user-input rounds) and tool-call ids are not
     # unique across the session, so scope to the pause's resume window (matching
@@ -1392,6 +1452,10 @@ def validate_round_recovery_target(
         pending_calls=pending_calls,
         tool_call_id=tool_call_id,
     )
+    if any(stage.tool_call_id == tool_call_id for stage in staged_terminals or ()):
+        raise RuntimeError(
+            "Tool call already has a staged terminal result. Retry the original user input."
+        )
     identity = copy_tool_round_identity(tool_round_identity)
     state = resume_ledger.tool_call_recovery_state(
         events=user_input_resume_events(events, input_id),
@@ -1462,6 +1526,7 @@ def pending_tool_call_approvals(
                 tool_call_id=tool_call.id,
                 tool_name=tool_call.name,
                 arguments=copy_durable_json_value(tool_call.arguments, "arguments"),
+                arguments_state=tool_call.arguments_state,
                 targeted_tool_grant_id=tool_call.targeted_tool_grant_id,
                 model_tool_name=tool_call.model_tool_name,
                 targeted_tool_invocation=tool_call.targeted_tool_invocation,
@@ -1492,9 +1557,64 @@ def pending_tool_call_approvals(
                     else {}
                 ),
                 active_taint_labels=sorted(active_taint_by_id.get(tool_call.id, frozenset())),
+                planned_runs=(
+                    tool_call.planned_runs
+                    if policy_result is None
+                    else policy_result._planned_runs or tool_call.planned_runs
+                ),
             )
         )
     return pending_approvals
+
+
+class ReviewedCalls(NamedTuple):
+    """The calls of a round that a human review is about, and the arguments of exactly these."""
+
+    calls: tuple[HumanReviewCall, ...]
+    arguments_by_call: dict[str, dict[str, Any]]
+    planned_arguments_by_call: dict[str, tuple[dict[str, Any], ...]]
+
+
+def reviewed_calls(
+    round_calls: Iterable[PendingToolCallApproval],
+    *,
+    revalidation: Any = None,
+) -> ReviewedCalls:
+    """What a review of a round shows its policy, while it waits and once it was decided."""
+
+    settled = pending_approval_reader.settled_calls(round_calls)
+
+    def _on_grant(call: PendingToolCallApproval):
+        stored = pending_approval_reader.call_on_grant(call)
+        return (
+            stored if revalidation is None else revalidation.on_grant_for(call.tool_call_id, stored)
+        )
+
+    return ReviewedCalls(
+        tuple(
+            HumanReviewCall(
+                tool_call_id=call.tool_call_id,
+                tool_name=call.tool_name,
+                on_grant=_on_grant(call),
+                planned_runs=tuple(
+                    HumanReviewPlannedRun(tool_name=run.tool_name, place=run.place)
+                    for run in call.planned_runs
+                ),
+            )
+            for call in settled
+        ),
+        {
+            call.tool_call_id: copy_json_value(call.arguments, "review arguments")
+            for call in settled
+        },
+        {
+            call.tool_call_id: tuple(
+                copy_json_value(run.arguments, "review arguments") for run in call.planned_runs
+            )
+            for call in settled
+            if call.planned_runs
+        },
+    )
 
 
 def pending_round_tool_calls(
@@ -1519,12 +1639,14 @@ def tool_call_request_from_pending(
             call.arguments if arguments is None else arguments,
             "arguments",
         ),
+        arguments_state=call.arguments_state if arguments is None else "finalized",
         targeted_tool_grant_id=call.targeted_tool_grant_id,
         model_tool_name=call.model_tool_name,
         targeted_tool_invocation=call.targeted_tool_invocation,
         targeted_tool_rejection=call.targeted_tool_rejection,
         # Replacement arguments come from the approver, not the proposal.
         literal_redaction_marker=call.literal_redaction_marker is True and arguments is None,
+        planned_runs=call.planned_runs if arguments is None else (),
     )
 
 
@@ -1575,8 +1697,8 @@ def _checkpoint_with_legacy_approval_round(
     return copied
 
 
-def _pending_approval_and_round_for_atomic_claim(
-    checkpoint: dict[str, Any] | None,
+def _pending_approval_and_round_for_atomic_claim_from_owned(
+    copied: dict[str, Any],
     *,
     approval_id: str,
     tool_round_id: str,
@@ -1587,16 +1709,18 @@ def _pending_approval_and_round_for_atomic_claim(
 ) -> tuple[PendingToolApproval, pending_rounds.PendingToolRound]:
     if (gating_tool_call_id is None) == (recovery_tool_call_id is None):
         raise TypeError("Exactly one approval gating or recovery tool-call identity is required.")
-    approval = pending_approval_reader.pending_approval_from_checkpoint(
-        checkpoint,
+    approval = pending_approval_reader._pending_approval_from_owned_checkpoint(
+        None,
+        copied,
         redactor=redactor,
     )
     if approval is None:
         raise RuntimeError("Session has no pending tool approval.")
     if approval.approval_id != approval_id or approval.tool_round_id != tool_round_id:
         raise ValueError("Tool approval identity does not match the current pending approval.")
-    pending_round = pending_round_reader.pending_tool_round_from_checkpoint(
-        checkpoint,
+    pending_round = pending_round_reader._pending_tool_round_from_owned_checkpoint(
+        None,
+        copied,
         redactor=redactor,
         runtime_session=runtime_session,
     )
@@ -1643,8 +1767,8 @@ def _pending_approval_and_round_for_atomic_claim(
             "Pending approval call is neither authoritatively approval-gated "
             "nor explicitly ambiguous."
         )
-    resolution_intent = pending_approval_reader.approval_resolution_intent_from_checkpoint(
-        checkpoint,
+    resolution_intent = pending_approval_reader._approval_resolution_intent_from_owned_checkpoint(
+        copied,
         redactor=redactor,
     )
     if resolution_intent is not None:
@@ -1659,6 +1783,32 @@ def _pending_approval_and_round_for_atomic_claim(
     ):
         raise ValueError("Recovery tool call is not part of the pending approval round.")
     return approval, pending_round
+
+
+def _pending_approval_and_round_for_atomic_claim(
+    checkpoint: dict[str, Any] | None,
+    *,
+    approval_id: str,
+    tool_round_id: str,
+    gating_tool_call_id: str | None = None,
+    recovery_tool_call_id: str | None = None,
+    redactor: SecretRedactor,
+    runtime_session: Session | None = None,
+) -> tuple[PendingToolApproval, pending_rounds.PendingToolRound]:
+    if (gating_tool_call_id is None) == (recovery_tool_call_id is None):
+        raise TypeError("Exactly one approval gating or recovery tool-call identity is required.")
+    if checkpoint is None:
+        raise RuntimeError("Session has no pending tool approval.")
+    copied = copy_durable_json_value(checkpoint, "checkpoint")
+    return _pending_approval_and_round_for_atomic_claim_from_owned(
+        copied,
+        approval_id=approval_id,
+        tool_round_id=tool_round_id,
+        gating_tool_call_id=gating_tool_call_id,
+        recovery_tool_call_id=recovery_tool_call_id,
+        redactor=redactor,
+        runtime_session=runtime_session,
+    )
 
 
 def _pending_approval_for_atomic_claim(

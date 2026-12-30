@@ -20,9 +20,10 @@ from __future__ import annotations
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, PrivateAttr
 
 from cayu.runtime.session_closure import SessionClosureChildPolicy
+from cayu.sessions.invocation import SessionExecutionSource
 from cayu.sessions.queries import (
     SessionOrder,
     SessionQuery,
@@ -67,6 +68,7 @@ class SessionBulkDeletion(BaseModel):
     has_more: bool = False
     #: The position after the last session this call examined, or ``None``.
     next_after: str | None = None
+    _deleted_external_agent: bool = PrivateAttr(default=False)
 
     @property
     def done(self) -> bool:
@@ -192,7 +194,7 @@ async def delete_sessions(
                     session_id=session.id, reason="A matching session above it was not deleted."
                 )
             )
-    return SessionBulkDeletion(
+    bulk = SessionBulkDeletion(
         deleted=tuple(deleted),
         closed=tuple(closed),
         refused=tuple(refused),
@@ -203,6 +205,12 @@ async def delete_sessions(
             else None
         ),
     )
+    bulk._deleted_external_agent = any(
+        matched[session_id].runtime_name == "external_agent"
+        for session_id in deleted
+        if session_id in matched
+    )
+    return bulk
 
 
 async def _ancestor_matches(app: CayuApp, session, query: SessionQuery) -> bool:
@@ -269,20 +277,31 @@ async def _prepare_root(
             return False, None
         return False, "The sessions below it could not all be listed; delete it again."
     unfinished = await _unfinished(app, descendants)
-    if close_reason is None and (current.status not in _FINISHED or unfinished):
+    open_itself = bool(await _unfinished(app, [session_id]))
+    if close_reason is None and (open_itself or unfinished):
         which = (
             f"The session is {current.status.value}"
-            if current.status not in _FINISHED
+            if open_itself
             else f"A session below it is {unfinished[0][1].value}"
         )
         return False, f"{which}; give a close reason."
-    if current.status not in _FINISHED:
-        # Its close also closes its open child sessions.
+    forks = [item for item, _status, is_fork in unfinished if is_fork]
+    if open_itself:
+        # A close leaves forks alone, but the deletion takes them too: one that couldn't
+        # be closed refuses it before anything is closed.
+        try:
+            await app._session_abandonment.require_closable_apart(forks)
+        except (KeyError, RuntimeError, ValueError) as exc:
+            return False, str(app.redact_json(f"A fork below it can't be closed: {exc}"))
+        # Its close also closes its open child sessions, forks excepted.
         refusal = await _close(app, session_id, close_reason, closed_by, closed)
         if refusal is not None:
             return False, refusal
-    # Any still open below it, deepest first.
-    for descendant_id, _status in reversed(await _unfinished(app, descendants)):
+    # Any still open below it: the forks, deepest first, since no close takes them along,
+    # then the rest from the top, since a session closes the child it waits on.
+    for descendant_id in (*reversed(forks), *descendants):
+        if not await _unfinished(app, [descendant_id]):
+            continue
         refusal = await _close(app, descendant_id, close_reason, closed_by, closed)
         if refusal is not None:
             return False, refusal
@@ -301,12 +320,20 @@ async def _delete_root(app: CayuApp, session_id: str) -> str | None:
     return None
 
 
-async def _unfinished(app: CayuApp, session_ids) -> list[tuple[str, SessionStatus]]:
+async def _unfinished(app: CayuApp, session_ids) -> list[tuple[str, SessionStatus, bool]]:
+    """The ones that haven't ended, with their status and whether each is a fork.
+
+    One whose work went on in another session has ended, though it keeps its status.
+    """
+
     found = []
     for session_id in session_ids:
         session = await app.session_store.load(session_id)
-        if session is not None and session.status not in _FINISHED:
-            found.append((session_id, session.status))
+        if session is None or session.status in _FINISHED:
+            continue
+        if not await app._session_abandonment.superseded(session):
+            is_fork = session.invocation.source is SessionExecutionSource.FORK
+            found.append((session_id, session.status, is_fork))
     return found
 
 

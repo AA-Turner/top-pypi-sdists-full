@@ -8,6 +8,8 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 
+from probe.foundation.tls.server_ca import CA_BUNDLE_ENV
+
 #: The team's `runs:submit` key (never a team key, A9).
 KEY_ENV = "PROBE_SKYPILOT_KEY"
 #: Probe's API; unset is the hosted one.
@@ -41,6 +43,8 @@ class Settings:
     enroll_token: str | None
     server_tag: str | None = None
     should_report_node_activity: bool = True
+    #: The CA of Probe's API as this server's environment carries it; jobs and the VM reporter get the same.
+    ca_value: str | None = None
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None) -> Settings:
@@ -55,6 +59,7 @@ class Settings:
             server_tag=read_server_tag(env.get(SERVER_TAG_ENV)),
             should_report_node_activity=(env.get(NODE_ACTIVITY_ENV) or "").strip().lower()
             not in _FALSE,
+            ca_value=(env.get(CA_BUNDLE_ENV) or "").strip() or None,
         )
 
 

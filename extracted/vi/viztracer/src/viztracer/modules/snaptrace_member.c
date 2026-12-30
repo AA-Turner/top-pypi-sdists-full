@@ -12,11 +12,26 @@ extern PyObject* curr_task_getters[2];
 // Tracer members
 // ================================================================
 
+// The writers read the settings without a lock, so they can't change while
+// the tracer is collecting
 static int
-Tracer_max_stack_depth_setter(TracerObject* self, PyObject* value, void* closure)
+check_setter(TracerObject* self, PyObject* value)
 {
     if (value == NULL) {
         PyErr_SetString(PyExc_AttributeError, "Cannot delete the attribute");
+        return -1;
+    }
+    if (is_collecting(self)) {
+        PyErr_SetString(PyExc_RuntimeError, "VizTracer settings can't be changed while tracing");
+        return -1;
+    }
+    return 0;
+}
+
+static int
+Tracer_max_stack_depth_setter(TracerObject* self, PyObject* value, void* closure)
+{
+    if (check_setter(self, value) < 0) {
         return -1;
     }
 
@@ -44,8 +59,7 @@ Tracer_max_stack_depth_getter(TracerObject* self, void* closure)
 static int
 Tracer_include_files_setter(TracerObject* self, PyObject* value, void* closure)
 {
-    if (value == NULL) {
-        PyErr_SetString(PyExc_AttributeError, "Cannot delete the attribute");
+    if (check_setter(self, value) < 0) {
         return -1;
     }
 
@@ -78,8 +92,7 @@ Tracer_include_files_getter(TracerObject* self, void* closure)
 static int
 Tracer_exclude_files_setter(TracerObject* self, PyObject* value, void* closure)
 {
-    if (value == NULL) {
-        PyErr_SetString(PyExc_AttributeError, "Cannot delete the attribute");
+    if (check_setter(self, value) < 0) {
         return -1;
     }
 
@@ -112,8 +125,7 @@ Tracer_exclude_files_getter(TracerObject* self, void* closure)
 static int
 Tracer_ignore_c_function_setter(TracerObject* self, PyObject* value, void* closure)
 {
-    if (value == NULL) {
-        PyErr_SetString(PyExc_AttributeError, "Cannot delete the attribute");
+    if (check_setter(self, value) < 0) {
         return -1;
     }
 
@@ -143,8 +155,7 @@ Tracer_ignore_c_function_getter(TracerObject* self, void* closure)
 static int
 Tracer_ignore_frozen_setter(TracerObject* self, PyObject* value, void* closure)
 {
-    if (value == NULL) {
-        PyErr_SetString(PyExc_AttributeError, "Cannot delete the attribute");
+    if (check_setter(self, value) < 0) {
         return -1;
     }
 
@@ -174,8 +185,7 @@ Tracer_ignore_frozen_getter(TracerObject* self, void* closure)
 static int
 Tracer_verbose_setter(TracerObject* self, PyObject* value, void* closure)
 {
-    if (value == NULL) {
-        PyErr_SetString(PyExc_AttributeError, "Cannot delete the attribute");
+    if (check_setter(self, value) < 0) {
         return -1;
     }
 
@@ -197,8 +207,7 @@ Tracer_verbose_getter(TracerObject* self, void* closure)
 static int
 Tracer_lib_file_path_setter(TracerObject* self, PyObject* value, void* closure)
 {
-    if (value == NULL) {
-        PyErr_SetString(PyExc_AttributeError, "Cannot delete the attribute");
+    if (check_setter(self, value) < 0) {
         return -1;
     }
 
@@ -213,16 +222,21 @@ Tracer_lib_file_path_setter(TracerObject* self, PyObject* value, void* closure)
     // so we should copy it anyway. 
 
     const char* lib_file_path = PyUnicode_AsUTF8(value);
+    if (lib_file_path == NULL) {
+        return -1;
+    }
+    size_t len = strlen(lib_file_path);
 
     if (self->lib_file_path) {
         PyMem_FREE(self->lib_file_path);
     }
-    self->lib_file_path = PyMem_Calloc((strlen(lib_file_path) + 1), sizeof(char));
+    self->lib_file_path = PyMem_Calloc(len + 1, sizeof(char));
     if (!self->lib_file_path) {
         PyErr_NoMemory();
         return -1;
     }
-    strcpy(self->lib_file_path, lib_file_path);
+    memcpy(self->lib_file_path, lib_file_path, len);
+    self->lib_file_path_len = len;
 
     return 0;
 }
@@ -234,42 +248,9 @@ Tracer_lib_file_path_getter(TracerObject* self, void* closure)
 }
 
 static int
-Tracer_process_name_setter(TracerObject* self, PyObject* value, void* closure)
-{
-    if (value == NULL) {
-        PyErr_SetString(PyExc_AttributeError, "Cannot delete the attribute");
-        return -1;
-    }
-
-    if (value == Py_None) {
-        Py_CLEAR(self->process_name);
-        return 0;
-    }
-
-    if (!PyUnicode_Check(value)) {
-        PyErr_SetString(PyExc_TypeError, "process_name must be a string");
-        return -1;
-    }
-
-    Py_INCREF(value);
-    Py_XSETREF(self->process_name, value);
-    return 0;
-}
-
-static PyObject*
-Tracer_process_name_getter(TracerObject* self, void* closure)
-{
-    if (self->process_name == NULL) {
-        Py_RETURN_NONE;
-    }
-    return Py_NewRef(self->process_name);
-}
-
-static int
 Tracer_min_duration_setter(TracerObject* self, PyObject* value, void* closure)
 {
-    if (value == NULL) {
-        PyErr_SetString(PyExc_AttributeError, "Cannot delete the attribute");
+    if (check_setter(self, value) < 0) {
         return -1;
     }
 
@@ -296,14 +277,14 @@ Tracer_min_duration_setter(TracerObject* self, PyObject* value, void* closure)
 static PyObject*
 Tracer_min_duration_getter(TracerObject* self, void* closure)
 {
-    return PyFloat_FromDouble(self->min_duration);
+    // Stored in ns, Python code uses us
+    return PyFloat_FromDouble(self->min_duration / 1000);
 }
 
 static int
 Tracer_log_func_args_setter(TracerObject* self, PyObject* value, void* closure)
 {
-    if (value == NULL) {
-        PyErr_SetString(PyExc_AttributeError, "Cannot delete the attribute");
+    if (check_setter(self, value) < 0) {
         return -1;
     }
 
@@ -333,8 +314,7 @@ Tracer_log_func_args_getter(TracerObject* self, void* closure)
 static int
 Tracer_log_func_retval_setter(TracerObject* self, PyObject* value, void* closure)
 {
-    if (value == NULL) {
-        PyErr_SetString(PyExc_AttributeError, "Cannot delete the attribute");
+    if (check_setter(self, value) < 0) {
         return -1;
     }
 
@@ -364,8 +344,7 @@ Tracer_log_func_retval_getter(TracerObject* self, void* closure)
 static int
 Tracer_log_async_setter(TracerObject* self, PyObject* value, void* closure)
 {
-    if (value == NULL) {
-        PyErr_SetString(PyExc_AttributeError, "Cannot delete the attribute");
+    if (check_setter(self, value) < 0) {
         return -1;
     }
 
@@ -403,8 +382,7 @@ Tracer_log_async_getter(TracerObject* self, void* closure)
 static int
 Tracer_trace_self_setter(TracerObject* self, PyObject* value, void* closure)
 {
-    if (value == NULL) {
-        PyErr_SetString(PyExc_AttributeError, "Cannot delete the attribute");
+    if (check_setter(self, value) < 0) {
         return -1;
     }
 
@@ -432,10 +410,39 @@ Tracer_trace_self_getter(TracerObject* self, void* closure)
 }
 
 static int
+Tracer_log_only_setter(TracerObject* self, PyObject* value, void* closure)
+{
+    if (check_setter(self, value) < 0) {
+        return -1;
+    }
+
+    if (!PyBool_Check(value)) {
+        PyErr_SetString(PyExc_TypeError, "log_only must be a boolean");
+        return -1;
+    }
+
+    if (value == Py_True) {
+        SET_FLAG(self->check_flags, SNAPTRACE_LOG_ONLY);
+    } else {
+        UNSET_FLAG(self->check_flags, SNAPTRACE_LOG_ONLY);
+    }
+    return 0;
+}
+
+static PyObject*
+Tracer_log_only_getter(TracerObject* self, void* closure)
+{
+    if (CHECK_FLAG(self->check_flags, SNAPTRACE_LOG_ONLY)) {
+        Py_RETURN_TRUE;
+    } else {
+        Py_RETURN_FALSE;
+    }
+}
+
+static int
 Tracer_log_func_repr_setter(TracerObject* self, PyObject* value, void* closure)
 {
-    if (value == NULL) {
-        PyErr_SetString(PyExc_AttributeError, "Cannot delete the attribute");
+    if (check_setter(self, value) < 0) {
         return -1;
     }
 
@@ -472,12 +479,12 @@ PyGetSetDef Tracer_getsetters[] = {
     {"ignore_frozen", (getter)Tracer_ignore_frozen_getter, (setter)Tracer_ignore_frozen_setter, "ignore_frozen", NULL},
     {"verbose", (getter)Tracer_verbose_getter, (setter)Tracer_verbose_setter, "verbose", NULL},
     {"lib_file_path", (getter)Tracer_lib_file_path_getter, (setter)Tracer_lib_file_path_setter, "lib_file_path", NULL},
-    {"process_name", (getter)Tracer_process_name_getter, (setter)Tracer_process_name_setter, "process_name", NULL},
     {"min_duration", (getter)Tracer_min_duration_getter, (setter)Tracer_min_duration_setter, "min_duration", NULL},
     {"log_func_retval", (getter)Tracer_log_func_retval_getter, (setter)Tracer_log_func_retval_setter, "log_func_retval", NULL},
     {"log_func_args", (getter)Tracer_log_func_args_getter, (setter)Tracer_log_func_args_setter, "log_func_args", NULL},
     {"log_async", (getter)Tracer_log_async_getter, (setter)Tracer_log_async_setter, "log_async", NULL},
     {"trace_self", (getter)Tracer_trace_self_getter, (setter)Tracer_trace_self_setter, "trace_self", NULL},
+    {"log_only", (getter)Tracer_log_only_getter, (setter)Tracer_log_only_setter, "log_only", NULL},
     {"log_func_repr", (getter)Tracer_log_func_repr_getter, (setter)Tracer_log_func_repr_setter, "log_func_repr", NULL},
     {NULL}
 };

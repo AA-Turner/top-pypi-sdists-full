@@ -266,7 +266,7 @@ def github_snapshot(
 def record_github_refs(
     repos: list[str], token: str | None = None, _timeout: float | None = None
 ) -> None:
-    """Record the GitHub snapshot a replay of this trace starts from.
+    """Record the GitHub snapshot a scenario run of this trace starts from.
 
     Reads every branch and tag head and the default branch of each repo, and
     records them on the current trace for the GitHub sandbox. Call it once at
@@ -356,7 +356,7 @@ def stored_reader(state: dict[str, Any]) -> Reader:
                 missed.append(path)
             message = (
                 f"Not Found: the GitHub sandbox store holds no copy of GET {path}, "
-                f'and in mode="{READ_WHOLE_OBJECT}" a replay never reads from GitHub.'
+                f'and in mode="{READ_WHOLE_OBJECT}" a scenario run never reads from GitHub.'
             )
             body = {"message": message, "documentation_url": DOCS_URL, "status": "404"}
             return 404, {"Content-Type": JSON_TYPE}, json.dumps(body).encode()
@@ -473,7 +473,7 @@ def _not_found(treatment: str, message: str = "Not Found") -> dict[str, Any]:
 
 
 def _refused(why: str) -> dict[str, Any]:
-    return _result(403, {"message": f"Refused by the replay sandbox: {why}"}, "refused")
+    return _result(403, {"message": f"Refused by the GitHub sandbox: {why}"}, "refused")
 
 
 def _no_snapshot(repo: str) -> dict[str, Any]:
@@ -1175,7 +1175,7 @@ def _own_compare(req: GitHubRequest, base_sha: str, head_sha: str) -> dict[str, 
         return _result(
             501,
             {
-                "message": "The GitHub sandbox compares the replay's own commits only "
+                "message": "The GitHub sandbox compares the run's own commits only "
                 "against a commit on their first-parent history."
             },
             "replay-writes",
@@ -2388,7 +2388,7 @@ def _write_check_run_update(req: GitHubRequest, check_id: str) -> dict[str, Any]
                     }
                 )
                 return _result(200, check, "replay-writes")
-    return _refused(f"check run {check_id} was not created in this replay")
+    return _refused(f"check run {check_id} was not created in this run")
 
 
 WRITES: tuple[tuple[str, str, Callable[..., dict[str, Any]]], ...] = (
@@ -2676,7 +2676,7 @@ def _fail_refused_write(params: dict[str, Any], answer: dict[str, Any]) -> None:
         GitHubWriteRefusedError(
             f"{method} {params.get('path')} was refused by the GitHub sandbox "
             "instead of being sent to GitHub. Answer it with your own sandbox "
-            "in replay's sandboxes, or mock the function that makes the call."
+            "in run_scenarios()'s sandboxes, or mock the function that makes the call."
         )
     )
 
@@ -2731,7 +2731,7 @@ def github_sandbox(
     when_no_recording: str = FAIL,
     inside_trace_only: bool = False,
 ) -> Sandbox:
-    """The GitHub sandbox: answers GitHub REST calls during replay as of the trace's time.
+    """The GitHub sandbox: answers GitHub REST calls during a scenario run as of the trace's time.
 
     It answers calls to ``api.github.com`` made through ``requests`` (which
     PyGithub and most GitHub clients use). A branch, a tag, ``HEAD`` or no
@@ -2739,12 +2739,12 @@ def github_sandbox(
     branch and tag lists come from the snapshot; a commit named directly is
     served only if it existed at the trace's time. Writes (branches, blobs,
     trees, commits, file updates, pull requests) stay in the sandbox for the
-    rest of the replay item and never reach GitHub. Reads at a fixed commit
+    rest of the scenario run and never reach GitHub. Reads at a fixed commit
     are fetched from GitHub once and kept on disk. It is on by default; pass
     it only to change its mode, snapshot, token, or cache.
 
     Args:
-        start: Builds the starting state for one replay item from a
+        start: Builds the starting state for one scenario run from a
             ``SandboxStartCtx``. Return a snapshot:
             ``{"capturedAt": ..., "repos": [{"repo": "owner/name",
             "defaultBranch": ..., "branches": {name: sha}, "tags":
@@ -2768,25 +2768,25 @@ def github_sandbox(
             commits. A read the saved state has no copy of, such as another
             pull request, a list with other filters, or a file the original
             run never opened, answers 404 Not Found and is listed as
-            ``notRecorded`` in the state on the replay trace. Archives and
+            ``notRecorded`` in the state on the run's trace. Archives and
             code search are never saved, so they answer 404 in this mode.
             Writes stay in the sandbox in both modes. The test mode may
             change or be removed.
-        when_no_recording: What a replay does with a trace that has no
+        when_no_recording: What a scenario run does with a trace that has no
             GitHub recording it can use (no snapshot), such as one from before GitHub
-            recording was turned on. ``"fail"`` (default) fails the replay item
+            recording was turned on. ``"fail"`` (default) fails the scenario run
             on the first call that needs GitHub's original data, even when the
-            replayed code catches the error, and the error names the ways to
-            replay it. ``"empty"`` starts from an empty GitHub instead: code
+            code being run catches the error, and the error names the ways to
+            run the trace. ``"empty"`` starts from an empty GitHub instead: code
             search finds nothing and every other repository read or write gets a
-            404, and the replay goes on. A trace that did record GitHub is
-            replayed from its recording either way, and with ``start`` this has
+            404, and the scenario run goes on. A trace that did record GitHub is
+            run from its recording either way, and with ``start`` this has
             no effect.
         inside_trace_only: ``True`` answers only the calls your traced
             function makes before it returns. A call made outside it, such as
             one in a background task that runs after the response, goes to the
             real service, and what it writes there stays. ``False`` (default)
-            answers every call during a replay.
+            answers every call during a scenario run.
 
     Raises:
         ValueError: When ``mode`` or ``when_no_recording`` is not one the

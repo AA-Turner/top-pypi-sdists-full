@@ -8,14 +8,14 @@ and `with` on an async client raises `TypeError`.
 from __future__ import annotations
 
 # Python internals
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Mapping
 
 # Other libraries
 from packaging.version import InvalidVersion, Version
 
 # Current package
-from dlthub_sdk._glue.enums import EntityKind
+from dlthub_sdk._glue.enums import EntityKind, TriggerStatus
 from dlthub_sdk.version import PKG_NAME, __version__
 
 #: Response header that carries the lowest client version that the runtime supports.
@@ -86,6 +86,9 @@ class DlthubError(Exception):
         client_update: Set when the failing response advertised a minimum
             client version newer than the installed one. This is a likely cause
             of the failure.
+        trigger_status: What became of a request to run a job, when the runtime
+            declined to start the job run. ``code`` groups several of them, so
+            this says which one.
     """
 
     def __init__(
@@ -96,6 +99,7 @@ class DlthubError(Exception):
         status: int | None = None,
         fields: tuple[FieldError, ...] = (),
         client_update: ClientUpdate | None = None,
+        trigger_status: TriggerStatus | None = None,
     ) -> None:
         super().__init__(message)
         self.message = message
@@ -103,6 +107,7 @@ class DlthubError(Exception):
         self.status = status
         self.fields = fields
         self.client_update = client_update
+        self.trigger_status = trigger_status
 
     def __str__(self) -> str:
         if self.code:

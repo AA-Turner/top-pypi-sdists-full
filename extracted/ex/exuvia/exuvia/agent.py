@@ -24,7 +24,7 @@ from importlib import metadata
 from pathlib import Path
 from typing import Any, AsyncIterator, NamedTuple
 
-from . import asked, auth, datafiles, docs, feedback, folders, shown, timeline
+from . import asked, auth, datafiles, docs, feedback, folders, shown, tables, timeline
 from .agent_mcp import McpServers, Toolbox
 from .agent_mcp import enabled as mcp_enabled
 from .llm import DYNAMIC_SYSTEM_SPLIT, AnthropicProvider, OpenAICompatProvider, Provider, resolve_provider
@@ -39,8 +39,10 @@ from .project import (
     NODE_NAME, NODE_SUFFIXES, README, VIEW_ACTIONS, VIEW_DIR, _hash, asset_note, coerce_param, doc_path, doc_summary, is_asset,
 )
 from .report import log_tail, node_report
-from .shown import SHOW_NOTE, SHOW_TOOL
+from .shown import SHOW_FIGURE_TOOL, SHOW_NOTE, SHOW_TOOL
 from .locks import LOCKED_TOOLS
+from .sharing import at_least
+from .table_grants import agent_refusal
 from .workspace import VIEW_STEP_ACTIONS, Workspace, acting_as, check_view_steps
 
 MAX_TURNS = 30
@@ -449,6 +451,7 @@ TOOL_SPECS: list[dict[str, Any]] = [
                 "title": {"type": "string"},
                 "description": {"type": "string"},
                 "reads": {"type": "array", "items": {"type": "string"}, "description": "node names"},
+                "edits": {"type": "array", "items": {"type": "string"}, "description": "editable tables whose rows people change in the view (`useEditable`, `<EditableTable>`)"},
                 "docs": {"type": "array", "items": {"type": "string"}, "description": "doc names readable via useDoc"},
                 "actions": {
                     "type": "array",
@@ -642,6 +645,66 @@ TOOL_SPECS: list[dict[str, Any]] = [
                 "params": {"type": "object"},
                 "force": {"type": "boolean"},
             },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "read_rows",
+        "read_only": True,
+        "editor_only": True,
+        "handler": "_tool_read_rows",
+        "description": (
+            "Rows of an editable table as saved, beside those of its `rows_from` node, with each row's `revision` (which `edit_rows` "
+            "takes), its columns and choices, whether agents may change it (`agents`) and whether the last save is applied. "
+            "`history: true`: its saves instead, newest first, each with who made it and its rows before and after."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string"},
+                "show": {"type": "string", "enum": ["all", "missing", "entered", "unmatched"],
+                         "description": "missing: nothing entered yet; unmatched: not in the `rows_from` node"},
+                "find": {"type": "string", "description": "rows with these words"},
+                "offset": {"type": "integer", "minimum": 0},
+                "limit": {"type": "integer", "description": "default 100, at most 500"},
+                "history": {"type": "boolean"},
+                "before": {"type": "integer", "description": "with history: saves before this revision"},
+            },
+            "required": ["name"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "edit_rows",
+        "read_only": False,
+        "handler": "_tool_edit_rows",
+        "description": (
+            "Change rows of an editable table that is open to agents (`agents=True` in its code). `edits`, saved all or none, up to "
+            "2,000: `{key: {column: value}, revision, set: {column: value}, unset: [column], delete: true}`, with the `revision` "
+            "read_rows gave (leave it out for a new row); `unset` clears a value, `delete` the whole row. Or `undo`: the revision of "
+            "a save to take back. Saved rows are applied a few seconds later; `apply: true` does so now and waits, and is what a "
+            "table with `apply=\"manual\"` needs (`state.updating`: what reads it still runs; `behind`: some of that failed). Refused if somebody changed a row since."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string"},
+                "edits": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "key": {"type": "object"}, "revision": {"type": "integer"}, "set": {"type": "object"},
+                            "unset": {"type": "array", "items": {"type": "string"}}, "delete": {"type": "boolean"},
+                        },
+                        "required": ["key"],
+                    },
+                },
+                "undo": {"type": "integer"},
+                "apply": {"type": "boolean"},
+                "request_id": {"type": "string", "description": "8 to 100 characters: sent again with the same edits, nothing is saved twice"},
+            },
+            "required": ["name"],
             "additionalProperties": False,
         },
     },
@@ -1072,6 +1135,29 @@ TOOLS: list[dict[str, Any]] = [{k: t[k] for k in ("name", "description", "input_
 READ_TOOLS = frozenset(t["name"] for t in TOOL_SPECS if t["read_only"])
 # Read-only tools a project viewer may call (excludes editor-only reads like list_resources).
 VIEWER_TOOLS = frozenset(t["name"] for t in TOOL_SPECS if t["read_only"] and not t.get("editor_only"))
+# In the built-in chat, with what only the chat has: reading the guide, drawing in an answer, asking back.
+VIEWER_CHAT_TOOLS = VIEWER_TOOLS | {"guide", "show", "ask"}
+VIEWER_NOTE = (
+    "\n\n## The user can only view this project\n"
+    "They are not an editor of it, so in this conversation you have only the tools that read: you cannot run a node, "
+    "or change code, views, documents, parameters, packages or settings, whatever these instructions say elsewhere. "
+    "Answer from what is there: query outputs, read code and runs, explain. When they ask for a change or a run, "
+    "say that it takes an editor and describe what to change or run; they can ask the project's owner for edit access."
+)
+# In a chat that is part of a view (`useAgent`, ui/src/views/sdk.ts): these and no others, for an editor too. The
+# view's code writes the messages and reads the answers, so it must not get to change the project through whoever looks at it.
+VIEW_CHAT_TOOLS = VIEWER_TOOLS | {"guide", "show"}
+VIEW_CHAT_NOTE = (
+    "\n\n## You are answering inside a view\n"
+    "The user writes in a chat that is part of view {view} itself, which its author made as an app of its own, not in the "
+    "workbench. You have only the tools that read here, whoever the user is: you cannot run a node, or change code, views, "
+    "documents, parameters, packages or settings, whatever these instructions say elsewhere. Answer from what is there: "
+    "query outputs, read code and runs, explain. `show` draws a chart or a table in your answer, not a view. There is no "
+    "`ask`: write a question as text. When they ask for a change or a run, say that it can't be done from here: an editor "
+    "of the project does it in exuvia. They may know nothing of exuvia: talk to them (\"you\", never \"the user\") about "
+    "their data, and not of nodes, code, SQL or tools, unless they ask how a figure is made. Look things up without saying "
+    "that you will, then answer once, short: the finding first."
+)
 GUIDE_TOOL: dict[str, Any] = {
     "name": "guide",
     "description": "The parts of your instructions kept out of them until needed: a `topic`, with its conventions and tools, "
@@ -1111,6 +1197,45 @@ RUNNING_LOG_LINES = 20
 RUN_TEXT_MAX = 20000  # characters of a read_run answer
 RUN_SOURCE_MAX = 8000
 ANSWER_MAX = 12000  # characters of a run_node or query_data answer
+
+
+def _table_row(r: dict[str, Any]) -> dict[str, Any]:
+    """A row of an editable table (tables.page) as read_rows gives it."""
+    out: dict[str, Any] = {"key": r["key"]}
+    if r["source"] is not None:
+        out["source"] = r["source"]
+    if row := r["row"]:
+        by = row["updated_by"] or ("" if row["by_agent"] else None)
+        out |= {"values": {k: v for k, v in row["values"].items() if k not in r["key"]}, "revision": row["revision"]}
+        if by is not None:
+            out["by"] = f"an agent{f' of {by}' if by else ''}" if row["by_agent"] else by
+        if row["problems"]:
+            out["problems"] = row["problems"]
+    return out
+
+
+def _edits_problem(edits: list[dict[str, Any]]) -> str | None:
+    """What is wrong with the shape of edit_rows' ``edits``; the table itself checks the values."""
+    kinds = {"key": (dict, "an object"), "set": (dict, "an object"), "unset": (list, "a list of columns"),
+             "delete": (bool, "true or false"), "revision": (int, "a whole number")}
+    for i, e in enumerate(edits):
+        if extra := sorted(set(e) - set(kinds)):
+            return f"`edits`[{i}] has unexpected {', '.join(extra)}: values go in `set`"
+        if "key" not in e:
+            return f"`edits`[{i}] needs `key`"
+        for field, (kind, word) in kinds.items():
+            v = e.get(field)
+            if v is not None and (not isinstance(v, kind) or (kind is int and (isinstance(v, bool) or v < 0))):
+                return f"`edits`[{i}].{field} is {word}"
+        if any(not isinstance(c, str) for c in e.get("unset") or []):
+            return f"`edits`[{i}].unset is a list of columns"
+        if e.get("delete") and (e.get("set") or e.get("unset")):
+            return f"`edits`[{i}] both deletes the row and changes it"
+    return None
+
+
+def _request_problem(request_id: str | None) -> str | None:
+    return None if request_id is None or 8 <= len(request_id) <= 100 else "`request_id` is 8 to 100 characters"
 
 
 def _leading_rows(rows: list[dict[str, Any]], budget: int) -> list[dict[str, Any]]:
@@ -1566,6 +1691,28 @@ class Agent:
         read and the ones that run."""
         return self.ws.lock is None or name in READ_TOOLS or name in LOCKED_TOOLS
 
+    def _views_only(self) -> bool:
+        """Whether whoever this turn is for only views the project: the owner
+        lets viewers chat (sharing.VIEWER_OPTIONS), and the agent then reads
+        and changes nothing."""
+        return self.ws.caller_role is not None and not at_least(self.ws.caller_role(), "editor")
+
+    def refused(self, name: str, in_view: bool = False) -> str | None:
+        """Why tool ``name`` may not run for whoever this turn is for, or
+        None. Asked before every call of a turn, not once: their access may
+        change while it goes on. ``in_view``: the turn was asked in a view's
+        own chat, which only reads, for an editor too."""
+        if in_view and name not in VIEW_CHAT_TOOLS:
+            return "PERMISSION: a chat inside a view only reads: this can't be done from here, by anyone"
+        if self.ws.caller_role is None:
+            return None
+        role = self.ws.caller_role()
+        if role is None:
+            return "PERMISSION: the user has no access to this project any more"
+        if at_least(role, "editor") or name in VIEWER_CHAT_TOOLS:
+            return None
+        return "PERMISSION: the user can view this project but not change it or run its nodes from this chat; they can ask its owner for edit access"
+
     def tools(self) -> list[dict[str, Any]]:
         """The tools a model and an MCP client are offered here: those it
         may call (may_call) that no setting turns off (switched_off)."""
@@ -1582,18 +1729,23 @@ class Agent:
             skip.add("describe_integration")
         return [t for t in self.tools() if t["name"] not in skip]
 
-    def _offered_tools(self) -> list[dict[str, Any]]:
+    def _offered_tools(self, views_only: bool = False, in_view: bool = False) -> list[dict[str, Any]]:
         """The tool list the model is given: _model_tools, and `show` and
         `ask` (whose blocks only this chat draws), compact
-        (guide.compact_tools) when this agent is."""
+        (guide.compact_tools) when this agent is. ``views_only``: for someone
+        who only views the project, those that read; ``in_view``: for a
+        view's own chat, those that read, and `show` for figures alone."""
+        views_only = views_only or in_view
+        own = [SHOW_FIGURE_TOOL] if in_view else [SHOW_TOOL, asked.ASK_TOOL]
+        offered = [t for t in self._model_tools() if not views_only or t["name"] in VIEWER_TOOLS]
         if not self.compact:
-            return [SHOW_TOOL, asked.ASK_TOOL, *self._model_tools()]
+            return [*own, *offered]
         from . import render
 
         # The tool that answers with pictures stays by name: llm.py clears old results, all but that tool's, by it.
         pictures = (AnthropicProvider.PICTURE_TOOL,) if render.available() else ()
         return compact_tools(
-            [GUIDE_TOOL, SHOW_TOOL, asked.ASK_TOOL, *self._model_tools()], READ_TOOLS.__contains__, ("show", "ask", *pictures)
+            [GUIDE_TOOL, *own, *offered], READ_TOOLS.__contains__, ("show", "ask", *pictures)
         )
 
     async def _dispatch(self, name: str, args: dict[str, Any], origin: str = "agent") -> tuple[bool, str, dict[str, Any]]:
@@ -1908,6 +2060,8 @@ class Agent:
         target = args["name"]
         if target not in ws.graph.nodes:
             return False, f"no node named {target}", {}
+        if ws.graph.nodes[target].editable:
+            return False, f"{target} is an editable table: its rows are entered in the workbench (Data), or with `edit_rows` where its code opens it to agents, and it is published by itself. It is never run.", {"node": target}
         if ws.graph.nodes[target].push:
             return False, (
                 f"{target} is a push node: its output is uploaded from another machine with "
@@ -1945,6 +2099,73 @@ class Agent:
             return True, _fit(_running_report(ws, target, queued), ANSWER_MAX, CUT_HINTS["read_run"]), {"node": target}
         ok, report = await node_report(ws, target, params, task.result())
         return ok, _report_text(report), {"node": target}
+
+    async def _tool_read_rows(self, name: str, args: dict[str, Any], origin: str) -> tuple[bool, str, dict[str, Any]]:
+        ws, table = self.ws, args["name"]
+        extra = {"node": table}
+        try:
+            if args.get("history"):
+                got = await asyncio.to_thread(tables.changes, ws, table, before=args.get("before"))
+                saves = [{**{k: v for k, v in s.items() if k != "saved_at" and v not in (None, False)}, "saved_at": _utc(s["saved_at"])} for s in got["saves"]]
+                return True, _fit({"saves": saves, "more": got["more"]}, ANSWER_MAX, "earlier ones with `before`"), extra
+            page = await asyncio.to_thread(
+                tables.page, ws, table, offset=args.get("offset") or 0, limit=args.get("limit") or 100, find=args.get("find") or "",
+                show=args.get("show") or "all",
+            )
+        except (KeyError, tables.TableError) as e:
+            return False, str(e.args[0]), extra
+        rows = [_table_row(r) for r in page["rows"]]
+        out = {k: page[k] for k in ("key", "columns", "agents", "apply", "counts", "total", "offset")}
+        out["columns"] = [{k: v for k, v in c.items() if v not in (None, False, "")} for c in page["columns"]]
+        out["state"] = {k: v for k, v in page["state"].items() if k in ("status", "revision", "published", "error", "updating", "behind") and v not in (None, False)}
+        if page["source"]:
+            out["rows_from"] = {k: v for k, v in page["source"].items() if k in ("node", "error") and v}
+        if page["problems"]:
+            out["problems"] = page["problems"]
+        shown = _leading_rows(rows, max(ANSWER_MAX - len(json.dumps(out, default=str)), 2000))
+        if out["offset"] + len(shown) < out["total"] and rows:
+            out["next_offset"] = out["offset"] + len(shown)
+        return True, json.dumps({**out, "rows": shown}, default=str, separators=(",", ":")), extra
+
+    async def _tool_edit_rows(self, name: str, args: dict[str, Any], origin: str) -> tuple[bool, str, dict[str, Any]]:
+        """A save by an agent, through the same checks as a person's (tables.save)."""
+        ws, table = self.ws, args["name"]
+        extra = {"node": table}
+        edits, undo, apply = args.get("edits") or [], args.get("undo"), bool(args.get("apply"))
+        if bool(edits) == bool(undo) and not (apply and not edits):
+            return False, "INVALID_INPUT: give `edits`, or `undo`, or `apply: true` alone", extra
+        if problem := _edits_problem(edits) or _request_problem(args.get("request_id")):
+            return False, f"INVALID_INPUT: {problem}", extra
+        request_id = args.get("request_id") or uuid.uuid4().hex
+        try:
+            tables.open_to_agents(table, tables.table(ws, table).editable)
+            if reason := await asyncio.to_thread(agent_refusal, ws, table):
+                raise tables.NotForAgents(reason)
+            out: dict[str, Any] = {}
+            if undo:
+                saved = await asyncio.to_thread(tables.revert, ws, table, undo, request_id=request_id, agent=origin)
+            elif edits:
+                asked = [{"key": e["key"], "base": e.get("revision") or 0, "set": e.get("set") or {}, "unset": e.get("unset") or [],
+                          "delete": bool(e.get("delete"))} for e in edits]
+                saved = await asyncio.to_thread(tables.save, ws, table, asked, request_id=request_id, agent=origin)
+            if undo or edits:
+                ws.tables.saved(table)
+                out = {"revision": saved["revision"], "rows": [{"key": r["key"], "revision": r["row"] and r["row"]["revision"]} for r in saved["rows"]]}
+            if apply:
+                await ws.tables.now(table)
+            state = await asyncio.to_thread(tables.state, ws, table, tables.table(ws, table).editable)
+        except tables.NotForAgents as e:
+            return False, f"PERMISSION: {e}", extra
+        except tables.Conflict as e:
+            now = [{"key": c["key"], "now": c["now"]} for c in e.rows]
+            return False, _fit({"error": f"CONFLICT: {e}. Read them again, and don't write over what somebody else entered unless asked to.",
+                                "conflicts": now}, ANSWER_MAX), extra
+        except tables.InvalidRows as e:
+            return False, _fit({"error": str(e), "errors": e.errors}, ANSWER_MAX), extra
+        except (KeyError, tables.TableError) as e:
+            return False, str(e.args[0]), extra
+        out["state"] = {k: v for k, v in state.items() if k in ("status", "revision", "published", "error", "updating", "behind") and v not in (None, False)}
+        return not (apply and state["status"] == "failed"), _fit(out, ANSWER_MAX), extra
 
     async def _tool_query_data(self, name: str, args: dict[str, Any], origin: str) -> tuple[bool, str, dict[str, Any]]:
         ws = self.ws
@@ -2610,7 +2831,7 @@ class Agent:
             if name == "delete_view":
                 return True, json.dumps(ws.delete_view(view)), {}
             if name == "write_view":
-                keys = ("title", "description", "reads", "docs", "actions", "entry", "runtime", "canvas", "card")
+                keys = ("title", "description", "reads", "edits", "docs", "actions", "entry", "runtime", "canvas", "card")
                 manifest = {k: args[k] for k in keys if k in args}
                 # What only a published view uses stays when the call says nothing of it.
                 now = ws.graph.views.get(view)
@@ -2701,8 +2922,10 @@ class Agent:
 
     # -- loop ----------------------------------------------------------------
     async def chat(
-        self, session_id: str | None, message: str, selected: str | None, view: dict[str, Any] | None = None
+        self, session_id: str | None, message: str, selected: str | None, view: dict[str, Any] | None = None,
+        in_view: str | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
+        """One message and its answer. ``in_view``: the view it was asked in, in a chat of the view's own."""
         assert self.provider is not None
         provider = self.provider
         session_id = session_id or uuid.uuid4().hex[:12]
@@ -2711,14 +2934,16 @@ class Agent:
         starter = self.starter(session_id) or Starter(auth.current_uid(), auth.current_id())
         by, by_user = auth.current_id(), auth.current_uid()
         yield {"type": "session", "session_id": session_id}
-        transcript.append({"type": "user", "text": message, "at": time.time()})
+        transcript.append({"type": "user", "text": message, "at": time.time(), **({"in_view": in_view} if in_view else {})})
         self.active += 1
         toolbox: Toolbox | None = None
         news, failed = asked.untold(transcript), False
         try:
-            toolbox = await self._toolbox()
+            # A viewer's chat has the tools that read this project and no others, their own MCP servers' included.
+            views_only = await asyncio.to_thread(self._views_only)
+            toolbox = None if views_only or in_view else await self._toolbox()
             async for ev in self._loop(
-                provider, history, message, self._on_screen(selected, view, news), toolbox, f"chat:{session_id}"
+                provider, history, message, self._on_screen(selected, view, news), toolbox, f"chat:{session_id}", views_only, in_view
             ):
                 request = ev.get("asked")
                 if request and request["kind"] != "choice":
@@ -2742,7 +2967,8 @@ class Agent:
         yield {"type": "done"}
 
     def start(
-        self, session_id: str | None, message: str, selected: str | None, view: dict[str, Any] | None = None
+        self, session_id: str | None, message: str, selected: str | None, view: dict[str, Any] | None = None,
+        in_view: str | None = None,
     ) -> tuple[str, "asyncio.Queue[dict[str, Any] | None]"]:
         """Run a turn in the background and return a queue of its events
         (``None`` marks the end). The turn keeps going if the caller stops
@@ -2761,7 +2987,7 @@ class Agent:
 
         async def work() -> None:
             try:
-                async for ev in self.chat(session_id, message, selected, view):
+                async for ev in self.chat(session_id, message, selected, view, in_view):
                     publish(ev)
                     queue.put_nowait(ev)
             except asyncio.CancelledError:
@@ -2843,6 +3069,11 @@ class Agent:
         rows = self.ws.store.agent_sessions(started_by_user=user, started_by=name, limit=limit)
         return [{**r, "running": r["id"] in self.running} for r in rows]
 
+    def only_in_view(self, session_id: str, view: str) -> bool:
+        """Whether all of a conversation was asked in ``view``'s own chat. One that went on in the workbench may hold
+        what the person's own MCP servers said, which is not for the view to ask about."""
+        return all(e.get("in_view") == view for e in self._load(session_id)[1] if e.get("type") == "user")
+
     def transcript(self, session_id: str) -> list[dict[str, Any]]:
         """What the UI showed for this conversation, for replay after a reload."""
         return list(self._load(session_id)[1])
@@ -2919,11 +3150,11 @@ class Agent:
             return False, f"INVALID_INPUT: {problem}. {_takes('ask', asked.ASK_TOOL['input_schema'])}", {}
         return asked.choice(args)
 
-    async def _show(self, args: Any) -> tuple[bool, str, dict[str, Any]]:
+    async def _show(self, args: Any, tool: dict[str, Any] = SHOW_TOOL) -> tuple[bool, str, dict[str, Any]]:
         """The ``show`` tool: a chart, a table or a view for the chat to draw (shown.py)."""
-        args = _read_as(SHOW_TOOL["input_schema"], args)
-        if problem := _input_problem(SHOW_TOOL["input_schema"], args):
-            return False, f"INVALID_INPUT: {problem}. {_takes('show', SHOW_TOOL['input_schema'])}", {}
+        args = _read_as(tool["input_schema"], args)
+        if problem := _input_problem(tool["input_schema"], args):
+            return False, f"INVALID_INPUT: {problem}. {_takes('show', tool['input_schema'])}", {}
         return await asyncio.to_thread(shown.make, self.ws, args)
 
     def _system_for_model(self) -> str:
@@ -3082,16 +3313,21 @@ class Agent:
 
     async def _loop(
         self, provider: Provider, history: list[Any], message: str, context: str,
-        toolbox: Toolbox | None = None, reader: str | None = None,
+        toolbox: Toolbox | None = None, reader: str | None = None, views_only: bool = False, in_view: str | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
-        """One turn. ``context``: what is on the person's screen (``_on_screen``), for the model alone."""
+        """One turn. ``context``: what is on the person's screen (``_on_screen``), for the model alone.
+        ``views_only``: the person views the project and does not edit it. ``in_view``: the view whose own chat this is."""
         # The model history as it was before this turn: a turn that fails
         # (#443) is taken back out of it, so the next message does not follow
         # an unanswered one. What the chat shows keeps the message and the error.
         before = list(history)
         provider.add_user(history, message + context)
         system = self._system_for_model()
-        tools = self._offered_tools()
+        if in_view:
+            system += VIEW_CHAT_NOTE.format(view=_as_data(in_view))
+        elif views_only:
+            system += VIEWER_NOTE
+        tools = self._offered_tools(views_only, bool(in_view))
         if toolbox is not None:
             system += toolbox.instructions()
             tools = [*tools, *toolbox.tools]
@@ -3132,6 +3368,7 @@ class Agent:
                     if call.parse_error:
                         problem = f"INVALID_INPUT: {call.parse_error}"
                     yield {"type": "tool", "id": call.id, "name": name, "input": _ui_input(name, args or {})}
+                    problem = problem or await asyncio.to_thread(self.refused, name, bool(in_view))
                     if problem:
                         ok, text, extra = False, problem, {}
                     elif toolbox is not None and call.name in toolbox:
@@ -3141,7 +3378,7 @@ class Agent:
                         ok, text = self.guide(args or {})
                         extra = {}
                     elif name == "show":
-                        ok, text, extra = await self._show(args)
+                        ok, text, extra = await self._show(args, SHOW_FIGURE_TOOL if in_view else SHOW_TOOL)
                     elif name == "ask":
                         ok, text, extra = self._ask(args)
                         question = args["question"] if ok else question

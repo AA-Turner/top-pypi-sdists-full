@@ -142,6 +142,11 @@ from cayu.cli._cloud_kept_changes import (
     raise_acknowledgement_unsupported,
     raise_kept_change_refusal,
 )
+from cayu.cli._cloud_login_files import (
+    context_text,
+    refuse_cloud_login_output,
+    remembering_piped_context,
+)
 from cayu.cli._cloud_notifications import CHANGES as NOTIFICATION_CHANGES
 from cayu.cli._cloud_notifications import (
     add_notifications_parser,
@@ -1091,7 +1096,9 @@ def _run_cloud(arguments: argparse.Namespace) -> int:
     # A command with its own text output (`settings`) prints JSON only with `--json`.
     render = None if getattr(arguments, "json", False) else arguments._cloud_render
     try:
-        result = _execute(arguments)
+        with remembering_piped_context():
+            refuse_cloud_login_output(arguments)
+            result = _execute(arguments)
     except (
         CloudApiError,
         CloudAuthError,
@@ -1659,6 +1666,7 @@ def _configure_parser(parser: argparse.ArgumentParser) -> None:
                 action="store_true",
                 help="Write the verified .tar.gz to --output instead of extracting it.",
             )
+            operation.set_defaults(_cloud_output_is_new=True)
             _add_release_output_argument(operation, render_source)
         if action == "sbom":
             operation.add_argument(
@@ -1668,6 +1676,7 @@ def _configure_parser(parser: argparse.ArgumentParser) -> None:
                 metavar="FILE",
                 help="The new file to write (default RELEASE.cdx.json in this directory).",
             )
+            operation.set_defaults(_cloud_output_is_new=True)
             _add_release_output_argument(operation, render_sbom)
         if action == "logs":
             operation.add_argument("--diagnostic-offset", type=_diagnostic_offset, default=None)
@@ -6701,6 +6710,7 @@ def _service(
             _raise_paused_without_service(exc, arguments, application_id)
             raise
         _service_status(result)
+        from cayu.cli._cloud_database_health import server_warnings
         from cayu.cli._cloud_email_status import email_warnings, with_email_message
         from cayu.cli._cloud_gateway_agent_models import unapproved_model_warnings
         from cayu.cli._cloud_worker_handoff import (
@@ -6739,6 +6749,7 @@ def _service(
                 service=result,
                 suggestion=_suggestion_prefix(arguments),
             ),
+            *server_warnings(client, application_id=application_id, service=result),
         ]
         if warnings:
             return {"operation": "service.status", "result": result, "warnings": warnings}
@@ -8448,7 +8459,7 @@ def _service_failure_message(issues: Sequence[dict[str, Any]], *, status: str) -
 
 def _read_context(path: Path) -> dict[str, Any]:
     try:
-        payload = json.loads(path.read_text())
+        payload = json.loads(context_text(path))
     except (OSError, ValueError, json.JSONDecodeError) as exc:
         raise CloudCommandError("context_invalid", "Could not read Cayu Cloud context.") from exc
     # It signs in with an API-key file or with the saved login `login --api-url` made.

@@ -19,10 +19,16 @@ except ModuleNotFoundError as exc:
         'Cayu\'s Postgres stores require the optional psycopg packages. Install them with `pip install "cayu[postgres]"`.'
     ) from exc
 from cayu._clock import utc_clock
+from cayu._validation import require_nonblank
 from cayu.storage import migrations as schema
 from cayu.storage._postgres_verified_work import (
     _require_quiescent_postgres_mutation_connection,
     _require_quiescent_postgres_mutation_pool,
+)
+from cayu.storage._recall_delivery_entry_schema import (
+    POSTGRES_DELIVERY_REFERENCES,
+    POSTGRES_ERASE_DELIVERY,
+    RECALL_DELIVERY_ENTRY_REVISION,
 )
 from cayu.work_context import (
     AgentRecallCheckpoint,
@@ -32,6 +38,7 @@ from cayu.work_context import (
     AgentRecallDeliveryConflict,
     AgentRecallDeliveryEvidenceKind,
     AgentRecallDeliveryRecord,
+    AgentRecallDeliveryReference,
     AgentRecallDeliveryRelease,
     AgentRecallDeliveryState,
     AgentRecallSubscription,
@@ -59,6 +66,7 @@ from cayu.work_context import (
     _claim_agent_recall_delivery_record,
     _claim_agent_recall_subscription_record,
     _claim_agent_recall_subscription_wake,
+    _delivery_reference,
     _positive_revision,
     _prepare_agent_recall_subscription_evaluation,
     _release_agent_recall_delivery_record,
@@ -127,7 +135,9 @@ async def _lock_agent_work_context_identity_shared(
 class PostgresAgentWorkContextStore(postgres_base._PostgresStoreBase, AgentWorkContextStore):
     """PostgreSQL work-context/checkpoint store with transaction-fenced CAS."""
 
-    _min_required_revision = 73
+    _supports_read_only = True
+
+    _min_required_revision = RECALL_DELIVERY_ENTRY_REVISION
 
     def __init__(
         self,
@@ -137,6 +147,7 @@ class PostgresAgentWorkContextStore(postgres_base._PostgresStoreBase, AgentWorkC
         min_size: int = 1,
         max_size: int = 8,
         schema_mode: schema.SchemaMode = schema.SchemaMode.VALIDATE,
+        read_only: bool = False,
         clock: Callable[[], datetime] | None = None,
     ) -> None:
         if pool is not None:
@@ -152,6 +163,7 @@ class PostgresAgentWorkContextStore(postgres_base._PostgresStoreBase, AgentWorkC
             min_size=min_size,
             max_size=max_size,
             schema_mode=schema_mode,
+            read_only=read_only,
         )
         self._postgres_mutation_allowed_configure = (
             None if pool is not None else postgres_base._configure_store_connection
@@ -172,12 +184,15 @@ class PostgresAgentWorkContextStore(postgres_base._PostgresStoreBase, AgentWorkC
 
     @asynccontextmanager
     async def _mutation_cursor(self) -> AsyncIterator[Any]:
-        async with PostgresTimingScope(self._pool.connection(), raw=True) as conn:
+        async with PostgresTimingScope(self._checkout_connection(), raw=True) as conn:
             _require_quiescent_postgres_mutation_connection(
                 conn,
                 boundary_name="work-context",
             )
             async with timed_postgres_connection(conn).cursor() as cur:
+                if self._read_only:
+                    # As ``_connection`` does, so that the database refuses the write.
+                    await cur.execute("SET TRANSACTION READ ONLY")
                 yield cur
 
     async def publish_work_context(
@@ -292,7 +307,7 @@ class PostgresAgentWorkContextStore(postgres_base._PostgresStoreBase, AgentWorkC
         if revision is not None:
             _positive_revision(revision, "revision")
         await self._ensure_ready()
-        async with PostgresTimingScope(self._pool.connection()) as conn, conn.cursor() as cur:
+        async with self._connection() as conn, conn.cursor() as cur:
             context = await self._load_context(cur, task_id, revision=revision)
             return None if context is None else copy_agent_work_context(context)
 
@@ -302,7 +317,7 @@ class PostgresAgentWorkContextStore(postgres_base._PostgresStoreBase, AgentWorkC
     ) -> AgentWorkContextPublicationReceipt | None:
         operation_id = _bounded_identity(operation_id, "operation_id")
         await self._ensure_ready()
-        async with PostgresTimingScope(self._pool.connection()) as conn, conn.cursor() as cur:
+        async with self._connection() as conn, conn.cursor() as cur:
             receipt = await self._load_publication(cur, operation_id)
             return None if receipt is None else copy_agent_work_context_publication_receipt(receipt)
 
@@ -368,7 +383,7 @@ class PostgresAgentWorkContextStore(postgres_base._PostgresStoreBase, AgentWorkC
         if revision is not None:
             _positive_revision(revision, "revision")
         await self._ensure_ready()
-        async with PostgresTimingScope(self._pool.connection()) as conn, conn.cursor() as cur:
+        async with self._connection() as conn, conn.cursor() as cur:
             checkpoint = await self._load_checkpoint(cur, key, revision=revision)
             return None if checkpoint is None else copy_agent_recall_checkpoint(checkpoint)
 
@@ -473,7 +488,7 @@ class PostgresAgentWorkContextStore(postgres_base._PostgresStoreBase, AgentWorkC
     ) -> AgentRecallDeliveryRecord | None:
         delivery_id = _bounded_identity(delivery_id, "delivery_id")
         await self._ensure_ready()
-        async with PostgresTimingScope(self._pool.connection()) as conn, conn.cursor() as cur:
+        async with self._connection() as conn, conn.cursor() as cur:
             record = await self._load_delivery(cur, delivery_id)
             return None if record is None else copy_agent_recall_delivery_record(record)
 
@@ -505,8 +520,9 @@ class PostgresAgentWorkContextStore(postgres_base._PostgresStoreBase, AgentWorkC
                 if str(replay[2]) != request_sha256:
                     raise AgentRecallDeliveryConflict("claim_id_reused")
                 record = await self._load_delivery(cur, str(replay[0]))
-                if record is None:  # pragma: no cover - protected by foreign key
-                    raise RuntimeError("Postgres recall-delivery claim lost its delivery.")
+                if record is None:
+                    # Erased after its claim was read, just now.
+                    raise AgentRecallDeliveryConflict("unknown_delivery")
                 _require_replayable_delivery_claim_attempt(
                     record,
                     claim_id=claim_id,
@@ -723,6 +739,51 @@ class PostgresAgentWorkContextStore(postgres_base._PostgresStoreBase, AgentWorkC
                 await self._update_delivery_state(cur, current, acknowledged)
             return copy_agent_recall_delivery_record(acknowledged)
 
+    async def read_recall_deliveries_with_entry(
+        self,
+        entry_id: str,
+    ) -> list[AgentRecallDeliveryReference]:
+        entry_id = require_nonblank(entry_id, "entry_id")
+        await self._ensure_ready()
+        async with self._connection() as conn, conn.cursor() as cur:
+            return await self._recall_deliveries_with_entry(cur, entry_id)
+
+    @staticmethod
+    async def _recall_deliveries_with_entry(
+        cur: Any, entry_id: str
+    ) -> list[AgentRecallDeliveryReference]:
+        await cur.execute(POSTGRES_DELIVERY_REFERENCES, (pg_support._dumps([entry_id]),))
+        return [_delivery_reference(row, row[7]) for row in await cur.fetchall()]
+
+    async def erase_recall_deliveries_with_entry(
+        self,
+        entry_id: str,
+    ) -> list[AgentRecallDeliveryReference]:
+        entry_id = require_nonblank(entry_id, "entry_id")
+        await self._ensure_ready()
+        async with self._mutation_cursor() as cur:
+            ids = [
+                one.delivery_id for one in await self._recall_deliveries_with_entry(cur, entry_id)
+            ]
+            # Wait for a worker that is changing one, or for another erasure of it, always in
+            # the same order, so that what is reported below is what this one erased.
+            for table in (
+                "cayu_agent_recall_subscription_wake_states",
+                "cayu_agent_recall_delivery_states",
+            ):
+                await cur.execute(
+                    f"SELECT 1 FROM {table} WHERE delivery_id = ANY(%s) "
+                    "ORDER BY delivery_id FOR UPDATE",
+                    (ids,),
+                )
+            # Read again: the state may have moved, or another erasure may have taken some.
+            erased = await self._recall_deliveries_with_entry(cur, entry_id)
+            erased = [one for one in erased if one.delivery_id in set(ids)]
+            for one in erased:
+                for sql in POSTGRES_ERASE_DELIVERY:
+                    await cur.execute(sql, (one.delivery_id,))
+            return erased
+
     async def publish_recall_subscription(
         self,
         subscription: AgentRecallSubscription,
@@ -882,7 +943,7 @@ class PostgresAgentWorkContextStore(postgres_base._PostgresStoreBase, AgentWorkC
         if revision is not None:
             _positive_revision(revision, "revision")
         await self._ensure_ready()
-        async with PostgresTimingScope(self._pool.connection()) as conn, conn.cursor() as cur:
+        async with self._connection() as conn, conn.cursor() as cur:
             subscription = await self._load_subscription(
                 cur,
                 subscription_id,
@@ -1280,7 +1341,7 @@ class PostgresAgentWorkContextStore(postgres_base._PostgresStoreBase, AgentWorkC
     ) -> AgentRecallSubscriptionEvaluation | None:
         evaluation_id = _bounded_identity(evaluation_id, "evaluation_id")
         await self._ensure_ready()
-        async with PostgresTimingScope(self._pool.connection()) as conn, conn.cursor() as cur:
+        async with self._connection() as conn, conn.cursor() as cur:
             evaluation = await self._load_subscription_evaluation(cur, evaluation_id)
             return (
                 None
@@ -1316,8 +1377,9 @@ class PostgresAgentWorkContextStore(postgres_base._PostgresStoreBase, AgentWorkC
                 if str(replay[2]) != request_sha256:
                     raise AgentRecallSubscriptionConflict("wake_claim_id_reused")
                 wake = await self._load_subscription_wake(cur, str(replay[0]))
-                if wake is None:  # pragma: no cover - foreign key invariant
-                    raise RuntimeError("Postgres subscription-wake claim lost its state.")
+                if wake is None:
+                    # Erased with its delivery after its claim was read, just now.
+                    raise AgentRecallSubscriptionConflict("unknown_wake")
                 _require_replayable_subscription_wake_claim(
                     wake,
                     claim_id=claim_id,
@@ -1403,7 +1465,7 @@ class PostgresAgentWorkContextStore(postgres_base._PostgresStoreBase, AgentWorkC
     ) -> AgentRecallSubscriptionWake | None:
         wake_id = _bounded_identity(wake_id, "wake_id")
         await self._ensure_ready()
-        async with PostgresTimingScope(self._pool.connection()) as conn, conn.cursor() as cur:
+        async with self._connection() as conn, conn.cursor() as cur:
             wake = await self._load_subscription_wake(cur, wake_id)
             return None if wake is None else copy_agent_recall_subscription_wake(wake)
 

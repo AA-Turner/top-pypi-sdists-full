@@ -218,7 +218,7 @@ def test_empty_interchange_w_una():
             Segment("UNZ", "0", "42"),
         ]
     )
-    assert str(i) == ("UNA:+,? '" "UNB+UNOC:1+1234+3333+200102:2212+42'UNZ+0+42'")
+    assert str(i) == ("UNA:+,? 'UNB+UNOC:1+1234+3333+200102:2212+42'UNZ+0+42'")
 
 
 def test_interchange_messages(interchange, message):
@@ -252,10 +252,19 @@ def test_interchange_from_str_multi_messages():
 def test_faulty_interchange__UNH_not_closed():
     """creates a message with an opening UNH message, without closing UNT"""
     i = Interchange.from_str(
-        "UNB+UNOC:1+1234+3333+200102:2212+42'" "UNH+42z42+PAORES:93:1:IA'" "UNZ+2+42'"
+        "UNB+UNOC:1+1234+3333+200102:2212+42'UNH+42z42+PAORES:93:1:IA'UNZ+2+42'"
     )
 
     with pytest.raises(EDISyntaxError):
+        list(i.get_messages())
+
+
+def test_faulty_interchange__no_message():
+    """segments without any enclosing UNH/UNT must not be reported as an
+    unclosed UNH"""
+    i = Interchange.from_str("UNB+UNOC:1+1234+3333+200102:2212+42'BGM+220+1'UNZ+1+42'")
+
+    with pytest.raises(EDISyntaxError, match="No message found"):
         list(i.get_messages())
 
 
@@ -275,7 +284,7 @@ def test_faulty_interchange__nested_UNH_not_closed():
 def test_faulty_interchange__UNT_without_UNH():
     """creates a message with an cloding UNT, without UNH"""
     i = Interchange.from_str(
-        "UNB+UNOC:1+1234+3333+200102:2212+42'" "UNT+2+42z42'" "UNZ+2+42'"
+        "UNB+UNOC:1+1234+3333+200102:2212+42'UNT+2+42z42'UNZ+2+42'"
     )
 
     with pytest.raises(EDISyntaxError):
@@ -314,7 +323,8 @@ def test_interchange_with_unbundled_directory_emits_warning_not_error():
         "UNA:+.? '"
         "UNB+UNOC:1+1234+3333+200102:2212+42'"
         "UNH+1+ORDERS:D:96A:UN'"
-        "UNT+2+1'"
+        "BGM+220+1'"
+        "UNT+3+1'"
         "UNZ+1+42'"
     )
     with pytest.warns(MissingImplementationWarning):
@@ -341,3 +351,15 @@ def test_interchange_with_extra_header_elements():
         "",
         "TL",
     )
+
+
+def test_interchange_v4_serializes_8_digit_date():
+    i = Interchange(
+        sender="1234",
+        recipient="3333",
+        timestamp=datetime.datetime(2020, 1, 2, 22, 12),
+        control_reference="42",
+        syntax_identifier=("UNOC", 4),
+    )
+    assert str(i) == "UNB+UNOC:4+1234+3333+20200102:2212+42'UNZ+0+42'"
+    assert Interchange.from_str(str(i)).timestamp == i.timestamp

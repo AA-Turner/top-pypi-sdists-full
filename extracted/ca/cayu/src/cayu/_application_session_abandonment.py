@@ -2,20 +2,27 @@
 
 ``recover_abandoned_sessions`` and ``reconcile_orphaned_sessions`` sweep sessions a
 dead process left behind; ``abandon_session`` and ``close_session`` end one session.
-All of them go through ``SessionAbandonment``.
+Those go through ``SessionAbandonment``. ``discard_session_sandbox`` lets a session go on
+or end without the files of a sandbox that can't give them back.
 """
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from cayu.runtime.application_lifecycle import _admitted_entrance
+from cayu._application_fork_workspaces import discard_unused_fork_branches
+from cayu.approvals.actors import ResolutionActor, resolution_actor_payload
+from cayu.runtime import _sandbox_discard
+from cayu.runtime.application_lifecycle import _admitted_entrance, _tracked_entrance
 from cayu.sessions.execution import execution_owned_by
-from cayu.sessions.recovery import IncompleteSessionRecoveryAction
+from cayu.sessions.records import SessionStatusConflict
+from cayu.sessions.recovery import (
+    IncompleteSessionRecoveryAction,
+    IncompleteSessionRecoveryRequest,
+)
 
 if TYPE_CHECKING:
     from cayu.applications import CayuApp
-    from cayu.approvals.actors import ResolutionActor
     from cayu.sessions.records import Session
     from cayu.sessions.recovery import IncompleteSessionRecoveryResult
 
@@ -91,6 +98,13 @@ class SessionAbandonmentEntrances:
         foreground-child obligations are interrupted without consuming their work,
         even when their environment is unavailable.
 
+        The same abandonment ends a lost run whose execution profile changed and
+        stored at least one changed component as opaque (process-local, without a
+        declared ``execution_profile_identity``): no later process can match it,
+        and its registered environment binding is released. A lost run whose
+        changed components all had declared or structural identities stays
+        ``running``, so the previous code can still continue it.
+
         An attested lost execution qualifies immediately, without the inactivity
         window, including registered environments and runs without attached tasks.
         Native invocation admission still protects a later successor; recovery
@@ -98,16 +112,20 @@ class SessionAbandonmentEntrances:
         remain unknown. A live owner, unfinished attached task or unattested
         fresh run stays alone. Expired attached task owners are recovered by the
         task worker's separate handoff recovery.
-        Missing terminal evidence of an already committed abandonment is finished
-        immediately. Interrupted sessions from the last seven days with a validated
-        pending interruption marker are also repaired without the window; native
-        admission still protects a live publisher. Fully published pauses are not
-        selected by this repair. It
-        also finishes every completed, failed or paused turn whose process stopped
-        before it published its terminal events or released its session, as
-        :meth:`recover_abandoned_sessions` does. The server runs this on a schedule (``ServerLifecycleConfig``); call it yourself
-        when you run Cayu without the server. Results list only the sessions it
-        acted on.
+        Missing terminal evidence and pending environment cleanup of an already
+        committed abandonment are finished immediately: of any age on stores
+        that keep failure-look marks (Memory, SQLite, PostgreSQL), and within
+        the last seven days on custom stores without failure-look marks.
+        Non-decision interrupted repairs (validated pending interruption
+        markers, unfinished sandbox discards, unwithdrawn held calls, and
+        unsaved bindings from a lost recovery) stay limited to the last seven
+        days without the inactivity window; native admission still protects a
+        live publisher. Fully published pauses are not selected by this repair.
+        Unsettled committed terminal decisions on completed, failed, or paused
+        turns are finished regardless of age, as
+        :meth:`recover_abandoned_sessions` does. The server runs this on a
+        schedule (``ServerLifecycleConfig``); call it yourself when you run
+        Cayu without the server. Results list only the sessions it acted on.
         """
 
         return tuple(
@@ -198,6 +216,105 @@ class SessionAbandonmentEntrances:
         await _discard_ended_fork_workspace(self, result)
         return await self._project_incomplete_recovery_result_for_public_api(result)
 
+    @_tracked_entrance
+    async def free_session_workspace(self: CayuApp, session_id: str, *, reason: str) -> int:
+        """Free the workspace that a lost worker of a session had for itself.
+
+        For ``NativeBinding(exclusive_writes=True)``. It frees itself once Cayu can tell that
+        every command of the worker has stopped. That can't be told after a restart of the
+        container or the machine, from another host, or if a command's supervisor was killed.
+        **Make sure first that nothing of the session still runs:** Cayu can't check it, and
+        another session may write to the workspace right after this.
+
+        Returns how many claims were freed. The application's log keeps the reason. Raises
+        ``SessionStatusConflict`` if there is none, or while the session runs in a live process.
+        """
+
+        if type(reason) is not str or not reason.strip():
+            raise ValueError("A reason is required to free a session's workspace.")
+        internal_id = await self._resolve_public_session_id(session_id)
+        try:
+            return await self._environment_lifecycle.workspace_claims.free_writes(
+                internal_id, reason=reason
+            )
+        except KeyError:
+            raise KeyError(f"Session not found: {session_id}") from None
+
+    @_admitted_entrance
+    @execution_owned_by("recovery")
+    async def discard_session_sandbox(
+        self: CayuApp,
+        session_id: str,
+        *,
+        reason: str,
+        discarded_by: ResolutionActor | None = None,
+        recover_first: bool = False,
+    ) -> IncompleteSessionRecoveryResult:
+        """Give up the files that a session's sandbox still owes, and remove the sandbox.
+
+        For a session that can't go on or end because its workspace was never copied back
+        and never will be, for example because its container is gone. **The files are lost,
+        also when the sandbox could still have given them back.** With ``recover_first`` they
+        are given up only if another try to copy them back fails; if it succeeds, the result
+        is that recovery's. This never happens by itself or after a time.
+
+        It also removes the sandbox that a lost worker left behind a failed session. If
+        recovery finds nothing by which it could copy that sandbox's files back,
+        ``recover_first`` leaves it alone, and the result says so.
+
+        The result has the action ``discarded_sandbox`` and its message says what became of
+        the sandbox: removed, already gone, or, if its provider didn't confirm that, its
+        name, for a person to check. The history keeps who asked and why. An interrupted
+        session can then be resumed with a new sandbox, or closed.
+
+        Raises ``SessionStatusConflict`` if there is nothing to discard. While a live worker
+        or recovery holds the session nothing is discarded, and the result says so. A worker
+        that still tries to copy the files back holds it too; ``recover_first`` takes the
+        session over from that worker, but never a session that is still running.
+        """
+
+        if type(reason) is not str or not reason.strip():
+            raise ValueError("A reason is required to discard a session's sandbox.")
+        if discarded_by is not None and type(discarded_by) is not ResolutionActor:
+            raise TypeError("discarded_by must be a ResolutionActor.")
+        internal_id = await self._resolve_public_session_id(session_id)
+
+        async def load() -> tuple[Session, _sandbox_discard.OwedFiles]:
+            session = await self._runtime_session_store.load(internal_id)
+            if session is None:
+                raise KeyError(f"Session not found: {session_id}")
+            return session, await _sandbox_discard.require_something_to_discard(
+                self._environment_lifecycle, session
+            )
+
+        session, owed = await load()
+        if recover_first:
+            settled = await _sandbox_discard.settled_by_recovery(
+                self._session_recovery, self._environment_lifecycle, session
+            )
+            if settled is not None:
+                return await self._project_incomplete_recovery_result_for_public_api(settled)
+            session, still_owed = await load()
+            if not owed.still(still_owed):
+                raise SessionStatusConflict("The session went on, so nothing was given up.")
+        discard = _sandbox_discard.SandboxDiscard(
+            session_id=session.id,
+            session_instance_id=session.instance_id,
+            reason=reason,
+            resolved_by=resolution_actor_payload(discarded_by),
+        )
+        with _sandbox_discard.only_this_run(session), _sandbox_discard.discarding(discard):
+            result = await self._session_recovery.recover_incomplete_session(
+                IncompleteSessionRecoveryRequest(
+                    session_id=session.id, inactive_for_seconds=0, reason="sandbox_discarded"
+                )
+            )
+        return await self._project_incomplete_recovery_result_for_public_api(
+            _sandbox_discard.with_way_on(
+                result, await self._runtime_session_store.load_checkpoint(session.id)
+            )
+        )
+
 
 _ENDED_ACTIONS = frozenset(
     {
@@ -214,4 +331,4 @@ async def _discard_ended_fork_workspace(
     """A fork that will never continue gives its isolated workspace branch back."""
 
     if _ENDED_ACTIONS.intersection(result.actions):
-        await app._session_fork.fork_workspaces.discard(result.session_id)
+        await discard_unused_fork_branches(app)

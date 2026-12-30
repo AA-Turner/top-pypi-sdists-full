@@ -10,6 +10,8 @@ import dinkster_inference.model_management
 import dinkster_inference.patcher_extension
 import dinkster_inference.utils
 import dinkster_inference.conds
+from dinkster_inference import sampling_seed
+import dinkster_inference.regional_conditioning
 if TYPE_CHECKING:
     from dinkster_inference.model_base import BaseModel
     from dinkster_inference.model_patcher import ModelPatcher
@@ -558,6 +560,7 @@ class IndexListContextHandler(ContextHandlerABC):
                         resized_actual_cond[key] = cond_item
                 finally:
                     del cond_item  # just in case to prevent VRAM issues
+            dinkster_inference.regional_conditioning.window_masks(resized_actual_cond, window, device)
             resized_cond.append(resized_actual_cond)
         return resized_cond
 
@@ -695,7 +698,7 @@ class IndexListContextHandler(ContextHandlerABC):
 
         for wi, window in enumerate(windows):
             if extra_args.get("seed") is not None:
-                warm_args["seed"] = extra_args["seed"] + wi  # stochastic samplers draw fresh noise per window
+                warm_args["seed"] = sampling_seed.offset_seed(extra_args["seed"], wi)
             mod_windows = [window.get_window_for_modality(m) for m in range(len(dims))]
             sub_noise, sub_shapes = pack([w.get_tensor(p) for w, p in zip(mod_windows, noise_parts)])
             sub_latent, _ = pack([w.get_tensor(p) for w, p in zip(mod_windows, clean)])

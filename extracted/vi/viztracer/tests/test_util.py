@@ -16,11 +16,6 @@ def target_child():
 
 
 class TestUtil(BaseTmpl):
-    def test_size_fmt(self):
-        size_fmt = viztracer.util.size_fmt
-        self.assertEqual(size_fmt(1024), "1.0KiB")
-        self.assertEqual(size_fmt(1024**5), "1024.0TiB")
-
     def test_compare_version(self):
         compare_version = viztracer.util.compare_version
         self.assertEqual(compare_version("0.10.1", "0.10.0"), 1)
@@ -38,6 +33,7 @@ class TestUtil(BaseTmpl):
         self.assertAlmostEqual(time_str_to_us("600ns"), 0.6)
         self.assertRaises(ValueError, time_str_to_us, "0.0.0")
         self.assertRaises(ValueError, time_str_to_us, "invalid")
+        self.assertRaises(ValueError, time_str_to_us, "1fortnight")
 
     def test_pid_exists(self):
         pid_exists = viztracer.util.pid_exists
@@ -59,3 +55,18 @@ class TestUtil(BaseTmpl):
         # Windows pid starts from 4
         if sys.platform == "win32":
             self.assertFalse(pid_exists(2))
+
+    def test_frame_stack_has_func(self):
+        frame_stack_has_func = viztracer.util.frame_stack_has_func
+
+        def outer():
+            return inner()
+
+        def inner():
+            frame = sys._getframe()
+            return (
+                frame_stack_has_func(frame, (outer,)),
+                frame_stack_has_func(frame, (viztracer.util.pid_exists,)),
+            )
+
+        self.assertEqual(outer(), (True, False))

@@ -131,10 +131,17 @@ _TERMINAL_EVENT_TYPES = frozenset(
 )
 _MUTATION_TOOL_NAMES = frozenset({"apply_patch", "write_file", "edit_file", "delete_file"})
 _COMMAND_TOOL_NAMES = frozenset({"run_check", "run_command"})
-#: ``tool.call.blocked`` sources, other than ``denied_by="tool_policy"``, that
+#: ``tool.call.blocked`` sources, other than ``denied_by`` a policy or a hold, that
 #: answer a call the runtime never handed to its tool.
 _NEVER_RAN_BLOCKED_BY = frozenset(
-    {"before_tool_call_hook", "loop_policy", "policy_evaluation_ambiguous", "tool_exposure"}
+    {
+        "before_tool_call_hook",
+        "loop_policy",
+        "policy_evaluation_ambiguous",
+        "tool_exposure",
+        "workspace_in_use",
+        "tool_policy_failed",
+    }
 )
 #: Tools that run at most one command. A command policy's refusal comes before
 #: that command, so nothing ran. Another tool may have run a command before the
@@ -3003,7 +3010,7 @@ def _blocked_before_run(event: Event) -> bool:
     if denied_by == "command_policy":
         return event.tool_name in _SINGLE_COMMAND_TOOL_NAMES
     if denied_by is not None:
-        return denied_by == "tool_policy"
+        return denied_by in {"tool_policy", "held"}
     return event.payload.get("blocked_by") in _NEVER_RAN_BLOCKED_BY
 
 
@@ -3099,7 +3106,7 @@ def _no_effect_evidence(
         )
     elif event.type is EventType.TOOL_CALL_FAILED and structured is not None:
         reason = _single_reason_code(
-            structured.get("reason"), structured.get("category"), structured.get("error")
+            structured.get("error"), structured.get("reason"), structured.get("category")
         )
         if (
             event.tool_name in _MUTATION_TOOL_NAMES | _COMMAND_TOOL_NAMES

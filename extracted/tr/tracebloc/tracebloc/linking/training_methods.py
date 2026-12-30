@@ -230,7 +230,8 @@ class TrainingPlanMethods:
         A model that already ends in a softmax or sigmoid starts with 'mse'.
 
         With keep_custom=True, a training that has a custom loss (the loss.py
-        beside your model file) keeps it, and this call changes nothing.
+        beside your model file) keeps it when this call names the task's default
+        loss. Any other loss replaces it.
 
         Set standard loss functions like this:
         Example: `trainingObject.loss_function({'type': 'standard', 'value': 'crossentropy'})`

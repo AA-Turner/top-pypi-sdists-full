@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: fastlite
-Version: 0.2.11
+Version: 0.2.12
 Summary: A bit of extra usability for sqlite
 Author-email: Jeremy Howard <info@fast.ai>
 License-Expression: Apache-2.0
@@ -15,7 +15,7 @@ Classifier: Programming Language :: Python :: 3 :: Only
 Requires-Python: >=3.11
 Description-Content-Type: text/markdown
 License-File: LICENSE
-Requires-Dist: fastcore>=2.3.43
+Requires-Dist: fastcore>=2.3.45
 Requires-Dist: apswutils>=0.1.6
 Requires-Dist: sqlite-minutils>=4.0.10
 Provides-Extra: dev

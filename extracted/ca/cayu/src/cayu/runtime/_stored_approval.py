@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict
 
+from cayu._validation import copy_durable_json_value
 from cayu.approvals.authorization_grants import TOOL_AUTHORIZATION_GRANT_METADATA_KEY
 from cayu.approvals.tools import (
     PendingToolApproval,
@@ -31,15 +32,29 @@ from cayu.runtime._foreground_gate_continuation import (
     _key,
     validate_gate_restoration_request,
 )
-from cayu.runtime._tool_call_once import recovery_stop_type
+from cayu.runtime._interruption_coordinator import _PENDING_SESSION_INTERRUPT_CHECKPOINT_KEY
+from cayu.runtime._session_drives import decision_under_way
+from cayu.runtime._tool_call_once import recorded_stop
 from cayu.runtime._tool_effect_state import ToolEffectStateOwner
 from cayu.runtime.loop_policies import LoopPolicy
 from cayu.sessions import _pending_approval_reader as pending_approval_reader
 from cayu.sessions import _pending_tool_round_reader as pending_round_reader
-from cayu.sessions._abandonment_checkpoint import require_not_closed
+from cayu.sessions._abandonment_checkpoint import (
+    ABANDONED_SESSION_CHECKPOINT_KEY,
+    require_not_closed,
+)
 from cayu.sessions._checkpoint_secret_validation import durable_value_contains_secret
-from cayu.sessions._pending_approval_reader import APPROVAL_RESOLUTION_REQUEST_CHECKPOINT_KEY
-from cayu.sessions._terminal_evidence import _INTERRUPTION_TYPE_TOOL_APPROVAL_REQUIRED
+from cayu.sessions._pending_approval_reader import (
+    APPROVAL_AUTOMATIC_ATTEMPT_CHECKPOINT_KEY,
+    APPROVAL_RESOLUTION_INTENT_CHECKPOINT_KEY,
+    APPROVAL_RESOLUTION_REQUEST_CHECKPOINT_KEY,
+    PENDING_TOOL_APPROVAL_CHECKPOINT_KEY,
+)
+from cayu.sessions._pending_tool_round import PENDING_TOOL_ROUND_CHECKPOINT_KEY
+from cayu.sessions._terminal_evidence import (
+    _INTERRUPTION_TYPE_TOOL_APPROVAL_REQUIRED,
+    INTERRUPTION_REASON_APPLICATION_SHUTDOWN,
+)
 from cayu.sessions.records import Session, SessionStatus, SessionStatusConflict
 from cayu.sessions.recovery import SessionExecutionInProgress
 from cayu.vaults import SecretRedactor
@@ -108,6 +123,10 @@ class _Record(BaseModel):
     request: dict[str, Any]
 
 
+class LeftToOthers(Exception):
+    """A process doesn't finish this decision by itself; the message says who can."""
+
+
 def resolution_digest(
     request: ToolApprovalRequest, *accepted: GateReplay | StoredApproval | None
 ) -> str:
@@ -130,6 +149,30 @@ def failure_identity(
     )
 
 
+_FINISHABLE_CHECKPOINT_KEYS = (
+    PENDING_TOOL_APPROVAL_CHECKPOINT_KEY,
+    APPROVAL_RESOLUTION_INTENT_CHECKPOINT_KEY,
+    APPROVAL_RESOLUTION_REQUEST_CHECKPOINT_KEY,
+    PENDING_TOOL_ROUND_CHECKPOINT_KEY,
+    APPROVAL_AUTOMATIC_ATTEMPT_CHECKPOINT_KEY,
+    _PENDING_SESSION_INTERRUPT_CHECKPOINT_KEY,
+)
+_FINISH_OPEN_CHECKPOINT_KEYS = (
+    PENDING_TOOL_APPROVAL_CHECKPOINT_KEY,
+    APPROVAL_RESOLUTION_INTENT_CHECKPOINT_KEY,
+    APPROVAL_RESOLUTION_REQUEST_CHECKPOINT_KEY,
+    ABANDONED_SESSION_CHECKPOINT_KEY,
+)
+_DECIDED_GRANT_CHECKPOINT_KEYS = (
+    PENDING_TOOL_APPROVAL_CHECKPOINT_KEY,
+    APPROVAL_RESOLUTION_REQUEST_CHECKPOINT_KEY,
+)
+_CONTINUABLE_CHECKPOINT_KEYS = (
+    PENDING_TOOL_APPROVAL_CHECKPOINT_KEY,
+    APPROVAL_RESOLUTION_INTENT_CHECKPOINT_KEY,
+)
+
+
 class StoredApproval:
     """One accepted decision, read from its session's checkpoint."""
 
@@ -150,6 +193,7 @@ class StoredApproval:
             and approval_support.pending_approval_expired(approval, intent.pause_resolved_at)
         )
         self._run: tuple[str, int] | None = None
+        self.automatic = False
 
     @staticmethod
     def keep(
@@ -179,10 +223,11 @@ class StoredApproval:
             holds_secret=safe.keys() != {*sent, *kept},
             request=safe,
         )
-        return {
-            **(checkpoint or {}),
-            APPROVAL_RESOLUTION_REQUEST_CHECKPOINT_KEY: record.model_dump(mode="json"),
-        }
+        kept_checkpoint = dict(checkpoint or {})
+        # Somebody sent it now, so a process may try once more if this one is lost.
+        kept_checkpoint.pop(APPROVAL_AUTOMATIC_ATTEMPT_CHECKPOINT_KEY, None)
+        kept_checkpoint[APPROVAL_RESOLUTION_REQUEST_CHECKPOINT_KEY] = record.model_dump(mode="json")
+        return kept_checkpoint
 
     @property
     def resolution_digest(self) -> str:
@@ -199,16 +244,19 @@ class StoredApproval:
     ) -> StoredApproval | None:
         """The decided approval, or None when it isn't decided or already closed."""
 
-        approval = pending_approval_reader.pending_approval_from_checkpoint(
-            checkpoint, redactor=redactor
+        if checkpoint is None:
+            return None
+        copied = copy_durable_json_value(checkpoint, "checkpoint")
+        approval = pending_approval_reader._pending_approval_from_owned_checkpoint(
+            None, copied, redactor=redactor
         )
-        intent = pending_approval_reader.approval_resolution_intent_from_checkpoint(
-            checkpoint, redactor=redactor
+        intent = pending_approval_reader._approval_resolution_intent_from_owned_checkpoint(
+            copied, redactor=redactor
         )
         if approval is None or approval.approval_id != approval_id or intent is None:
             return None
         approval_support.require_resolution_intent_matches_approval(intent, approval=approval)
-        value = (checkpoint or {}).get(APPROVAL_RESOLUTION_REQUEST_CHECKPOINT_KEY)
+        value = copied.get(APPROVAL_RESOLUTION_REQUEST_CHECKPOINT_KEY)
         record = None if value is None else _Record.model_validate(value)
         if (
             record is None
@@ -264,30 +312,17 @@ class StoredApproval:
                 "which still carries out what was decided in time.",
             )
 
-    async def require_finishable(self, app: CayuApp) -> None:
-        """Refuse unless recovery stopped the round and what is left never started."""
-
+    async def _require_unstarted(
+        self, app: CayuApp, session: Session, checkpoint: dict[str, Any] | None
+    ) -> None:
         store = app._runtime_session_store
-        session = await store.load(self._session_id)
-        checkpoint = await store.load_checkpoint(self._session_id)
-        if session is None:
-            raise KeyError(f"Session not found: {self._session_id}")
-        self._require_current(checkpoint, app._secret_redactor)
-        if session.status in {SessionStatus.RUNNING, SessionStatus.INTERRUPTING}:
-            raise SessionExecutionInProgress(session.id, session.status)
-        # Recovery names the approval that the round still waits behind.
-        if await recovery_stop_type(app, session) != _INTERRUPTION_TYPE_TOOL_APPROVAL_REQUIRED:
-            raise ToolApprovalFinishRefused(
-                ToolApprovalFinishRefusal.NOT_STOPPED_BY_RECOVERY,
-                "The session was not stopped by recovery after its process was lost: a person, "
-                f"a limit, an error or its caller stopped it. {_REPEAT}",
-            )
-        self._require_unexpired(app._recovery_coordinator._clock())
         pending_round = pending_round_reader.pending_tool_round_from_checkpoint(
             checkpoint, redactor=app._secret_redactor, runtime_session=session
         )
         staged = [] if pending_round is None else pending_round.staged_terminals
+        effects = ToolEffectStateOwner(store)
         started: str | None = None
+        external = False
         try:
             outcomes = approval_support.recorded_tool_outcomes(
                 events=await store.load_events(session.id),
@@ -296,9 +331,16 @@ class StoredApproval:
             )
         except approval_support.ToolApprovalManualRecoveryRequired as unsettled:
             started = unsettled.tool_name
+            external = (
+                await effects.resolve_call(
+                    session,
+                    tool_round_id=self._approval.tool_round_id,
+                    tool_call_id=unsettled.tool_call_id,
+                )
+                is not None
+            )
         else:
             settled = {*outcomes, *(terminal.tool_call_id for terminal in staged)}
-            effects = ToolEffectStateOwner(store)
             for call in approval_support.pending_round_tool_calls(self._approval):
                 if call.tool_call_id not in settled and await effects.resolve_call(
                     session,
@@ -306,13 +348,60 @@ class StoredApproval:
                     tool_call_id=call.tool_call_id,
                 ):
                     started = call.tool_name
+                    external = True
                     break
         if started is not None:
+            action = (
+                "Reconcile its external effect with reconcile_tool_effect."
+                if external
+                else "Record what became of it with recover_tool_approval."
+            )
             raise ToolApprovalFinishRefused(
                 ToolApprovalFinishRefusal.ALREADY_STARTED,
-                f"A call of {started!r} may have had its effect, so it isn't run again. Record "
-                "what became of it with recover_tool_approval, or reconcile its external effect.",
+                f"A call of {started!r} may have had its effect, so it isn't run again. {action}",
             )
+
+    async def require_finishable(self, app: CayuApp) -> None:
+        """Refuse unless recovery stopped the round and what is left never started."""
+
+        store = app._runtime_session_store
+        session = await store.load(self._session_id)
+        fields = await store.load_checkpoint_fields([self._session_id], _FINISHABLE_CHECKPOINT_KEYS)
+        checkpoint = fields.get(self._session_id)
+        if session is None:
+            raise KeyError(f"Session not found: {self._session_id}")
+        self._require_current(checkpoint, app._secret_redactor)
+        if session.status in {SessionStatus.RUNNING, SessionStatus.INTERRUPTING} or (
+            self.automatic and _PENDING_SESSION_INTERRUPT_CHECKPOINT_KEY in (checkpoint or {})
+        ):
+            raise SessionExecutionInProgress(session.id, session.status)
+        if not self.automatic:
+            # A started call decides what a person can do next, whatever stopped the session.
+            await self._require_unstarted(app, session, checkpoint)
+        stop = await recorded_stop(app, session, checkpoint=checkpoint)
+        # Recovery names the approval that the round still waits behind.
+        recovered = (
+            stop.get("recovered") is True
+            and stop.get("interruption_type") == _INTERRUPTION_TYPE_TOOL_APPROVAL_REQUIRED
+        )
+        shut_down = (
+            stop.get("abandoned") is True
+            and stop.get("reason") == INTERRUPTION_REASON_APPLICATION_SHUTDOWN
+        )
+        attempted = (checkpoint or {}).get(APPROVAL_AUTOMATIC_ATTEMPT_CHECKPOINT_KEY) or {}
+        tried = attempted.get("approval_id") == self._record.approval_id
+        if self.automatic and tried and not shut_down:
+            raise LeftToOthers("a process that finished it by itself was lost; a person can")
+        if not recovered and not shut_down:
+            raise ToolApprovalFinishRefused(
+                ToolApprovalFinishRefusal.NOT_STOPPED_BY_RECOVERY,
+                "The session was not stopped because its process was lost or shut down: a person, "
+                f"a limit, an error or its caller stopped it. {_REPEAT}",
+            )
+        self._require_unexpired(app._recovery_coordinator._clock())
+        if self.automatic:
+            # Starting processes check the cheap stop and expiry guards before reading history.
+            await self._require_unstarted(app, session, checkpoint)
         self._run = (session.instance_id, session.run_epoch)
 
     def _require_current(self, checkpoint: dict[str, Any] | None, redactor: SecretRedactor) -> None:
@@ -326,18 +415,24 @@ class StoredApproval:
         if current is None or (current._record, current._approval) != mine:
             raise SessionStatusConflict("Tool approval was finished by another caller.")
 
-    def require_claimable(
+    def claim(
         self,
         session: Session,
         checkpoint: dict[str, Any] | None,
         coordinator: RecoveryCoordinator,
-    ) -> None:
+    ) -> dict[str, Any] | None:
         """Inside the claim: the evidence was read from this very run, and still holds."""
 
         if self._run != (session.instance_id, session.run_epoch):
             raise SessionStatusConflict("Tool approval was finished by another caller.")
         self._require_current(checkpoint, coordinator._secret_redactor)
         self._require_unexpired(coordinator._clock())
+        if not self.automatic:
+            return checkpoint
+        return {
+            **(checkpoint or {}),
+            APPROVAL_AUTOMATIC_ATTEMPT_CHECKPOINT_KEY: {"approval_id": self._record.approval_id},
+        }
 
 
 def _grant_marker(record: _Record) -> dict[str, Any] | None:
@@ -378,7 +473,10 @@ async def as_decided(
     ):
         return request, None
     store = app._runtime_session_store
-    checkpoint = await store.load_checkpoint(request.session_id) or {}
+    fields = await store.load_checkpoint_fields(
+        [request.session_id], _DECIDED_GRANT_CHECKPOINT_KEYS
+    )
+    checkpoint = fields.get(request.session_id) or {}
     pending = checkpoint.get(pending_approval_reader.PENDING_TOOL_APPROVAL_CHECKPOINT_KEY) or {}
     if pending.get("approval_id") == request.approval_id:
         value = checkpoint.get(APPROVAL_RESOLUTION_REQUEST_CHECKPOINT_KEY)
@@ -418,13 +516,17 @@ async def require_continuable(
     )
     if record is None:
         return
-    checkpoint, redactor = await store.load_checkpoint(request.session_id), app._secret_redactor
-    waiting = pending_approval_reader.pending_approval_from_checkpoint(
-        checkpoint, redactor=redactor
+    fields = await store.load_checkpoint_fields([request.session_id], _CONTINUABLE_CHECKPOINT_KEYS)
+    checkpoint, redactor = fields.get(request.session_id), app._secret_redactor
+    if checkpoint is None:
+        return
+    copied = copy_durable_json_value(checkpoint, "checkpoint")
+    waiting = pending_approval_reader._pending_approval_from_owned_checkpoint(
+        None, copied, redactor=redactor
     )
     if waiting is not None and waiting.approval_id == request.approval_id:
-        intent = pending_approval_reader.approval_resolution_intent_from_checkpoint(
-            checkpoint, redactor=redactor
+        intent = pending_approval_reader._approval_resolution_intent_from_owned_checkpoint(
+            copied, redactor=redactor
         )
         # The round kept what it carries out, which is the expiry's denial of a late one.
         accepted, _ = approval_support.accepted_resolution(request, waiting, intent, app._clock())
@@ -440,14 +542,22 @@ async def finish_tool_approval(
     task_handoff_id: str | None,
     loop_policies: tuple[LoopPolicy, ...],
     context: CollaborationAccessContext | None,
+    automatic: bool = False,
 ) -> AsyncGenerator[Event, None]:
-    """The stream behind ``CayuApp.finish_tool_approval``, with private identifiers."""
+    """The stream behind ``CayuApp.finish_tool_approval``, with private identifiers.
 
+    ``automatic``: no person or application asked for it, a process that started did.
+    """
+
+    decision_under_way(session_id)
     session = await app._runtime_session_store.load(session_id)
     if session is None:
         raise KeyError(f"Session not found: {session_id}")
     await app._require_participant_execution(session, context)
-    checkpoint = await app._runtime_session_store.load_checkpoint(session_id)
+    fields = await app._runtime_session_store.load_checkpoint_fields(
+        [session_id], _FINISH_OPEN_CHECKPOINT_KEYS
+    )
+    checkpoint = fields.get(session_id)
     stored = StoredApproval.read(
         checkpoint,
         session_id=session_id,
@@ -461,6 +571,9 @@ async def finish_tool_approval(
         if await store.load_runtime_publication_receipt(session_id, closing) is None:
             require_not_closed(checkpoint)
         return
+    stored.automatic = automatic
+    if automatic and stored._approval.task_id is not None:
+        raise LeftToOthers("its task's own recovery continues it")
     request = stored.request(
         task_worker_id=task_worker_id,
         task_handoff_id=task_handoff_id,

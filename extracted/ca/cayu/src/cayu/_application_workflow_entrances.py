@@ -196,8 +196,13 @@ class WorkflowEntrances:
           tool that had started runs again with the same ``ToolContext.idempotency_key``,
           if current policy allows it. The outcome of any other started call is unknown:
           it reads ``unsettled``, and is never sent again.
-          An approved call that had started isn't replayed either: record what it did
-          with ``recover_tool_approval``.
+          An approved call that had started isn't replayed by default either: record what
+          it did with ``recover_tool_approval``. When the tool policy opted in with
+          ``replay_after_worker_loss=True`` on an ``IDEMPOTENT`` tool, a takeover replays
+          it once with the approved arguments (including an approver's edits) and the
+          original ``ToolContext.idempotency_key``, provided the recorded approval still
+          holds (not expired, same execution profile, no stop or cancellation) and current
+          policy doesn't deny it.
         - Another process is running it: raises ``SessionExecutionInProgress``. Call
           again later; after a crash that is once the lost process's lease expired.
 
@@ -340,6 +345,54 @@ class WorkflowEntrances:
         async with aclosing(stream) as events:
             async for event in events:
                 yield await self._project_emitted_event_for_public_api(event)
+
+    @_admitted_entrance
+    async def _finish_stored_approval(
+        self: CayuApp, session_id: str, approval_id: str
+    ) -> AsyncIterator[Event]:
+        """One private ``finish_tool_approval`` that nobody asked for (see below)."""
+        from cayu.runtime._stored_approval import finish_tool_approval
+
+        stream = finish_tool_approval(
+            self,
+            session_id,
+            approval_id=approval_id,
+            task_worker_id=None,
+            task_handoff_id=None,
+            loop_policies=(),
+            context=None,
+            automatic=True,
+        )
+        async with aclosing(stream) as events:
+            async for event in events:
+                yield event
+
+    @_tracked_entrance
+    async def finish_stored_approvals(self: CayuApp) -> None:
+        """Finish the decisions that lost processes left, and wait for their runs.
+
+        A process calls this once, when it starts. ``cayu serve``, ``cayu worker`` and
+        ``run_orphaned_session_reconciliation`` do it by themselves. It reads the store
+        once, then finishes what it finds as ``finish_tool_approval`` does. The oldest
+        decision starts first and none waits for another, so one that hangs or takes long
+        doesn't hold up the rest.
+
+        Each decision gets one such attempt, whatever process makes it. A
+        shutdown of the server or the worker that cuts it off doesn't use it up. What it
+        leaves alone is logged: what
+        ``finish_tool_approval`` refuses, a session attached to a task, which the task's
+        own recovery continues, and one that needs an access context.
+
+        A session whose earlier run still holds it, for example to copy its workspace back,
+        is left and logged too. This method doesn't come back to it: call it again once that
+        run has let go, or its execution lease has expired. The reconciliation loop does that
+        by itself.
+        """
+        from cayu.runtime._stored_approval_finisher import StoredApprovalFinisher
+
+        finisher = StoredApprovalFinisher(self)
+        await finisher.read_store()
+        await finisher.settle()
 
     @_tracked_entrance
     async def preview_tool_call(

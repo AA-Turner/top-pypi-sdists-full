@@ -7,7 +7,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field, JsonValue
 
 from ...compat import StrEnum
-from ..artifact import Artifact
+from ..file.wire import Artifact
 from .evidence import SampleEvidence
 from .outcome import SampleSplit
 from .samples import EPISODE_FIELDS, Sample, TrialFile

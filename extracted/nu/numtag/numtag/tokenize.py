@@ -31,8 +31,9 @@ _GROUPS_BEFORE = re.compile(r"(?<![\d.,])[1-9][0-9]{0,2}(?:\s[0-9]{3})*\s$")
 
 
 # Apostrophes that a language may keep inside a word ("п'ять"); a word's
-# lookup form writes each of them as "'".
+# lookup form writes each of them as "'", and the marks that people type for them too.
 _APOSTROPHES = str.maketrans({"\u2019": "'", "\u02bc": "'"})
+_TYPED_APOSTROPHES = _APOSTROPHES | str.maketrans({"`": "'", "\u00b4": "'"})
 
 
 # The hyphen-minus and the minus sign that start a signed digit string.
@@ -57,7 +58,7 @@ FRACTION_CHARACTERS = {chr(code): tuple(unicodedata.normalize("NFKC", chr(code))
 
 def fold(word: str) -> str:
     """The form a lexicon looks a word up by."""
-    return word.casefold().translate(_APOSTROPHES)
+    return word.casefold().translate(_TYPED_APOSTROPHES)
 
 
 # Directional marks and embedding controls: no letter, so a script that sets
@@ -534,7 +535,7 @@ def _word_tokens(text: str, start: int, end: int, gap: str, previous: Token | No
         return text[first:last], first, last
 
     if lexicon.compound_parts and lookup not in lexicon.compound_parts and lookup not in number_words:
-        source = folded if lexicon.dotted_i else letters.translate(_APOSTROPHES)
+        source = folded if lexicon.dotted_i else letters.translate(_TYPED_APOSTROPHES)
         if len(source) == len(letters) and (parts := _split_compound(source, lexicon.compound_word)):
             return [Token(*span(a, b), False, "" if n else gap, glued=n > 0, folded=source[a:b].casefold(), part=True,
                           key=None if script == DEFAULT_SCRIPT else script.fold(span(a, b)[0]))
@@ -562,13 +563,20 @@ def _split_at_marks(letters: str, lexicon: "Lexicon") -> list[tuple[int, int, st
     without a joiner before it ("ویکم" is "و" and "یکم"); else []. The longest listed run is one piece: "یک‌صد"."""
     fold, number_words = lexicon.script.fold, lexicon.number_words
     pieces = [m.span() for m in re.finditer(f"[^{re.escape(lexicon.script.word_chars)}]+", letters)]
+    folded = [fold(letters[a:b]) for a, b in pieces]
     found, k = [], 0
     while k < len(pieces):
         a, b = pieces[k]
-        last = next((n for n in range(len(pieces), k, -1) if fold(letters[a:pieces[n - 1][1]]) in number_words), None)
+        last, run = None, ""
+        for n in range(k, len(pieces)):  # a run longer than the longest number word is none
+            run += folded[n]
+            if len(run) > lexicon.longest_number_word:
+                break
+            if run in number_words:
+                last = n + 1
         if last:
             b = pieces[last - 1][1]
-            found.append((a, b, fold(letters[a:b])))
+            found.append((a, b, "".join(folded[k:last])))
             k = last
             continue
         word = letters[a:b]

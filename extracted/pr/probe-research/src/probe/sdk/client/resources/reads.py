@@ -3,6 +3,7 @@ search, browse, papers, docs, ingest, SQL, events
 (twins: app/knowledge/search, app/projects/browse, app/knowledge/websearch)."""
 
 from __future__ import annotations
+from ....generated.enums import SearchRetrieval
 from ....generated.models import (
     BrowseResponse,
     DocsOut,
@@ -27,6 +28,14 @@ BROWSE_PROJECT_QUERY_FEATURE = "browse_project_query"
 #: The server feature behind the LOOSE name `query` (typos, part of a word, any order; best first, one page) on
 #: browse, runs (+ counts), sessions, Shared files and the catalog's datasets, checkpoints and sources.
 BROWSE_NAME_QUERY_FEATURE = "browse_name_query"
+#: How long an AI search is waited for: past the server's own 30 s for its search engine
+#: (`app/knowledge/search/retrievers/semantic.py` `ENGINE_TIMEOUT_SECONDS`), so an answer paid for arrives.
+AI_SEARCH_TIMEOUT_S = 60.0
+
+
+def _is_ai_search(is_semantic: bool | None, retrieval: str | None) -> bool:
+    """Whether a model picks the passages: the server's default (`SearchRequest`), so an unset field is one."""
+    return is_semantic is not False and retrieval in (None, SearchRetrieval.agentic)
 
 
 class ReadsMixin:
@@ -146,7 +155,8 @@ class ReadsMixin:
     ) -> dict:
         """``POST /v1/search`` (workspaces+kb fold-in): one-index exact+semantic search.
 
-        POST-for-read, so it retries like any GET. Returns the sectioned
+        POST-for-read, so it retries like any GET, except an AI search (`_is_ai_search`): each run
+        costs the team money, so it is waited for longer and sent again only when it never ran. Returns the sectioned
         per-channel response ``{query, state, exact:{results,cursor,error},
         semantic:{results,cursor,error}}``; a backend that predates the
         endpoint 404s (callers such as the MCP source fall back).
@@ -187,6 +197,10 @@ class ReadsMixin:
             **people_filters,
         }
         body.update({key: value for key, value in optional.items() if value is not None})
+        if _is_ai_search(include_semantic, retrieval):
+            return self.transport.post(
+                "/v1/search", body, idempotent=True, timeout=AI_SEARCH_TIMEOUT_S, is_costly=True
+            )
         return self.transport.post("/v1/search", body, idempotent=True)
 
     def browse(

@@ -66,7 +66,7 @@ def sync_detailed(
     state: str,
     error: str | Unset = UNSET,
 ) -> Response[Any]:
-    """The vendor's browser redirect after "Add to Slack" / "Add to Discord".
+    """The vendor's browser redirect after "Add to Slack".
 
      Unauthenticated: it trusts only the signed `state` and connects nothing by itself. It 302s to the
     dashboard's channels screen with `chat_app=finish` and a one-time ticket, or with
@@ -111,7 +111,7 @@ async def asyncio_detailed(
     state: str,
     error: str | Unset = UNSET,
 ) -> Response[Any]:
-    """The vendor's browser redirect after "Add to Slack" / "Add to Discord".
+    """The vendor's browser redirect after "Add to Slack".
 
      Unauthenticated: it trusts only the signed `state` and connects nothing by itself. It 302s to the
     dashboard's channels screen with `chat_app=finish` and a one-time ticket, or with

@@ -84,8 +84,8 @@ class Characters:
 
         :param cc_type: The type of control character to set,
             as one of the following attribute strings:
-            componentSeparator, dataSeparator, decimalPoint,
-            escapeCharacter, segmentTerminator
+            component_separator, data_separator, decimal_point,
+            escape_character, reserved_character, segment_terminator
         :param char: The character to set it to
         :return: clone of self
         """
@@ -106,6 +106,11 @@ class Characters:
     @property
     def service_string_advice(self) -> str:
         return "UNA" + str(self)
+
+    @property
+    def has_escape_character(self) -> bool:
+        """False if the escape character is a space, which means "not used"."""
+        return self.escape_character != " "
 
     @property
     def escaped_syntax_dic(self):

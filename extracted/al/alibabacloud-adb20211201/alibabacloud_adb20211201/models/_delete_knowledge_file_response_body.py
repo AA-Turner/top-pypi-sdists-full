@@ -51,11 +51,11 @@ class DeleteKnowledgeFileResponseBodyData(DaraModel):
         message: str = None,
         success: bool = None,
     ):
-        # The file location. Currently, only OSS paths are supported.
+        # The file path. Currently, only OSS paths are supported.
         self.file_location = file_location
         # The message.
         self.message = message
-        # Indicates whether the request is successful. Valid values:
+        # Specifies whether the request is successful. Valid values:
         # - **true**: Successful.
         # - **false**: Failed.
         self.success = success

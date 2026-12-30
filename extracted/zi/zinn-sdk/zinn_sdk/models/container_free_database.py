@@ -40,8 +40,9 @@ class ContainerFreeDatabase:
         undo_until (datetime.datetime | None): Until then the last restore can be undone. Null when there is nothing to
             undo.
         last_move (None | str): How the last move to a paid database ended: `moved`; `failed`; `not_empty` (the paid
-            database already holds tables); `in_use` (something else is connected to it). After anything but `moved` the
-            free database serves as before. Null when there was none.
+            database already holds tables); `in_use` (something else is connected to it); `no_room` (no place for the
+            restart of the app, try later); `not_live` (the app did not answer with the paid database, which still holds the
+            copy). After anything but `moved` the free database serves as before. Null when there was none.
         moved_to (None | UUID): The paid database the app is moving to, or moved to.
         kept_until (datetime.datetime | None): Set after a move. The free database is kept until then, closed and
             asleep, and is then deleted. Until then this organisation cannot create another one.

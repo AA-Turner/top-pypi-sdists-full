@@ -42,6 +42,19 @@ class NodeEventKind(StrEnum):
     CLOCK_DRIFT = "clock_drift"
 
 
+class StopKind(StrEnum):
+    """What a goodbye says is stopping (`NodeReportIn.stop_kind`, and `stop_kind` in a `STOPPED` event's detail). Absent: the
+    machine could not tell, or its probe-node is older."""
+
+    MACHINE_SHUTDOWN = "machine_shutdown"
+    MACHINE_REBOOT = "machine_reboot"
+    #: probe-node alone (`systemctl restart`, an update): says nothing about the machine.
+    SERVICE_STOP = "service_stop"
+
+
+#: The longest part of a shutdown's own message that is kept, scrubbed.
+MAX_STOP_MESSAGE_CHARS = 120
+
 #: Kinds the server works out itself; one sent by a machine is refused.
 SERVER_EVENT_KINDS = frozenset(
     {

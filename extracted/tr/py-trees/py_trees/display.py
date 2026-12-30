@@ -422,7 +422,7 @@ def dot_tree(
         .. code-block:: python
 
             # convert the pydot graph to a string object
-            print("{}".format(py_trees.display.dot_graph(root).to_string()))
+            print("{}".format(py_trees.display.dot_tree(root).to_string()))
     """
 
     def get_node_attributes(node: behaviour.Behaviour) -> tuple[str, str, str]:
@@ -496,6 +496,14 @@ def dot_tree(
             node_label += f"\n({utilities.get_fully_qualified_name(behaviour)})"
         return node_label
 
+    def get_node_id(node_name: str) -> str:
+        # Unquoted, graphviz reads 'a:b' as port 'b' of node 'a', and 'node',
+        # 'edge' or 'graph' as a statement that sets default attributes
+        if ":" in node_name or node_name.lower() in ("node", "edge", "graph"):
+            escaped_name = node_name.replace('"', '\\"')
+            return f'"{escaped_name}"'
+        return node_name
+
     fontsize = 9
     blackboard_colour = "blue"  # "dimgray"
     graph = pydot.Dot(graph_type="digraph", ordering="out")
@@ -506,7 +514,7 @@ def dot_tree(
     graph.set_edge_defaults(fontname="times-roman")
     (node_shape, node_colour, node_font_colour) = get_node_attributes(root)
     node_root = pydot.Node(
-        name=root.name,
+        name=get_node_id(root.name),
         label=get_node_label(root.name, root),
         shape=node_shape,
         style="filled",
@@ -538,7 +546,7 @@ def dot_tree(
                 #    https://graphviz.gitlab.io/_pages/pdf/dot.1.pdf
                 # Attributes that may be useful: tooltip, xlabel
                 node = pydot.Node(
-                    name=node_name,
+                    name=get_node_id(node_name),
                     label=get_node_label(node_name, c),
                     shape=node_shape,
                     style="filled",
@@ -548,7 +556,7 @@ def dot_tree(
                 )
                 node_names.append(node_name)
                 graph.add_node(node)
-                edge = pydot.Edge(root_dot_name, node_name)
+                edge = pydot.Edge(get_node_id(root_dot_name), get_node_id(node_name))
                 graph.add_edge(edge)
                 if c.children != []:
                     add_children_and_edges(c, node, node_name, visibility_level, collapse_decorators)
@@ -557,7 +565,7 @@ def dot_tree(
 
     def create_blackboard_client_node(blackboard_client_name: str) -> pydot.Node:
         return pydot.Node(
-            name=blackboard_client_name,
+            name=get_node_id(blackboard_client_name),
             label=blackboard_client_name,
             shape="ellipse",
             style="filled",
@@ -591,7 +599,7 @@ def dot_tree(
             except KeyError:
                 label = key + ": " + "-"
             blackboard_node = pydot.Node(
-                key,
+                get_node_id(key),
                 label=label,
                 shape="box",
                 style="filled",
@@ -608,7 +616,7 @@ def dot_tree(
                 try:
                     edge = pydot.Edge(
                         blackboard_node,
-                        blackboard_id_name_map[unique_identifier],
+                        get_node_id(blackboard_id_name_map[unique_identifier]),
                         color="green",
                         constraint=False,
                         weight=0,
@@ -616,7 +624,7 @@ def dot_tree(
                 except KeyError:
                     edge = pydot.Edge(
                         blackboard_node,
-                        clients[unique_identifier],
+                        get_node_id(clients[unique_identifier]),
                         color="green",
                         constraint=False,
                         weight=0,
@@ -625,7 +633,7 @@ def dot_tree(
             for unique_identifier in metadata[key].write:
                 try:
                     edge = pydot.Edge(
-                        blackboard_id_name_map[unique_identifier],
+                        get_node_id(blackboard_id_name_map[unique_identifier]),
                         blackboard_node,
                         color=blackboard_colour,
                         constraint=False,
@@ -633,7 +641,7 @@ def dot_tree(
                     )
                 except KeyError:
                     edge = pydot.Edge(
-                        clients[unique_identifier],
+                        get_node_id(clients[unique_identifier]),
                         blackboard_node,
                         color=blackboard_colour,
                         constraint=False,
@@ -643,7 +651,7 @@ def dot_tree(
             for unique_identifier in metadata[key].exclusive:
                 try:
                     edge = pydot.Edge(
-                        blackboard_id_name_map[unique_identifier],
+                        get_node_id(blackboard_id_name_map[unique_identifier]),
                         blackboard_node,
                         color="deepskyblue",
                         constraint=False,
@@ -651,7 +659,7 @@ def dot_tree(
                     )
                 except KeyError:
                     edge = pydot.Edge(
-                        clients[unique_identifier],
+                        get_node_id(clients[unique_identifier]),
                         blackboard_node,
                         color="deepskyblue",
                         constraint=False,
@@ -663,8 +671,12 @@ def dot_tree(
     if with_blackboard_variables:
         blackboard_id_name_map = {}
         for b in root.iterate():
+            # behaviours hidden by collapsed decorators or blackboxes have no node
+            behaviour_name = behaviour_id_name_map.get(b.id)
+            if behaviour_name is None:
+                continue
             for bb in b.blackboards:
-                blackboard_id_name_map[bb.id()] = behaviour_id_name_map[b.id]
+                blackboard_id_name_map[bb.id()] = behaviour_name
         add_blackboard_nodes(blackboard_id_name_map)
 
     return graph
@@ -681,6 +693,9 @@ def render_dot_tree(
 ) -> dict[str, str]:
     """
     Render the dot tree to dot, svg, png. files.
+
+    Files are written using UTF-8 encoding, so non-ASCII behaviour names are
+    preserved regardless of the platform locale.
 
     By default, these are saved in the current
     working directory and will be named with the root behaviour name.
@@ -732,7 +747,9 @@ def render_dot_tree(
         filename = filename_wo_extension + "." + extension
         pathname = os.path.join(target_directory, filename)
         print(f"Writing {pathname}")
-        graph.write(pathname, format=file_format)
+        # Always write UTF-8: the default is locale dependent (e.g. cp1254 on Windows)
+        # and fails on behaviour names that are not representable in that encoding (#437).
+        graph.write(pathname, format=file_format, encoding="utf-8")
         filenames[extension] = pathname
     return filenames
 
@@ -864,13 +881,13 @@ def _generate_text_blackboard(
         blackboard.Blackboard.metadata if display_only_key_metadata else None
     )
 
-    if key_filter:
+    if key_filter is not None:
         if isinstance(key_filter, list):
             key_filter = set(key_filter)
         all_keys = blackboard.Blackboard.keys() & key_filter
-    elif regex_filter:
+    elif regex_filter is not None:
         all_keys = blackboard.Blackboard.keys_filtered_by_regex(regex_filter)
-    elif client_filter:
+    elif client_filter is not None:
         all_keys = blackboard.Blackboard.keys_filtered_by_clients(client_filter)
     else:
         all_keys = blackboard.Blackboard.keys()
@@ -883,11 +900,11 @@ def _generate_text_blackboard(
 
     title = "Clients" if display_only_key_metadata else "Data"
     s = console.green + _symbols["space"] * indent + f"Blackboard {title}\n" + console.reset
-    if key_filter:
+    if key_filter is not None:
         s += _symbols["space"] * (indent + 2) + f"Filter: '{key_filter}'\n"
-    elif regex_filter:
+    elif regex_filter is not None:
         s += _symbols["space"] * (indent + 2) + f"Filter: '{regex_filter}'\n"
-    elif client_filter:
+    elif client_filter is not None:
         s += _symbols["space"] * (indent + 2) + f"Filter: {str(client_filter)}\n"
     for line in generate_lines(blackboard_storage, blackboard_metadata, indent):
         s += f"{line}"

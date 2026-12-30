@@ -5,16 +5,62 @@
 
 use super::*;
 
+/// Words and bytes that brace expansion may produce, and has produced.
+pub(crate) struct BraceBudget {
+    words: usize,
+    bytes: usize,
+    max_words: usize,
+    max_bytes: usize,
+    /// The limit that cut the expansion short.
+    pub(crate) refused: Option<(&'static str, usize)>,
+}
+
+impl BraceBudget {
+    /// Words one brace expansion may produce; also the parser's ceiling for
+    /// a single range (`parser::budget`), so a range either fails to parse
+    /// or expands in full.
+    const RUNTIME_WORDS: usize = 100_000;
+
+    pub(crate) fn new(max_words: usize, max_bytes: usize) -> Self {
+        Self {
+            words: 0,
+            bytes: 0,
+            max_words,
+            max_bytes,
+            refused: None,
+        }
+    }
+
+    pub(super) fn runtime() -> Self {
+        Self::new(Self::RUNTIME_WORDS, Interpreter::MAX_EXPANSION_RESULT_BYTES)
+    }
+
+    fn spent(&self) -> bool {
+        self.words >= self.max_words || self.bytes >= self.max_bytes
+    }
+
+    fn refuse(&mut self) {
+        self.refused = Some(("brace expansion", self.max_words));
+    }
+}
+
 impl Interpreter {
     /// Check if a string contains glob characters
     /// Expand brace patterns like {a,b,c} or {1..5}
     /// Returns a Vec of expanded strings, or a single-element Vec if no braces
     /// THREAT[TM-DOS-042]: Cap total expansion count to prevent combinatorial OOM.
+    #[cfg(test)]
     pub(super) fn expand_braces(&self, s: &str) -> Vec<String> {
-        const MAX_BRACE_EXPANSION_TOTAL: usize = 100_000;
-        let mut count = 0;
-        let mut bytes = 0;
-        self.expand_braces_capped(s, &mut count, &mut bytes, MAX_BRACE_EXPANSION_TOTAL, 0)
+        let mut budget = BraceBudget::runtime();
+        let expanded = Self::expand_braces_capped(s, &mut budget, 0);
+        self.refuse_brace_expansion(&budget);
+        expanded
+    }
+
+    fn refuse_brace_expansion(&self, budget: &BraceBudget) {
+        if let Some((what, limit)) = budget.refused {
+            self.refuse_expansion(what, limit);
+        }
     }
 
     /// THREAT[TM-DOS-042]: The combinatorial `count` cap alone is insufficient
@@ -27,18 +73,15 @@ impl Interpreter {
     /// timeout can fire. The `depth` cap bounds the descent up front;
     /// legitimate scripts never approach this many nested/sequential groups.
     fn expand_braces_capped(
-        &self,
         s: &str,
-        count: &mut usize,
-        bytes: &mut usize,
-        max: usize,
+        budget: &mut BraceBudget,
         recursion_depth: usize,
     ) -> Vec<String> {
         const MAX_BRACE_EXPANSION_DEPTH: usize = 100;
-        if *count >= max
-            || *bytes >= Self::MAX_EXPANSION_RESULT_BYTES
-            || recursion_depth >= MAX_BRACE_EXPANSION_DEPTH
-        {
+        if budget.spent() || recursion_depth >= MAX_BRACE_EXPANSION_DEPTH {
+            if s.contains('{') && (s.contains(',') || s.contains("..")) {
+                budget.refuse();
+            }
             return vec![s.to_string()];
         }
 
@@ -84,14 +127,7 @@ impl Interpreter {
             // An unclosed `{` is literal; a later group may still close
             // (`{{a,b}` -> `{a {b`).
             (Some(open), None) => {
-                return self.expand_after_literal_brace(
-                    &chars,
-                    open,
-                    count,
-                    bytes,
-                    max,
-                    recursion_depth,
-                );
+                return Self::expand_after_literal_brace(&chars, open, budget, recursion_depth);
             }
             _ => return vec![s.to_string()],
         };
@@ -102,28 +138,21 @@ impl Interpreter {
 
         // Brace content with leading/trailing space is not expanded
         if brace_content.starts_with(' ') || brace_content.ends_with(' ') {
-            return self.expand_after_literal_brace(
-                &chars,
-                start,
-                count,
-                bytes,
-                max,
-                recursion_depth,
-            );
+            return Self::expand_after_literal_brace(&chars, start, budget, recursion_depth);
         }
 
         // Check for range expansion like {1..5} or {a..z}
-        if let Some(range_result) = self.try_expand_range(&brace_content) {
+        if let Some(range_result) = Self::try_expand_range(&brace_content, budget) {
             let mut results = Vec::new();
             for item in range_result {
-                if *count >= max || *bytes >= Self::MAX_EXPANSION_RESULT_BYTES {
+                if budget.spent() {
+                    budget.refuse();
                     break;
                 }
                 let expanded = format!("{}{}{}", prefix, item, suffix);
-                let sub =
-                    self.expand_braces_capped(&expanded, count, bytes, max, recursion_depth + 1);
-                *count += sub.len();
-                *bytes += sub.iter().map(String::len).sum::<usize>();
+                let sub = Self::expand_braces_capped(&expanded, budget, recursion_depth + 1);
+                budget.words += sub.len();
+                budget.bytes += sub.iter().map(String::len).sum::<usize>();
                 results.extend(sub);
             }
             return results;
@@ -131,29 +160,23 @@ impl Interpreter {
 
         // List expansion like {a,b,c}
         // Need to split by comma, but respect nested braces
-        let items = self.split_brace_items(&brace_content);
+        let items = Self::split_brace_items(&brace_content);
         if items.len() <= 1 {
             // Not a valid brace expansion (e.g., just {foo}): the `{` stays
             // literal and later groups still expand (`{x}{a,b}` -> `{x}a {x}b`).
-            return self.expand_after_literal_brace(
-                &chars,
-                start,
-                count,
-                bytes,
-                max,
-                recursion_depth,
-            );
+            return Self::expand_after_literal_brace(&chars, start, budget, recursion_depth);
         }
 
         let mut results = Vec::new();
         for item in items {
-            if *count >= max || *bytes >= Self::MAX_EXPANSION_RESULT_BYTES {
+            if budget.spent() {
+                budget.refuse();
                 break;
             }
             let expanded = format!("{}{}{}", prefix, item, suffix);
-            let sub = self.expand_braces_capped(&expanded, count, bytes, max, recursion_depth + 1);
-            *count += sub.len();
-            *bytes += sub.iter().map(String::len).sum::<usize>();
+            let sub = Self::expand_braces_capped(&expanded, budget, recursion_depth + 1);
+            budget.words += sub.len();
+            budget.bytes += sub.iter().map(String::len).sum::<usize>();
             results.extend(sub);
         }
 
@@ -163,17 +186,14 @@ impl Interpreter {
     /// The group opening at `start` is not a brace expansion: keep text up to
     /// and including that `{` and expand whatever follows it.
     fn expand_after_literal_brace(
-        &self,
         chars: &[char],
         start: usize,
-        count: &mut usize,
-        bytes: &mut usize,
-        max: usize,
+        budget: &mut BraceBudget,
         recursion_depth: usize,
     ) -> Vec<String> {
         let head: String = chars[..=start].iter().collect();
         let rest: String = chars[start + 1..].iter().collect();
-        self.expand_braces_capped(&rest, count, bytes, max, recursion_depth + 1)
+        Self::expand_braces_capped(&rest, budget, recursion_depth + 1)
             .into_iter()
             .map(|tail| format!("{head}{tail}"))
             .collect()
@@ -192,6 +212,19 @@ impl Interpreter {
     /// (`a"{"b,c}{1,2}` arrives as `a\{b,c}{1,2}`). Fully quoted words never
     /// brace-expand.
     pub(super) fn brace_expand_word(&self, word: &Word) -> Option<Vec<Word>> {
+        let mut budget = BraceBudget::runtime();
+        let words = Self::brace_expand_word_within(word, &mut budget);
+        self.refuse_brace_expansion(&budget);
+        words
+    }
+
+    /// [`Self::brace_expand_word`] without a shell. `analyze()` calls this too,
+    /// so analysis and execution cannot disagree on what a brace word becomes
+    /// (TM-ESC-032). Once `budget.refused` is set, the result is incomplete.
+    pub(crate) fn brace_expand_word_within(
+        word: &Word,
+        budget: &mut BraceBudget,
+    ) -> Option<Vec<Word>> {
         if word.quoted && !word.has_unquoted_glob {
             return None;
         }
@@ -203,22 +236,35 @@ impl Interpreter {
         if !has_brace {
             return None;
         }
+        // What each placeholder in `text` stands for.
+        let mut slots: Vec<BraceSlot> = Vec::new();
+        let mut reserved: HashMap<char, char> = HashMap::new();
         let mut text = String::new();
         for (i, part) in word.parts.iter().enumerate() {
             match part {
                 WordPart::Literal(t) if !quoted_at(i) => {
                     for ch in t.chars() {
-                        if is_brace_placeholder(ch) {
-                            // Cannot encode this word; leave it unexpanded.
-                            return None;
+                        if !is_brace_placeholder(ch) {
+                            text.push(ch);
+                            continue;
                         }
-                        text.push(ch);
+                        // The script's own text may hold a reserved character
+                        // (icon fonts use this range): carry it as a slot too.
+                        let mark = match reserved.get(&ch) {
+                            Some(mark) => *mark,
+                            None => {
+                                let mark = add_slot(&mut slots, BraceSlot::Char(ch), budget)?;
+                                reserved.insert(ch, mark);
+                                mark
+                            }
+                        };
+                        text.push(mark);
                     }
                 }
-                _ => text.push(placeholder_for(i)?),
+                _ => text.push(add_slot(&mut slots, BraceSlot::Part(i), budget)?),
             }
         }
-        let expanded = self.expand_braces(&text);
+        let expanded = Self::expand_braces_capped(&text, budget, 0);
         if expanded.len() == 1 && expanded[0] == text {
             return None;
         }
@@ -233,7 +279,10 @@ impl Interpreter {
             let mut part_quoted = Vec::new();
             let mut lit = String::new();
             for ch in item.chars() {
-                if let Some(i) = placeholder_index(ch) {
+                let slot = placeholder_index(ch).and_then(|i| slots.get(i));
+                if let Some(BraceSlot::Char(own)) = slot {
+                    lit.push(*own);
+                } else if let Some(&BraceSlot::Part(i)) = slot {
                     if !lit.is_empty() {
                         parts.push(WordPart::Literal(std::mem::take(&mut lit)));
                         part_quoted.push(false);
@@ -261,10 +310,7 @@ impl Interpreter {
 
     /// Try to expand a range like 1..5, a..z, or 1..10..2
     /// THREAT[TM-DOS-041]: Cap range size to prevent OOM from {1..999999999}
-    pub(super) fn try_expand_range(&self, content: &str) -> Option<Vec<String>> {
-        /// Maximum number of elements in a brace range expansion
-        const MAX_BRACE_RANGE: u64 = 10_000;
-
+    pub(super) fn try_expand_range(content: &str, budget: &mut BraceBudget) -> Option<Vec<String>> {
         // Check for .. separator: accept {start..end} or {start..end..step}
         let parts: Vec<&str> = content.split("..").collect();
         if parts.len() != 2 && parts.len() != 3 {
@@ -293,8 +339,9 @@ impl Interpreter {
             let abs_step = step.unsigned_abs() as u128;
             let abs_diff = (end_num as i128 - start_num as i128).unsigned_abs();
             let range_size = abs_diff / abs_step + 1;
-            if range_size > MAX_BRACE_RANGE as u128 {
-                return None; // Treat as literal — too large
+            if range_size > budget.max_words as u128 {
+                budget.refuse();
+                return None;
             }
 
             let mut results = Vec::new();
@@ -323,10 +370,12 @@ impl Interpreter {
             const MAX_BRACE_ZERO_PAD_WIDTH: usize = 1024;
             const MAX_BRACE_RANGE_BYTES: u128 = 16 * 1024 * 1024;
             if width > MAX_BRACE_ZERO_PAD_WIDTH {
+                budget.refused = Some(("brace range width", MAX_BRACE_ZERO_PAD_WIDTH));
                 return None;
             }
             let est_item_bytes = width.max(20) as u128;
             if range_size.saturating_mul(est_item_bytes) > MAX_BRACE_RANGE_BYTES {
+                budget.refused = Some(("brace range byte", MAX_BRACE_RANGE_BYTES as usize));
                 return None;
             }
             let mut i = start_num as i128;
@@ -393,7 +442,7 @@ impl Interpreter {
     }
 
     /// Split brace content by commas, respecting nested braces
-    fn split_brace_items(&self, content: &str) -> Vec<String> {
+    fn split_brace_items(content: &str) -> Vec<String> {
         let mut items = Vec::new();
         let mut current = String::new();
         let mut depth = 0;
@@ -433,17 +482,32 @@ impl Interpreter {
     }
 }
 
-/// Opaque word part `i` is carried as `BASE + 1 + i`.
+/// Slot `i` is carried through the text expansion as `BASE + 1 + i`.
 const BRACE_PLACEHOLDER_BASE: u32 = 0xF0000;
-/// Words with more parts than this are not brace-expanded.
+/// Words with more slots than this are refused with a message.
 const BRACE_MAX_PARTS: u32 = 0xFFF0;
 
-fn is_brace_placeholder(ch: char) -> bool {
-    (BRACE_PLACEHOLDER_BASE..=BRACE_PLACEHOLDER_BASE + BRACE_MAX_PARTS).contains(&(ch as u32))
+/// What a placeholder stands for while brace expansion works on plain text.
+enum BraceSlot {
+    /// Word part with this index: quoted text, `$x`, `$(cmd)`.
+    Part(usize),
+    /// A character of the word itself that lies in the placeholder range.
+    Char(char),
 }
 
-fn placeholder_for(i: usize) -> Option<char> {
-    let i = u32::try_from(i).ok().filter(|i| *i < BRACE_MAX_PARTS)?;
+fn is_brace_placeholder(ch: char) -> bool {
+    placeholder_index(ch).is_some()
+}
+
+fn add_slot(slots: &mut Vec<BraceSlot>, slot: BraceSlot, budget: &mut BraceBudget) -> Option<char> {
+    let i = u32::try_from(slots.len())
+        .ok()
+        .filter(|i| *i < BRACE_MAX_PARTS);
+    let Some(i) = i else {
+        budget.refused = Some(("brace word part", BRACE_MAX_PARTS as usize));
+        return None;
+    };
+    slots.push(slot);
     char::from_u32(BRACE_PLACEHOLDER_BASE + 1 + i)
 }
 

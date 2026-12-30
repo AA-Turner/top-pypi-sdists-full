@@ -18,10 +18,14 @@ You should have received a copy of the GNU General Public License
 along with evo.  If not, see <http://www.gnu.org/licenses/>.
 """
 
-import os
-import logging
+from __future__ import annotations
 
-from evo.tools._typing import PathStr
+import logging
+import os
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from evo.tools._typing import PathStr
 
 logger = logging.getLogger(__name__)
 
@@ -34,10 +38,7 @@ def confirm(
     msg: str = "enter 'y' to confirm or any other key to cancel",
     key: str = "y",
 ) -> bool:
-    if input(msg + "\n") != key:
-        return False
-    else:
-        return True
+    return input(msg + "\n") == key
 
 
 def check_and_confirm_overwrite(file_path: PathStr) -> bool:

@@ -232,6 +232,19 @@ class CommandTestCase(unittest.TestCase):
             '\n'.join(output),
         )
 
+    def test_callable_default(self):
+        def get_default():
+            self.fail("Rendering help must not evaluate the default")
+
+        @click.command()
+        @click.option('--name', default=get_default, show_default=True)
+        def greet(name):
+            pass
+
+        ctx = click.Context(greet, info_name='greet')
+        output = list(ext._format_command(ctx, nested='short'))
+        self.assertIn('    :default: ``(dynamic)``', output)
+
     def test_defaults(self):
         """Validate formatting of user documented defaults."""
 
@@ -299,6 +312,52 @@ class CommandTestCase(unittest.TestCase):
         .. option:: --empty-string-default <empty_string_default>
 
             :default: ``''``
+        """
+            ).lstrip(),
+            '\n'.join(output),
+        )
+
+    def test_empty_sequence_default(self):
+        """Validate that an empty sequence is not shown as a default.
+
+        Regression test for https://github.com/click-contrib/sphinx-click/issues/156
+        """
+
+        @click.command()
+        @click.option(
+            '--include',
+            '-i',
+            help='Codes to enable.',
+            default=(),
+            multiple=True,
+            show_default=True,
+        )
+        @click.option('--exclude', default=[], multiple=True, show_default=True)
+        def foobar(include, exclude):
+            """A sample command."""
+
+        ctx = click.Context(foobar, info_name='foobar')
+        output = list(ext._format_command(ctx, nested='short'))
+
+        self.assertEqual(
+            textwrap.dedent(
+                """
+        A sample command.
+
+        .. program:: foobar
+        .. rubric:: Usage
+
+        .. code-block:: shell
+
+            foobar [OPTIONS]
+
+        .. rubric:: Options
+
+        .. option:: -i, --include <include>
+
+            Codes to enable.
+
+        .. option:: --exclude <exclude>
         """
             ).lstrip(),
             '\n'.join(output),
@@ -752,6 +811,24 @@ class NestedCommandsTestCase(unittest.TestCase):
         """
             ).lstrip(),
             '\n'.join(output),
+        )
+
+    def test_nested_short_does_not_truncate(self):
+        """Validate that sub-command help is not cut at Click's 45 characters."""
+
+        @click.group()
+        def cli():
+            """A sample command group."""
+
+        @cli.command()
+        def hello():
+            """Print a friendly greeting to the person who runs this command. More."""
+
+        ctx = click.Context(cli, info_name='cli')
+        output = list(ext._format_command(ctx, nested='short'))
+
+        self.assertIn(
+            '    Print a friendly greeting to the person who runs this command.', output
         )
 
     def test_nested_short_uses_registered_names(self):

@@ -87,7 +87,7 @@ class _Sender:
                     # Send-time gate, as the plugin sender: a hosted --base-url over a self-host
                     # config must not ship self-host identity; gate the config the resolver reads.
                     entries = self._entries(batch, machine) \
-                        if core.hosted_base_url(core.effective_base_url(core.read_cli_config())) else None
+                        if core.hosted_base_url(core.get_telemetry_base_url(core.read_cli_config())) else None
                     # A batch carrying a callback is confirmed: sent, not only handed to the service (C4).
                     if entries and (self.transport(entries, should_confirm=True) if callbacks else self.transport(entries)):
                         for callback in callbacks:

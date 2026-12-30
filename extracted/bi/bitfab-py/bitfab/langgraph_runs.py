@@ -1,4 +1,4 @@
-"""Replayable root spans for LangGraph graph runs, recorded from inside the graph."""
+"""Runnable root spans for LangGraph graph runs, recorded from inside the graph."""
 
 from __future__ import annotations
 

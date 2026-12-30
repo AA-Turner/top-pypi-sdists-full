@@ -18,15 +18,26 @@
     private
 
     ! Packed interval coefficients for the cubic Bessel interpolation in Horner form.
-    ! The first index stores:
+    ! bessel_horner(m, :, i, jb) for interval i and multipole index j = (jb - 1)*bessel_block + m stores:
     !   1 -> base value y1
     !   2 -> Horner coefficient c1
     !   3 -> Horner coefficient c2
     !   4 -> Horner coefficient c3
 
-    real(dl), dimension(:, :, :), allocatable :: bessel_horner
+    ! Single precision is ample for the cubic spline accuracy, and halves the memory and doubles the SIMD width
+    integer, parameter :: bessel_kind = sp
+    ! Multipoles are stored in blocks of fixed size (the last one padded with zeros), each contiguous in x, so that
+    ! integrals over time for a block vectorize over the multipoles and read few cache lines
+    integer, parameter :: bessel_block = 8
+    real(bessel_kind), dimension(:, :, :, :), allocatable :: bessel_horner
+    ! Copy with the l index last, bessel_horner_by_l(:, i, j) for multipole index j, made on request by
+    ! MakeBesselHornerByL for loops over x at fixed l (non-flat near-flat integration), which only need
+    ! one of the multipoles in each block
+    real(bessel_kind), dimension(:, :, :), allocatable :: bessel_horner_by_l
+    ! Incremented whenever bessel_horner changes, so bessel_horner_by_l is only remade when needed
+    integer :: bessel_horner_version = 0, bessel_horner_by_l_version = -1
 
-    integer num_xx, kmaxfile, max_ix
+    integer num_xx, max_ix
     type(lSamples), save :: file_l
     ! parameter for working out where the flat Bessel functions are small
     ! Should increase for higher accuracy
@@ -40,8 +51,8 @@
 
     type(TRanges), save :: BessRanges
 
-    public bessel_horner, BessRanges, InitSpherBessels, BJL_pre_peak_start_factor
-    public BJL, Bessels_Free, BJL_recurrence
+    public bessel_block, bessel_horner, bessel_kind, BessRanges, InitSpherBessels, BJL_pre_peak_start_factor
+    public BJL, Bessels_Free, BJL_recurrence, bessel_horner_by_l, MakeBesselHornerByL
 
     contains
 
@@ -52,12 +63,17 @@
     ! (e.g. cmbmain.f90) as jl = c1 + w*(c2 + w*(c3 + w*c4)) with
     ! w = (x_i + 1 - x)/(x_i + 1 - x_i) in [0,1] (so w = 0, jl=c1 = y1 at x_i + 1).
     real(dl), intent(in) :: y0, y1, d0, d1, h2over6
-    real(dl), intent(out) :: c1, c2, c3, c4
+    real(bessel_kind), intent(out) :: c1, c2, c3, c4
+    real(dl) :: dc1, dc2, dc3, dc4
 
-    c1 = y1
-    c2 = y0 - y1 - h2over6*(d0 + 2*d1)
-    c3 = 3*h2over6*d1
-    c4 = y0 - y1 - c2 - c3
+    dc1 = y1
+    dc2 = y0 - y1 - h2over6*(d0 + 2*d1)
+    dc3 = 3*h2over6*d1
+    dc4 = y0 - y1 - dc2 - dc3
+    c1 = real(dc1, bessel_kind)
+    c2 = real(dc2, bessel_kind)
+    c3 = real(dc3, bessel_kind)
+    c4 = real(dc4, bessel_kind)
 
     end subroutine spline_horner_coeffs
 
@@ -72,13 +88,11 @@
     integer, intent(in) :: max_bessels_l_index
     real(dl), intent(in) :: max_bessels_etak
 
-    integer :: new_kmaxfile, old_num_xx
+    integer :: old_num_xx
     real(dl) :: requested_xmax
     logical :: same_lsamp_and_acc
 
-    new_kmaxfile = int(max_bessels_etak) + 1
-    if (do_bispectrum) new_kmaxfile = 2*new_kmaxfile
-    requested_xmax = real(new_kmaxfile, dl)
+    requested_xmax = int(max_bessels_etak) + 1
 
 ! See if already loaded with enough and correct lSamp%l values, accuracy,
 ! and l coverage.
@@ -103,7 +117,6 @@
     end if
 
 ! Haven't made them before, or l/accuracy requirements changed.
-    kmaxfile = new_kmaxfile
     max_ix = min(max_bessels_l_index, lSamp%nl)
 
     call GenerateBessels(lSamp, CP, requested_xmax)
@@ -146,7 +159,11 @@
     type(CAMBParams) :: CP
     real(dl), intent(in) :: requested_xmax
 
-    integer j
+    integer j, min_ix, i, jb, m
+    real(dl) dx_final, h2over6, xlim, d_start, d_end
+    ! allocatable, not automatic: num_xx can be ~1e5, and compilers such as
+    ! flang put automatic arrays on the stack (gfortran heap-allocates them)
+    real(dl), allocatable :: knot_vals(:), spline_y2(:)
     integer, parameter :: cut_max_l = 25
     ! Minimum starting x for the table at low l (indexed by l, l=1..cut_max_l),
     ! used as a floor on xlim below since the bjl_pre_peak_start_factor formula
@@ -160,6 +177,8 @@
         12.248737_dl]
 
     if (DebugMsgs .and. FeedbackLevel > 0) write(*, *) 'Generating flat Bessels...'
+    ! The l-last copy is remade from the new table when needed; free it first to save peak memory
+    if (allocated(bessel_horner_by_l)) deallocate(bessel_horner_by_l)
 
     file_l = lSamp
 
@@ -167,63 +186,68 @@
 
     call BessRanges%Init()
 
-    call BessRanges%Add_delta(0._dl, 1._dl, 0.01_dl/CP%Accuracy%BesselBoost)
-    call BessRanges%Add_delta(1._dl, 5._dl, 0.1_dl/CP%Accuracy%BesselBoost)
-    call BessRanges%Add_delta(5._dl, 25._dl, 0.2_dl/CP%Accuracy%BesselBoost)
-
     file_bessel_boost = CP%Accuracy%BesselBoost
     file_acc = file_bessel_boost*CP%Accuracy%AccuracyBoost
 
+    call BessRanges%Add_delta(0._dl, 1._dl, 0.01_dl/file_bessel_boost)
+    call BessRanges%Add_delta(1._dl, 5._dl, 0.1_dl/file_bessel_boost)
+    call BessRanges%Add_delta(5._dl, 25._dl, 0.2_dl/file_bessel_boost)
+
     call BessRanges%Add_delta(25._dl, 150._dl, 0.5_dl/file_acc)
-    call BessRanges%Add_delta(150._dl, requested_xmax, 0.7_dl/file_acc) ! 2e-4 accuracy
+    ! End at a multiple of the final spacing, so that results do not depend on the maximum x (see ExtendBessels)
+    dx_final = 0.7_dl/file_acc ! 2e-4 accuracy
+    call BessRanges%Add_delta(150._dl, 150 + max(1, ceiling((requested_xmax - 150)/dx_final))*dx_final, dx_final)
 
     call BessRanges%GetArray(.false.)
     num_xx = BessRanges%npoints
 
-    bessel_xmaxfile = BessRanges%points(num_xx)
-    kmaxfile = ceiling(bessel_xmaxfile)
+    ! (the end point can be less than requested by rounding: do not then extend the table in the next call)
+    bessel_xmaxfile = max(BessRanges%points(num_xx), requested_xmax)
 
     if (allocated(bessel_horner)) then
-        if (any(ubound(bessel_horner) < [4, num_xx - 1, max_ix])) deallocate(bessel_horner)
+        if (any(shape(bessel_horner) < &
+            [bessel_block, 4, num_xx - 1, (max_ix - 1)/bessel_block + 1])) deallocate(bessel_horner)
     end if
     if (.not. allocated(bessel_horner)) then
-        allocate(bessel_horner(1:4, 1:num_xx - 1, 1:max_ix))
+        allocate(bessel_horner(bessel_block, 4, num_xx - 1, (max_ix - 1)/bessel_block + 1))
     end if
+    bessel_horner(:, :, :, (max_ix - 1)/bessel_block + 1) = 0
 
-!$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC)
+!$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC, bessel_block), &
+!$OMP PRIVATE(h2over6, xlim, d_start, d_end, knot_vals, spline_y2, min_ix, i, jb, m)
     do j = 1, max_ix
-        block
-            real(dl) :: h2over6, xlim, d_end
-            ! allocatable, not automatic: num_xx can be ~1e5, and compilers such as
-            ! flang put automatic arrays on the stack (gfortran heap-allocates them)
-            real(dl), allocatable :: knot_vals(:), spline_y2(:)
-            integer :: min_ix, i
+        jb = (j - 1)/bessel_block + 1
+        m = j - (jb - 1)*bessel_block
+        allocate(knot_vals(num_xx), spline_y2(num_xx))
 
-            allocate(knot_vals(num_xx), spline_y2(num_xx))
+        xlim = max(lSamp%l(j) - BJL_pre_peak_start_factor*lSamp%l(j)**(1._dl/3._dl) - 1, &
+            cut(min(cut_max_l, lSamp%l(j))))
 
-            xlim = max(lSamp%l(j) - BJL_pre_peak_start_factor*lSamp%l(j)**(1._dl/3._dl) - 1, &
-                cut(min(cut_max_l, lSamp%l(j))))
+        min_ix = max(1, BessRanges%IndexOf(xlim) - 1)
 
-            min_ix = max(1, BessRanges%IndexOf(xlim) - 1)
+        knot_vals(1:max(min_ix - 1, 1)) = 0
+        do concurrent (i=min_ix:num_xx) ! concurrent for flang v21 workaround
+            call BJL(lSamp%l(j), BessRanges%points(i), knot_vals(i))
+        end do
 
-            knot_vals(1:max(min_ix - 1, 1)) = 0
-            do concurrent (i=min_ix:num_xx) ! concurrent for flang v21 workaround
-                call BJL(lSamp%l(j), BessRanges%points(i), knot_vals(i))
-            end do
+        call BJL_deriv(lSamp%l(j), BessRanges%points(num_xx), knot_vals(num_xx), d_end)
+        ! Use the exact j_l'(0) rather than a natural boundary: j_2''(0) = 2/15 is not zero, and sources with a
+        ! 1/x^2 factor (e.g. tensor temperature) are sensitive to the first intervals of the l=2 table
+        call BJL_deriv(lSamp%l(j), 0._dl, 0._dl, d_start)
+        call spline(BessRanges%points, knot_vals, num_xx, d_start, d_end, spline_y2)
 
-            call BJL_deriv(lSamp%l(j), BessRanges%points(num_xx), knot_vals(num_xx), d_end)
-            call spline(BessRanges%points, knot_vals, num_xx, SPLINE_DANGLE, d_end, spline_y2)
+        bessel_horner(m, :, 1:max(min_ix - 1, 1), jb) = 0
 
-            bessel_horner(:, 1:max(min_ix - 1, 1), j) = 0
-
-            do concurrent (i=max(1, min_ix - 1):num_xx - 1)
-                h2over6 = (BessRanges%points(i + 1) - BessRanges%points(i))**2/6
-                call spline_horner_coeffs(knot_vals(i), knot_vals(i + 1), spline_y2(i), spline_y2(i + 1), h2over6, &
-                    bessel_horner(1, i, j), bessel_horner(2, i, j), bessel_horner(3, i, j), bessel_horner(4, i, j))
-            end do
-        end block
+        do concurrent (i=max(1, min_ix - 1):num_xx - 1)
+            h2over6 = (BessRanges%points(i + 1) - BessRanges%points(i))**2/6
+            call spline_horner_coeffs(knot_vals(i), knot_vals(i + 1), spline_y2(i), spline_y2(i + 1), h2over6, &
+                bessel_horner(m, 1, i, jb), bessel_horner(m, 2, i, jb), bessel_horner(m, 3, i, jb), &
+                bessel_horner(m, 4, i, jb))
+        end do
+        deallocate(knot_vals, spline_y2)
     end do
 !$OMP END PARALLEL DO
+    bessel_horner_version = bessel_horner_version + 1
 
     end subroutine GenerateBessels
 
@@ -246,11 +270,15 @@
     integer :: j, ext_start_ix, n_ext
     integer :: old_final_n, new_final_n
     integer, parameter :: JUNCTION_N = 10
+    integer :: i, store_ix, first_new_i, overwrite_start, jb, m
+    real(dl) :: h2over6, d_end
+    real(dl), allocatable :: ext_x(:), ext_y(:), ext_y2(:)
 
     real(dl) :: old_xmax, old_dx, snapped_xmax
     real(dl), parameter :: final_range_start = 150._dl
 
     if (DebugMsgs .and. FeedbackLevel > 0) write(*, *) 'Extending flat Bessels to x_max', requested_xmax
+    if (allocated(bessel_horner_by_l)) deallocate(bessel_horner_by_l)
 
 ! Need a valid existing final interval to preserve.
     if (old_num_xx < 2) then
@@ -277,82 +305,115 @@
 
     call BessRanges%Init()
 
-    call BessRanges%Add_delta(0._dl, 1._dl, 0.01_dl/CP%Accuracy%BesselBoost)
-    call BessRanges%Add_delta(1._dl, 5._dl, 0.1_dl/CP%Accuracy%BesselBoost)
-    call BessRanges%Add_delta(5._dl, 25._dl, 0.2_dl/CP%Accuracy%BesselBoost)
+    call BessRanges%Add_delta(0._dl, 1._dl, 0.01_dl/file_bessel_boost)
+    call BessRanges%Add_delta(1._dl, 5._dl, 0.1_dl/file_bessel_boost)
+    call BessRanges%Add_delta(5._dl, 25._dl, 0.2_dl/file_bessel_boost)
     call BessRanges%Add_delta(25._dl, final_range_start, 0.5_dl/file_acc)
     call BessRanges%Add_delta(final_range_start, snapped_xmax, old_dx)
 
     call BessRanges%GetArray(.false.)
     num_xx = BessRanges%npoints
 
-    bessel_xmaxfile = BessRanges%points(num_xx)
-    kmaxfile = ceiling(bessel_xmaxfile)
+    bessel_xmaxfile = max(BessRanges%points(num_xx), requested_xmax)
 
     ext_start_ix = max(1, old_num_xx - JUNCTION_N)
     n_ext = num_xx - ext_start_ix + 1
 
 ! Reallocate bessel_horner, keeping all old intervals initially intact.
     block
-        real(dl), allocatable :: old_horner(:, :, :)
+        real(bessel_kind), allocatable :: old_horner(:, :, :, :)
 
         call move_alloc(bessel_horner, old_horner)
 
-        allocate(bessel_horner(1:4, 1:num_xx - 1, 1:max_ix))
-
-        bessel_horner(:, 1:old_num_xx - 1, 1:max_ix) = &
-            old_horner(:, 1:old_num_xx - 1, 1:max_ix)
+        allocate(bessel_horner(bessel_block, 4, num_xx - 1, (max_ix - 1)/bessel_block + 1))
+        do j = 1, size(bessel_horner, 4)
+            bessel_horner(:, :, 1:old_num_xx - 1, j) = old_horner(:, :, 1:old_num_xx - 1, j)
+            bessel_horner(:, :, old_num_xx:, j) = 0
+        end do
     end block
 
-!$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC)
+!$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC, bessel_block), &
+!$OMP PRIVATE(ext_x, ext_y, ext_y2, h2over6, d_end, i, store_ix, first_new_i, &
+!$OMP overwrite_start, jb, m)
     do j = 1, max_ix
-        block
-            real(dl), allocatable :: ext_x(:), ext_y(:), ext_y2(:)
-            real(dl) :: h2over6, d_end
-            integer :: i, store_ix, first_new_i, overwrite_start
+        jb = (j - 1)/bessel_block + 1
+        m = j - (jb - 1)*bessel_block
+        allocate(ext_x(n_ext), ext_y(n_ext), ext_y2(n_ext))
 
-            allocate(ext_x(n_ext), ext_y(n_ext), ext_y2(n_ext))
+        do concurrent (i=1:n_ext)
+            ext_x(i) = BessRanges%points(ext_start_ix + i - 1)
+        end do
 
-            do concurrent (i=1:n_ext)
-                ext_x(i) = BessRanges%points(ext_start_ix + i - 1)
-            end do
+        do concurrent (i=1:n_ext)
+            call BJL(file_l%l(j), ext_x(i), ext_y(i))
+        end do
 
-            do concurrent (i=1:n_ext)
-                call BJL(file_l%l(j), ext_x(i), ext_y(i))
-            end do
+        call BJL_deriv(file_l%l(j), ext_x(n_ext), ext_y(n_ext), d_end)
+        call spline(ext_x, ext_y, n_ext, SPLINE_DANGLE, d_end, ext_y2)
 
-            call BJL_deriv(file_l%l(j), ext_x(n_ext), ext_y(n_ext), d_end)
-            call spline(ext_x, ext_y, n_ext, SPLINE_DANGLE, d_end, ext_y2)
+        ! Local index of the first strictly new interval.  Its global interval
+        ! index is old_num_xx.
+        first_new_i = old_num_xx - ext_start_ix + 1
 
-            ! Local index of the first strictly new interval.  Its global interval
-            ! index is old_num_xx.
-            first_new_i = old_num_xx - ext_start_ix + 1
+        ! Move the stitch into the overlap, away from the old endpoint where
+        ! the previous spline had a boundary condition.  This does not make the
+        ! combined table exactly the same as a full re-spline, but it removes
+        ! the large artificial kink at old_num_xx.
+        overwrite_start = max(1, first_new_i - max(1, JUNCTION_N/2))
 
-            ! Move the stitch into the overlap, away from the old endpoint where
-            ! the previous spline had a boundary condition.  This does not make the
-            ! combined table exactly the same as a full re-spline, but it removes
-            ! the large artificial kink at old_num_xx.
-            overwrite_start = max(1, first_new_i - max(1, JUNCTION_N/2))
+        do concurrent (i=overwrite_start:n_ext - 1)
+            store_ix = ext_start_ix + i - 1
 
-            do concurrent (i=overwrite_start:n_ext - 1)
-                store_ix = ext_start_ix + i - 1
-
-                h2over6 = (ext_x(i + 1) - ext_x(i))**2/6
-                call spline_horner_coeffs(ext_y(i), ext_y(i + 1), ext_y2(i), ext_y2(i + 1), h2over6, &
-                    bessel_horner(1, store_ix, j), bessel_horner(2, store_ix, j), &
-                    bessel_horner(3, store_ix, j), bessel_horner(4, store_ix, j))
-            end do
-        end block
+            h2over6 = (ext_x(i + 1) - ext_x(i))**2/6
+            call spline_horner_coeffs(ext_y(i), ext_y(i + 1), ext_y2(i), ext_y2(i + 1), h2over6, &
+                bessel_horner(m, 1, store_ix, jb), bessel_horner(m, 2, store_ix, jb), &
+                bessel_horner(m, 3, store_ix, jb), bessel_horner(m, 4, store_ix, jb))
+        end do
+        deallocate(ext_x, ext_y, ext_y2)
     end do
 !$OMP END PARALLEL DO
+    bessel_horner_version = bessel_horner_version + 1
 
     end subroutine ExtendBessels
+
+    subroutine MakeBesselHornerByL
+    ! Make (or keep, if bessel_horner is unchanged) the l-last copy bessel_horner_by_l of bessel_horner
+    integer, parameter :: block_size = 64
+    integer :: i, i_block, j, jb, m
+
+    if (.not. allocated(bessel_horner)) call MpiStop('MakeBesselHornerByL: bessel_horner not allocated')
+    if (any(shape(bessel_horner) < [bessel_block, 4, num_xx - 1, (max_ix - 1)/bessel_block + 1])) &
+        call MpiStop('MakeBesselHornerByL: bessel_horner smaller than the current table')
+    if (allocated(bessel_horner_by_l) .and. bessel_horner_by_l_version == bessel_horner_version) then
+        if (all(ubound(bessel_horner_by_l) == [4, num_xx - 1, max_ix])) return
+    end if
+    if (allocated(bessel_horner_by_l)) deallocate(bessel_horner_by_l)
+    allocate(bessel_horner_by_l(4, num_xx - 1, max_ix))
+    ! Blocks of x intervals, so the cache lines read from bessel_horner are reused for all l
+    !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC), PRIVATE(i, j, jb, m)
+    do i_block = 1, num_xx - 1, block_size
+        do j = 1, max_ix
+            jb = (j - 1)/bessel_block + 1
+            m = j - (jb - 1)*bessel_block
+            do i = i_block, min(i_block + block_size - 1, num_xx - 1)
+                bessel_horner_by_l(1, i, j) = bessel_horner(m, 1, i, jb)
+                bessel_horner_by_l(2, i, j) = bessel_horner(m, 2, i, jb)
+                bessel_horner_by_l(3, i, j) = bessel_horner(m, 3, i, jb)
+                bessel_horner_by_l(4, i, j) = bessel_horner(m, 4, i, jb)
+            end do
+        end do
+    end do
+    !$OMP END PARALLEL DO
+    bessel_horner_by_l_version = bessel_horner_version
+
+    end subroutine MakeBesselHornerByL
 
     subroutine Bessels_Free
     ! Release the module-level bessel table so the next InitSpherBessels call
     ! regenerates it from scratch (used e.g. when freeing memory between runs).
 
     if (allocated(bessel_horner)) deallocate(bessel_horner)
+    if (allocated(bessel_horner_by_l)) deallocate(bessel_horner_by_l)
     if (allocated(file_l%l)) deallocate(file_l%l)
     file_l%nl = 0
 
@@ -567,7 +628,8 @@
     elemental subroutine BJL_postpeak_debye(nu, ax, jl)
     ! Oscillatory Debye asymptotic above the turning point, valid above the
     ! Airy band (u = ax/nu - 1 > 0.42, or eta above the gates in BJL).
-    ! Identical to the standard two-correction form but with
+    ! Standard two-correction form (first phase correction only in the
+    ! far tail), with
     !   sqrt(cotb*cosb)/nu = 1/sqrt(sx*ax),  nu/cotb = sx,
     ! exp(-expterm) expanded to second order (expterm < ~1e-3 over the
     ! accepted domain, so the expansion error is < ~1e-9), and
@@ -588,17 +650,18 @@
         +4.97790102349004449e-02_dl, -9.71772607183009063e-02_dl, &
         +2.46755256321489758e-01_dl, -2.76229262323224423e-01_dl, &
         +1.68861570948557360e-01_dl]
-    real(dl) :: nu2, sx, cotb, cot3b, cot6b, sec2b, trigarg, expterm
+    real(dl) :: sx, cotb, trigarg, expterm, h, h2, w
     real(dl) :: cb, s, p
     integer :: k
+    logical :: far_tail
 
-    nu2 = nu*nu
-    sx = sqrt(ax*ax - nu2)
+    sx = sqrt(ax*ax - nu*nu)
 
     cb = nu/ax
     s = cb*cb
+    far_tail = nu > real(BJL_recurrence_MAX_L, dl) + 0.5_dl .and. ax >= 3.0_dl*nu
 
-    if (nu > real(BJL_recurrence_MAX_L, dl) + 0.5_dl .and. ax >= 3.0_dl*nu) then
+    if (far_tail) then
         ! In the far post-peak tail the first phase correction dominates the
         ! remaining Debye terms.  For L >= 26 and ax >= 3*nu this stays below
         ! 5e-6 peak-normalized error, improving rapidly with ax/nu.
@@ -607,15 +670,7 @@
         p = 1.0_dl + s*(1.0_dl/6.0_dl + s*(3.0_dl/40.0_dl + s*(5.0_dl/112.0_dl &
             + s*(35.0_dl/1152.0_dl + s*(63.0_dl/2816.0_dl + s*(231.0_dl/13312.0_dl))))))
         trigarg = sx + nu*(cb*p - pid2)
-        cotb = nu/sx
-        cot3b = cotb*cotb*cotb
-        sec2b = 1.0_dl/s
-        trigarg = trigarg - pid4 - (2.0_dl + 3.0_dl*sec2b)*cot3b/(24.0_dl*nu)
-        jl = cos(trigarg)/sqrt(sx*ax)
-        return
-    end if
-
-    if (s < 0.4975_dl) then
+    else if (s < 0.4975_dl) then
         p = a(10)
         do k = 9, 0, -1
             p = p*s + a(k)
@@ -625,18 +680,22 @@
         trigarg = sx - nu*acos(cb)
     end if
 
-    cotb = nu/sx
-    sec2b = 1.0_dl/s
-    cot3b = cotb*cotb*cotb
-    cot6b = cot3b*cot3b
+    ! Express the Debye corrections using h=1/sx and w=(nu/sx)**2,
+    ! eliminating reciprocal secant factors and repeated divisions.
+    h = 1.0_dl/sx
+    cotb = nu*h
+    w = cotb*cotb
+    trigarg = trigarg - pid4 - h*(3.0_dl + 5.0_dl*w)/24.0_dl
 
-    trigarg = trigarg - pid4 &
-        - ((2.0_dl + 3.0_dl*sec2b)*cot3b/24.0_dl &
-        + (16.0_dl - (1512.0_dl + (3654.0_dl + 375.0_dl*sec2b)*sec2b)*sec2b) &
-        *cot3b*cot6b/5760.0_dl/nu2)/nu
-    expterm = ((4.0_dl + sec2b)*sec2b*cot6b/16.0_dl &
-        - (32.0_dl + (288.0_dl + (232.0_dl + 13.0_dl*sec2b)*sec2b)*sec2b) &
-        *sec2b*cot6b**2/128.0_dl/nu2)/nu2
+    if (far_tail) then
+        jl = cos(trigarg)/sqrt(sx*ax)
+        return
+    end if
+
+    h2 = h*h
+    trigarg = trigarg + h*h2*(375.0_dl + w*(4779.0_dl + w*(9945.0_dl + 5525.0_dl*w)))/5760.0_dl
+    expterm = h2*(1.0_dl + w)*((1.0_dl + 5.0_dl*w)/16.0_dl &
+        - h2*(13.0_dl + w*(271.0_dl + w*(791.0_dl + 565.0_dl*w)))/128.0_dl)
     jl = (1.0_dl - expterm*(1.0_dl - 0.5_dl*expterm))*cos(trigarg)/sqrt(sx*ax)
 
     end subroutine BJL_postpeak_debye

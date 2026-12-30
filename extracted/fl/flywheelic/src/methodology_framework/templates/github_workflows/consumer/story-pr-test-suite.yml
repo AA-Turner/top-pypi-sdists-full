@@ -1,0 +1,77 @@
+name: Story PR suites
+
+# Managed by Flywheel; do not edit by hand.
+# Reusable job uses references must be literal. No configured pin means no Runway job.
+# GitHub treats skipped jobs as successful required checks, so publish an explicit result.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+concurrency:
+  group: story-pr-test-suite-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  select:
+    runs-on: ${{ vars.RUNNER_DEFAULT || vars.FLYWHEEL_RUNS_ON || 'ubuntu-latest' }}
+    outputs:
+      selection: ${{ steps.select.outputs.selection }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install FlywheelIC
+        working-directory: ${{ runner.temp }}
+        env:
+          FLYWHEEL_PACKAGE_VERSION: "{{FLYWHEEL_PACKAGE_VERSION}}"
+        run: python -I -m pip install "FlywheelIC==$FLYWHEEL_PACKAGE_VERSION"
+      - name: Select story suite inputs
+        id: select
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          RENDERED_RUNWAY_SUITE_LANE: "{{RUNWAY_SUITE_LANE}}"
+        run: |
+          python -I -m methodology_framework.pr_suite_selector \
+            --repo-root="$GITHUB_WORKSPACE" --pr-title="$PR_TITLE"
+
+  # BEGIN RUNWAY JOB
+  runway:
+    needs: select
+    if: ${{ needs.select.outputs.selection != '' }}
+    uses: "{{RUNWAY_SUITE_LANE}}"
+    with:
+      story_slug: ${{ fromJSON(needs.select.outputs.selection).story_slug }}
+      story_kind: ${{ fromJSON(needs.select.outputs.selection).story_kind }}
+      scenario_path: ${{ fromJSON(needs.select.outputs.selection).scenario_path }}
+      scenario_name: ${{ fromJSON(needs.select.outputs.selection).scenario_name }}
+
+  # END RUNWAY JOB
+  result:
+    name: "{{SUITE_CHECK_NAME}}"
+    needs: "{{SUITE_NEEDS}}"
+    if: ${{ always() }}
+    runs-on: ${{ vars.RUNNER_DEFAULT || vars.FLYWHEEL_RUNS_ON || 'ubuntu-latest' }}
+    permissions: {}
+    steps:
+      - name: Publish suite result
+        env:
+          SELECT_RESULT: ${{ needs.select.result }}
+          SELECTION: ${{ needs.select.outputs.selection }}
+          LANE_RESULT: "{{SUITE_LANE_RESULT}}"
+        run: |
+          if [ "$SELECT_RESULT" != success ]; then
+            echo "::error::Suite selection failed. See the selector job for story or RUNWAY_SUITE_LANE errors."
+            exit 1
+          fi
+          if [ -n "$SELECTION" ] && [ "$LANE_RESULT" != success ]; then
+            echo "::error::The required Runway suite did not succeed."
+            exit 1
+          fi

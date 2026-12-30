@@ -65,7 +65,7 @@ impl Builtin for Wait {
             // Wait for any (listed) job to finish; 127 when none is left.
             let wanted: Option<Vec<usize>> = (!ids.is_empty()).then(|| {
                 let table = jobs.lock();
-                ids.iter().filter_map(|s| table.resolve(s)).collect()
+                ids.iter().filter_map(|s| table.resolve_child(s)).collect()
             });
             let picked = jobs
                 .wait_until(|t| {
@@ -91,27 +91,40 @@ impl Builtin for Wait {
                 Some(id) => {
                     let mut table = jobs.lock();
                     reaped_pid = u32::try_from(id).ok();
-                    if let Some(r) = table.reap(id) {
-                        stdout.try_append(&r.stdout, usize::MAX, budget)?;
-                        stderr.try_append(&r.stderr, usize::MAX, budget)?;
+                    if let Some(mut r) = table.reap(id) {
+                        stdout.try_absorb(&mut r.stdout, usize::MAX, budget)?;
+                        stderr.try_absorb(&mut r.stderr, usize::MAX, budget)?;
                         exit_code = r.exit_code;
+                        if let Some(pid) = reaped_pid {
+                            table.record_status(pid, exit_code);
+                        }
                     }
                 }
                 None => exit_code = 127,
             }
         } else if ids.is_empty() {
-            jobs.wait_until(|t| (t.running_count() == 0).then_some(()))
+            // As in bash, the last process substitution is waited for when
+            // `$!` still names it, others are not.
+            jobs.wait_until(|t| (!t.own_running() && !t.last_substitution_runs()).then_some(()))
                 .await;
             let mut table = jobs.lock();
             for id in table.ids() {
-                if let Some(r) = table.reap(id) {
-                    stdout.try_append(&r.stdout, usize::MAX, budget)?;
-                    stderr.try_append(&r.stderr, usize::MAX, budget)?;
+                if let Some(mut r) = table.reap(id) {
+                    stdout.try_absorb(&mut r.stdout, usize::MAX, budget)?;
+                    stderr.try_absorb(&mut r.stderr, usize::MAX, budget)?;
                 }
             }
+            // As in bash, nothing is left to ask about after that.
+            table.forget_statuses();
         } else {
             for spec in ids {
-                let Some(id) = jobs.lock().resolve(spec) else {
+                jobs.wait_until(|t| (!t.substitution_runs(spec)).then_some(()))
+                    .await;
+                if let Some(status) = jobs.lock().ended_status(spec) {
+                    exit_code = status;
+                    continue;
+                }
+                let Some(id) = jobs.lock().resolve_child(spec) else {
                     let msg = if spec.starts_with('%') {
                         format!("bash: wait: {spec}: no such job\n")
                     } else if spec.parse::<u32>().is_ok() {
@@ -127,15 +140,18 @@ impl Builtin for Wait {
                     .wait_until(|t| {
                         t.reap(id).map(Some).or_else(|| {
                             // Reaped by someone else meanwhile.
-                            (!t.ids().contains(&id)).then_some(None)
+                            (!t.contains(id)).then_some(None)
                         })
                     })
                     .await;
                 match r {
-                    Some(r) => {
-                        stdout.try_append(&r.stdout, usize::MAX, budget)?;
-                        stderr.try_append(&r.stderr, usize::MAX, budget)?;
+                    Some(mut r) => {
+                        stdout.try_absorb(&mut r.stdout, usize::MAX, budget)?;
+                        stderr.try_absorb(&mut r.stderr, usize::MAX, budget)?;
                         exit_code = r.exit_code;
+                        if let Ok(pid) = u32::try_from(id) {
+                            jobs.lock().record_status(pid, exit_code);
+                        }
                     }
                     None => exit_code = 127,
                 }

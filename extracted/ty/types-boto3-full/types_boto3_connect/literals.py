@@ -122,6 +122,7 @@ __all__ = (
     "EvaluationSuggestedAnswerStatusType",
     "EvaluationTranscriptTypeType",
     "EvaluationTypeType",
+    "EventPositionType",
     "EventSourceNameType",
     "ExecutionRecordStatusType",
     "FailureReasonCodeType",
@@ -221,6 +222,7 @@ __all__ = (
     "MetricFilterBooleanConditionComparisonType",
     "MetricFilterNumberConditionComparisonType",
     "MetricFilterStringConditionComparisonType",
+    "MetricResultTypeType",
     "MetricStatusType",
     "MetricThresholdComparisonType",
     "MetricTypeType",
@@ -280,6 +282,7 @@ __all__ = (
     "ReferenceTypeType",
     "RegionName",
     "RehydrationTypeType",
+    "RelationshipCardinalityType",
     "ResourceServiceName",
     "ResponseModeType",
     "RoutingCriteriaStepStatusType",
@@ -720,6 +723,7 @@ EvaluationStatusType = Literal["DRAFT", "REVIEW_REQUESTED", "SUBMITTED", "UNDER_
 EvaluationSuggestedAnswerStatusType = Literal["FAILED", "IN_PROGRESS", "SUCCEEDED"]
 EvaluationTranscriptTypeType = Literal["RAW", "REDACTED"]
 EvaluationTypeType = Literal["CALIBRATION", "STANDARD"]
+EventPositionType = Literal["FIRST", "LAST"]
 EventSourceNameType = Literal[
     "OnAIAgentLogAvailable",
     "OnAfterCallWorkAvailable",
@@ -986,6 +990,7 @@ MetricFilterNumberConditionComparisonType = Literal[
     "GREATER", "GREATER_OR_EQUAL", "LESSER", "LESSER_OR_EQUAL"
 ]
 MetricFilterStringConditionComparisonType = Literal["MATCHES_ANY", "MATCHES_NONE"]
+MetricResultTypeType = Literal["INTERVAL", "SNAPSHOT"]
 MetricStatusType = Literal["PUBLISHED", "SAVED"]
 MetricThresholdComparisonType = Literal["GREATER", "LESSER", "LESSER_OR_EQUAL"]
 MetricTypeType = Literal["AWS_MANAGED", "CUSTOMER_MANAGED"]
@@ -1353,6 +1358,7 @@ ReferenceTypeType = Literal[
     "VOICEMAIL_RECORDING_REDACTED",
 ]
 RehydrationTypeType = Literal["ENTIRE_PAST_SESSION", "FROM_SEGMENT"]
+RelationshipCardinalityType = Literal["TO_MANY", "TO_ONE"]
 ResponseModeType = Literal["COMPLETE", "INCREMENTAL"]
 RoutingCriteriaStepStatusType = Literal["ACTIVE", "EXPIRED", "INACTIVE", "JOINED"]
 RuleCapabilityTierType = Literal["GenerativeAI"]

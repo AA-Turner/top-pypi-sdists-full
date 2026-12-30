@@ -17,6 +17,7 @@ from sahi.postprocess.combine import (
     LSNMSPostprocess,
     NMMPostprocess,
     NMSPostprocess,
+    RotatedNMSPostprocess,
     batched_greedy_nmm,
     batched_nmm,
     batched_nms,
@@ -205,12 +206,69 @@ def _object_predictions(preds: list) -> list[ObjectPrediction]:
     ]
     + [
         pytest.param(cls(class_agnostic=agnostic), [], [], id=f"{cls.__name__}-empty-{agnostic}")
-        for cls in (NMSPostprocess, NMMPostprocess, GreedyNMMPostprocess)
+        for cls in (NMSPostprocess, RotatedNMSPostprocess, NMMPostprocess, GreedyNMMPostprocess)
         for agnostic in (True, False)
     ],
 )
 def test_postprocess_classes(postprocess: Callable, preds: list, expected: list) -> None:
     assert [p.bbox.to_xyxy() for p in postprocess(_object_predictions(preds))] == expected
+
+
+def _rotated_prediction(x: float, y: float, length: float, score: float, category_id: int = 0) -> ObjectPrediction:
+    """A box of width 10 that starts at x, y and goes down to the right at 45 degrees."""
+    along, across = length / 2**0.5, 10 / 2**0.5
+    corners = [x, y, x + along, y + along, x + along - across, y + along + across, x - across, y + across]
+    return ObjectPrediction(
+        score=score, category_id=category_id, segmentation=[corners], full_shape=[1000, 1000], category_name="ship"
+    )
+
+
+@pytest.mark.parametrize(
+    ("other", "match_metric", "match_threshold", "class_agnostic", "expected"),
+    [
+        # 4 away from the first box, while the upright boxes around the two have IoS = 0.74 and IoU = 0.59
+        pytest.param((220, 200, 100, 0.8), "IOS", 0.5, True, [0.9, 0.8], id="side-by-side-ios"),
+        pytest.param((220, 200, 100, 0.8), "IOU", 0.5, True, [0.9, 0.8], id="side-by-side-iou"),
+        pytest.param((201, 200, 100, 0.8), "IOS", 0.5, True, [0.9], id="same-object"),
+        pytest.param((201, 200, 100, 0.95), "IOS", 0.5, True, [0.95], id="same-object-higher-score"),
+        pytest.param((201, 200, 100, 0.8, 1), "IOS", 0.5, False, [0.9, 0.8], id="other-class"),
+        pytest.param((201, 200, 100, 0.8, 1), "IOS", 0.5, True, [0.9], id="class-agnostic"),
+        # the first 40 of the object, cut there by a slice border: IoS = 1 and IoU = 0.4
+        pytest.param((200, 200, 40, 0.8), "IOS", 0.5, True, [0.9], id="piece-ios"),
+        pytest.param((200, 200, 40, 0.8), "IOU", 0.5, True, [0.9, 0.8], id="piece-iou"),
+        pytest.param((200, 200, 40, 0.8), "IOU", 0.39, True, [0.9], id="piece-iou-low-threshold"),
+        # a threshold of zero matches every pair, like in the other postprocess classes
+        pytest.param((600, 600, 100, 0.8), "IOS", 0.0, True, [0.9], id="match-all"),
+    ],
+)
+def test_rotated_nms_compares_the_rotated_boxes(
+    other: tuple, match_metric: str, match_threshold: float, class_agnostic: bool, expected: list
+) -> None:
+    predictions = [_rotated_prediction(200, 200, 100, 0.9), _rotated_prediction(*other)]
+    postprocess = RotatedNMSPostprocess(match_threshold, match_metric, class_agnostic)
+    assert [p.score.value for p in postprocess(predictions)] == expected
+
+
+@pytest.mark.parametrize("match_metric", ["IOU", "IOS"])
+def test_rotated_nms_matches_nms_on_upright_boxes(match_metric: str) -> None:
+    """Without a mask, or with one that is an upright box, the result is the one of NMSPostprocess."""
+    rng = np.random.default_rng(0)
+    corners = rng.integers(0, 100, (200, 2))
+    boxes = np.hstack([corners, corners + rng.integers(5, 40, (200, 2)), rng.uniform(0.1, 1, (200, 1))]).tolist()
+    predictions = [
+        ObjectPrediction(
+            bbox=[x1, y1, x2, y2],
+            score=score,
+            category_id=i % 2,
+            segmentation=[[x1, y1, x2, y1, x2, y2, x1, y2]] if i % 3 else None,
+            full_shape=[200, 200],
+        )
+        for i, (x1, y1, x2, y2, score) in enumerate(boxes)
+    ]
+    for class_agnostic in (True, False):
+        expected = NMSPostprocess(0.3, match_metric, class_agnostic)(predictions)
+        kept = RotatedNMSPostprocess(0.3, match_metric, class_agnostic)(predictions)
+        assert [id(p) for p in kept] == [id(p) for p in expected]
 
 
 def test_postprocess_match_metric_is_validated() -> None:
@@ -399,3 +457,33 @@ def test_stitch_prefers_whole_boxes_and_joins_the_remaining_pieces() -> None:
     assert result(class_agnostic=True) == [([0, 0, 100, 100], 0.5), joined]
     assert StitchPostprocess()([]) == []
     assert [p.is_cut for p in StitchPostprocess(class_agnostic=True)(predictions)] == [False, True]
+
+
+@pytest.mark.parametrize("vertical", [False, True])
+def test_stitch_joins_long_objects_across_slices(vertical: bool) -> None:
+    """Pieces that continue in the next slice become one box, also when they share only a small part."""
+    from sahi.postprocess.combine import StitchPostprocess
+
+    def piece(start: int, end: int, top: int, cut_start: bool, cut_end: bool, score: float) -> ObjectPrediction:
+        box: list[float] = [start, top, end, top + 8]
+        sides = (cut_start, False, cut_end, False)
+        if vertical:
+            box = [top, start, top + 8, end]
+            sides = (False, cut_start, False, cut_end)
+        prediction = ObjectPrediction(bbox=box, score=score, category_id=0, category_name="0")
+        prediction.is_cut, prediction.cut_sides = True, sides
+        return prediction
+
+    predictions = [
+        piece(20, 320, 300, False, True, 0.7),
+        piece(256, 576, 301, True, True, 0.9),
+        piece(512, 700, 300, True, False, 0.8),
+        # another long object right next to it stays separate
+        piece(20, 320, 312, False, True, 0.6),
+        piece(256, 576, 312, True, True, 0.5),
+        # overlaps the piece before it, but is not cut where that one goes on
+        piece(560, 800, 312, False, True, 0.4),
+    ]
+    order = [1, 0, 3, 2] if vertical else [0, 1, 2, 3]
+    joined = {p.score.value: [p.bbox.to_xyxy()[i] for i in order] for p in StitchPostprocess()(predictions)}
+    assert joined == {0.9: [20, 300, 700, 309], 0.6: [20, 312, 576, 320], 0.4: [560, 312, 800, 320]}

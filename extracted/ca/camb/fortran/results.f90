@@ -45,22 +45,38 @@
         derived_DAstar = 5, derived_zdrag = 6, derived_rdrag = 7, derived_kD = 8, derived_thetaD = 9, &
         derived_zEQ = 10, derived_keq = 11, derived_thetaEQ = 12, derived_theta_rs_EQ = 13
     integer, parameter :: nthermo_derived = 13
-    real(dl), parameter :: near_flat_scale_tol = 0.03_dl
-    real(dl), parameter :: template_shift_scale_tol = 0.01_dl
+    real(dl), parameter :: lsample_scale_tol = 0.03_dl
+    ! Limber switch for number counts with the next-order Limber approximation, in units of chi0/sigma_chi
+    ! (first-order Limber uses 12; next order is 2-4 times more accurate at 6-8 than first order at 12)
+    real(dl), parameter :: limber_next_order_switch = 7._dl
+    ! Largest sigma_tau^3 max|S'''|/max|S| of the density source S of a window (1.4 for a Gaussian, 2.4 for a top hat
+    ! with tanh edges, 6.6 for a Tukey window) for next-order Limber; sharper ones (e.g. with kinks) use first order
+    real(dl), parameter :: limber_next_order_max_sharpness = 10._dl
+    ! Next order only switches lower if the other terms of the source (mainly redshift distortions), which have no
+    ! correction, are below this fraction of the density there: errors just above the switch are 1.4e-3 at 0.03
+    real(dl), parameter :: limber_next_order_max_other = 0.025_dl
+    ! Species with larger nu_masses (17 eV at the neutrino temperature) are matter by equality (grhom_early): warm dark matter
+    real(dl), parameter :: nu_mass_early_matter = 1.e5_dl
     integer, parameter :: arr_omp_min_n = 128
     integer, parameter :: redshift_arr_omp_min_n = 256
     ! Fiducial r_s(zdrag)/D_M from inifiles/planck_2018.ini, matching the high-l template cosmology.
     real(dl), parameter :: planck2018_drag_angle = 0.010392206684501_dl
+    ! Fiducial r_s(z_star)/D_A(z_star) (theta_star) for the same model
+    real(dl), parameter :: planck2018_thetastar = 0.010410832045136_dl
 
     type lSamples
         integer :: nl = 0
         integer :: lmin = 2
         integer, allocatable :: l(:)
+        ! When samples are added only for redshift windows (ResolveWindowBAO), the indices in l of the samples
+        ! used for the CMB spectra (the multipoles there would be without the windows)
+        integer, allocatable :: cmb_ix(:)
         logical :: use_spline_template = .true.
         real(dl) :: template_l_scale = 1._dl
     contains
     procedure :: Init => lSamples_init
     procedure :: IndexOf => lSamples_indexOf
+    procedure :: CMBSamples => lSamples_CMBSamples
     procedure :: InterpolateClArr
     procedure :: InterpolateClArrTemplated
     end type lSamples
@@ -86,11 +102,12 @@
         real(dl) tauminn, dlntau
         real(dl) dlntau_inv ! 1/dlntau, to avoid division in the interpolation table lookups
         real(dl) :: tight_tau, actual_opt_depth
-        ! Times when 1/(opacity*tau) = 0.01, for use switching tight coupling approximation
         real(dl) :: matter_verydom_tau
+        ! Square of the comoving photon diffusion length, 1/k_D^2, with acoustic oscillations damped by exp(-(k/k_D)^2)
+        real(dl), dimension(:), allocatable :: diffusion_length2
         real(dl) :: recombination_saha_tau
         ! sound horizon and recombination redshifts
-        real(dl) :: r_drag0, z_star, z_drag  !!JH for updated BAO likelihood.
+        real(dl) :: r_drag0 = 0, z_star = 0, z_drag = 0  !!JH for updated BAO likelihood.
         real(dl), dimension(:), allocatable :: step_redshift, rhos_fac, drhos_fac
         real(dl) :: tau_start_redshiftwindows, tau_end_redshiftwindows
         logical :: has_lensing_windows = .false.
@@ -102,6 +119,7 @@
     contains
     procedure :: Init => Thermo_Init
     procedure :: OpacityToTime => Thermo_OpacityToTime
+    procedure :: DiffusionToTime => Thermo_DiffusionToTime
     procedure :: Values => Thermo_values
     procedure :: ExpansionValues => Thermo_expansion_values
     procedure :: IonizationFunctionsAtTime
@@ -119,6 +137,9 @@
         integer n1, n2 ! corresponding time step array indices
         real(dl), dimension(:), allocatable :: k
         real(dl), dimension(:), allocatable :: Source
+        ! next-order Limber (number counts), if used: density term and its correction, for which
+        ! P(k) [Dens DensCorr' + DensCorr Dens'] is subtracted from C_l for pairs of windows that both have it
+        real(dl), dimension(:), allocatable :: Dens, DensCorr
     end type LimberRec
 
     type ClTransferData
@@ -131,6 +152,8 @@
 
         type(TRanges) :: q
         real(dl), dimension(:, :, :), allocatable :: Delta_p_l_k
+        ! Lensing potential to use for correlations with T, E and custom sources, if not the same as Delta_p_l_k(3, :, :)
+        real(dl), dimension(:, :), allocatable :: Delta_lens_cmb
 
         ! The L index of the lowest L to use for Limber
         integer, dimension(:), allocatable :: Limber_l_min
@@ -155,11 +178,12 @@
         ! where ordering of fields is T, E, \psi (CMB lensing potential), window_1, window_2...
 
         ! The following are set only if doing lensing
-        integer lmax_lensed ! Only accurate to rather less than this
+        integer :: lmax_lensed = 0 ! Only accurate to rather less than this
         real(dl), dimension(:, :), allocatable :: Cl_lensed
         ! Cl_lensed(l, Cl_type) are the interpolated Cls
     contains
     procedure :: InitCls => TCLdata_InitCls
+    procedure :: FreeCls => TCLdata_FreeCls
     procedure :: output_cl_files => TCLdata_output_cl_files
     procedure :: output_lens_pot_files => TCLdata_output_lens_pot_files
     procedure :: NormalizeClsAtL => TCLdata_NormalizeClsAtL
@@ -200,7 +224,9 @@
         real(dl) akthom ! sigma_T * (number density of protons now)
         real(dl) fHe ! n_He_tot / n_H_tot
         real(dl) Nnow
-        real(dl) z_eq ! defined assuming all neutrinos massless
+        real(dl) z_eq ! defined assuming all neutrinos massless, except for any included in grhom_early
+        ! as grhob + grhoc, plus massive species that are cold well before matter-radiation equality
+        real(dl) grhom_early
         ! Neutrinos
         real(dl) grhormass(max_nu)
         ! nu_masses = m_nu*c**2/(k_B*T_nu0)
@@ -223,6 +249,9 @@
         logical :: call_again = .false.
         ! if being called again with same parameters to get different thing
 
+        logical :: resolve_all_transfer_k = .false.
+        ! CMB transfer functions finely sampled at all k where they are calculated, not just those needed for the C_l
+
         real(dl) :: reion_tau_start, reion_tau_complete
         integer :: reion_n_steps
 
@@ -237,6 +266,9 @@
 
         real(dl), allocatable :: transfer_times(:)
 
+        ! Longest time step that resolves the variation of the dark energy, see DarkEnergyTimeStep
+        real(dl) :: dark_energy_time_step = 0._dl
+
         ! Matter transfer data
         type(MatterTransferData) :: MT
 
@@ -247,6 +279,8 @@
 
         integer :: num_redshiftwindows = 0
         integer :: num_extra_redshiftwindows = 0
+        ! number of density-only sources kept (after the others) for next-order Limber
+        integer :: num_limber_dens_sources = 0
         type(TRedWin), allocatable :: Redshift_W(:)
         real(dl), dimension(:), allocatable :: optical_depths_for21cm
 
@@ -277,6 +311,7 @@
     procedure :: CosmomcTheta => CAMBdata_CosmomcTheta
     procedure :: get_lmax_lensed => CAMBdata_get_lmax_lensed
     procedure :: get_zstar => CAMBdata_get_zstar
+    procedure :: lensing_template_l_scale => CAMBdata_lensing_template_l_scale
     procedure :: DarkEnergyStressEnergy => CAMBdata_DarkEnergyStressEnergy
     procedure :: SetParams => CAMBdata_SetParams
     procedure :: Free => CAMBdata_Free
@@ -295,6 +330,21 @@
 #endif
     end type CAMBdata
 
+    ! What Thermo_Init sets, so that it can be put back after using a different start time
+    type TThermoState
+        type(TThermoData) :: ThermoData
+        type(TRanges) :: TimeSteps
+        type(TBackgroundOutputs) :: BackgroundOutputs
+        type(TRedWin), allocatable :: Redshift_W(:)
+        real(dl), allocatable :: optical_depths_for21cm(:)
+        real(dl) :: ThermoDerivedParams(nthermo_derived)
+        real(dl) :: taurst, dtaurec, taurend, tau_maxvis, reion_tau_start, reion_tau_complete, scale
+        integer :: reion_n_steps
+    contains
+    procedure :: Save => TThermoState_Save
+    procedure :: Restore => TThermoState_Restore
+    end type TThermoState
+
     interface
     function state_function(obj, a)
     use precision
@@ -309,7 +359,7 @@
 
     ! Small helpers used in the interpolation table lookups; private so they can be inlined
     private :: Thermo_table_index, cubic_horner
-    private :: CheckSupportedParams
+    private :: CheckSupportedParams, DarkEnergyTimeStep
 
     contains
 
@@ -358,6 +408,10 @@
     if (.not. allocated(P%DarkEnergy)) then
         call GlobalError('DarkEnergy not set', error_darkenergy)
     end if
+    if (.not. allocated(P%Reion)) call GlobalError('Reion not set', error_reionization)
+    if (.not. allocated(P%Recomb)) call GlobalError('Recomb not set', error_recombination)
+    if (P%NonLinear /= NonLinear_none .and. .not. allocated(P%NonLinearModel) .and. &
+        .not. DefaultFalse(background_only)) call GlobalError('NonLinearModel not set', error_nonlinear)
 
     if (.not. DefaultFalse(background_only)) call CheckSupportedParams(P)
 
@@ -386,17 +440,18 @@
     if (P%WantTransfer .and. .not. back_only) then
         this%CP%WantScalars = .true.
         if (.not. P%WantCls) then
-            this%CP%Accuracy%AccuratePolarization = .false.
-            ! Sources
-            this%CP%Reion%Reionization = this%CP%transfer_21cm_cl
+            ! High-precision P(k) needs accurate polarization (~3e-4 effect at k~0.1/Mpc)
+            if (.not. P%Transfer%high_precision) this%CP%Accuracy%AccuratePolarization = .false.
         end if
-    end if
-    if (this%CP%WantTransfer .and. this%CP%MassiveNuMethod == Nu_approx) then
-        this%CP%MassiveNuMethod = Nu_trunc
     end if
 
     if (.not. calling_again) then
         this%ThermoData%HasThermoData = .false.
+        this%ThermoDerivedParams = 0
+        if (allocated(this%BackgroundOutputs%H)) deallocate(this%BackgroundOutputs%H, &
+            this%BackgroundOutputs%DA, this%BackgroundOutputs%rs_by_D_v)
+        ! (lensing_template_l_scale uses z_star when set by the thermal history for these parameters)
+        this%ThermoData%z_star = 0
         if (this%CP%Num_Nu_massive /= sum(this%CP%Nu_mass_numbers(1:this%CP%Nu_mass_eigenstates))) then
             if (sum(this%CP%Nu_mass_numbers(1:this%CP%Nu_mass_eigenstates)) /= 0) &
                 call GlobalError('Num_Nu_Massive is not sum of Nu_mass_numbers', error_unsupported_params)
@@ -497,9 +552,7 @@
 
         this%fHe = this%CP%Yhe/(mass_ratio_He_H*(1.d0 - this%CP%Yhe)) ! n_He_tot / n_H_tot
 
-        this%z_eq = (this%grhob + this%grhoc) &
-            /(this%grhog + this%grhornomass + sum(this%grhormass(1:this%CP%Nu_mass_eigenstates))) - 1
-
+        this%grhom_early = this%grhob + this%grhoc
         if (this%CP%omnuh2 /= 0) then
             ! nu_masses = m_nu(i)*c**2/(k_B*T_nu0)
             do nu_i = 1, this%CP%Nu_mass_eigenstates
@@ -514,6 +567,10 @@
             end if
             ! Just prevent divide by zero
             this%nu_masses(1:this%CP%Nu_mass_eigenstates) = max(this%nu_masses(1:this%CP%Nu_mass_eigenstates), 1e-3_dl)
+            do nu_i = 1, this%CP%Nu_mass_eigenstates
+                if (this%nu_masses(nu_i) > nu_mass_early_matter) this%grhom_early = this%grhom_early &
+                    + this%CP%omnuh2/h2*this%CP%Nu_mass_fractions(nu_i)*this%grhocrit
+            end do
             nu_perturb_accuracy = P%Accuracy%AccuracyBoost*P%Accuracy%neutrino_q_boost
             if (AccuracyTarget > 0) then
                 ! Use 4 q points once massive neutrinos are nonrelativistic through the transfer range.
@@ -529,7 +586,11 @@
         else
             this%nu_masses = 0
         end if
+        this%z_eq = this%grhom_early/(this%grhog + this%grhornomass &
+            + sum(this%grhormass(1:this%CP%Nu_mass_eigenstates), mask=this%nu_masses(1:this%CP%Nu_mass_eigenstates) &
+            <= nu_mass_early_matter)) - 1
         call this%CP%DarkEnergy%Init(this)
+        if (global_error_flag == 0) this%dark_energy_time_step = DarkEnergyTimeStep(this)
         if (global_error_flag == 0) this%tau0 = this%TimeOfz(0._dl)
         if (global_error_flag == 0) then
             this%DMt0 = this%curvature_radius*this%rofChi(this%tau0/this%curvature_radius)
@@ -544,7 +605,8 @@
         end if
     end if
     if (allocated(this%CP%SourceWindows) .and. .not. back_only) then
-        if (.not. this%CP%WantScalars) then
+        if (.not. (this%CP%WantScalars .and. this%CP%WantCls)) then
+            ! Redshift_W is only allocated (below) when C_l are wanted
             this%num_redshiftwindows = 0
         else
             this%num_redshiftwindows = size(this%CP%SourceWindows)
@@ -554,11 +616,12 @@
         this%CP%SourceTerms%limber_windows = .false.
     end if
 
+    this%num_extra_redshiftwindows = 0
+    this%num_limber_dens_sources = 0
     if (this%CP%WantScalars .and. this%CP%WantCls .and. this%num_redshiftwindows > 0) then
         eta_k = this%CP%Max_eta_k
         if (allocated(this%Redshift_W)) deallocate(this%Redshift_W)
         allocate(this%Redshift_W(this%num_redshiftwindows))
-        this%num_extra_redshiftwindows = 0
         !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC), PRIVATE(zpeak, sigma_z, zpeakstart, zpeakend, nu_i, Win)
         do nu_i = 1, this%num_redshiftwindows
             Win => this%Redshift_W(nu_i)
@@ -578,19 +641,33 @@
             Win%chimin = min(Win%chi0, this%tau0 - this%TimeOfz(max(0.05_dl, zpeakend), tol=1e-4_dl))
             !$OMP CRITICAL
             this%CP%Max_eta_k = max(this%CP%Max_eta_k, this%tau0*WindowKmaxForL(Win, this%CP, this%CP%Max_l))
+            ! Magnification has a lensing kernel, so needs the k range of a lensing window
+            if (AccuracyTarget > 0 .and. Win%kind == window_counts .and. this%CP%SourceTerms%counts_lensing) &
+                this%CP%Max_eta_k = max(this%CP%Max_eta_k, this%tau0*this%CP%Accuracy%AccuracyBoost* &
+                this%CP%Accuracy%KmaxBoost*18*this%CP%Max_l/Win%chi0)
+            ! k used without Limber below the switch (more than the above for lensing at low Max_l)
+            this%CP%Max_eta_k = max(this%CP%Max_eta_k, this%tau0*WindowKmaxNonLimber(Win, this%CP, &
+                min(this%CP%Max_l, Win_Limber_ell(Win, this%CP, this%CP%Max_l))))
             if (Win%Window%source_type == window_21cm) this%CP%Do21cm = .true.
-            if (Win%Window%source_type == window_counts .and. P%SourceTerms%counts_lensing) then
-                this%num_extra_redshiftwindows = this%num_extra_redshiftwindows + 1
-                Win%mag_index = this%num_extra_redshiftwindows
-            end if
             !$OMP END CRITICAL
+        end do
+        ! (assigned in order, so that saved time sources match a later calculation with the same windows)
+        do nu_i = 1, this%num_redshiftwindows
+            if (this%Redshift_W(nu_i)%Window%source_type == window_counts .and. P%SourceTerms%counts_lensing) then
+                this%num_extra_redshiftwindows = this%num_extra_redshiftwindows + 1
+                this%Redshift_W(nu_i)%mag_index = this%num_extra_redshiftwindows
+            end if
+            if (Win_NextOrderLimber(this%Redshift_W(nu_i), this%CP)) then
+                this%num_limber_dens_sources = this%num_limber_dens_sources + 1
+                this%Redshift_W(nu_i)%limber_dens_index = this%num_limber_dens_sources
+            end if
         end do
         if (eta_k /= this%CP%Max_eta_k .and. FeedbackLevel > 0) &
             write(*, *) 'source max_eta_k: ', this%CP%Max_eta_k, 'kmax = ', this%CP%Max_eta_k/this%tau0
     end if
 
     if ((this%CP%NonLinear == NonLinear_Lens .or. this%CP%NonLinear == NonLinear_both) .and. &
-        this%CP%Max_eta_k/this%tau0 > this%CP%Transfer%kmax) then
+        this%CP%WantCls .and. this%CP%WantScalars .and. this%CP%Max_eta_k/this%tau0 > this%CP%Transfer%kmax) then
         this%CP%Transfer%kmax = this%CP%Max_eta_k/this%tau0
         if (FeedbackLevel > 0) write(*, *) 'kmax changed to ', this%CP%Transfer%kmax
     end if
@@ -620,7 +697,7 @@
             do nu_i = 1, this%CP%Nu_mass_eigenstates
                 conv = k_B*(8*this%grhor/this%grhog/7)**0.25*this%CP%TCMB/eV* &
                     (this%CP%Nu_mass_degeneracies(nu_i)/this%CP%Nu_mass_numbers(nu_i))**0.25 ! approx 1.68e-4
-                write(*, '(I2, " nu, g=",f7.4," m_nu*c^2/k_B/T_nu0= ",f9.2," (m_nu= ",f6.3," eV)")') &
+                write(*, '(I2, " nu, g=",f9.6," m_nu*c^2/k_B/T_nu0= ",f0.2," (m_nu= ",f9.3," eV)")') &
                     this%CP%Nu_mass_numbers(nu_i), this%CP%Nu_mass_degeneracies(nu_i), &
                     this%nu_masses(nu_i), conv*this%nu_masses(nu_i)
             end do
@@ -629,18 +706,91 @@
 
     end subroutine CAMBdata_SetParams
 
+    function DarkEnergyTimeStep(this) result(step)
+    ! Longest conformal time step (Mpc) that resolves the variation of the dark energy, or zero if not known. For a
+    ! tabulated w(a) this is the shortest over the table of a step in log(a) with
+    !   Omega_de(a)*abs(w'')*dlna**2 = max_change
+    ! where w'' is the second derivative with respect to log(a), about A/s**2 for a feature of amplitude A and width s.
+    class(CAMBdata) :: this
+    real(dl) step
+    real(dl), parameter :: max_change = 0.02_dl, tiny_change = 1.e-10_dl
+    real(dl) a, dtau_da, omega_de, dlna
+    integer i
+
+    step = 0
+    if (.not. this%CP%DarkEnergy%SmoothEvolution()) return
+    step = huge(1._dl)
+    select type (DE => this%CP%DarkEnergy)
+    class is (TDarkEnergyEqnOfState)
+        if (.not. DE%use_tabulated_w) return
+        associate(w => DE%equation_of_state)
+            do i = 1, w%n
+                a = exp(w%X(i))
+                dtau_da = dtauda(this, a)
+                omega_de = abs(this%grhov*DE%grho_de(a)*dtau_da**2/3) ! (can be negative in flat models)
+                dlna = sqrt(max_change/max(omega_de*abs(w%ddF(i)), tiny_change))
+                ! w' is discontinuous at the start of the table, as w is constant before
+                if (i == 1) dlna = min(dlna, max_change/max(omega_de*abs(w%Derivative(w%X(1))), tiny_change))
+                step = min(step, dlna*a*dtau_da)
+            end do
+        end associate
+    end select
+
+    end function DarkEnergyTimeStep
+
     subroutine CheckSupportedParams(P)
     ! Settings that are not supported by the perturbation code (rather than stopping there)
     type(CAMBParams), intent(in) :: P
-    integer i
-    logical non_flat, has_sources
+    integer i, num_windows
+    logical non_flat, has_sources, single_21cm
 
     if (P%WantTransfer) then
         if (any(P%Transfer%PK_redshifts(1:P%Transfer%PK_num_redshifts) < 0)) &
             call GlobalError('Matter power redshifts must be non-negative', error_unsupported_params)
+        associate(z => P%Transfer%PK_redshifts, n => P%Transfer%PK_num_redshifts)
+            ! (with some tolerance as the results are interpolated in time)
+            if (any(z(1:n - 1) - z(2:n) <= 1.e-8_dl*(1 + z(2:n)))) &
+                call GlobalError('Matter power redshifts must be in decreasing order and not repeated', &
+                error_unsupported_params)
+        end associate
+    end if
+    if (P%Scalar_initial_condition == 0 .and. (P%WantScalars .or. P%WantTransfer)) then
+        ! initial_vector, needs all initial_nummodes = 5 amplitudes
+        if (allocated(P%InitialConditionVector)) then
+            i = size(P%InitialConditionVector)
+        else
+            i = 0
+        end if
+        if (i < 5) then
+            call GlobalError('initial_vector needs InitialConditionVector with 5 amplitudes', error_unsupported_params)
+        else if (P%InitialConditionVector(2) /= 0 .and. P%omch2 == 0) then
+            call GlobalError('CDM isocurvature needs non-zero omch2', error_unsupported_params)
+        end if
+    end if
+    if (P%Scalar_initial_condition == 2 .and. P%omch2 == 0 .and. (P%WantScalars .or. P%WantTransfer)) &
+        call GlobalError('initial_iso_CDM needs non-zero omch2', error_unsupported_params)
+    if (P%SourceTerms%line_reionization .and. P%WantScalars) then
+        num_windows = 0
+        if (P%WantCls .and. allocated(P%SourceWindows)) num_windows = size(P%SourceWindows)
+        single_21cm = .false.
+        if (num_windows == 1) single_21cm = P%SourceWindows(1)%Window%source_type == window_21cm
+        if ((num_windows > 0 .or. P%Do21cm) .and. .not. single_21cm) &
+            call GlobalError('line_reionization requires a single source window, of type 21cm', &
+            error_unsupported_params)
     end if
     if (.not. P%WantCls) return
     if (P%Min_l < 1 .or. P%Min_l > 2) call GlobalError('min_l must be 1 or 2', error_unsupported_params)
+    if ((P%WantScalars .or. P%WantVectors) .and. P%Max_l < P%Min_l .or. &
+        P%WantTensors .and. P%Max_l_tensor < P%Min_l) &
+        call GlobalError('max_l must be at least min_l', error_unsupported_params)
+    if (P%WantScalars .and. P%DoLensing) then
+        ! lensed spectra are calculated up to at most max_l - (lens_output_margin - lens_convolution_gap)
+        if (P%lens_output_margin < 0) &
+            call GlobalError('lens_output_margin must not be negative', error_unsupported_params)
+        if (P%Max_l - (P%lens_output_margin - lens_convolution_gap) < P%Min_l .or. P%Max_l <= P%Min_l) &
+            call GlobalError('max_l is too small for lensed spectra (see lens_output_margin)', &
+            error_unsupported_params)
+    end if
     non_flat = abs(P%omk) > OmegaKFlat
     if (P%WantVectors) then
         if (P%Num_Nu_massive /= 0 .and. P%omnuh2 >= 1.e-7_dl) &
@@ -677,7 +827,11 @@
     call Free_ClTransfer(this%CLdata%CTransScal)
     call Free_ClTransfer(this%CLdata%CTransVec)
     call Free_ClTransfer(this%CLdata%CTransTens)
+    call this%CLdata%FreeCls()
     call this%MT%Free()
+    ! (not in MT%Free, which Transfer_Allocate calls before allocating num_q_trans points)
+    this%MT%num_q_trans = 0
+    if (allocated(this%ScalarTimeSources)) deallocate(this%ScalarTimeSources)
     if (allocated(this%CAMB_PK)) deallocate(this%CAMB_PK)
 
     end subroutine CAMBdata_Free
@@ -689,9 +843,47 @@
     real(dl), intent(in), optional :: in_tol
 
     atol = PresentDefault(base_tol/1000/exp(this%CP%Accuracy%AccuracyBoost*this%CP%Accuracy%IntTolBoost - 1), in_tol)
-    CAMBdata_DeltaTime = Integrate_Romberg(this, dtauda_obj, a1, a2, atol)
+    CAMBdata_DeltaTime = Integrate_a_sections(this, dtauda_obj, a1, a2, atol)
 
     end function CAMBdata_DeltaTime
+
+    function Integrate_a_sections(this, f, a1, a2, tol) result(res)
+    ! Romberg integration of f between scale factors a1 and a2 to relative accuracy tol.
+    ! A wide range is integrated in sections with equal ratios of a, so that structure at a << a2
+    ! (e.g. matter-radiation equality or early dark energy) does not need tiny steps in a everywhere.
+    ! The sections only need a few steps, so a tighter tolerance is used for them: the result is then at least
+    ! as accurate as integrating the whole range at once, where the late-time part is very over-sampled.
+    ! Narrow ranges use the same tighter tolerance, so that sums of integrals over adjacent ranges agree with
+    ! the integral over the whole range. The tolerance is not tightened below 1e-12 (or tol, if smaller), where
+    ! rounding errors would stop the Romberg iteration from converging.
+    class(CAMBdata) :: this
+    procedure(obj_function) :: f
+    real(dl), intent(in) :: a1, a2, tol
+    real(dl) res, a_low, a_high, a_min, a_max, section_tol
+    real(dl), parameter :: section = 0.25_dl, section_tol_fac = 0.01_dl
+    integer, parameter :: max_sections = 14 ! the last section is from a1 to 0.25**13 a2 ~ 1.5e-8 a2
+    integer i
+
+    section_tol = max(tol*section_tol_fac, min(tol, 1e-12_dl))
+    a_min = min(a1, a2)
+    a_max = max(a1, a2)
+    if (a_min >= 0 .and. a_min < a_max*section .and. a_max < huge(a_max)) then
+        res = 0
+        a_high = a_max
+        do i = 1, max_sections
+            a_low = a_high*section
+            if (a_low <= a_min .or. i == max_sections) a_low = a_min
+            res = res + Integrate_Romberg(this, f, a_low, a_high, section_tol)
+            if (a_low == a_min .or. global_error_flag /= 0) exit
+            a_high = a_low
+        end do
+        if (a1 > a2) res = -res
+    else
+        ! narrow range, or negative, infinite or NaN limits
+        res = Integrate_Romberg(this, f, a1, a2, section_tol)
+    end if
+
+    end function Integrate_a_sections
 
     subroutine CAMBdata_DeltaTimeArr(this, arr, a1, a2, n, tol)
     class(CAMBdata) :: this
@@ -756,7 +948,7 @@
     real(dl) CAMBdata_DeltaPhysicalTimeGyr, atol
 
     atol = PresentDefault(1d-4/exp(this%CP%Accuracy%AccuracyBoost - 1), in_tol)
-    CAMBdata_DeltaPhysicalTimeGyr = Integrate_Romberg(this, dtda, a1, a2, atol)*Mpc/c/Gyr
+    CAMBdata_DeltaPhysicalTimeGyr = Integrate_a_sections(this, dtda, a1, a2, atol)*Mpc/c/Gyr
 
     end function CAMBdata_DeltaPhysicalTimeGyr
 
@@ -813,7 +1005,7 @@
     real(dl) CAMBdata_AngularDiameterDistance2
     real(dl), intent(in) :: z1, z2
 
-    if (z2 < z1 + 1e-4) then
+    if (z2 <= z1) then
         CAMBdata_AngularDiameterDistance2 = 0
     else
         CAMBdata_AngularDiameterDistance2 = this%curvature_radius/(1 + z2)* &
@@ -867,7 +1059,7 @@
     !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC), IF(n >= arr_omp_min_n)
     do i = 1, n
         if (i == 1) then
-            if (z(i) < 1e-6_dl) then
+            if (z(i) <= 0._dl) then
                 arr(i) = 0
             else
                 arr(i) = this%DeltaTime(1/(1 + z(i)), 1._dl, tol)
@@ -917,7 +1109,7 @@
     class(CAMBdata) :: this
     real(dl), intent(in) :: z
 
-    CAMBdata_sound_horizon = Integrate_Romberg(this, dsound_da_exact, 1d-9, 1/(z + 1), 1e-6_dl)
+    CAMBdata_sound_horizon = Integrate_a_sections(this, dsound_da_exact, 1d-9, 1/(z + 1), 1e-6_dl)
 
     end function CAMBdata_sound_horizon
 
@@ -976,6 +1168,23 @@
 
     end function CAMBdata_BAO_D_v
 
+    function CAMBdata_lensing_template_l_scale(this) result(scale)
+    ! Ratio of the acoustic angular scale theta_star of the fiducial model of the high-L lensing template to that of
+    ! this model: multipole l in this model has the acoustic phase of about l/scale in the template.
+    ! Uses z_star from the thermal history (calculated when C_l are wanted), else the drag-epoch ratio State%scale.
+    class(CAMBdata) :: this
+    real(dl) scale, zstar, rstar, DA
+
+    scale = this%scale
+    zstar = this%ThermoData%z_star
+    if (zstar > 0) then
+        rstar = this%sound_horizon(zstar)
+        DA = this%AngularDiameterDistance(zstar)*(1 + zstar)
+        if (rstar > 0 .and. DA > 0) scale = planck2018_thetastar/(rstar/DA)
+    end if
+
+    end function CAMBdata_lensing_template_l_scale
+
     function CAMBdata_get_zstar(this)
     class(CAMBdata) :: this
     real(dl) CAMBdata_get_zstar
@@ -1004,7 +1213,7 @@
 
     astar = 1/(1 + zstar)
     atol = 1e-6
-    rs = Integrate_Romberg(this, dsound_da_approx, 1d-8, astar, atol)
+    rs = Integrate_a_sections(this, dsound_da_approx, 1d-8, astar, atol)
     DA = this%AngularDiameterDistance(zstar)/astar
     CAMBdata_CosmomcTheta = rs/DA
 
@@ -1055,7 +1264,6 @@
     ! At the same time fill arrays for NLL and PK that indicate indices
     ! of their desired redshifts in the master redshift array.
     subroutine GetComputedPKRedshifts(this, Params, eta_k_max)
-    use MpiUtils, only: MpiStop
 
     class(CAMBdata) :: this
     type(CAMBParams), intent(inout) :: Params
@@ -1074,20 +1282,30 @@
 
     associate(P => Params%Transfer)
 
+        ! (transfer-only runs have no late-time sources to scale)
         if ((Params%NonLinear == NonLinear_Lens .or. &
             Params%NonLinear == NonLinear_both) .and. &
-            (Params%DoLensing .or. this%num_redshiftwindows > 0)) then
+            Params%WantCls .and. Params%WantScalars .and. Params%WantLateTimeSources()) then
 
             if (Params%Do21cm) then
 
+                if (this%num_redshiftwindows == 0) then
+                    call GlobalError('Non-linear 21cm needs a source window', error_unsupported_params)
+                    return
+                end if
                 if (maxval( &
                     this%Redshift_W(1:this%num_redshiftwindows)%Redshift) /= &
                     minval(this%Redshift_W(1:this%num_redshiftwindows)%Redshift)) then
 
-                    call MpiStop('Non-linear 21cm currently only for narrow window at one redshift')
+                    call GlobalError('Non-linear 21cm currently only for narrow window at one redshift', &
+                        error_unsupported_params)
+                    return
                 end if
 
-                P%kmax = eta_k_max/10000._dl
+                if (Params%DoLensing .and. Params%Want_CMB_lensing .and. print_fortran_warnings) write(*, *) &
+                    'WARNING: non-linear corrections are not applied to CMB lensing with 21cm windows'
+
+                P%kmax = max(P%kmax, eta_k_max/10000._dl)
 
                 NLL_num_redshifts = 1
 
@@ -1103,6 +1321,10 @@
 
                 NL_Boost = Params%Accuracy%AccuracyBoost*Params%Accuracy%NonlinSourceBoost
                 P%kmax = max(P%kmax, 5._dl*NL_Boost)
+                ! Non-linear models use smaller scales than this. They can be extrapolated (MatterPowerData_SetTail), but
+                ! not the cutoff from warm dark matter
+                if (any(this%nu_masses(1:Params%Nu_mass_eigenstates) > nu_mass_early_matter)) &
+                    P%kmax = max(P%kmax, Params%H0)
                 maxRedshift = 10._dl
 
                 ! Number of z^{3/2}-spaced nodes for non-linear lensing interpolation
@@ -1518,12 +1740,53 @@
     else
         ! On large scales power can be aliased from smaller, so make sure k goes up until at least the turnover
         ! in the matter power spectrum
-        res = CP%Accuracy%AccuracyBoost*max(0.05_dl, 2.5*ell/W%chimin)
+        res = max(0.05_dl, 2.5*ell/W%chimin)
+        ! Very narrow windows at low lmax also get power from radial modes up to k ~ 1/sigma_tau
+        if (AccuracyTarget > 0) res = max(res, min(0.5_dl, 1/W%sigma_tau))
+        res = CP%Accuracy%AccuracyBoost*res
     end if
 
     res = res*CP%Accuracy%KmaxBoost
 
     end function WindowKmaxForL
+
+    function WindowKmaxNonLimber(W, CP, ell) result(res)
+    ! k to which a window is integrated without Limber below its switch L = ell. Lensing kernels reach small
+    ! chi, where k ~ l/chi: 18 l/chi0 left lensing C_l about 1% low just below the switch. The magnification
+    ! source of number counts has the lensing kernel of the window (and only it goes beyond WindowKmaxForL).
+    class(CAMBParams), intent(in) :: CP
+    type(TRedWin), intent(in) :: W
+    integer, intent(in) :: ell
+    real(dl) res
+
+    res = WindowKmaxForL(W, CP, ell)
+    if (AccuracyTarget > 0) then
+        if (W%kind == window_lensing) then
+            res = 2*res
+        else if (W%kind == window_counts .and. CP%SourceTerms%counts_lensing) then
+            res = max(res, 2*CP%Accuracy%AccuracyBoost*CP%Accuracy%KmaxBoost*18*ell/W%chi0)
+        end if
+    end if
+
+    end function WindowKmaxNonLimber
+
+    function lSamples_CMBSamples(this) result(lCMB)
+    ! The samples used for the CMB spectra: all, or those listed in cmb_ix when samples were added for windows
+    class(lSamples), intent(in) :: this
+    type(lSamples) :: lCMB
+
+    lCMB%lmin = this%lmin
+    lCMB%use_spline_template = this%use_spline_template
+    lCMB%template_l_scale = this%template_l_scale
+    if (allocated(this%cmb_ix)) then
+        lCMB%nl = size(this%cmb_ix)
+        lCMB%l = this%l(this%cmb_ix)
+    else
+        lCMB%nl = this%nl
+        lCMB%l = this%l
+    end if
+
+    end function lSamples_CMBSamples
 
     function lSamples_indexOf(lSet, l)
     class(lSamples) :: lSet
@@ -1548,17 +1811,24 @@
     integer lind, lvar, step, top, bot, lmin_log
     integer, allocatable :: ls(:)
     real(dl) AScale, growth
+    logical shift_penultimate
 
     allocate(ls(max_l))
     if (allocated(this%l)) deallocate(this%l)
+    if (allocated(this%cmb_ix)) deallocate(this%cmb_ix)
     this%lmin = lmin
     this%use_spline_template = State%CP%use_cl_spline_template
+    ! The template is adiabatic, so not used for pure isocurvature modes (1 is adiabatic, 0 is initial_vector)
+    if (State%CP%Scalar_initial_condition > 1) then
+        this%use_spline_template = .false.
+    else if (State%CP%Scalar_initial_condition == 0 .and. allocated(State%CP%InitialConditionVector)) then
+        if (State%CP%InitialConditionVector(1) == 0) this%use_spline_template = .false.
+    end if
     this%template_l_scale = 1._dl
-    if (this%use_spline_template .and. abs(State%scale - 1._dl) > template_shift_scale_tol) &
-        this%template_l_scale = State%scale
+    if (this%use_spline_template) this%template_l_scale = State%lensing_template_l_scale()
     lmin_log = State%CP%min_l_logl_sampling
     associate(Accuracy => State%CP%Accuracy)
-        if (State%scale < 1._dl - near_flat_scale_tol) then
+        if (State%scale < 1._dl - lsample_scale_tol) then
             AScale = State%scale/Accuracy%lSampleBoost
         else
             AScale = 1._dl/Accuracy%lSampleBoost
@@ -1577,36 +1847,21 @@
             return
         end if
 
+        ! Each block appends only values up to max_l; top always holds the nominal end of the last block,
+        ! so once a block has been cut off at max_l the later blocks are empty.
         lind = 0
-        do lvar = lmin, 10
-            lind = lind + 1
-            ls(lind) = lvar
-        end do
+        call AddRange(lmin, 10, 1)
 
         if (Accuracy%AccurateReionization) then
-            do lvar = 11, 14
-                lind = lind + 1
-                ls(lind) = lvar
-            end do
+            call AddRange(11, 14, 1)
             if (Accuracy%lSampleBoost > 1) then
-                do lvar = 15, 37, 1
-                    lind = lind + 1
-                    ls(lind) = lvar
-                end do
-            else if (AccuracyTarget > 0 .and. State%CP%WantScalars) then
-                do lvar = 15, 18, 1
-                    lind = lind + 1
-                    ls(lind) = lvar
-                end do
-                do lvar = 19, 37, 2
-                    lind = lind + 1
-                    ls(lind) = lvar
-                end do
+                call AddRange(15, 37, 1)
+            else if (AccuracyTarget > 0 .and. (State%CP%WantScalars .or. State%flat .and. State%CP%WantTensors)) then
+                ! (flat tensors use the same values as scalars so that they can share a Bessel function table)
+                call AddRange(15, 18, 1)
+                call AddRange(19, 37, 2)
             else
-                do lvar = 15, 37, 2
-                    lind = lind + 1
-                    ls(lind) = lvar
-                end do
+                call AddRange(15, 37, 2)
             end if
 
             step = max(nint(5*AScale), 2)
@@ -1614,28 +1869,19 @@
             top = bot + step*10
         else
             if (Accuracy%lSampleBoost > 1) then
-                do lvar = 11, 15
-                    lind = lind + 1
-                    ls(lind) = lvar
-                end do
+                call AddRange(11, 15, 1)
             else
-                lind = lind + 1
-                ls(lind) = 12
-                lind = lind + 1
-                ls(lind) = 15
+                call AddRange(12, 15, 3)
             end if
             step = max(nint(10*AScale), 3)
             bot = 15 + max(step/2, 2)
             top = bot + step*7
         end if
-
-        do lvar = bot, top, step
-            lind = lind + 1
-            ls(lind) = lvar
-        end do
+        call AddRange(bot, top, step)
 
         if (State%CP%Log_lvalues) then
             ! Useful for generating smooth things like 21cm to high l
+            lvar = top + step
             step = max(nint(20*AScale), 4)
             do
                 lvar = lvar + step
@@ -1644,100 +1890,130 @@
                 ls(lind) = lvar
                 step = nint(step*1.2) ! log spacing
             end do
+            ! Always end exactly at max_l
+            if (ls(lind) /= max_l) call AddRange(max_l, max_l, 1)
         else
             step = max(nint(20*AScale), 4)
-            bot = ls(lind) + step
+            bot = top + step
             top = bot + step*2
+            call AddRange(bot, top, step)
+            ! Not in flat case so interpolation table is the same when using lower l_max
+            shift_penultimate = .not. State%flat .and. max_l <= lmin_log .and. top < max_l
 
-            do lvar = bot, top, step
-                lind = lind + 1
-                ls(lind) = lvar
-            end do
-
-            if (ls(lind) >= max_l) then
-                do lvar = lind, 1, -1
-                    if (ls(lvar) <= max_l) exit
-                end do
-                lind = lvar
-                if (ls(lind) < max_l) then
-                    lind = lind + 1
-                    ls(lind) = max_l
-                end if
-            else
+            if (top < max_l) then
                 step = max(nint(25*AScale), 4)
                 ! Get EE right around l=200 by putting extra point at 175
-                bot = ls(lind) + step
+                bot = top + step
                 top = bot + step
+                call AddRange(bot, top, step)
+            end if
 
-                do lvar = bot, top, step
-                    lind = lind + 1
-                    ls(lind) = lvar
-                end do
-
-                if (ls(lind) >= max_l) then
-                    do lvar = lind, 1, -1
-                        if (ls(lvar) <= max_l) exit
-                    end do
-                    lind = lvar
-                    if (ls(lind) < max_l) then
-                        lind = lind + 1
-                        ls(lind) = max_l
-                    end if
+            if (top < max_l) then
+                if (.not. this%use_spline_template) then
+                    step = max(nint(42*AScale), 7)
                 else
-                    if (.not. this%use_spline_template) then
-                        step = max(nint(42*AScale), 7)
-                    else
-                        step = max(nint(50*AScale), 7)
-                    end if
-                    bot = ls(lind) + step
-                    top = min(lmin_log, max_l)
+                    step = max(nint(50*AScale), 7)
+                end if
+                bot = top + step
+                call AddRange(bot, lmin_log, step)
 
-                    do lvar = bot, top, step
+                if (max_l > lmin_log) then
+                    ! Above lmin_log the unlensed C_L are smoothly damping. The default initial
+                    ! step ~ 400 with 1.5x growth produces few, widely-spaced samples just above
+                    ! lmin_log where the unlensed is not yet exponentially small, driving lensed
+                    ! C_L interpolation errors. Use a smaller initial step and slower growth
+                    ! when AccuracyTarget is on for lensed scalar CMB.
+                    if (AccuracyTarget > 0 .and. State%CP%Want_CMB .and. State%CP%WantScalars) then
+                        step = max(nint(100*AScale), 50)
+                        growth = 1.1_dl
+                    else
+                        step = max(nint(400*AScale), 50)
+                        growth = 1.5_dl
+                    end if
+                    lvar = ls(lind)
+                    do
+                        lvar = lvar + step
+                        if (lvar > max_l) exit
                         lind = lind + 1
                         ls(lind) = lvar
+                        step = nint(step*growth) ! log spacing
                     end do
-
-                    if (max_l > lmin_log) then
-                        ! Above lmin_log the unlensed C_L are smoothly damping. The default initial
-                        ! step ~ 400 with 1.5x growth produces few, widely-spaced samples just above
-                        ! lmin_log where the unlensed is not yet exponentially small, driving lensed
-                        ! C_L interpolation errors. Use a smaller initial step and slower growth
-                        ! when AccuracyTarget is on for lensed scalar CMB.
-                        if (AccuracyTarget > 0 .and. State%CP%Want_CMB .and. State%CP%WantScalars) then
-                            step = max(nint(100*AScale), 50)
-                            growth = 1.1_dl
-                        else
-                            step = max(nint(400*AScale), 50)
-                            growth = 1.5_dl
-                        end if
-                        lvar = ls(lind)
-                        do
-                            lvar = lvar + step
-                            if (lvar > max_l) exit
-                            lind = lind + 1
-                            ls(lind) = lvar
-                            step = nint(step*growth) ! log spacing
-                        end do
-                        if (ls(lind) < max_l - (State%CP%lens_output_margin - lens_convolution_gap)) then
-                            ! Try to keep lensed spectra up to specified lmax
-                            lind = lind + 1
-                            ls(lind) = max_l - (State%CP%lens_output_margin - lens_convolution_gap)
-                        else if (ls(lind) - ls(lind - 1) > State%CP%lens_output_margin - lens_convolution_gap) then
-                            ls(lind) = max_l - (State%CP%lens_output_margin - lens_convolution_gap)
-                        end if
+                    ! (never above max_l, for lens_output_margin < lens_convolution_gap)
+                    lvar = min(max_l, max_l - (State%CP%lens_output_margin - lens_convolution_gap))
+                    if (ls(lind) < lvar) then
+                        ! Try to keep lensed spectra up to specified lmax
+                        lind = lind + 1
+                        ls(lind) = lvar
+                    else if (ls(lind) - ls(lind - 1) > State%CP%lens_output_margin - lens_convolution_gap) then
+                        ls(lind) = lvar
                     end if
-                end if ! log_lvalues
-                if (ls(lind) /= max_l) then
-                    lind = lind + 1
-                    ls(lind) = max_l
                 end if
-                if (.not. State%flat .and. max_l <= lmin_log) ls(lind - 1) = int(max_l + ls(lind - 2))/2
-                ! Not in flat case so interpolation table is the same when using lower l_max
+            end if
+            ! Always end exactly at max_l
+            if (ls(lind) /= max_l) call AddRange(max_l, max_l, 1)
+            if (shift_penultimate) ls(lind - 1) = int(max_l + ls(lind - 2))/2
+            if (top <= max_l .and. State%CP%WantScalars .and. .not. State%CP%DoLensing) then
+                ! Unlensed spectra are output right up to max_l, where the natural spline end condition is only
+                ! accurate for the oscillating C_l if the last intervals are short
+                step = max(nint(15*AScale), 2)
+                lind = lind - 1
+                do lvar = max_l - 2*step, max_l - step, step
+                    if (lvar > ls(lind) + step/2) call AddRange(lvar, lvar, 1)
+                end do
+                ! (when both are too close to the sample below them, the last interval is still too long)
+                if (max_l - ls(lind) > step) call AddRange((ls(lind) + max_l)/2, (ls(lind) + max_l)/2, 1)
+                call AddRange(max_l, max_l, 1)
             end if
         end if
+        if (State%num_redshiftwindows > 0 .and. AccuracyTarget > 0) call ResolveWindowBAO
     end associate
     this%nl = lind
     allocate(this%l, source=ls(1:lind))
+
+    contains
+
+    subroutine ResolveWindowBAO
+    ! Number count and 21cm windows narrower than a few BAO scales have C_l oscillating with period
+    ! 2 pi chi/r_s (chi the window distance), out to l ~ k chi where the BAO in P(k) have damped away.
+    ! Subdivide longer gaps so each period has about six samples (spline error ~1e-3 of the BAO amplitude).
+    real(dl), parameter :: r_bao = 147._dl, k_bao_max = 0.35_dl
+    integer, allocatable :: old(:), cmb_ix(:)
+    integer i, j, n, cap
+
+    old = ls(1:lind)
+    allocate(cmb_ix(size(old)))
+    cmb_ix(1) = 1
+    lind = 1
+    do i = 2, size(old)
+        cap = huge(cap)
+        do j = 1, State%num_redshiftwindows
+            associate(W => State%Redshift_W(j))
+                if (W%kind /= window_lensing .and. W%sigma_tau < 3*r_bao .and. old(i - 1) < k_bao_max*W%chi0) &
+                    cap = min(cap, max(2, nint(AScale*W%chi0/r_bao)))
+            end associate
+        end do
+        n = (old(i) - old(i - 1) - 1)/cap + 1
+        do j = 1, n
+            lind = lind + 1
+            ls(lind) = old(i - 1) + (j*(old(i) - old(i - 1)))/n
+        end do
+        cmb_ix(i) = lind
+    end do
+    if (lind > size(old)) call move_alloc(cmb_ix, this%cmb_ix)
+
+    end subroutine ResolveWindowBAO
+
+    subroutine AddRange(first, last, step)
+    ! Append first, first+step, ... up to last, dropping any values above max_l
+    integer, intent(in) :: first, last, step
+    integer l
+
+    do l = first, min(last, max_l), step
+        lind = lind + 1
+        ls(lind) = l
+    end do
+
+    end subroutine AddRange
 
     end subroutine lSamples_init
 
@@ -1755,6 +2031,12 @@
     max_ind = PresentDefault(lSet%nl, max_index)
 
     if (max_ind > lSet%nl) call MpiStop('Wrong max_ind in InterpolateClArr')
+
+    if (max_ind == 1) then
+        ! Single sample (max_l = lmin), nothing to interpolate
+        all_Cl(lSet%lmin) = iCl(1)
+        return
+    end if
 
     xl = real(lSet%l(1:lSet%nl), dl)
     call cubic_spline_second_derivs(xl, iCl, max_ind, ddCl)
@@ -1786,8 +2068,8 @@
     real(dl), intent(out) :: all_Cl(lSet%lmin:*)
     integer, intent(in) :: max_ind
     integer, intent(in), optional :: template_index
-    integer maxdelta, il, lo, hi
-    real(dl) template_scale, template_l, frac
+    integer maxdelta, il
+    real(dl) template_scale
     real(dl) DeltaCL(lSet%nl)
     real(dl), allocatable :: tmpall(:), template_cl(:)
 
@@ -1796,61 +2078,38 @@
         if (template_index <= 3) then
             ! interpolate only the difference between the C_l and an accurately interpolated template.
             ! Using unlensed for template, seems to be good enough
+            ! The template is shifted in l by the acoustic peak-scale ratio, with fitted amplitude.
             maxdelta = max_ind
             template_scale = lSet%template_l_scale
-            if (template_scale == 1._dl) then
-                do while (lSet%l(maxdelta) > lmax_extrap_highl)
-                    maxdelta = maxdelta - 1
-                end do
-                DeltaCL(1:maxdelta) = iCl(1:maxdelta) - highL_CL_template(lSet%l(1:maxdelta), template_index)
-
-                call lSet%InterpolateClArr(DeltaCL, all_Cl, maxdelta)
-
-                do il = lSet%lmin, lSet%l(maxdelta)
-                    all_Cl(il) = all_Cl(il) + highL_CL_template(il, template_index)
-                end do
-            else
-                do while (maxdelta > 1 .and. lSet%l(maxdelta)/template_scale > lmax_extrap_highl)
-                    maxdelta = maxdelta - 1
-                end do
-                if (lSet%l(maxdelta)/template_scale > lmax_extrap_highl) then
-                    call lSet%InterpolateClArr(iCl, all_Cl, max_ind)
-                    return
-                end if
-
-                allocate(template_cl(lSet%lmin:lSet%l(maxdelta)))
-                do il = lSet%lmin, lSet%l(maxdelta)
-                    template_l = real(il, dl)/template_scale
-                    if (template_l <= 1._dl) then
-                        template_cl(il) = highL_CL_template(1, template_index)
-                    else if (template_l >= lmax_extrap_highl) then
-                        template_cl(il) = highL_CL_template(lmax_extrap_highl, template_index)
-                    else
-                        lo = int(template_l)
-                        hi = lo + 1
-                        frac = template_l - lo
-                        template_cl(il) = (1._dl - frac)*highL_CL_template(lo, template_index) &
-                            + frac*highL_CL_template(hi, template_index)
-                    end if
-                end do
-                do il = 1, maxdelta
-                    DeltaCL(il) = iCl(il) - template_cl(lSet%l(il))
-                end do
-
-                call lSet%InterpolateClArr(DeltaCL, all_Cl, maxdelta)
-
-                do il = lSet%lmin, lSet%l(maxdelta)
-                    all_Cl(il) = all_Cl(il) + template_cl(il)
-                end do
-                deallocate(template_cl)
+            do while (maxdelta > 1 .and. lSet%l(maxdelta)/template_scale > lmax_extrap_highl)
+                maxdelta = maxdelta - 1
+            end do
+            if (lSet%l(maxdelta)/template_scale > lmax_extrap_highl) then
+                call lSet%InterpolateClArr(iCl, all_Cl, max_ind)
+                return
             end if
+
+            allocate(template_cl(lSet%lmin:lSet%l(maxdelta)))
+            do il = lSet%lmin, lSet%l(maxdelta)
+                template_cl(il) = HighLTemplateAt(il/template_scale, template_index)
+            end do
+            call FitTemplateAmplitude
+            do il = 1, maxdelta
+                DeltaCL(il) = iCl(il) - template_cl(lSet%l(il))
+            end do
+
+            call lSet%InterpolateClArr(DeltaCL, all_Cl, maxdelta)
+
+            all_Cl(lSet%lmin:lSet%l(maxdelta)) = all_Cl(lSet%lmin:lSet%l(maxdelta)) + template_cl
+            deallocate(template_cl)
 
             if (maxdelta < max_ind) then
                 ! directly interpolate high L where no template (doesn't effect lensing spectrum much anyway)
                 allocate(tmpall(lSet%lmin:lSet%l(max_ind)))
                 call lSet%InterpolateClArr(iCl, tmpall, max_ind)
                 ! overlap to reduce interpolation artefacts
-                all_Cl(lSet%l(maxdelta - 2):lSet%l(max_ind)) = tmpall(lSet%l(maxdelta - 2):lSet%l(max_ind))
+                all_Cl(lSet%l(max(1, maxdelta - 2)):lSet%l(max_ind)) = &
+                    tmpall(lSet%l(max(1, maxdelta - 2)):lSet%l(max_ind))
                 deallocate(tmpall)
             end if
             return
@@ -1858,6 +2117,67 @@
     end if
 
     call lSet%InterpolateClArr(iCl, all_Cl, max_ind)
+
+    contains
+
+    subroutine FitTemplateAmplitude
+    ! Multiply template_cl by the linear function of l that best fits the sampled C_l (weighted least squares).
+    ! Models differ from the template in amplitude and damping, and the oscillations left in the difference would
+    ! otherwise dominate the interpolation error. The same linear function is used outside the fitted range, as a kink
+    ! in the difference would give interpolation errors.
+    integer, parameter :: fit_lmin = 100, fit_lmax = 4000, slope_min_lmax = 1000
+    ! The template EE is not accurate above this, and crosses zero at about 7000
+    integer, parameter :: template_fit_lmax = 6000
+    ! Smallest factor relative to that at fit_lmin, as linear functions for models with more damping can become negative
+    real(dl), parameter :: min_factor = 0.02_dl
+    integer :: i, l_bottom, l_top
+    real(dl) :: x, w, t, y, det, amp, slope, s0, s1, s2, r0, r1, factor
+
+    l_bottom = min(fit_lmin, lSet%l(maxdelta)/2)
+    l_top = 0
+    s0 = 0
+    s1 = 0
+    s2 = 0
+    r0 = 0
+    r1 = 0
+    do i = 1, maxdelta
+        associate(l => lSet%l(i))
+            if (l < l_bottom .or. l > fit_lmax .or. l > template_fit_lmax*template_scale) cycle
+            if (template_index == C_Cross) then
+                w = HighLTemplateAt(l/template_scale, C_Temp)*HighLTemplateAt(l/template_scale, C_E)
+            else
+                w = template_cl(l)**2
+            end if
+            if (w <= 0) cycle
+            l_top = l
+            x = real(l - fit_lmin, dl)/fit_lmax
+            t = template_cl(l)
+            y = iCl(i)
+            s0 = s0 + t**2/w
+            s1 = s1 + x*t**2/w
+            s2 = s2 + x**2*t**2/w
+            r0 = r0 + t*y/w
+            r1 = r1 + x*t*y/w
+        end associate
+    end do
+    if (s0 <= 0) return
+    det = s0*s2 - s1**2
+    if (l_top >= slope_min_lmax .and. det > 0) then
+        amp = (s2*r0 - s1*r1)/det
+        slope = (s0*r1 - s1*r0)/det
+    else
+        ! too short a range to constrain the slope
+        amp = r0/s0
+        slope = 0
+    end if
+    do i = lSet%lmin, lSet%l(maxdelta)
+        factor = amp + slope*(i - fit_lmin)/fit_lmax
+        ! (smooth, and changes factors that are not small very little)
+        if (amp > 0) factor = (factor + sqrt(factor**2 + 4*(min_factor*amp)**2))/2
+        template_cl(i) = template_cl(i)*factor
+    end do
+
+    end subroutine FitTemplateAmplitude
 
     end subroutine InterpolateClArrTemplated
 
@@ -1943,15 +2263,43 @@
 
     end subroutine Thermo_expansion_values
 
+    function Thermo_DiffusionToTime(this, length2) result(tau)
+    ! Time when the square of the photon diffusion length is length2 (later than today if never)
+    class(TThermoData) :: this
+    real(dl), intent(in) :: length2
+    real(dl) tau
+    integer lo, hi, mid
+
+    lo = 1
+    hi = this%nthermo
+    tau = 2*this%tauminn*exp((hi - 1)*this%dlntau)
+    if (this%diffusion_length2(hi) <= length2) return
+    do while (hi - lo > 1)
+        mid = (lo + hi)/2
+        if (this%diffusion_length2(mid) > length2) then
+            hi = mid
+        else
+            lo = mid
+        end if
+    end do
+    tau = this%tauminn*exp((lo - 1 + (length2 - this%diffusion_length2(lo)) &
+        /(this%diffusion_length2(hi) - this%diffusion_length2(lo)))*this%dlntau)
+
+    end function Thermo_DiffusionToTime
+
     function Thermo_OpacityToTime(this, opacity)
     class(TThermoData) :: this
     real(dl), intent(in) :: opacity
     integer j
     real(dl) Thermo_OpacityToTime
-    ! Do this the bad slow way for now..
-    ! The answer is approximate
+    ! The answer is approximate (first table point below the opacity). Coarse steps first, as the table is long
     j = 1
-    do while (this%dotmu(j) > opacity)
+    do while (j + 100 < this%nthermo)
+        if (this%dotmu(j + 100) <= opacity) exit
+        j = j + 100
+    end do
+    do while (j < this%nthermo)
+        if (this%dotmu(j) <= opacity) exit
         j = j + 1
     end do
 
@@ -1969,6 +2317,7 @@
     class(CAMBdata), target :: State
     real(dl), intent(in) :: taumin
     integer nthermo
+    real(dl) bg_ratio
     real(dl) tau01, a0, barssc, dtau
     real(dl) tau, a, a2
     real(dl) adot, fe, thomc0
@@ -1996,7 +2345,7 @@
     real(dl) :: T_reion, denom, yheat, Tg, muinv, cs2_orig, cs2_heat, Tb_orig, xe_HHeI
     logical :: thermo_use_omp
     type(TCubicSpline) :: dotmuSp
-    integer ninverse, nlin
+    integer ninverse, nlin, j_maxvis
     real(dl) dlna, zstar_min, zstar_max
     real(dl) reion_z_start, reion_z_complete
     type(CAMBParams), pointer :: CP
@@ -2032,13 +2381,16 @@
     this%dlntau_inv = 1/this%dlntau
     allocate(spline_data(nthermo), sdotmu(nthermo), dcs2(nthermo))
 
-    if (allocated(this%tb) .and. this%nthermo /= size(this%tb)) then
-        deallocate(this%ScaleFactor, this%cs2, this%ddotmu)
-        deallocate(this%adot, this%dadot)
-        deallocate(this%tb, this%xe, this%emmu, this%dotmu)
-        deallocate(this%demmu, this%dddotmu, this%ddddotmu)
-        deallocate(this%thermo_horner)
-        if (dowinlens .and. allocated(this%winlens)) deallocate(this%winlens, this%dwinlens)
+    if (allocated(this%tb)) then
+        ! nested: .and. does not short-circuit, and size() of an unallocated array is invalid
+        if (this%nthermo /= size(this%tb)) then
+            deallocate(this%ScaleFactor, this%cs2, this%ddotmu)
+            deallocate(this%adot, this%dadot)
+            deallocate(this%tb, this%xe, this%emmu, this%dotmu)
+            deallocate(this%demmu, this%dddotmu, this%ddddotmu)
+            deallocate(this%thermo_horner)
+            if (dowinlens .and. allocated(this%winlens)) deallocate(this%winlens, this%dwinlens)
+        end if
     end if
     if (.not. allocated(this%tb)) then
         allocate(this%ScaleFactor(nthermo), this%cs2(nthermo), this%ddotmu(nthermo))
@@ -2079,9 +2431,11 @@
     allocate(dt(ninverse + nlin))
     allocate(taus(nthermo), xe_a(nthermo))
 
-    !$OMP PARALLEL SECTIONS DEFAULT(SHARED), NUM_THREADS(2), IF(thermo_use_omp)
+    ! (Do not use NUM_THREADS(2) for these small regions: with gfortran the other threads are then ended, and have to be
+    ! started again for the next region, which takes over 1ms with 20 threads on Windows)
+    !$OMP PARALLEL SECTIONS DEFAULT(SHARED), IF(thermo_use_omp)
     !$OMP SECTION
-    call CP%Recomb%Init(State, WantTSpin=CP%Do21cm) ! slowest individual step
+    call CP%Recomb%Init(State, WantTSpin=CP%Do21cm .or. CP%Evolve_delta_Ts) ! slowest individual step
 
     if (CP%Evolve_delta_xe) this%recombination_saha_tau = State%TimeOfz(CP%Recomb%get_Saha_z(), tol=1e-4_dl)
     if (CP%Evolve_baryon_cs .or. CP%Evolve_delta_xe .or. CP%Evolve_delta_Ts .or. CP%Do21cm) &
@@ -2105,7 +2459,7 @@
 
     this%matter_verydom_tau = 0
     a_verydom = CP%Accuracy%AccuracyBoost*CP%Accuracy%TimeSwitchBoost &
-        *5*(State%grhog + State%grhornomass)/(State%grhoc + State%grhob)
+        *5*(State%grhog + State%grhornomass)/State%grhom_early
     if (CP%Reion%Reionization) then
         call CP%Reion%get_timesteps(State%reion_n_steps, reion_z_start, reion_z_complete)
         State%reion_tau_start = max(0.05_dl, State%TimeOfz(reion_z_start, 1d-3))
@@ -2196,6 +2550,9 @@
                             RedWin%tau_end = min(State%tau0, tau + dtau)
                             if (DebugMsgs) call WriteFormat('Window %d: tau1 = %f, tau2 = %f', &
                                 RW_i, RedWin%tau_start, RedWin%tau_end)
+                        else if (RedWin%tau_end /= State%tau0 .and. winamp > 1e-8) then
+                            ! window with separate peaks: not the end yet
+                            RedWin%tau_end = State%tau0
                         end if
                     else
                         if (RedWin%kind == window_lensing .or. RedWin%kind == window_counts &
@@ -2244,7 +2601,6 @@
     this%cs2(1) = 4._dl/3._dl*barssc*this%tb(1)
     this%dotmu(1) = this%xe(1)*State%akthom/a0**2
 
-    !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC, 16), NUM_THREADS(2), IF(thermo_use_omp)
     do i = 2, nthermo
         call CP%Recomb%xe_Tm(this%ScaleFactor(i), xe_a(i), this%tb(i))
     end do
@@ -2292,9 +2648,11 @@
         end if
 
         fe = (1._dl - CP%Yhe)*xe_a(i)/(1._dl - 0.75d0*CP%Yhe + (1._dl - CP%Yhe)*xe_a(i))
-        dtbdla = -2._dl*this%tb(i)
         if (a*this%tb(i) - CP%TCMB < -1e-8) then
-            dtbdla = dtbdla - thomc0*fe/adot*(a*this%tb(i) - CP%TCMB)/a**3
+            dtbdla = -2._dl*this%tb(i) - thomc0*fe/adot*(a*this%tb(i) - CP%TCMB)/a**3
+        else
+            ! coupled to the photon temperature
+            dtbdla = -this%tb(i)
         end if
         barssc = barssc0*(1._dl - 0.75d0*CP%Yhe + (1._dl - CP%Yhe)*xe_a(i))
         cs2_orig = barssc*this%tb(i)*(1 - dtbdla/this%tb(i)/3._dl)
@@ -2316,6 +2674,7 @@
             if (yheat > 1) yheat = 1
             if (yheat > 0) then
                 Tg = Tb_orig + yheat*(T_reion - Tb_orig)
+                this%tb(i) = Tg
                 muinv = (1._dl - 0.75d0*CP%Yhe + (1._dl - CP%Yhe)*this%xe(i))
                 cs2_heat = (5._dl/3._dl)*barssc0*muinv*Tg
                 ! Smooth mapping
@@ -2334,8 +2693,19 @@
         ! Calculation of the visibility function
         this%dotmu(i) = this%xe(i)*State%akthom/a2
 
-        if (this%tight_tau == 0 .and. 1/(tau*this%dotmu(i)) > 0.005) this%tight_tau = tau ! 0.005
-        ! Tight coupling switch time when k/opacity is smaller than 1/(tau*opacity)
+        ! Latest end of tight coupling: limit on 1/(tau*opacity), which matters at low k
+        if (this%tight_tau == 0 .and. 1/(tau*this%dotmu(i)) > 0.005_dl/max(CP%Accuracy%AccuracyBoost, 1._dl)) &
+            this%tight_tau = tau
+    end do
+
+    if (allocated(this%diffusion_length2)) deallocate(this%diffusion_length2)
+    allocate(this%diffusion_length2(nthermo))
+    this%diffusion_length2(1) = 0
+    do i = 2, nthermo
+        ! d(1/k_D^2)/dtau = [R^2 + 16/15*(1 + R)]/[6*opacity*(1 + R)^2], R = 3*rho_b/(4*rho_g)
+        bg_ratio = 0.75_dl*State%grhob/State%grhog*this%ScaleFactor(i)
+        this%diffusion_length2(i) = this%diffusion_length2(i - 1) + this%dlntau*taus(i) &
+            *(bg_ratio**2 + 16._dl/15*(1 + bg_ratio))/(6*this%dotmu(i)*(1 + bg_ratio)**2)
     end do
 
     if (CP%Reion%Reionization .and. (this%xe(nthermo) < 0.999d0) .and. print_fortran_warnings) then
@@ -2412,7 +2782,7 @@
         else if (iv == 1) then
             if (vis > maxvis) then
                 maxvis = vis
-                State%tau_maxvis = tau
+                j_maxvis = j1
             end if
             if (vfi > 0.995) then
                 State%taurend = tau
@@ -2427,6 +2797,12 @@
         call free_window_temps
         return
     end if
+
+    ! Interpolate the peak with a parabola in log(tau), so that it varies smoothly with parameters: it is used as the
+    ! source distance for CMB lensing
+    associate(v => this%emmu(j_maxvis - 1:j_maxvis + 1)*this%dotmu(j_maxvis - 1:j_maxvis + 1))
+        State%tau_maxvis = taus(j_maxvis)*exp(this%dlntau*(v(1) - v(3))/(2*(v(1) - 2*v(2) + v(3))))
+    end associate
 
     if (dowinlens) then
         vfi = 0
@@ -2453,7 +2829,6 @@
         State%dtaurec = min(State%dtaurec, State%taurst/160)/CP%Accuracy%AccuracyBoost
     else
         State%dtaurec = min(State%dtaurec, State%taurst/40)/CP%Accuracy%AccuracyBoost
-        if (do_bispectrum .and. hard_bispectrum) State%dtaurec = State%dtaurec/4
     end if
 
     if (CP%Reion%Reionization) State%taurend = min(State%taurend, State%reion_tau_start)
@@ -2462,8 +2837,7 @@
         write(*, *) 'taurst, taurend = ', State%taurst, State%taurend
     end if
 
-    !$OMP PARALLEL SECTIONS DEFAULT(SHARED), PRIVATE(j2, sf1, sf2, dSF1, dSF2, delta) &
-    !$OMP NUM_THREADS(2), IF(thermo_use_omp)
+    !$OMP PARALLEL SECTIONS DEFAULT(SHARED), PRIVATE(j2, sf1, sf2, dSF1, dSF2, delta), IF(thermo_use_omp)
     !$OMP SECTION
     call unit_grid_pade_derivative(this%dotmu, this%ddotmu, nthermo, spline_data)
     call unit_grid_pade_derivative(this%ddotmu, this%dddotmu, nthermo, spline_data)
@@ -2481,7 +2855,7 @@
             horner%dopacity(4) = this%dddotmu(j2) + this%dddotmu(j2 + 1) + 2*(this%ddotmu(j2) - this%ddotmu(j2 + 1))
         end associate
     end do
-    if (CP%want_zstar .or. CP%WantDerivedParameters) &
+    if (CP%want_zstar .or. CP%WantDerivedParameters .or. CP%WantCls) &
         this%z_star = State%binary_search(noreion_optdepth, 1.d0, zstar_min, zstar_max, &
         1d-3/background_boost, 100._dl*z_scale, 4000._dl*z_scale)
     this%ScaleFactor(:) = this%ScaleFactor/taus ! a/tau for dynamic range
@@ -2548,8 +2922,6 @@
 
     if (CP%WantDerivedParameters) then
         associate(ThermoDerivedParams => State%ThermoDerivedParams)
-            !$OMP PARALLEL SECTIONS DEFAULT(SHARED), NUM_THREADS(2), IF(thermo_use_omp)
-            !$OMP SECTION
             ThermoDerivedParams(derived_age) = State%DeltaPhysicalTimeGyr(0.0_dl, 1.0_dl)
             rstar = State%sound_horizon(this%z_star)
             ThermoDerivedParams(derived_rstar) = rstar
@@ -2560,11 +2932,9 @@
             ThermoDerivedParams(derived_keq) = 1/(a_eq*dtauda(State, a_eq))
             rs_eq = State%sound_horizon(State%z_eq)
             tau_eq = State%TimeOfz(State%z_eq)
-            !$OMP SECTION
             ThermoDerivedParams(derived_rdrag) = rs
             ThermoDerivedParams(derived_kD) = &
-                sqrt(1.d0/(Integrate_Romberg(State, ddamping_da, 1d-8, 1/(this%z_star + 1), 1d-6)/6))
-            !$OMP END PARALLEL SECTIONS
+                sqrt(1.d0/(Integrate_a_sections(State, ddamping_da, 1d-8, 1/(this%z_star + 1), 1e-6_dl)/6))
 
             ThermoDerivedParams(derived_zstar) = this%z_star
             ThermoDerivedParams(derived_thetastar) = 100*rstar/DA
@@ -2615,7 +2985,7 @@
         deallocate(this%redshift_time, this%dredshift_time)
         do RW_i = 1, State%num_redshiftwindows
             associate(RedWin => State%Redshift_W(RW_i))
-                if (RedWin%kind == window_21cm) then
+                if (RedWin%kind == window_21cm .and. FeedbackLevel > 0) then
                     outstr = 'z= ' // trim(RealToStr(real(RedWin%Redshift), 4)) // ': T_b = ' // &
                         trim(RealToStr(real(RedWin%Fq), 6)) // &
                         'mK; tau21 = ' // trim(RealToStr(real(RedWin%optical_depth_21), 5))
@@ -2693,12 +3063,82 @@
 
     end subroutine Thermo_Init
 
+    subroutine TThermoState_Save(this, State)
+    class(TThermoState), intent(out) :: this
+    type(CAMBdata), intent(in) :: State
+
+    this%ThermoData = State%ThermoData
+    this%TimeSteps = State%TimeSteps
+    this%BackgroundOutputs = State%BackgroundOutputs
+    if (allocated(State%Redshift_W)) this%Redshift_W = State%Redshift_W
+    if (allocated(State%optical_depths_for21cm)) this%optical_depths_for21cm = State%optical_depths_for21cm
+    this%ThermoDerivedParams = State%ThermoDerivedParams
+    this%taurst = State%taurst
+    this%dtaurec = State%dtaurec
+    this%taurend = State%taurend
+    this%tau_maxvis = State%tau_maxvis
+    this%reion_tau_start = State%reion_tau_start
+    this%reion_tau_complete = State%reion_tau_complete
+    this%scale = State%scale
+    this%reion_n_steps = State%reion_n_steps
+
+    end subroutine TThermoState_Save
+
+    subroutine TThermoState_Restore(this, State)
+    class(TThermoState), intent(inout) :: this
+    type(CAMBdata), intent(inout) :: State
+
+    State%ThermoData = this%ThermoData
+    State%TimeSteps = this%TimeSteps
+    State%BackgroundOutputs = this%BackgroundOutputs
+    if (allocated(this%Redshift_W)) call move_alloc(this%Redshift_W, State%Redshift_W)
+    if (allocated(this%optical_depths_for21cm)) &
+        call move_alloc(this%optical_depths_for21cm, State%optical_depths_for21cm)
+    State%ThermoDerivedParams = this%ThermoDerivedParams
+    State%taurst = this%taurst
+    State%dtaurec = this%dtaurec
+    State%taurend = this%taurend
+    State%tau_maxvis = this%tau_maxvis
+    State%reion_tau_start = this%reion_tau_start
+    State%reion_tau_complete = this%reion_tau_complete
+    State%scale = this%scale
+    State%reion_n_steps = this%reion_n_steps
+
+    end subroutine TThermoState_Restore
+
+    logical function SmoothLateSources(State)
+    ! Whether the only sources are for the CMB and lensing, and vary smoothly at late times except around reionization
+    class(CAMBdata), intent(in) :: State
+    real(dl), parameter :: min_dark_energy_step = 100._dl
+
+    SmoothLateSources = State%flat .and. State%CP%WantScalars .and. .not. State%CP%WantTensors .and. &
+        State%num_redshiftwindows == 0 .and. State%CP%CustomSources%num_custom_sources == 0 .and. &
+        State%dark_energy_time_step > min_dark_energy_step
+
+    end function SmoothLateSources
+
+    real(dl) function LateTimeStepFactor(State, tau_start, tau_end)
+    ! Factor by which time steps are longer between tau_start and tau_end, where the late-time sources are smooth
+    class(CAMBdata), intent(in) :: State
+    real(dl), intent(out), optional :: tau_start, tau_end
+    real(dl) :: smooth_start, smooth_end
+
+    ! After the early ISW (which is later for low matter densities)
+    smooth_start = max(1500._dl, 2.5_dl*State%taurend)
+    ! Before the lensing kernel varies rapidly at small distances
+    smooth_end = State%tau0 - 500
+    LateTimeStepFactor = merge(1.5_dl, 1._dl, SmoothLateSources(State) .and. smooth_end > smooth_start)
+    if (present(tau_start)) tau_start = smooth_start
+    if (present(tau_end)) tau_end = smooth_end
+
+    end function LateTimeStepFactor
+
     subroutine SetTimeSteps(this, State, TimeSteps)
     ! Set time steps to use for sampling the source functions for the CMB power spectra
     class(TThermoData) :: this
     type(TRanges) :: TimeSteps
     class(CAMBdata) State
-    real(dl) dtau0
+    real(dl) dtau0, late_factor, smooth_start, smooth_end
     integer nri0, nstep
     ! Sources
     integer ix, i, nwindow, L_limb
@@ -2714,13 +3154,26 @@
         dtau0 = max(State%taurst/40, State%tau0/2000._dl/TimeSampleBoost)
     else
         dtau0 = State%tau0/500._dl/TimeSampleBoost
-        if (do_bispectrum) dtau0 = dtau0/3
         ! Don't need this since adding in Limber on small scales
         !  if (CP%DoLensing) dtau0=dtau0/2
         !  if (CP%AccurateBB) dtau0=dtau0/3 !Need to get C_Phi accurate on small scales
     end if
 
-    call TimeSteps%Add_delta(State%taurend, State%tau0, dtau0)
+    late_factor = LateTimeStepFactor(State, smooth_start, smooth_end)
+    if (late_factor > 1) then
+        call TimeSteps%Add_delta(State%taurend, smooth_start, dtau0)
+        call TimeSteps%Add_delta(smooth_start, smooth_end, dtau0*late_factor)
+        call TimeSteps%Add_delta(smooth_end, State%tau0, dtau0)
+        ! The visibility falls quickly after reionization (steps during reionization are also limited below)
+        if (State%CP%Reion%Reionization .and. State%reion_tau_complete < smooth_end) then
+            smooth_start = max(smooth_start, State%reion_tau_complete)
+            smooth_end = min(smooth_end, max(State%reion_tau_complete + 1000._dl, 6500._dl))
+            ! (this range can be before smooth_start for very low matter densities)
+            if (smooth_end > smooth_start) call TimeSteps%Add_delta(smooth_start, smooth_end, dtau0)
+        end if
+    else
+        call TimeSteps%Add_delta(State%taurend, State%tau0, dtau0)
+    end if
 
     ! Sources
 
@@ -2746,6 +3199,8 @@
                     State%CP%SourceTerms%line_phot_quadrupole)) nwindow = nwindow*3
 
                 L_limb = Win_Limber_ell(win, State%CP, State%CP%Max_l)
+                ! (lensing windows are integrated to higher k, WindowKmaxNonLimber, but sampling for that k
+                ! does not change their C_l)
                 keff = WindowKmaxForL(win, State%CP, L_limb)
 
                 ! Keep sampling in x better than Nyquist
@@ -2801,6 +3256,11 @@
         allocate(this%step_redshift(nstep), this%rhos_fac(nstep), this%drhos_fac(nstep))
         do i = 1, State%num_redshiftwindows
             associate(win => State%Redshift_W(i))
+                ! Thermo_Init can run again on the same State (time evolution starting before tauminn)
+                if (allocated(win%winF)) deallocate(win%winF, win%wing, win%dwing, win%ddwing, win%winV, &
+                    win%dwinV, win%ddwinV, win%win_lens, win%wing2, win%dwing2, win%ddwing2, win%wingtau, &
+                    win%dwingtau, win%ddwingtau)
+                if (allocated(win%comoving_density_ev)) deallocate(win%comoving_density_ev)
                 allocate(win%winF(nstep), win%wing(nstep), win%dwing(nstep), win%ddwing(nstep), &
                     win%winV(nstep), win%dwinV(nstep), win%ddwinV(nstep))
                 allocate(win%win_lens(nstep), win%wing2(nstep), win%dwing2(nstep), win%ddwing2(nstep))
@@ -3148,15 +3608,21 @@
     subroutine Init_ClTransfer(CTrans)
     ! Need to set the Ranges array q before calling this
     type(ClTransferData) :: CTrans
-    integer st
+    integer st, q_ix
 
     if (allocated(CTrans%Delta_p_l_k)) deallocate(CTrans%Delta_p_l_k)
+    if (allocated(CTrans%Delta_lens_cmb)) deallocate(CTrans%Delta_lens_cmb)
     call CTrans%q%GetArray(.true.)
 
     allocate(CTrans%Delta_p_l_k(CTrans%NumSources, &
         min(CTrans%max_index_nonlimber, CTrans%ls%nl), CTrans%q%npoints), stat=st)
     if (st /= 0) call MpiStop('Init_ClTransfer: Error allocating memory for transfer functions')
-    CTrans%Delta_p_l_k = 0
+    ! (a large array: much of the time is for the first access to each page of memory)
+    !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC)
+    do q_ix = 1, CTrans%q%npoints
+        CTrans%Delta_p_l_k(:, :, q_ix) = 0
+    end do
+    !$OMP END PARALLEL DO
 
     end subroutine Init_ClTransfer
 
@@ -3177,7 +3643,9 @@
     type(ClTransferData) :: CTrans
 
     if (allocated(CTrans%Delta_p_l_k)) deallocate(CTrans%Delta_p_l_k)
+    if (allocated(CTrans%Delta_lens_cmb)) deallocate(CTrans%Delta_lens_cmb)
     if (allocated(CTrans%ls%l)) deallocate(CTrans%ls%l)
+    if (allocated(CTrans%ls%cmb_ix)) deallocate(CTrans%ls%cmb_ix)
     call CTrans%q%Free()
     call Free_Limber(CTrans)
 
@@ -3191,10 +3659,25 @@
 
     end subroutine Free_Limber
 
-    function Win_Limber_ell(W, CP, lmax) result(ell_limb)
+    logical function Win_NextOrderLimber(W, CP)
+    ! Whether number counts use the next-order (O(1/nu^2), LoVerde & Afshordi 2008) Limber approximation, which
+    ! allows a lower Limber switch. The correction is applied to the density term only (other terms are
+    ! smaller by (aH/k)^2 or, for redshift distortions, already O(1/nu^2) relative to it).
+    type(TRedWin), intent(in) :: W
+    class(CAMBParams), intent(in) :: CP
+
+    Win_NextOrderLimber = AccuracyTarget > 0 .and. CP%SourceTerms%limber_windows .and. &
+        W%kind == window_counts .and. CP%SourceTerms%counts_density
+
+    end function Win_NextOrderLimber
+
+    function Win_Limber_ell(W, CP, lmax, next_order) result(ell_limb)
+    ! Limber switch L; with next_order (default false), the lower switch of next-order Limber where it is used.
+    ! The time steps and k sampling follow the first-order switch, so that only window results change with it.
     type(TRedWin) :: W
     type(CAMBParams) :: CP
     integer, intent(in) :: lmax
+    logical, intent(in), optional :: next_order
     integer ell_limb
     real(dl) LimBoost
 
@@ -3204,13 +3687,33 @@
         if (W%kind == window_lensing) then
             ell_limb = max(CP%SourceTerms%limber_phi_lmin, nint(50*LimBoost))
         else
-            ell_limb = max(CP%SourceTerms%limber_phi_lmin, nint(LimBoost*6*W%chi0/W%sigma_tau))
+            ! First-order Limber is about 1% off at L = 6 chi/sigma_chi, ~1e-3 at twice that
+            if (PresentDefault(.false., next_order) .and. Win_NextOrderLimber(W, CP)) then
+                ell_limb = max(CP%SourceTerms%limber_phi_lmin, &
+                    nint(LimBoost*limber_next_order_switch*W%chi0/W%sigma_tau))
+            else
+                ell_limb = max(CP%SourceTerms%limber_phi_lmin, &
+                    nint(LimBoost*merge(12, 6, AccuracyTarget > 0)*W%chi0/W%sigma_tau))
+            end if
         end if
     else
         ell_limb = lmax
     end if
 
     end function Win_Limber_ell
+
+    subroutine TCLdata_FreeCls(this)
+    ! Remove the power spectra, so that they cannot be read as if they were for the next parameters
+    class(TCLdata) :: this
+
+    if (allocated(this%Cl_scalar)) deallocate(this%Cl_scalar)
+    if (allocated(this%Cl_tensor)) deallocate(this%Cl_tensor)
+    if (allocated(this%Cl_vector)) deallocate(this%Cl_vector)
+    if (allocated(this%Cl_Scalar_Array)) deallocate(this%Cl_Scalar_Array)
+    if (allocated(this%Cl_lensed)) deallocate(this%Cl_lensed)
+    this%lmax_lensed = 0
+
+    end subroutine TCLdata_FreeCls
 
     subroutine TCLdata_InitCls(this, State)
     class(TCLdata) :: this
@@ -3340,7 +3843,7 @@
 
     if (CP%WantTensors .and. CP%WantScalars .and. TotFile /= '') then
         unit = open_file_header(TotFile, 'L', CT_name_tags)
-        do il = lmin, CP%Max_l_tensor
+        do il = lmin, min(CP%Max_l_tensor, CP%Max_l)
             write(unit, '(1I6,4E15.6)') il, fact*(this%Cl_scalar(il, C_Temp:C_E) + this%Cl_tensor(il, C_Temp:C_E)), &
                 fact*this%Cl_tensor(il, CT_B), fact*(this%Cl_scalar(il, C_Cross) + this%Cl_tensor(il, CT_Cross))
         end do
@@ -3473,18 +3976,19 @@
     ! total perturbations with and without neutrinos, with neutrinos+dark energy in the numerator
         Transfer_Weyl = 10, & ! the Weyl potential, for lensing and ISW
         Transfer_Newt_vel_cdm = 11, Transfer_Newt_vel_baryon = 12, & ! -k v_Newtonian/H
-        Transfer_vel_baryon_cdm = 13 ! relative velocity of baryons and CDM
+        Transfer_vel_baryon_cdm = 13, & ! relative velocity of baryons and CDM
+        Transfer_Psi_N = 14, Transfer_Phi_N = 15 ! Newtonian-gauge acceleration and curvature potentials
     ! Sources
     ! Alternatively for 21cm
     integer, parameter :: Transfer_monopole = 4, Transfer_vnewt = 5, Transfer_Tmat = 6
 
-    integer, parameter :: Transfer_max = Transfer_vel_baryon_cdm
+    integer, parameter :: Transfer_max = Transfer_Phi_N
     character(len=name_tag_len) :: Transfer_name_tags(Transfer_max - 1) = &
         ['CDM     ', 'baryon  ', 'photon  ', 'nu      ', 'mass_nu ', 'total   ', &
-        'no_nu   ', 'total_de', 'Weyl    ', 'v_CDM   ', 'v_b     ', 'v_b-v_c ']
+        'no_nu   ', 'total_de', 'Weyl    ', 'v_CDM   ', 'v_b     ', 'v_b-v_c ', 'Psi_N   ', 'Phi_N   ']
     character(len=name_tag_len) :: Transfer21cm_name_tags(Transfer_max - 1) = &
-        ['CDM      ', 'baryon   ', 'photon   ', 'monopole ', 'v_newt   ', 'delta_T_g', &
-        'no_nu    ', 'total_de ', 'Weyl     ', 'v_CDM    ', 'v_b      ', 'v_b-v_c  ']
+        ['CDM      ', 'baryon   ', 'monopole ', 'v_newt   ', 'delta_T_g', 'total    ', &
+        'no_nu    ', 'total_de ', 'Weyl     ', 'v_CDM    ', 'v_b      ', 'v_b-v_c  ', 'Psi_N    ', 'Phi_N    ']
 
     logical :: transfer_interp_matterpower = .true. ! output regular grid in log k
     ! set to false to output calculated values for later interpolation
@@ -3528,7 +4032,7 @@
     if (nk /= size(PK, 1) .or. nz /= size(PK, 2)) call MpiStop('Trasfer_GetUnsplinedPower wrong size')
     h = State%CP%H0/100
 
-    if (s1 == transfer_power_var .and. s2 == transfer_power_var .and. allocated(State%CAMB_PK)) then
+    if (Transfer_HasCachedPower(State, s1, s2)) then
         ! Already computed
         do zix = 1, nz
             PK(:, zix) = exp(State%CAMB_PK%matpower(:, State%PK_redshifts_index(nz - zix + 1)))
@@ -3550,7 +4054,28 @@
 
     end subroutine Transfer_GetUnsplinedPower
 
-    subroutine Transfer_CacheNonLinRatios(State)
+    integer function Transfer_nonlinear_var()
+    ! Variable used for the linear power in State%CAMB_PK, which non-linear models need to be a density
+
+    if (any(transfer_power_var == [Transfer_cdm, Transfer_b, Transfer_tot, Transfer_nonu, Transfer_tot_de])) then
+        Transfer_nonlinear_var = transfer_power_var
+    else
+        Transfer_nonlinear_var = Transfer_tot
+    end if
+
+    end function Transfer_nonlinear_var
+
+    pure logical function Transfer_HasCachedPower(State, s1, s2)
+    ! Whether the linear power spectrum of transfer function variables s1 and s2 is in State%CAMB_PK
+    class(CAMBdata), intent(in) :: State
+    integer, intent(in) :: s1, s2
+
+    Transfer_HasCachedPower = .false.
+    if (allocated(State%CAMB_PK)) Transfer_HasCachedPower = s1 == s2 .and. s1 == State%CAMB_PK%var
+
+    end function Transfer_HasCachedPower
+
+    subroutine Transfer_CacheNonLinRatios(State, velocities)
     ! Calculate the non-linear ratios for all of the transfer redshifts at once, and cache them in
     ! State%CAMB_PK (indexed by transfer redshift, so use State%PK_redshifts_index to get the power
     ! spectrum redshifts). Non-linear models can share redshift-independent set-up between redshifts
@@ -3559,37 +4084,87 @@
     ! With non-linear lensing there are extra transfer redshifts for interpolating the non-linear
     ! scaling of the sources; MakeNonlinearSources has then usually filled the cache already, and this
     ! only does something if it was dropped (e.g. by CAMB_TransfersToPowers on changing the initial power).
-    type(CAMBdata) :: State
+    ! If velocities, also get the velocity ratios (an error if not supported by the non-linear model).
+    class(CAMBdata) :: State
+    logical, intent(in), optional :: velocities
 
+    if (.not. allocated(State%CP%NonLinearModel)) then
+        ! (can be changed after a linear calculation)
+        call GlobalError('NonLinearModel not set', error_nonlinear)
+        return
+    end if
+    if (allocated(State%CAMB_PK)) then
+        ! transfer_power_var can be changed after a calculation
+        if (State%CAMB_PK%var /= Transfer_nonlinear_var()) deallocate(State%CAMB_PK)
+    end if
     if (.not. allocated(State%CAMB_PK)) then
         allocate(State%CAMB_PK)
-        call Transfer_GetMatterPowerData(State, State%MT, State%CAMB_PK)
+        State%CAMB_PK%var = Transfer_nonlinear_var()
+        call Transfer_GetMatterPowerData(State, State%MT, State%CAMB_PK, &
+            var1=State%CAMB_PK%var, var2=State%CAMB_PK%var)
         if (global_error_flag /= 0) then
             deallocate(State%CAMB_PK)
             return
         end if
         call State%CP%NonLinearModel%GetNonLinRatios(State, State%CAMB_PK)
+        if (global_error_flag /= 0) then
+            ! do not keep invalid ratios for later calls
+            deallocate(State%CAMB_PK)
+            return
+        end if
     end if
+    if (DefaultFalse(velocities) .and. .not. allocated(State%CAMB_PK%nonlin_ratio_vv)) &
+        call State%CP%NonLinearModel%GetNonLinRatios_All(State, State%CAMB_PK)
 
     end subroutine Transfer_CacheNonLinRatios
+
+    function Transfer_GetNonLinRatios(State, s1, s2) result(ratio)
+    ! Cached sqrt(non-linear/linear power) to use for transfer function variables s1 and s2, for each wavenumber and
+    ! transfer redshift. The matter density result is used for everything other than Newtonian velocities, and also for
+    ! those if the non-linear model does not include velocities.
+    class(CAMBdata), target :: State
+    integer, intent(in) :: s1, s2
+    real(dl), pointer :: ratio(:, :)
+    integer :: num_v
+
+    nullify(ratio)
+    call Transfer_CacheNonLinRatios(State)
+    if (global_error_flag /= 0) return
+    num_v = count([s1, s2] == Transfer_Newt_vel_cdm .or. [s1, s2] == Transfer_Newt_vel_baryon .or. &
+        (State%CP%Do21cm .and. [s1, s2] == Transfer_vnewt))
+    if (num_v > 0 .and. State%CP%NonLinearModel%HasVelocities()) then
+        call Transfer_CacheNonLinRatios(State, velocities=.true.)
+        if (global_error_flag /= 0) return
+        if (num_v == 2) then
+            ratio => State%CAMB_PK%nonlin_ratio_vv
+        else
+            ratio => State%CAMB_PK%nonlin_ratio_vd
+        end if
+    else
+        ratio => State%CAMB_PK%nonlin_ratio
+    end if
+
+    end function Transfer_GetNonLinRatios
 
     subroutine Transfer_GetUnsplinedNonlinearPower(State, M, PK, var1, var2, hubble_units)
     ! Get 2pi^2/k^3 T_1 T_2 P_R(k) after re-scaling for non-linear evolution (if turned on)
     type(MatterTransferData), intent(in) :: M
-    type(CAMBdata) :: State
+    type(CAMBdata), target :: State
     real(dl), intent(inout) :: PK(:, :)
     integer, intent(in), optional :: var1
     integer, intent(in), optional :: var2
     logical, intent(in), optional :: hubble_units
+    real(dl), pointer :: ratio(:, :)
     integer zix, nz
 
-    call Transfer_CacheNonLinRatios(State)
+    ratio => Transfer_GetNonLinRatios(State, PresentDefault(transfer_power_var, var1), &
+        PresentDefault(transfer_power_var, var2))
     if (global_error_flag /= 0) return
 
     call Transfer_GetUnsplinedPower(State, M, PK, var1, var2, hubble_units)
     nz = State%CP%Transfer%PK_num_redshifts
     do zix = 1, nz
-        PK(:, zix) = PK(:, zix)*State%CAMB_PK%nonlin_ratio(:, State%PK_redshifts_index(nz - zix + 1))**2
+        PK(:, zix) = PK(:, zix)*ratio(:, State%PK_redshifts_index(nz - zix + 1))**2
     end do
 
     end subroutine Transfer_GetUnsplinedNonlinearPower
@@ -3650,6 +4225,7 @@
     end do
 
     call MatterPowerdata_getsplines(PK_data)
+    call MatterPowerData_SetTail(PK_data, State%CP%InitPower, h)
 
     end subroutine Transfer_GetMatterPowerData
 
@@ -3693,6 +4269,55 @@
 
     end subroutine MatterPowerData_Load
 
+    subroutine MatterPowerData_SetTail(PK_data, InitPower, h)
+    ! Tabulate the power on smaller scales than calculated, using matter perturbations proportional to log(k) + constant
+    ! for unit primordial power (they start to grow logarithmically when entering the horizon in radiation domination)
+    type(MatterPowerData) :: PK_data
+    class(TInitialPower) :: InitPower
+    real(dl), intent(in) :: h
+    ! Extend the wavenumbers to at least tail_kh_max (as used by HMcode), and by at least a factor of tail_ratio
+    real(dl), parameter :: tail_kh_max = 100, tail_ratio = 20
+    integer i, itf, n, n1
+    real(dl) x, dx, ratio, log_kh_n, primordial_n
+
+    n = PK_data%num_k
+    log_kh_n = PK_data%log_kh(n)
+    primordial_n = InitPower%ScalarPower(exp(log_kh_n)*h)
+    ! Get the growth with k from points far enough apart not to be sensitive to numerical errors
+    n1 = max(1, count(PK_data%log_kh < log_kh_n - 0.3_dl))
+    dx = log_kh_n - PK_data%log_kh(n1)
+    allocate(PK_data%tail(0:ceiling(max(log(tail_kh_max) - log_kh_n, log(tail_ratio))/tail_dlogk), PK_data%num_z))
+    do i = 0, ubound(PK_data%tail, 1)
+        PK_data%tail(i, :) = PrimordialRatio(log_kh_n + i*tail_dlogk)
+    end do
+    do itf = 1, PK_data%num_z
+        PK_data%tail(:, itf) = PK_data%tail(:, itf) + PK_data%matpower(n, itf)
+        ! ratio of the perturbations at n1 and n
+        ratio = exp((PK_data%matpower(n1, itf) - PK_data%matpower(n, itf) - PrimordialRatio(PK_data%log_kh(n1)))/2)
+        do i = 1, ubound(PK_data%tail, 1)
+            x = i*tail_dlogk/dx
+            if (ratio < 1) then
+                PK_data%tail(i, itf) = PK_data%tail(i, itf) + 2*log(1 + (1 - ratio)*x)
+            else
+                ! small-scale perturbations are suppressed, so use a power law
+                PK_data%tail(i, itf) = PK_data%tail(i, itf) - 2*log(ratio)*x
+            end if
+        end do
+    end do
+
+    contains
+
+    real(dl) function PrimordialRatio(log_kh)
+    ! Log of the matter power relative to log_kh_n for constant matter perturbations
+    real(dl), intent(in) :: log_kh
+
+    PrimordialRatio = log(max(InitPower%ScalarPower(exp(log_kh)*h)/primordial_n, 1e-300_dl)) &
+        - 3*(log_kh - log_kh_n)
+
+    end function PrimordialRatio
+
+    end subroutine MatterPowerData_SetTail
+
     subroutine MatterPowerdata_getsplines(PK_data)
     type(MatterPowerData) :: PK_data
     integer i
@@ -3727,6 +4352,7 @@
     deallocate(PK_data%log_kh, stat=i)
     deallocate(PK_data%matpower, stat=i)
     deallocate(PK_data%ddmat, stat=i)
+    deallocate(PK_data%tail, stat=i)
     deallocate(PK_data%nonlin_ratio, stat=i)
     deallocate(PK_data%redshifts, stat=i)
     ! Sources
@@ -3741,36 +4367,52 @@
     end subroutine MatterPowerdata_Free
 
     function MatterPowerData_k(PK, kh, itf, index_cache) result(outpower)
-    ! Get matter power spectrum at particular k/h by interpolation
+    ! Get matter power spectrum at particular k/h by interpolation (zero if there is an error)
     type(MatterPowerData) :: PK
     integer, intent(in) :: itf
     real (dl), intent(in) :: kh
-    real(dl) :: logk
+    integer, optional :: index_cache
+    real(dl) outpower
+
+    outpower = exp(MatterPowerData_logk(PK, log(kh), itf, index_cache))
+
+    end function MatterPowerData_k
+
+    function MatterPowerData_logk(PK, logk, itf, index_cache) result(outpower)
+    ! Get log of the matter power spectrum at particular log(k/h) by interpolation (-huge if there is an error)
+    type(MatterPowerData) :: PK
+    integer, intent(in) :: itf
+    real (dl), intent(in) :: logk
     integer llo, lhi
     real(dl) outpower, dp
-    real(dl) ho, a0, b0
+    real(dl) ho, a0, b0, x
     integer, optional :: index_cache
     integer, save :: i_last = 1
 
-    logk = log(kh)
     if (logk < PK%log_kh(1)) then
         dp = (PK%matpower(2, itf) - PK%matpower(1, itf))/ &
             (PK%log_kh(2) - PK%log_kh(1))
         outpower = PK%matpower(1, itf) + dp*(logk - PK%log_kh(1))
     else if (logk > PK%log_kh(PK%num_k)) then
-        if (PK%matpower(PK%num_k, itf) >= PK%matpower(PK%num_k - 1, itf)) then
+        ! (on small scales power only rises from numerical errors, if there is almost none, e.g. from warm dark matter)
+        if (PK%matpower(PK%num_k, itf) >= PK%matpower(PK%num_k - 1, itf) .and. PK%log_kh(PK%num_k) < 0) then
             call GlobalError(FormatString('MatterPowerData_k: cannot extrapolate rising high-k matter power tail' // &
-                ' from k/h=%f to requested k/h=%f', exp(PK%log_kh(PK%num_k)), kh), error_nonlinear)
-            outpower = 0
+                ' from k/h=%f to requested k/h=%f', exp(PK%log_kh(PK%num_k)), exp(logk)), error_nonlinear)
+            outpower = -huge(1._dl)
             return
         end if
 
-        ! Do dodgy linear extrapolation on assumption accuracy of result won't matter
-        dp = (PK%matpower(PK%num_k, itf) - PK%matpower(PK%num_k - 1, itf))/ &
-            (PK%log_kh(PK%num_k) - PK%log_kh(PK%num_k - 1))
-        outpower = PK%matpower(PK%num_k, itf) + dp*(logk - PK%log_kh(PK%num_k))
+        if (allocated(PK%tail)) then
+            x = (logk - PK%log_kh(PK%num_k))/tail_dlogk
+            llo = min(int(x), ubound(PK%tail, 1) - 1)
+            outpower = PK%tail(llo, itf) + (x - llo)*(PK%tail(llo + 1, itf) - PK%tail(llo, itf))
+        else
+            dp = (PK%matpower(PK%num_k, itf) - PK%matpower(PK%num_k - 1, itf))/ &
+                (PK%log_kh(PK%num_k) - PK%log_kh(PK%num_k - 1))
+            outpower = PK%matpower(PK%num_k, itf) + dp*(logk - PK%log_kh(PK%num_k))
+        end if
     else
-        llo = min(PresentDefault(i_last, index_cache), PK%num_k)
+        llo = min(max(1, PresentDefault(i_last, index_cache)), PK%num_k - 1)
         do while (PK%log_kh(llo) > logk)
             llo = llo - 1
         end do
@@ -3792,9 +4434,7 @@
 
     end if
 
-    outpower = exp(outpower)
-
-    end function MatterPowerData_k
+    end function MatterPowerData_logk
 
     ! Sources
     subroutine MatterPower21cm_k(PK, k, itf, monopole, vv, vd)
@@ -3809,18 +4449,13 @@
     integer, save :: i_last = 1
 
     logk = log(k)
-    if (logk < PK%log_k(1)) then
+    if (logk < PK%log_k(1) .or. logk > PK%log_k(PK%num_k)) then
         monopole = 0
         vv = 0
+        vd = 0
         return
-    end if
-    if (logk > PK%log_k(PK%num_k)) then
-        monopole = 0
-        vv = 0
-        return
-        ! stop 'MatterPower21cm_k: out of bounds'
     else
-        llo = min(i_last, PK%num_k)
+        llo = min(i_last, PK%num_k - 1)
         do while (PK%log_k(llo) > logk)
             llo = llo - 1
         end do
@@ -3884,7 +4519,7 @@
     ! Here there definition is < Delta^2(x) > = 1/(2 pi)^3 int d^3k P_k(k)
     ! We are assuming that Cls are generated so any baryonic wiggles are well sampled and that matter power
     ! sepctrum is generated to beyond the CMB k_max
-    class(CAMBdata) :: state
+    class(CAMBdata), target :: state
     type(MatterTransferData), intent(in) :: MTrans
 
     integer, intent(in) :: itf_PK, npoints
@@ -3892,10 +4527,11 @@
     real(dl), intent(in) :: minkh, dlnkh
     integer, intent(in), optional :: var1, var2
 
-    integer ik, llo, il, lhi, lastix
+    integer ik, llo, il, lhi, lastix, firstix
     real(dl) matpower(MTrans%num_q_trans), kh, kvals(MTrans%num_q_trans), ddmat(MTrans%num_q_trans)
     real(dl) atransfer, xi, a0, b0, ho, logmink, k, h
     integer itf
+    real(dl), pointer :: ratio(:, :)
     integer :: s1, s2, sign
     logical log_interp, nonlinear
 
@@ -3913,7 +4549,7 @@
     nonlinear = state%CP%NonLinear /= NonLinear_none .and. state%CP%NonLinear /= NonLinear_Lens
     if (nonlinear) then
         ! Cached for all redshifts, so this only does the calculation on the first call
-        call Transfer_CacheNonLinRatios(state)
+        ratio => Transfer_GetNonLinRatios(state, s1, s2)
         if (global_error_flag /= 0) return
     end if
 
@@ -3924,7 +4560,7 @@
         k = kh*h
         kvals(ik) = log(kh)
         atransfer = MTrans%TransferData(s1, ik, itf)*MTrans%TransferData(s2, ik, itf)
-        if (nonlinear) atransfer = atransfer*state%CAMB_PK%nonlin_ratio(ik, itf)**2
+        if (nonlinear) atransfer = atransfer*ratio(ik, itf)**2
         matpower(ik) = atransfer*k*const_pi*const_twopi*h**3
         ! Put in power spectrum later: transfer functions should be smooth, initial power may not be
     end do
@@ -3942,10 +4578,11 @@
 
     llo = 1
     lastix = npoints + 1
+    firstix = npoints + 1
     do il = 1, npoints
         xi = logmink + dlnkh*(il - 1)
         if (xi < kvals(1)) then
-            outpower(il) = -30.
+            outpower(il) = merge(-30._dl, 0._dl, log_interp)
             cycle
         end if
         do while ((xi > kvals(llo + 1)) .and. (llo < MTrans%num_q_trans))
@@ -3956,6 +4593,7 @@
             lastix = il
             exit
         end if
+        if (firstix > npoints) firstix = il
         lhi = llo + 1
         ho = kvals(lhi) - kvals(llo)
         a0 = (kvals(lhi) - xi)/ho
@@ -3965,12 +4603,26 @@
             + (b0**3 - b0)*ddmat(lhi))*ho**2/6
     end do
 
-    do while (lastix <= npoints)
+    if (lastix <= npoints) then
         ! Do linear extrapolation in the log
         ! Obviouly inaccurate, non-linear etc, but OK if only using in tails of window functions
-        outpower(lastix) = 2*outpower(lastix - 1) - outpower(lastix - 2)
-        lastix = lastix + 1
-    end do
+        if (lastix - firstix >= 2) then
+            ! Continue the line through the last two output points inside the computed k range
+            do il = lastix, npoints
+                outpower(il) = 2*outpower(il - 1) - outpower(il - 2)
+            end do
+        else
+            ! Fewer than two output points are inside the computed k range, so there is no pair of
+            ! output values to continue from: use the line through the last two computed k values
+            lhi = MTrans%num_q_trans
+            llo = lhi - 1
+            ho = kvals(lhi) - kvals(llo)
+            do il = lastix, npoints
+                xi = logmink + dlnkh*(il - 1)
+                outpower(il) = matpower(lhi) + (xi - kvals(lhi))*(matpower(lhi) - matpower(llo))/ho
+            end do
+        end if
+    end if
 
     if (log_interp) then
         outpower = sign*exp(max(-30.d0, outpower))
@@ -4073,11 +4725,16 @@
     s1 = PresentDefault(transfer_power_var, var1)
     s2 = PresentDefault(transfer_power_var, var2)
 
-    if (allocated(State%CAMB_PK) .and. s1 == transfer_power_var .and. s2 == transfer_power_var) then
+    if (Transfer_HasCachedPower(State, s1, s2)) then
         PK => State%CAMB_PK
         PK_ix = red_ix
     else
         call Transfer_GetMatterPowerData(State, MTrans, PKspline, red_ix, s1, s2)
+        if (global_error_flag /= 0) then
+            ! No spline to use, e.g. if there was already an error for another redshift
+            SigmaR = 0
+            return
+        end if
         PK => PKspline
         PK_ix = 1
     end if
@@ -4089,7 +4746,7 @@
     if (MTrans%TransferData(Transfer_kh, 1, 1) == 0) call MpiStop('Transfer_GetSigmaRArray kh zero')
 
     ! Steps to extrapolate beyond kmax for tail [could do analytically]
-    nextra = (4/minR - State%CP%Transfer%kmax)/h/ &
+    nextra = (10/minR - State%CP%Transfer%kmax)/h/ &
         (MTrans%TransferData(Transfer_kh, MTrans%num_q_trans, 1) - &
         MTrans%TransferData(Transfer_kh, MTrans%num_q_trans - 1, 1))
     do ik = 1, MTrans%num_q_trans + max(2, nextra)
@@ -4101,7 +4758,7 @@
             ! after last step just extrapolate with previous size
             nsub = max(1, nint(k_step*min(maxR, 4/(kh*h))))
         end if
-        nsub = nint(nsub*State%CP%Accuracy%AccuracyBoost)
+        nsub = max(1, nint(nsub*State%CP%Accuracy%AccuracyBoost))
         dkh = k_step/nsub
         do subk = 1, nsub
             k = kh*h
@@ -4281,9 +4938,10 @@
     use constants
     ! Export files of total  matter power spectra in h^{-1} Mpc units, against k/h.
     type(MatterTransferData), intent(in) :: MTrans
-    type(CAMBdata) :: State
+    type(CAMBdata), target :: State
     character(len=Ini_max_string_len), intent(in) :: FileNames(*)
     character(len=name_tag_len) :: columns(3)
+    real(dl), pointer :: ratio(:, :)
     integer itf, i, unit
     integer points
     real, dimension(:, :), allocatable :: outpower
@@ -4313,16 +4971,16 @@
                 ! Sources
                 if (all21) then
                     call Transfer_Get21cmPowerData(MTrans, State, PK_data, itf_PK)
+                    if (global_error_flag /= 0) return
                 else
                     call Transfer_GetMatterPowerData(State, MTrans, PK_data, itf_PK)
                     ! JD 08/13 for nonlinear lensing of CMB + LSS compatibility
                     ! Changed (CP%NonLinear/=NonLinear_None) to CP%NonLinear/=NonLinear_none
                     ! .and. CP%NonLinear/=NonLinear_Lens)
                     if (State%CP%NonLinear /= NonLinear_none .and. State%CP%NonLinear /= NonLinear_Lens) then
-                        call Transfer_CacheNonLinRatios(State)
+                        ratio => Transfer_GetNonLinRatios(State, transfer_power_var, transfer_power_var)
                         if (global_error_flag /= 0) return
-                        PK_data%matpower(:, 1) = PK_data%matpower(:, 1) + &
-                            2*log(State%CAMB_PK%nonlin_ratio(:, itf_PK))
+                        PK_data%matpower(:, 1) = PK_data%matpower(:, 1) + 2*log(ratio(:, itf_PK))
                         call MatterPowerdata_getsplines(PK_data)
                     end if
                 end if
@@ -4353,6 +5011,7 @@
                 ! dlnkh = log(MTrans%TransferData(Transfer_kh,MTrans%num_q_trans,itf)/minkh)/(points-0.999)
                 allocate(outpower(points, 1))
                 call Transfer_GetMatterPowerS(State, MTrans, outpower(1, 1), itf, minkh, dlnkh, points)
+                if (global_error_flag /= 0) return
 
                 columns(1) = 'P'
                 unit = open_file_header(FileNames(itf), 'k/h', columns(:1), 15)
@@ -4373,10 +5032,17 @@
     ! In terms of k, not k/h, and k^3 P_k /2pi rather than P_k
     type(MatterTransferData), intent(in) :: MTrans
     type(CAMBdata) :: State
-    type(MatterPowerData) :: PK_data, PK_cdm
+    type(MatterPowerData) :: PK_data
     real(dl) h, k, pow
     integer ik
     integer z_ix, nz
+    logical nonlinear
+
+    nonlinear = State%CP%NonLinear /= NonLinear_none .and. State%CP%NonLinear /= NonLinear_Lens
+    if (nonlinear) then
+        call Transfer_CacheNonLinRatios(State, velocities=.true.)
+        if (global_error_flag /= 0) return
+    end if
 
     nz = 1
     PK_data%num_k = MTrans%num_q_trans
@@ -4395,12 +5061,6 @@
 
     h = State%CP%H0/100
 
-    if (State%CP%NonLinear /= NonLinear_none .and. State%CP%NonLinear /= NonLinear_Lens) then
-        if (z_ix > 1) stop 'not tested more than one redshift with Nonlinear 21cm'
-        call Transfer_GetMatterPowerData(State, MTrans, PK_cdm, z_ix)
-        call State%CP%NonLinearModel%GetNonLinRatios_All(State, PK_cdm)
-    end if
-
     do ik = 1, MTrans%num_q_trans
         k = MTrans%TransferData(Transfer_kh, ik, z_ix)*h
         PK_data%log_k(ik) = log(k)
@@ -4414,15 +5074,13 @@
             log(abs((MTrans%TransferData(Transfer_vnewt, ik, z_ix)*k**2)* &
             (MTrans%TransferData(Transfer_monopole, ik, z_ix)*k**2))*pow)
 
-        if (State%CP%NonLinear /= NonLinear_none) then
-            PK_data%matpower(ik, 1) = PK_data%matpower(ik, 1) + 2*log(PK_cdm%nonlin_ratio(ik, z_ix))
-            PK_data%vvpower(ik, 1) = PK_data%vvpower(ik, 1) + 2*log(PK_cdm%nonlin_ratio_vv(ik, z_ix))
-            PK_data%vdpower(ik, 1) = PK_data%vdpower(ik, 1) + 2*log(PK_cdm%nonlin_ratio_vd(ik, z_ix))
+        if (nonlinear) then
+            PK_data%matpower(ik, 1) = PK_data%matpower(ik, 1) + 2*log(State%CAMB_PK%nonlin_ratio(ik, z_ix))
+            PK_data%vvpower(ik, 1) = PK_data%vvpower(ik, 1) + 2*log(State%CAMB_PK%nonlin_ratio_vv(ik, z_ix))
+            PK_data%vdpower(ik, 1) = PK_data%vdpower(ik, 1) + 2*log(State%CAMB_PK%nonlin_ratio_vd(ik, z_ix))
         end if
 
     end do
-
-    if (State%CP%NonLinear /= NonLinear_none) call MatterPowerdata_Free(PK_cdm)
 
     call MatterPowerdata_getsplines21cm(PK_data)
 
@@ -4510,7 +5168,7 @@
     type(MatterPowerData), target :: PK_data
     real(dl) tol, atol, chi, Cl
     integer l, lastl, unit
-    real(dl) k_min, k_max, k, avg_fac
+    real(dl) k_min, k_max, k, avg_fac, monopole, vv, vd
     type(Cl21cmVars) vars
     type(CAMBParams), pointer :: CP
 
@@ -4519,7 +5177,7 @@
     tol = 1e-5/exp(CP%Accuracy%AccuracyBoost*CP%Accuracy%IntTolBoost - 1)
     do itf_PK = 1, CP%Transfer%PK_num_redshifts
         itf = State%PK_redshifts_index(itf_PK)
-        if (FileNames(itf) /= '') then
+        if (FileNames(itf_PK) /= '') then
             chi = State%tau0 - State%TimeOfz(CP%Transfer%PK_redshifts(itf_PK))
 
             points = MTrans%num_q_trans
@@ -4527,6 +5185,7 @@
             lastl = 0
 
             call Transfer_Get21cmPowerData(MTrans, State, PK_data, itf)
+            if (global_error_flag /= 0) return
 
             unit = open_file_header(FileNames(itf_PK), 'L', Transfer_21cm_name_tags, 8)
 
@@ -4585,8 +5244,9 @@
                     Cl = exp(-2*State%optical_depths_for21cm(itf_PK))*const_fourpi*Cl* &
                         real(l, dl)*(l + 1)/const_twopi/1d10
 
-                    write(unit, '(1I8,3E15.5)') l, Cl, exp(PK_data%matpower(ik, 1)/1d10), &
-                        exp(PK_data%vvpower(ik, 1)/1d10)
+                    ! Dimensionless power at k = l/chi, so results do not depend on the k sampling
+                    call MatterPower21cm_k(PK_data, l/chi, 1, monopole, vv, vd)
+                    write(unit, '(1I8,3E15.5)') l, Cl, monopole/1d10, vv/1d10
                 end if
             end do
 

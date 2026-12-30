@@ -140,12 +140,12 @@ async def _workspace_leftovers(app: CayuApp, session: Any) -> tuple[dict[str, in
     """Count unsettled environment work a terminal session still owns."""
 
     from cayu.sessions._completion_finalization import (
-        pending_completion_finalization_from_checkpoint,
+        has_unsettled_copy_back,
     )
 
     checkpoint = await app.session_store.load_checkpoint(session.id) or {}
     if not any(key in checkpoint for key in _WORKSPACE_ALLOCATION_KEYS) and (
-        pending_completion_finalization_from_checkpoint(checkpoint) is None
+        not has_unsettled_copy_back(session.status, checkpoint)
     ):
         return {}, None
     try:
@@ -157,7 +157,7 @@ async def _workspace_leftovers(app: CayuApp, session: Any) -> tuple[dict[str, in
         "pending_allocations": len(pending),
         "pending_disposals": len(disposals) if isinstance(disposals, dict) else 1,
         "pending_completion_finalizations": int(
-            pending_completion_finalization_from_checkpoint(checkpoint) is not None
+            has_unsettled_copy_back(session.status, checkpoint)
         ),
     }
     return ({} if not any(counts.values()) else counts), None
@@ -224,6 +224,7 @@ async def apply_workspace_retention(
     recovery for that session, which reaps through the environment factory.
     """
 
+    from cayu.runtime._failure_ownership import recover_unattended
     from cayu.sessions.queries import SessionOrder, SessionQuery
     from cayu.sessions.recovery import (
         IncompleteSessionRecoveryAction,
@@ -363,11 +364,12 @@ async def apply_workspace_retention(
                 reasons, detail = {RetentionProtection.ERASURE_GUARD}, invalid
         if not reasons and counts:
             try:
-                result = await app.recover_incomplete_session(
+                result = await recover_unattended(
+                    app,
                     IncompleteSessionRecoveryRequest(
                         session_id=planned.id,
                         reason="storage_retention_workspace_cleanup",
-                    )
+                    ),
                 )
             except (RuntimeError, ValueError, KeyError) as refused:
                 reasons, detail = {RetentionProtection.ERASURE_GUARD}, str(refused)

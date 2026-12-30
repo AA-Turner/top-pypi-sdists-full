@@ -51,6 +51,7 @@
         logical :: limber_windows = .true.
         integer :: limber_phi_lmin = 100
         ! for l>limber_phi use limber approx for lensing potential when sourceTerms%LimberWindows=True;
+        ! but not for its correlations with T, E and custom sources at l<400.
         ! Limber is also used if LimberWindows=False but via the time integrals instead.
         logical :: counts_density = .true.
         logical :: counts_redshift = .true.
@@ -78,6 +79,8 @@
         real(dl) sigma_tau ! approx width in conformal time (set by code)
         real(dl) chi0, chimin
         integer :: mag_index = 0 ! The index into the extra sources used for adding magnification to counts
+        ! Index (after the sources integrated over l) of the density-only source for next-order Limber, or 0
+        integer :: limber_dens_index = 0
         real(dl), dimension(:), allocatable :: winF, wing, wing2, wingtau, dwing, dwing2, dwingtau, ddwing, ddwing2, &
             ddwingtau, winV, dwinV, ddwinV, win_lens, comoving_density_ev
         real(dl) Fq, optical_depth_21
@@ -255,13 +258,11 @@
         call this%Window%Init(z, W)
         this%maxwin = maxval(this%Window%F)
     end if
-    if (present(bias_z)) then
-        if (allocated(this%Bias_z)) deallocate(this%Bias_z)
-        if (allocated(this%Bias_zk)) deallocate(this%Bias_zk)
-        if (n > 0) then
-            allocate(this%Bias_z)
-            call this%Bias_z%Init(z, bias_z)
-        end if
+    if (allocated(this%Bias_z)) deallocate(this%Bias_z)
+    if (allocated(this%Bias_zk)) deallocate(this%Bias_zk)
+    if (present(bias_z) .and. n > 0) then
+        allocate(this%Bias_z)
+        call this%Bias_z%Init(z, bias_z)
     end if
 
     end subroutine TSplinedSourceWindow_SetTable
@@ -272,13 +273,7 @@
     real(dl), intent(in) :: z(n), W(n), k(nk)
     real(dl), intent(in) :: bias_zk(n, nk)
 
-    if (allocated(this%Window)) deallocate(this%Window)
-    if (n > 0) then
-        allocate(this%Window)
-        call this%Window%Init(z, W)
-        this%maxwin = maxval(this%Window%F)
-    end if
-    if (allocated(this%Bias_zk)) deallocate(this%Bias_zk)
+    call this%SetTable(n, z, W)
     if (n > 0 .and. nk > 0) then
         allocate(this%Bias_zk)
         call this%Bias_zk%Init(z, k, bias_zk)

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: unittest-parallel
-Version: 1.9.0
+Version: 1.9.1
 Summary: Parallel unit test runner with coverage support
 Author-email: "Craig A. Hobbs" <craigahobbs@gmail.com>
 License-Expression: MIT
@@ -65,6 +65,9 @@ unittest-parallel -t . -s tests --coverage-branch
 Add `--coverage-html DIR` or `--coverage-xml FILE` to write a report, and
 `--coverage-fail-under MIN` to fail the run if coverage is below `MIN`. Coverage from all
 workers is combined, including import-time code executed during discovery.
+
+The other `--coverage-*` options require `--coverage` or `--coverage-branch`. Using one without
+either is an error (exit status 2).
 
 
 ### Parallelism Level

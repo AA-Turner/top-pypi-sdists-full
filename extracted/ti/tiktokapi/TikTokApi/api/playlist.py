@@ -1,6 +1,7 @@
 from __future__ import annotations
 from typing import TYPE_CHECKING, ClassVar, AsyncIterator, Optional
 from ..exceptions import InvalidResponseException
+from ..helpers import _get_data
 
 if TYPE_CHECKING:
     from ..tiktok import TikTokApi
@@ -12,7 +13,7 @@ class Playlist:
     """
     A TikTok video playlist.
 
-    Example Usage:
+    Example:
         .. code-block:: python
 
             playlist = api.playlist(id='7426714779919797038')
@@ -60,12 +61,13 @@ class Playlist:
             dict: A dictionary of information associated with this Playlist.
 
         Raises:
+            EmptyResponseException: If TikTok refuses the request.
             InvalidResponseException: If TikTok returns an invalid response, or one we don't understand.
 
-        Example Usage:
+        Example:
             .. code-block:: python
 
-                user_data = await api.playlist(id='7426714779919797038').info()
+                playlist_data = await api.playlist(id='7426714779919797038').info()
         """
 
         id = getattr(self, "id", None)
@@ -76,7 +78,6 @@ class Playlist:
 
         url_params = {
             "mixId": id,
-            "msToken": kwargs.get("ms_token"),
         }
 
         resp = await self.parent.make_request(
@@ -86,7 +87,7 @@ class Playlist:
             session_index=kwargs.get("session_index"),
         )
 
-        if resp is None:
+        if resp is None or not _get_data(resp, "mixInfo"):
             raise InvalidResponseException(resp, "TikTok returned an invalid response.")
 
         self.as_dict = resp["mixInfo"]
@@ -95,18 +96,25 @@ class Playlist:
 
     async def videos(self, count=30, cursor=0, **kwargs) -> AsyncIterator[Video]:
         """
-        Returns an iterator of videos in this User's playlist.
+        Returns the videos in this playlist.
+
+        Args:
+            count (int): The amount of videos you want returned.
+            cursor (int): TikTok's own value for the next page. The format depends on the
+                endpoint and can change. Most people should leave this alone and raise count.
 
         Returns:
-            Iterator[dict]: An iterator of videos in this User's playlist.
+            async iterator/generator: Yields TikTokApi.video objects.
 
         Raises:
+            EmptyResponseException: If TikTok refuses the request.
             InvalidResponseException: If TikTok returns an invalid response, or one we don't understand.
 
-        Example Usage:
+        Example:
             .. code-block:: python
 
-                playlist_videos = await api.playlist(id='7426714779919797038').videos()
+                async for video in api.playlist(id='7426714779919797038').videos():
+                    print(video.id)
         """
         id = getattr(self, "id", None)
         if id is None or id == "":
@@ -132,11 +140,13 @@ class Playlist:
                     resp, "TikTok returned an invalid response."
                 )
 
-            for video in resp.get("itemList", []):
+            for video in _get_data(resp, "itemList", found) or []:
                 yield self.parent.video(data=video)
                 found += 1
+                if found >= count:
+                    return
 
-            if not resp.get("hasMore", False):
+            if not found or not resp.get("hasMore", False):
                 return
 
             cursor = resp.get("cursor")

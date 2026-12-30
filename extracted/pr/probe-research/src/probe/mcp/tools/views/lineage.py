@@ -6,6 +6,7 @@ from ....foundation.compat.compat import StrEnum
 from ....sdk import errors
 from . import branch_projection as _branches
 from ....shared.reads.search_contract import MissingMarker
+from ....shared.reads.status_labels import add_status_labels
 from probe.mcp.tools.shaping.cards import _card_text
 from probe.mcp.tools.shaping.session_work import _names_session_work
 from probe.mcp.tools.shaping.shaping import _budget_cost
@@ -197,7 +198,7 @@ class LineageViewsMixin:
                     "view_options.depth must be an integer from 1 to 5", status=422
                 ) from None
             payload["upstream"] = (
-                self.source.run_upstream(run_id, depth)
+                add_status_labels(self.source.run_upstream(run_id, depth))
                 if self.source.server_records_reads()
                 else {"unsupported": _NO_READ_LINEAGE}
             )

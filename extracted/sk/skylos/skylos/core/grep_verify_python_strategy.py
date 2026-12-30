@@ -4,9 +4,20 @@ import ast
 import io
 import re
 import tokenize
+from bisect import bisect_right
+from collections.abc import Iterator
 from pathlib import Path
 
-from skylos.core.grep_search_state import grep_evidence_strategy, limit_grep_evidence
+from skylos.analysis.pyproject_entrypoints import (
+    MAX_ENTRYPOINT_MANIFEST_BYTES,
+    _load_toml,
+)
+from skylos.core.grep_search_state import (
+    MAX_EVIDENCE_LINES_PER_STRATEGY,
+    grep_evidence_strategy,
+    limit_grep_evidence,
+)
+from skylos.core.safe_cache_io import read_project_text_no_symlink
 from skylos.core.python_name_mentions import name_mentions
 from skylos.core.python_local_bindings import (
     local_binding_reads,
@@ -41,6 +52,36 @@ _PYTHON_REFERENCE_GLOBS = ["*.py", "*.pyi", "*.ipynb"]
 def _strategy_search(strategy, *args, **kwargs):
     with grep_evidence_strategy(strategy):
         return _run_grep(*args, **kwargs)
+
+
+def _method_call_search(
+    finding: dict, project_root: str, simple_name: str, max_per_strategy: int
+) -> dict[str, list[str]]:
+    """Collect ``receiver.NAME(...)`` calls whose receiver is still unresolved."""
+    if finding.get("type", "") not in ("method", "function") or finding.get(
+        "attribute_reads_resolved"
+    ):
+        return {}
+    call_refs = _strategy_search(
+        "method_calls",
+        rf"\.{re.escape(simple_name)}[[:space:]]*\(",
+        project_root,
+        use_regex=True,
+        include_globs=_PYTHON_REFERENCE_GLOBS,
+        max_results=max_per_strategy,
+    )
+    call_refs = [
+        ref for ref in call_refs if _is_python_source_reference(ref, simple_name)
+    ]
+    call_refs = _filter_other_owner_same_method_calls(call_refs, finding)
+    _defs, usages = filter_grep_results(call_refs, finding)
+    if not usages:
+        return {}
+    return {
+        "method_calls": limit_grep_evidence(
+            usages, max_per_strategy, strategy="method_calls"
+        )
+    }
 
 
 def _parameter_contract_search(
@@ -140,21 +181,49 @@ def _confirmed_qualified_references(
     ]
 
 
+def _excluded_source_path(hit: str, root: str, filename: str) -> bool:
+    """Only discard a path when its sole occurrence is a checked tool exclusion."""
+    path = _hit_file(hit, root)
+    if path.name != "pyproject.toml" or not filename:
+        return False
+    text = read_project_text_no_symlink(
+        Path(root), path, max_bytes=MAX_ENTRYPOINT_MANIFEST_BYTES
+    )
+    if not text or text.count(filename) != 1:
+        return False
+    try:
+        manifest = _load_toml(text)
+    except (ValueError, RecursionError):
+        return False
+    if not isinstance(manifest, dict):
+        return False
+    for table in ("tool.ruff", "tool.ty.src", "tool.pyright"):
+        settings = manifest
+        for key in table.split("."):
+            settings = settings.get(key) if isinstance(settings, dict) else None
+        if isinstance(settings, dict):
+            excluded = settings.get("exclude")
+            if isinstance(excluded, list) and filename in excluded:
+                return True
+    return False
+
+
 def _runs_file_as_main(grep_line: str, rel_file: str, simple_name: str) -> bool:
     """A command line that runs ``rel_file`` with the Python interpreter.
 
-    Python executes the file as ``__main__``, so the command reads none of
-    its variables unless it names one.
+    Python executes the file as ``__main__``, so the command itself selects
+    nothing defined there unless it names it. ``uv run file.py`` does the same.
     """
     content = _grep_line_content(grep_line)
     if re.search(rf"\b{re.escape(simple_name)}\b", content):
         return False
-    pattern = (
-        r"(?:^|[\s\"'`(;&|=])(?:[\w.+-]*/)*python(?:\d+(?:\.\d+)*)?"
-        r"(?:\s+-[A-Za-z]\S*)*\s+[\"']?(?:\./)?"
-        rf"{re.escape(rel_file)}(?![\w./-])"
+    command = (
+        r"(?:^|[\s\"'`(;&|=])(?:(?:[\w.+-]*/)*python(?:\d+(?:\.\d+)*)?|uv\s+run)"
+        r"(?:\s+-(?![mc])[A-Za-z]\S*)*\s+[\"']?(?:\./)?"
     )
-    return re.search(pattern, content) is not None
+    target = re.escape(rel_file)
+    runs = re.findall(rf"{command}{target}(?![\w./-])", content)
+    return bool(runs) and len(runs) == len(re.findall(target, content))
 
 
 def _hit_file(grep_line: str, project_root: str) -> Path:
@@ -215,6 +284,43 @@ def _has_fixture_decorator(node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool
     return False
 
 
+def _blocks_covering_line(parent: ast.AST, line: int) -> Iterator[ast.AST]:
+    """Search ordered statement lists, including exception handlers and match arms."""
+    for _, items in ast.iter_fields(parent):
+        if not isinstance(items, list) or not items:
+            continue
+        if isinstance(items[0], ast.match_case):
+            # Match arms have no line span of their own.
+            yield from items
+            continue
+        if not isinstance(items[0], (ast.stmt, ast.ExceptHandler)):
+            continue
+        stop = bisect_right(items, line, key=lambda item: item.lineno)
+        if not stop:
+            continue
+        node = items[stop - 1]
+        if node.end_lineno is None or line <= node.end_lineno:
+            yield node
+
+
+def _definition_at_line(
+    file_path: str, line: int
+) -> ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef | None:
+    tree = parsed_python_source(file_path)
+    if tree is None:
+        return None
+    pending: list[ast.AST] = [tree]
+    while pending:
+        for node in _blocks_covering_line(pending.pop(), line):
+            if (
+                isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+                and node.lineno == line
+            ):
+                return node
+            pending.append(node)
+    return None
+
+
 def _is_pytest_fixture_finding(finding: dict) -> bool:
     file_path = str(finding.get("file") or "")
     if not file_path:
@@ -224,15 +330,10 @@ def _is_pytest_fixture_finding(finding: dict) -> bool:
     line = finding.get("line")
     if finding.get("type") != "function" or not isinstance(line, int):
         return False
-    tree = parsed_python_source(file_path)
-    if tree is None:
-        return False
-    return any(
-        isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-        and node.lineno == line
-        and _has_fixture_decorator(node)
-        for node in ast.walk(tree)
-    )
+    node = _definition_at_line(file_path, line)
+    return isinstance(
+        node, (ast.FunctionDef, ast.AsyncFunctionDef)
+    ) and _has_fixture_decorator(node)
 
 
 def _code_tokens(content: str) -> list[tokenize.TokenInfo] | None:
@@ -510,17 +611,14 @@ def _own_definition_span(
 ) -> tuple[int, int] | None:
     if kind not in {"function", "class"} or not isinstance(line, int):
         return None
-    tree = parsed_python_source(file_path)
-    if tree is None:
-        return None
+    node = _definition_at_line(file_path, line)
     node_types = (
         (ast.FunctionDef, ast.AsyncFunctionDef)
         if kind == "function"
         else (ast.ClassDef,)
     )
-    for node in ast.walk(tree):
-        if isinstance(node, node_types) and node.lineno == line:
-            return node.lineno, node.end_lineno or node.lineno
+    if isinstance(node, node_types):
+        return node.lineno, node.end_lineno or node.lineno
     return None
 
 
@@ -768,8 +866,11 @@ def multi_strategy_search(
 
     results: dict[str, list[str]] = {}
 
-    if not simple_name or len(simple_name) <= 1:
+    if not simple_name:
         return results
+    if len(simple_name) == 1:
+        # A bare letter matches unrelated text; ``.x(`` only matches a call.
+        return _method_call_search(finding, project_root, simple_name, max_per_strategy)
 
     if kind == "parameter":
         return _parameter_contract_search(
@@ -809,6 +910,13 @@ def multi_strategy_search(
     ):
         module_reads = module_binding_reads(file_path, simple_name)
 
+    # Ownership checks can discard all the early hits. Keep the bounded source
+    # evidence until those checks have run, even when few examples are shown.
+    reference_limit = (
+        max_per_strategy
+        if stop_after_strong_evidence
+        else MAX_EVIDENCE_LINES_PER_STRATEGY
+    )
     if module_reads is not None:
         usages = _module_scoped_references(
             finding,
@@ -816,19 +924,19 @@ def multi_strategy_search(
             simple_name=simple_name,
             file_path=file_path,
             own_reads=module_reads,
-            max_per_strategy=max_per_strategy,
+            max_per_strategy=reference_limit,
         )
         if usages:
             results["references"] = limit_grep_evidence(
-                usages, max_per_strategy, strategy="references"
+                usages, reference_limit, strategy="references"
             )
     elif kind != "import":
         only_defined, usages = _name_references(
-            finding, project_root, simple_name, max_per_strategy
+            finding, project_root, simple_name, reference_limit
         )
         if usages:
             results["references"] = limit_grep_evidence(
-                usages, max_per_strategy, strategy="references"
+                usages, reference_limit, strategy="references"
             )
         elif only_defined:
             results["references_definition_only"] = [
@@ -901,28 +1009,9 @@ def multi_strategy_search(
                 )
                 break
 
-    if kind in ("method", "function") and not finding.get("attribute_reads_resolved"):
-        call_pattern = rf"\.{re.escape(simple_name)}[[:space:]]*\("
-        call_refs = _strategy_search(
-            "method_calls",
-            call_pattern,
-            project_root,
-            use_regex=True,
-            include_globs=_PYTHON_REFERENCE_GLOBS,
-            max_results=max_per_strategy,
-        )
-        if call_refs:
-            call_refs = [
-                ref
-                for ref in call_refs
-                if _is_python_source_reference(ref, simple_name)
-            ]
-            call_refs = _filter_other_owner_same_method_calls(call_refs, finding)
-            _defs, usages = filter_grep_results(call_refs, finding)
-            if usages:
-                results["method_calls"] = limit_grep_evidence(
-                    usages, max_per_strategy, strategy="method_calls"
-                )
+    results.update(
+        _method_call_search(finding, project_root, simple_name, max_per_strategy)
+    )
 
     if module_reads is not None:
         usages = _module_scoped_imports(
@@ -980,7 +1069,7 @@ def multi_strategy_search(
             project_root,
             use_regex=True,
             include_globs=dispatch_globs,
-            max_results=max_per_strategy,
+            max_results=reference_limit,
         )
         if dp_refs and own_module_only and index:
             dp_refs = _own_import_dispatch(dp_refs, file_path, project_root)
@@ -996,7 +1085,7 @@ def multi_strategy_search(
                     {"string_dispatch": results.get("string_dispatch", []) + usages}
                 )["string_dispatch"]
                 results["string_dispatch"] = limit_grep_evidence(
-                    combined, max_per_strategy, strategy="string_dispatch"
+                    combined, reference_limit, strategy="string_dispatch"
                 )
                 if stop_after_strong_evidence:
                     break
@@ -1105,9 +1194,11 @@ def multi_strategy_search(
 
         config_refs = None
         if kind != "import":
+            # A setting that only names the file cannot select a private method.
+            private = finding.get("private_method_stays_in_project")
             config_refs = _strategy_search(
                 "config_references",
-                rel_file,
+                simple_name if private else rel_file,
                 project_root,
                 fixed_string=True,
                 include_globs=["*.toml", "*.cfg", "*.ini", "*.yaml", "*.yml"],
@@ -1115,7 +1206,13 @@ def multi_strategy_search(
             )
         if config_refs:
             _defs, usages = filter_grep_results(config_refs, finding)
-            if kind == "variable":
+            if not finding.get("private_method_stays_in_project"):
+                usages = [
+                    hit
+                    for hit in usages
+                    if not _excluded_source_path(hit, project_root, rel_file)
+                ]
+            if kind == "variable" or finding.get("closed_module_function"):
                 usages = [
                     usage
                     for usage in usages

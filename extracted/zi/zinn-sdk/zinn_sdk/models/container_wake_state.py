@@ -7,6 +7,7 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..models.container_wake_state_state import ContainerWakeStateState
+from ..types import UNSET, Unset
 
 T = TypeVar("T", bound="ContainerWakeState")
 
@@ -17,13 +18,18 @@ class ContainerWakeState:
     Attributes:
         state (ContainerWakeStateState): `waking` this call started the wake; `asleep` a wake is already on its way;
             `running` it is awake; `paused` it is stopped (plan or limit); `unknown` no such app.
+        hold_seconds (int | Unset): How many seconds the app's page server may let a request that is not a browser page
+            wait for the app (0 = it answers at once).
     """
 
     state: ContainerWakeStateState
+    hold_seconds: int | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         state = self.state.value
+
+        hold_seconds = self.hold_seconds
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -32,6 +38,8 @@ class ContainerWakeState:
                 "state": state,
             }
         )
+        if hold_seconds is not UNSET:
+            field_dict["hold_seconds"] = hold_seconds
 
         return field_dict
 
@@ -40,8 +48,11 @@ class ContainerWakeState:
         d = dict(src_dict)
         state = ContainerWakeStateState(d.pop("state"))
 
+        hold_seconds = d.pop("hold_seconds", UNSET)
+
         container_wake_state = cls(
             state=state,
+            hold_seconds=hold_seconds,
         )
 
         container_wake_state.additional_properties = d

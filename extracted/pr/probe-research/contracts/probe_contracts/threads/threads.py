@@ -10,8 +10,7 @@ MAX_DESCRIPTION_CHARS = 1_600
 MAX_CONTEXT_CHARS = 1_600
 MAX_RESULT_CHARS = 500
 MAX_COMMENT_CHARS = 1_000
-#: As long as `context`: the newest attempt is copied there when a thread is resolved without one.
-MAX_ATTEMPT_CHARS = MAX_CONTEXT_CHARS
+MAX_ATTEMPT_CHARS = 1_600
 MAX_KEY_CHARS = 200
 #: One link as text: its text form or a pasted Probe address (a comparison of 50 runs is ~2,400).
 MAX_LINK_CHARS = 4_000

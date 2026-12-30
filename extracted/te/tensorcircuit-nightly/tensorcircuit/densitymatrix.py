@@ -13,7 +13,7 @@ import tensornetwork as tn
 
 from . import gates
 from . import channels
-from .channels import kraus_to_super_gate
+from .channels import kraus_to_super_gate, kraus_to_qir
 from .circuit import Circuit
 from .cons import backend, contractor, dtypestr
 from .basecircuit import BaseCircuit
@@ -37,8 +37,9 @@ class DMCircuit(BaseCircuit):
         mpo_dminputs: Optional[QuOperator] = None,
         split: Optional[Dict[str, Any]] = None,
         dim: Optional[int] = None,
+        leakage: bool = False,
     ) -> None:
-        """
+        r"""
         The density matrix simulator based on tensornetwork engine.
         Supports unitary evolution with a uniform local dimension ``dim >= 2``.
 
@@ -62,8 +63,20 @@ class DMCircuit(BaseCircuit):
         :type split: Optional[Dict[str, Any]]
         :param dim: Local Hilbert space dimension, defaults to 2.
         :type dim: Optional[int]
+        :param leakage: If True, each qubit has an additional leaked level
+            :math:`\vert 2 \rangle`. The gates and channels are still those of qubits and act
+            trivially on leaked qubits, see also :py:func:`tensorcircuit.channels.leakagechannel`,
+            :py:func:`tensorcircuit.channels.pairleakagechannel` and
+            :py:func:`tensorcircuit.channels.leakedphasechannel`. ``multicontrol``,
+            ``mpo``, ``rzm`` and ``cmz`` are contracted into a single tensor. A qubit
+            observable is zero on leaked qubits, so that expectations only count the qubit
+            levels. Input states have dimension 3 for each qubit. Defaults to False.
+        :type leakage: bool
         """
-        self._d = 2 if dim is None else dim
+        if leakage and dim is not None:
+            raise ValueError("`leakage` is for qubits and cannot be used with `dim`.")
+        self._leakage = leakage
+        self._d = 3 if leakage else (2 if dim is None else dim)
         if not empty:
             if (
                 (inputs is None)
@@ -147,6 +160,7 @@ class DMCircuit(BaseCircuit):
             "mpo_dminputs": mpo_dminputs,
             "split": split,
             "dim": dim,
+            "leakage": leakage,
         }
 
         self._qir: List[Dict[str, Any]] = []
@@ -222,12 +236,38 @@ class DMCircuit(BaseCircuit):
         return True
 
     def apply_general_kraus(
-        self, kraus: Sequence[Gate], index: Sequence[Tuple[int, ...]], **kws: Any
+        self, kraus: Sequence[Gate], *index: Any, name: Optional[str] = None, **kws: Any
+    ) -> None:
+        """
+        Apply the channel given by Kraus operators and record it as the built-in channels.
+        It is not recorded if the operators act on different qubits.
+
+        :param kraus: Kraus operators
+        :type kraus: Sequence[Gate]
+        :param index: The qubits the channel acts on, or a list of them for each operator
+        :type index: int
+        :param name: name of the channel, defaults to None
+        :type name: Optional[str], optional
+        """
+        index = index or (kws["index"],)
+        if not isinstance(index[0], int):
+            if len({tuple(i) for i in index[0]}) > 1:
+                self._recorded = False
+                return DMCircuit._apply_kraus(self, kraus, index[0])
+            index = index[0][0]
+        d = kraus_to_qir(kraus, index)
+        self._apply_channel(dict(d, name=name or d["name"]))
+
+    general_kraus = apply_general_kraus
+
+    def _apply_kraus(
+        self, kraus: Sequence[Gate], index: Sequence[Tuple[int, ...]]
     ) -> None:
         # note the API difference for index arg between DM and DM2
         assert len(kraus) == len(index) or len(index) == 1
         if len(index) == 1:
-            index = [index[0] for _ in range(len(kraus))]
+            kraus = self._embed_kraus(kraus)
+            index = [index[0]] * len(kraus)
         self._contract()
         circuits = []
         for k, i in zip(kraus, index):
@@ -241,8 +281,6 @@ class DMCircuit(BaseCircuit):
         dangling = [e for e in self._nodes[0]]
         self._front = dangling
         setattr(self, "state_tensor", None)
-
-    general_kraus = apply_general_kraus
 
     @staticmethod
     def apply_general_kraus_delayed(
@@ -264,7 +302,7 @@ class DMCircuit(BaseCircuit):
                 localname = getattr(krausf, "__name__", "channel").replace(  # type: ignore
                     "channel", ""
                 )
-            self.apply_general_kraus(kraus, [index])
+            self._apply_kraus(kraus, [index])
             self._qir.append(
                 {
                     "index": index,
@@ -387,6 +425,8 @@ class DMCircuit(BaseCircuit):
         :return: Circuit with no noise
         :rtype: Circuit
         """
+        if self._leakage:
+            circuit_params = {"leakage": True, **(circuit_params or {})}
         qir = self.to_qir()
         c = Circuit.from_qir(qir, circuit_params)
         return c  # type: ignore
@@ -397,10 +437,11 @@ DMCircuit._meta_apply_channels()
 
 
 class DMCircuit2(DMCircuit):
-    def apply_general_kraus(
-        self, kraus: Sequence[Gate], *index: int, **kws: Any
+    def _apply_kraus(  # type: ignore[override]
+        self, kraus: Sequence[Gate], *index: int
     ) -> None:
         # incompatible API for now
+        kraus = self._embed_kraus(kraus)
         kraus = [
             Gate(
                 backend.cast(
@@ -414,13 +455,7 @@ class DMCircuit2(DMCircuit):
             )
             for k in kraus
         ]
-        if not isinstance(
-            index[0], int
-        ):  # try best to be compatible with DMCircuit interface
-            index = index[0][0]
-        self.apply_superoperator(kraus_to_super_gate(kraus), *index)
-
-    general_kraus = apply_general_kraus
+        self._attach_superoperator(kraus_to_super_gate(kraus), *index)
 
     def apply_superoperator(self, superop: Tensor, *index: int) -> None:
         r"""
@@ -434,7 +469,8 @@ class DMCircuit2(DMCircuit):
             attached to the tensor network only and is **not** recorded in the
             circuit IR. Methods that rebuild or export the circuit from the IR,
             such as ``to_qir``, ``inverse``, ``to_circuit``, ``to_qiskit`` and
-            ``draw``, silently drop it without an error. Neither the shape nor the
+            ``draw``, silently drop it without an error, while detector
+            probabilities that need the IR raise an error. Neither the shape nor the
             physicality (complete positivity, trace preservation) of ``superop``
             is checked.
 
@@ -454,6 +490,10 @@ class DMCircuit2(DMCircuit):
         :param index: The qubits the channel acts on, in the order of the legs of ``superop``
         :type index: int
         """
+        self._recorded = False
+        self._attach_superoperator(superop, *index)
+
+    def _attach_superoperator(self, superop: Tensor, *index: int) -> None:
         superop = backend.cast(backend.convert_to_tensor(superop), dtypestr)
         index = tuple(i if i >= 0 else self._nqubits + i for i in index)
         nlegs = 4 * len(index)
@@ -487,7 +527,7 @@ class DMCircuit2(DMCircuit):
                 localname = getattr(krausf, "__name__", "channel").replace(  # type: ignore
                     "channel", ""
                 )
-            self.apply_general_kraus(kraus, *index)
+            self._apply_kraus(kraus, *index)
             self._qir.append(
                 {
                     "index": index,

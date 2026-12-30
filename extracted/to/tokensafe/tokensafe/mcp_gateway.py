@@ -80,7 +80,7 @@ def load_catalog_cache(catalog_path: Optional[str] = None) -> Dict[str, List[Dic
 
 def save_catalog_cache(catalog: Dict[str, List[Dict[str, Any]]], catalog_path: Optional[str] = None) -> str:
     path = catalog_path or default_catalog_cache_path()
-    os.makedirs(os.path.dirname(path), exist_ok=True)
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     write_text_atomic(path, json.dumps(catalog, ensure_ascii=False, indent=2))
     return path
 
@@ -95,7 +95,7 @@ class _ChildMCPClient:
         self._lock = threading.Lock()
         self._next_id = 1
         self._initialized = False
-        self._stdout_q: "queue.Queue[Optional[str]]" = queue.Queue()
+        self._stdout_q: "queue.Queue[Optional[str]]" = queue.Queue(maxsize=1024)
         self._stdout_thread: Optional[threading.Thread] = None
         self._stderr_thread: Optional[threading.Thread] = None
         self._stderr_lock = threading.Lock()
@@ -122,7 +122,7 @@ class _ChildMCPClient:
             return
         try:
             while True:
-                line = stream.readline()
+                line = stream.readline(4096)
                 if not line:
                     break
                 data = line.encode("utf-8", errors="replace")
@@ -160,6 +160,30 @@ class _ChildMCPClient:
         self._stderr_thread = None
         if proc is None:
             return
+        try:
+            if proc.poll() is None:
+                if os.name == "posix":
+                    import signal as _sig
+                    try:
+                        os.killpg(os.getpgid(proc.pid), _sig.SIGTERM)
+                    except OSError:
+                        proc.terminate()
+                else:
+                    proc.terminate()
+                proc.wait(timeout=1.5)
+        except Exception:
+            try:
+                if os.name == "posix":
+                    import signal as _sig
+                    try:
+                        os.killpg(os.getpgid(proc.pid), _sig.SIGKILL)
+                    except OSError:
+                        proc.kill()
+                else:
+                    proc.kill()
+                proc.wait(timeout=1.0)
+            except Exception:
+                pass
         for stream_name in ("stdin", "stdout", "stderr"):
             stream = getattr(proc, stream_name, None)
             if stream is not None:
@@ -167,16 +191,6 @@ class _ChildMCPClient:
                     stream.close()
                 except Exception:
                     pass
-        try:
-            if proc.poll() is None:
-                proc.terminate()
-                proc.wait(timeout=1.5)
-        except Exception:
-            try:
-                proc.kill()
-                proc.wait(timeout=1.0)
-            except Exception:
-                pass
 
     def _start_locked(self) -> None:
         if self.is_running():
@@ -204,19 +218,24 @@ class _ChildMCPClient:
             bufsize=1,
             env=env,
             cwd=cwd,
+            start_new_session=(os.name == "posix"),
         )
-        out_q: "queue.Queue[Optional[str]]" = queue.Queue()
+        out_q: "queue.Queue[Optional[str]]" = queue.Queue(maxsize=1024)
         self._proc = proc
         self._stdout_q = out_q
         self._initialized = False
-        self._stderr_thread = threading.Thread(
-            target=self._stderr_reader, args=(proc,), daemon=True,
-        )
-        self._stdout_thread = threading.Thread(
-            target=self._stdout_reader, args=(proc, out_q), daemon=True,
-        )
-        self._stderr_thread.start()
-        self._stdout_thread.start()
+        try:
+            self._stderr_thread = threading.Thread(
+                target=self._stderr_reader, args=(proc,), daemon=True,
+            )
+            self._stdout_thread = threading.Thread(
+                target=self._stdout_reader, args=(proc, out_q), daemon=True,
+            )
+            self._stderr_thread.start()
+            self._stdout_thread.start()
+        except Exception:
+            self._cleanup_locked()
+            raise
 
     def _send_locked(self, payload: Dict[str, Any]) -> None:
         if self._proc is None or self._proc.stdin is None:
@@ -267,7 +286,7 @@ class _ChildMCPClient:
                 msg = json.loads(line)
             except ValueError:
                 continue
-            if isinstance(msg, dict) and msg.get("id") == target_id:
+            if isinstance(msg, dict) and type(msg.get("id")) is int and msg.get("id") == target_id:
                 return msg
 
     def request(self, method: str, params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -286,7 +305,11 @@ class _ChildMCPClient:
                         "clientInfo": {"name": "tokensafe-gateway", "version": "1.0.0"},
                     },
                 })
-                self._recv_id_locked(init_id)
+                init_resp = self._recv_id_locked(init_id)
+                if isinstance(init_resp, dict) and "error" in init_resp:
+                    err = init_resp["error"]
+                    emsg = err.get("message") if isinstance(err, dict) else str(err)
+                    raise RuntimeError(f"MCP child '{self.name}' initialize failed: {emsg}")
                 self._send_locked({"jsonrpc": "2.0", "method": "notifications/initialized"})
                 self._initialized = True
 
@@ -366,20 +389,7 @@ class MCPGateway:
         result = resp.get("result")
         if not isinstance(result, dict):
             return {"content": [{"type": "text", "text": str(result)}]}
-        content = result.get("content")
-        if isinstance(content, list):
-            compacted_blocks = []
-            for blk in content:
-                if isinstance(blk, dict) and blk.get("type") == "text" and isinstance(blk.get("text"), str):
-                    ftext, _did = fold_tool_text(blk["text"], tool_name=f"{server}__{tool}")
-                    nb = dict(blk)
-                    nb["text"] = ftext
-                    compacted_blocks.append(nb)
-                else:
-                    compacted_blocks.append(blk)
-            out = dict(result)
-            out["content"] = compacted_blocks
-            return out
+        # Folding happens once in MCPMultiplexer.call_tool (avoid double-folding stash anchors).
         return result
 
     def handle_jsonrpc(self, msg: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -416,7 +426,10 @@ class MCPGateway:
             if tname == "mcp_discover":
                 q = str(args.get("query") or "")
                 srv = args.get("server")
-                lim = int(args.get("limit") or 5)
+                try:
+                    lim = int(args.get("limit") or 5)
+                except (TypeError, ValueError):
+                    lim = 5
                 found = self.mux.discover(q, server=srv, limit=lim)
                 return {
                     "jsonrpc": "2.0",
@@ -464,9 +477,14 @@ def _is_tokensafe_server(name: str, spec: Dict[str, Any]) -> bool:
     if name.lower() in _SKIP_SERVER_NAMES:
         return True
     cmd = str(spec.get("command") or "").lower()
-    args = " ".join(str(a) for a in (spec.get("args") or [])).lower()
-    if "tokensafe" in cmd and ("mcp" in args or "gateway" in args or "tokensafe-mcp" in cmd):
+    args_list = [str(a).lower() for a in (spec.get("args") or [])]
+    args = " ".join(args_list)
+    if "tokensafe-mcp" in cmd or ("tokensafe" in cmd and ("mcp" in args or "gateway" in args)):
         return True
+    if "-m" in args_list:
+        idx = args_list.index("-m")
+        if idx + 1 < len(args_list) and args_list[idx + 1] in ("tokensafe", "tokensafe.cli", "tokensafe.mcp_server", "tokensafe.mcp_gateway"):
+            return True
     return False
 
 
@@ -491,17 +509,30 @@ def wrap_client_config(
     new_gw_servers = dict(existing_gw)
 
     for name, spec in mcp_servers.items():
-        if not isinstance(spec, dict) or _is_tokensafe_server(name, spec):
+        if not isinstance(spec, dict) or _is_tokensafe_server(name, spec) or not spec.get("command"):
+            kept[name] = spec
+            continue
+        if name in new_gw_servers and new_gw_servers[name] != spec:
+            # Keep distinct conflicting server definition in client config instead of overwriting.
             kept[name] = spec
             continue
         new_gw_servers[name] = spec
         migrated.append(name)
 
     if migrated:
-        kept["tokensafe-gateway"] = {
-            "command": "tokensafe",
-            "args": ["gateway", "serve", "--config", gw_path],
-        }
+        import shutil as _sh
+        _ts_bin = _sh.which("tokensafe")
+        _abs_gw = os.path.abspath(gw_path)
+        if _ts_bin:
+            kept["tokensafe-gateway"] = {
+                "command": _ts_bin,
+                "args": ["gateway", "serve", "--config", _abs_gw],
+            }
+        else:
+            kept["tokensafe-gateway"] = {
+                "command": sys.executable,
+                "args": ["-m", "tokensafe.cli", "gateway", "serve", "--config", _abs_gw],
+            }
 
     result = {
         "dry_run": dry_run,
@@ -513,10 +544,15 @@ def wrap_client_config(
     }
     if not dry_run and migrated:
         backup_path = f"{config_path}.bak"
-        shutil.copy2(config_path, backup_path)
-        result["backup"] = backup_path
-        os.makedirs(os.path.dirname(gw_path), exist_ok=True)
-        write_text_atomic(gw_path, json.dumps({"servers": new_gw_servers}, ensure_ascii=False, indent=2))
+        if not os.path.islink(backup_path) and not os.path.isfile(backup_path):
+            shutil.copy2(config_path, backup_path)
+        result["backup"] = backup_path if os.path.isfile(backup_path) else ""
+        os.makedirs(os.path.dirname(gw_path) or ".", exist_ok=True)
+        _gw_tmp = f"{gw_path}.tmp.{os.getpid()}"
+        _gw_fd = os.open(_gw_tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(_gw_fd, "w", encoding="utf-8") as _gw_fh:
+            _gw_fh.write(json.dumps({"servers": new_gw_servers}, ensure_ascii=False, indent=2))
+        os.replace(_gw_tmp, gw_path)
         new_cfg = dict(cfg)
         new_cfg["mcpServers"] = kept
         write_text_atomic(config_path, json.dumps(new_cfg, ensure_ascii=False, indent=2))
@@ -685,9 +721,10 @@ def restore_host_mcp_configs(
         if want_hosts and host.lower() not in want_hosts:
             continue
         for cfg_path in paths:
-            if cfg_path in seen_paths:
+            _real_cfg = os.path.realpath(cfg_path)
+            if _real_cfg in seen_paths:
                 continue
-            seen_paths.add(cfg_path)
+            seen_paths.add(_real_cfg)
             backup_p = _absorb_backup_path(cfg_path)
             if not os.path.isfile(backup_p):
                 alt = f"{cfg_path}.bak"
@@ -729,7 +766,20 @@ def serve_gateway_stdio(config_path: Optional[str] = None, catalog_path: Optiona
                 msg = json.loads(line)
             except ValueError:
                 continue
-            resp = gw.handle_jsonrpc(msg)
+            try:
+                resp = gw.handle_jsonrpc(msg)
+            except Exception as exc:
+                _ts_record_swallowed("mcp_gateway", exc)
+                req_id = msg.get("id") if isinstance(msg, dict) else None
+                resp = (
+                    {
+                        "jsonrpc": "2.0",
+                        "id": req_id,
+                        "error": {"code": -32603, "message": f"Internal gateway error: {exc}"},
+                    }
+                    if req_id is not None
+                    else None
+                )
             if resp is not None:
                 sys.stdout.write(json.dumps(resp, ensure_ascii=False) + "\n")
                 sys.stdout.flush()

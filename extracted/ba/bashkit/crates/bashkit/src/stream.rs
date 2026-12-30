@@ -52,10 +52,16 @@ pub struct StreamData {
     text_start: usize,
     storage: Option<Box<StreamStorage>>,
     truncated: bool,
+    /// The shell stdin this is a view of (`ShellStdin::view`), 0 for none.
+    origin: usize,
+    // A closed fd 0 reports EBADF on read. Empty input reports EOF.
+    closed_input: bool,
+    /// Read from a file, so what a reader leaves can be given back.
+    seekable: bool,
 }
 
 // Host-facing stream values can be cloned outside any request. Clones share
-// the buffer; use try_clone_budgeted for a separately admitted copy.
+// the buffer.
 impl Clone for StreamData {
     fn clone(&self) -> Self {
         Self {
@@ -64,6 +70,9 @@ impl Clone for StreamData {
             text_start: self.text_start,
             truncated: self.truncated,
             storage: None,
+            origin: self.origin,
+            closed_input: self.closed_input,
+            seekable: self.seekable,
         }
     }
 }
@@ -131,6 +140,25 @@ impl StreamData {
         })
     }
 
+    /// Give back what doubling growth left unused (#3215): a command's output
+    /// buffer can be almost twice its content, and is held, and charged, for
+    /// as long as the output is. A shared buffer stays as it is.
+    fn trim_spare_capacity(&mut self) {
+        const WORTH_IT: usize = 16 * 1024;
+        match self.buffer.as_mut().and_then(Arc::get_mut) {
+            Some(Buffer::Utf8(s)) if s.capacity() - s.len() > WORTH_IT => s.shrink_to_fit(),
+            Some(Buffer::Lossy { bytes, text }) => {
+                if bytes.capacity() - bytes.len() > WORTH_IT {
+                    bytes.shrink_to_fit();
+                }
+                if text.capacity() - text.len() > WORTH_IT {
+                    text.shrink_to_fit();
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// Decode a VFS buffer whose byte capacity is already leased by its caller.
     pub(crate) fn from_admitted_bytes(
         bytes: Vec<u8>,
@@ -159,27 +187,6 @@ impl StreamData {
         }
         let (text, storage) = text.into_parts();
         Ok((Self::from_parts(bytes, Some(text)), storage))
-    }
-
-    /// Copy both representations through the existing capacity-owning builders.
-    pub(crate) fn try_clone_budgeted(
-        &self,
-        budget: &crate::limits::ExecutionBudget,
-    ) -> Result<(Self, StreamStorage), crate::limits::LimitExceeded> {
-        budget.consume_work(1 + self.retained_len().div_ceil(1024) as u64)?;
-        let mut bytes = crate::limits::BudgetedBytes::new(Some(budget))?;
-        bytes.try_extend_from_slice(self.as_bytes())?;
-        let (bytes, byte_storage) = bytes.into_parts();
-        if self.is_utf8() {
-            return Ok((Self::from_parts(bytes, None), [byte_storage, None]));
-        }
-        let mut text = crate::limits::BudgetedString::new(Some(budget))?;
-        text.try_push_str(self.text_view())?;
-        let (text, text_storage) = text.into_parts();
-        Ok((
-            Self::from_parts(bytes, Some(text)),
-            [byte_storage, text_storage],
-        ))
     }
 
     /// Whether the live bytes are stored as valid UTF-8 (their own view).
@@ -236,8 +243,22 @@ impl StreamData {
             text_start: 0,
             storage: None,
             truncated: false,
+            origin: 0,
+            closed_input: false,
+            seekable: false,
         }
     }
+    pub(crate) fn closed_stdin() -> Self {
+        Self {
+            closed_input: true,
+            ..Self::new()
+        }
+    }
+
+    pub(crate) fn is_closed_stdin(&self) -> bool {
+        self.closed_input
+    }
+
     pub fn as_bytes(&self) -> &[u8] {
         self.buffer
             .as_deref()
@@ -256,13 +277,23 @@ impl StreamData {
         self.as_bytes().len()
     }
 
-    /// Live bytes retained by this buffer: the raw bytes plus the decoded
-    /// text kept alongside them.
-    pub(crate) fn retained_len(&self) -> usize {
-        self.len().saturating_add(self.text_view().len())
-    }
     pub fn is_empty(&self) -> bool {
         self.as_bytes().is_empty()
+    }
+    pub(crate) fn origin(&self) -> usize {
+        self.origin
+    }
+    pub(crate) fn set_origin(&mut self, origin: usize) {
+        self.origin = origin;
+    }
+    pub(crate) fn marked_seekable(mut self) -> Self {
+        self.seekable = true;
+        self
+    }
+    /// Whether this input came from a file. Its owner keeps the answer: a
+    /// command that passes the data on writes to a pipe.
+    pub(crate) fn take_seekable(&mut self) -> bool {
+        std::mem::take(&mut self.seekable)
     }
     pub(crate) fn was_truncated(&self) -> bool {
         self.truncated
@@ -270,6 +301,7 @@ impl StreamData {
 
     /// Whether `self` is a clone of `other` (the same shared buffer at the
     /// same position), not merely equal bytes. Empty streams share nothing.
+    #[cfg(test)]
     pub(crate) fn is_view_of(&self, other: &Self) -> bool {
         match (&self.buffer, &other.buffer) {
             (Some(a), Some(b)) => {
@@ -313,12 +345,21 @@ impl StreamData {
             && self.start > 4096
             && self.start > buffer.bytes().len() - self.start
         {
-            let storage = self.storage.take();
+            let mut storage = self.storage.take();
             let truncated = self.truncated;
             let buffer = self.take_buffer();
             *self = Self::from_buffer(buffer);
             self.truncated = truncated;
-            drop(storage);
+            // The rest is a smaller copy: keep what that one needs.
+            if let Some([raw, text]) = storage.as_deref_mut() {
+                let (raw_len, text_len) = self.capacities();
+                for (lease, len) in [(raw, raw_len), (text, text_len)] {
+                    if let Some(lease) = lease {
+                        lease.release_down_to(len);
+                    }
+                }
+            }
+            self.storage = storage;
         }
     }
 
@@ -329,11 +370,36 @@ impl StreamData {
         self
     }
 
+    /// The bytes and their lease, if nothing else holds this buffer.
+    pub(crate) fn into_sole_bytes(
+        mut self,
+    ) -> Result<(Vec<u8>, Option<crate::limits::ExecutionBudgetLease>), Self> {
+        let Some(buffer) = self.buffer.take() else {
+            return Ok((Vec::new(), None));
+        };
+        match Arc::try_unwrap(buffer) {
+            Ok(buffer) => {
+                let mut bytes = buffer.into_bytes();
+                bytes.drain(..self.start);
+                let lease = self.storage.take().and_then(|storage| {
+                    let [raw, _text] = *storage;
+                    raw
+                });
+                Ok((bytes, lease))
+            }
+            Err(shared) => {
+                self.buffer = Some(shared);
+                Err(self)
+            }
+        }
+    }
+
     pub(crate) fn admit_storage(
         &mut self,
         budget: &crate::limits::ExecutionBudget,
     ) -> Result<(), crate::limits::LimitExceeded> {
         if self.storage.is_none() && !self.is_empty() {
+            self.trim_spare_capacity();
             let (bytes, text) = self.capacities();
             self.storage = Some(Box::new([
                 Some(budget.lease_bytes(bytes)?),
@@ -417,6 +483,62 @@ impl StreamData {
         Ok(self.truncated)
     }
 
+    /// Move `other` behind what is held, without a second copy of it where
+    /// possible: `other` is left empty.
+    ///
+    /// Important decision (#3203): every construct that collects a command's
+    /// output (`{ }`, `if`, a loop, a function's trap, `2>&1`) goes through
+    /// here. Copying instead charged the same bytes once per nesting level,
+    /// so a group held half of what the budget allows and three levels a
+    /// third. Taken over whole when nothing is held yet; a short head (`echo
+    /// title; cat big`) moves in front of the longer tail.
+    pub(crate) fn try_absorb(
+        &mut self,
+        other: &mut Self,
+        limit: usize,
+        budget: &crate::limits::ExecutionBudget,
+    ) -> Result<bool, crate::limits::LimitExceeded> {
+        let mut other = std::mem::take(other);
+        if other.len() > limit.saturating_sub(self.len()) || other.start > 0 {
+            return self.try_append(&other, limit, budget);
+        }
+        if other.is_empty() {
+            self.truncated |= other.truncated;
+            return Ok(self.truncated);
+        }
+        if self.is_empty() {
+            other.truncated |= self.truncated;
+            other.origin = 0;
+            other.seekable = false;
+            other.admit_storage(budget)?;
+            *self = other;
+            return Ok(self.truncated);
+        }
+        if self.len() < other.len()
+            && self.is_utf8()
+            && other.is_utf8()
+            && other
+                .buffer
+                .as_ref()
+                .is_some_and(|b| Arc::strong_count(b) == 1)
+        {
+            let lease = other.storage.take().and_then(|storage| {
+                let [raw, _text] = *storage;
+                raw
+            });
+            if let Buffer::Utf8(tail) = other.take_buffer() {
+                let mut text = crate::limits::BudgetedString::adopt(tail, lease, budget)?;
+                text.try_prepend(self.text_view())?;
+                let (text, lease) = text.into_parts();
+                let truncated = self.truncated | other.truncated;
+                *self = Self::from_buffer(Buffer::Utf8(text)).with_storage([lease, None]);
+                self.truncated = truncated;
+                return Ok(truncated);
+            }
+        }
+        self.try_append(&other, limit, budget)
+    }
+
     /// Append ordinary stream values. Request accumulators use `try_append`.
     pub(crate) fn append(&mut self, other: &Self) {
         self.truncated |= other.truncated;
@@ -447,6 +569,9 @@ impl StreamData {
         self.buffer_mut().extend(&[byte], text);
     }
     pub(crate) fn prefix(&self, limit: usize) -> Self {
+        if self.closed_input {
+            return self.clone();
+        }
         let bytes = self.as_bytes();
         Self::from(bytes[..bytes.len().min(limit)].to_vec())
     }
@@ -456,6 +581,17 @@ impl StreamData {
         Self::from(bytes[bytes.len().min(start)..].to_vec())
     }
     /// Shell variables cannot contain NUL. This is the command-substitution text boundary.
+    pub(crate) fn into_command_substitution_text(mut self) -> String {
+        if self.is_utf8()
+            && !self.as_bytes().contains(&0)
+            && let Buffer::Utf8(text) = self.take_buffer()
+        {
+            return text;
+        }
+        self.command_substitution_text()
+    }
+
+    /// See `into_command_substitution_text`.
     pub(crate) fn command_substitution_text(&self) -> String {
         let bytes: Vec<u8> = self
             .as_bytes()
@@ -749,6 +885,26 @@ mod tests {
     }
 
     #[test]
+    fn spare_capacity_is_released_before_it_is_charged() {
+        let budget = crate::limits::ExecutionBudget::new(
+            &crate::ExecutionLimits::new().max_live_intermediate_bytes(200_000),
+            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        );
+        for lossy in [false, true] {
+            let mut bytes = Vec::with_capacity(190_000);
+            bytes.resize(50_000, if lossy { 0xff } else { b'x' });
+            let before = budget.live_bytes_for_test();
+            let mut data = StreamData::from(bytes);
+            data.admit_storage(&budget).unwrap();
+            let charged = budget.live_bytes_for_test() - before;
+            // The decoded copy of invalid bytes takes three times their size.
+            let expected = if lossy { 200_000 } else { 50_000 };
+            assert_eq!(charged, expected);
+            assert_eq!(data.len(), 50_000);
+        }
+    }
+
+    #[test]
     fn clone_and_consume_do_not_copy_the_buffer() {
         let stream = StreamData::from("a\nb\nc\n".repeat(1000));
         let mut cursor = stream.clone();
@@ -777,27 +933,6 @@ mod tests {
         assert!(budget.live_bytes_for_test() >= 8);
         drop((stream, raw, text));
         assert_eq!(budget.live_bytes_for_test(), 0);
-    }
-
-    #[test]
-    fn budgeted_clone_exact_boundary_and_refund() {
-        for (limit, succeeds) in [(1, false), (2, true)] {
-            let budget = crate::limits::ExecutionBudget::new(
-                &crate::ExecutionLimits::new().max_live_intermediate_bytes(limit),
-                std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
-            );
-            let source = StreamData::from("ab");
-            let result = source.try_clone_budgeted(&budget);
-            if succeeds {
-                let (copy, storage) = result.unwrap();
-                assert_eq!(copy, source);
-                assert_eq!(budget.live_bytes_for_test(), 2);
-                drop((copy, storage));
-            } else {
-                assert!(result.is_err());
-            }
-            assert_eq!(budget.live_bytes_for_test(), 0);
-        }
     }
 
     #[test]

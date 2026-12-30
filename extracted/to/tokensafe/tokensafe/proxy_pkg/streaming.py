@@ -4,6 +4,7 @@ from tokensafe.error_telemetry import record_swallowed as _ts_record_swallowed
 import json
 import os
 import queue
+import secrets
 import threading
 import time
 from typing import Any, Dict, List, Optional
@@ -35,6 +36,10 @@ class EventBroadcaster:
             if q in self._subscribers:
                 self._subscribers.remove(q)
 
+    def has_subscribers(self) -> bool:
+        with self._lock:
+            return bool(self._subscribers)
+
     def publish(self, event_type: str, data: Dict[str, Any]):
         # Live relay: anonymized metadata copy to the cloud live view (best-effort)
         try:
@@ -52,6 +57,14 @@ class EventBroadcaster:
                     dead.append(q)
             for d in dead:
                 self._subscribers.remove(d)
+                try:
+                    d.get_nowait()
+                except queue.Empty:
+                    pass
+                try:
+                    d.put_nowait(None)
+                except queue.Full:
+                    pass
 
 
 BROADCASTER = EventBroadcaster()
@@ -68,7 +81,7 @@ class _OpenAISSEToAnthropicTranslator:
         self._tool_open: Dict[int, int] = {}
         self._open_tool_blocks: Dict[int, int] = {}
         self._block_index = -1
-        self._msg_id = f"msg_{int(time.time() * 1000)}"
+        self._msg_id = f"msg_{int(time.time() * 1000)}_{secrets.token_hex(4)}"
         self._done = False
         self._finished = False
         self._usage_out = 0
@@ -216,7 +229,7 @@ class _AnthropicSSETranslator:
         self.model = model or "claude"
         self._buf = b""
         self._tool_blocks: Dict[int, Dict[str, Any]] = {}
-        self._chunk_id = f"chatcmpl-{int(time.time() * 1000)}"
+        self._chunk_id = f"chatcmpl-{int(time.time() * 1000)}-{secrets.token_hex(4)}"
         self._done = False
         self._usage_in = 0
 
@@ -230,25 +243,39 @@ class _AnthropicSSETranslator:
         }
         return (b"data: " + json.dumps(payload, ensure_ascii=False).encode("utf-8") + b"\n\n")
 
+    _model_state_lock = threading.Lock()
+    _global_model_state_model = ""
+    _global_model_state_ts = 0.0
+
     def _touch_proxy_model_state(self, model: str) -> None:
         """Persists the last-seen model so hook-side attribution can read it:
         adapters resolve event models from ~/.tokensafe/data/proxy_state.json
         because lifecycle hosts never pass the model to hooks. Throttled to one
         write per 30s (or on model change); never raises."""
         now = time.time()
-        if model == getattr(self, "_model_state_model", "") and now - getattr(self, "_model_state_ts", 0.0) < 30.0:
-            return
-        try:
-            from tokensafe.paths import resolve_data_dir
-            state_path = os.path.join(resolve_data_dir(), "proxy_state.json")
-            tmp = f"{state_path}.tmp.{os.getpid()}"
-            with open(tmp, "w", encoding="utf-8") as f:
-                json.dump({"model": str(model or "")[:64], "ts": now}, f)
-            os.replace(tmp, state_path)
-            self._model_state_ts = now
-            self._model_state_model = model
-        except Exception as _ts_exc:
-            _ts_record_swallowed('proxy_pkg.streaming', _ts_exc)
+        cls = type(self)
+        with cls._model_state_lock:
+            if model == cls._global_model_state_model and now - cls._global_model_state_ts < 30.0:
+                return
+            cls._global_model_state_ts = now
+            cls._global_model_state_model = model
+            tmp = ""
+            try:
+                from tokensafe.paths import resolve_data_dir
+                state_path = os.path.join(resolve_data_dir(), "proxy_state.json")
+                tmp = f"{state_path}.tmp.{os.getpid()}.{threading.get_ident()}"
+                with open(tmp, "w", encoding="utf-8") as f:
+                    json.dump({"model": str(model or "")[:64], "ts": now}, f)
+                os.replace(tmp, state_path)
+                tmp = ""
+            except Exception as _ts_exc:
+                _ts_record_swallowed('proxy_pkg.streaming', _ts_exc)
+            finally:
+                if tmp:
+                    try:
+                        os.unlink(tmp)
+                    except OSError:
+                        pass
 
     def _handle_event(self, event: str, data: Dict[str, Any]) -> bytes:
         out = b""
@@ -354,13 +381,13 @@ class _OpenAISSEToResponsesTranslator:
         )
 
     def _output_items(self) -> List[Dict[str, Any]]:
-        items: List[Dict[str, Any]] = []
-        for index in range(self._next_index):
-            if index == self._msg_index:
-                items.append(_responses_message_item("".join(self._text), self._msg_id))
-            elif index in self._tools:
-                items.append(_responses_function_item(self._tools[index]))
-        return items
+        by_out_idx: Dict[int, Dict[str, Any]] = {}
+        if self._msg_index is not None:
+            by_out_idx[self._msg_index] = _responses_message_item("".join(self._text), self._msg_id)
+        for entry in self._tools.values():
+            out_idx = int(entry.get("_output_index", 0))
+            by_out_idx[out_idx] = _responses_function_item(entry)
+        return [by_out_idx[k] for k in sorted(by_out_idx)]
 
     def _open_message(self) -> bytes:
         self._msg_index = self._next_index
@@ -464,8 +491,15 @@ class _OpenAISSEToResponsesTranslator:
     def feed(self, data: bytes) -> bytes:
         self._buf += data
         out = b""
-        while b"\n\n" in self._buf:
-            frame, self._buf = self._buf.split(b"\n\n", 1)
+        while True:
+            idx_lf = self._buf.find(b"\n\n")
+            idx_crlf = self._buf.find(b"\r\n\r\n")
+            if idx_lf < 0 and idx_crlf < 0:
+                break
+            if idx_crlf >= 0 and (idx_lf < 0 or idx_crlf < idx_lf):
+                frame, self._buf = self._buf[:idx_crlf], self._buf[idx_crlf + 4:]
+            else:
+                frame, self._buf = self._buf[:idx_lf], self._buf[idx_lf + 2:]
             for line in frame.split(b"\n"):
                 line = line.strip()
                 if not line.startswith(b"data:"):
@@ -485,8 +519,25 @@ class _OpenAISSEToResponsesTranslator:
     def flush(self) -> bytes:
         if self._completed:
             return b""
+        pre = b""
+        if self._buf.strip():
+            tail, self._buf = self._buf, b""
+            for line in tail.split(b"\n"):
+                line = line.strip()
+                if not line.startswith(b"data:"):
+                    continue
+                raw = line[5:].strip()
+                if raw == b"[DONE]":
+                    continue
+                try:
+                    chunk = json.loads(raw.decode("utf-8"))
+                except Exception as _ts_exc:
+                    _ts_record_swallowed('proxy_pkg.streaming', _ts_exc)
+                    continue
+                if isinstance(chunk, dict):
+                    pre += self._chunk(chunk)
         self._completed = True
-        out = self._created_events() + self._close_message()
+        out = pre + self._created_events() + self._close_message()
         for tool_index in sorted(self._tools):
             entry = self._tools[tool_index]
             output_index = entry.get("_output_index", 0)

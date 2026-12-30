@@ -1,8 +1,10 @@
+# Python internals
 from http import HTTPStatus
 from typing import Any
 from urllib.parse import quote
 from uuid import UUID
 
+# Other libraries
 import httpx
 
 from ... import errors
@@ -16,6 +18,7 @@ def _get_kwargs(
     workspace_id: UUID,
     job_id: UUID,
 ) -> dict[str, Any]:
+
     _kwargs: dict[str, Any] = {
         "method": "post",
         "url": "/api/v1/workspaces/{workspace_id}/jobs/{job_id}/-unpublish".format(
@@ -93,8 +96,6 @@ def sync_detailed(
     Disables the public URL for a job by clearing its `public_secret`. Afterwards the job is
     no longer reachable through its public URL, and `public_url` is `null`.
 
-    Requires the developer role (or higher) in the workspace.
-
     Args:
         workspace_id (UUID):
         job_id (UUID):
@@ -129,8 +130,6 @@ def sync(
     Disables the public URL for a job by clearing its `public_secret`. Afterwards the job is
     no longer reachable through its public URL, and `public_url` is `null`.
 
-    Requires the developer role (or higher) in the workspace.
-
     Args:
         workspace_id (UUID):
         job_id (UUID):
@@ -159,8 +158,6 @@ async def asyncio_detailed(
 
     Disables the public URL for a job by clearing its `public_secret`. Afterwards the job is
     no longer reachable through its public URL, and `public_url` is `null`.
-
-    Requires the developer role (or higher) in the workspace.
 
     Args:
         workspace_id (UUID):
@@ -193,8 +190,6 @@ async def asyncio(
 
     Disables the public URL for a job by clearing its `public_secret`. Afterwards the job is
     no longer reachable through its public URL, and `public_url` is `null`.
-
-    Requires the developer role (or higher) in the workspace.
 
     Args:
         workspace_id (UUID):

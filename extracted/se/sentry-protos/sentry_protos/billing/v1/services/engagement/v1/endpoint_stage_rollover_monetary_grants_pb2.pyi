@@ -6,6 +6,7 @@ isort:skip_file
 import builtins
 import google.protobuf.descriptor
 import google.protobuf.message
+import sentry_protos.billing.v1.date_pb2
 import typing
 
 DESCRIPTOR: google.protobuf.descriptor.FileDescriptor
@@ -16,15 +17,22 @@ class StageRolloverMonetaryGrantsRequest(google.protobuf.message.Message):
 
     PREVIOUS_CONTRACT_ID_FIELD_NUMBER: builtins.int
     BALANCE_CENTS_USED_FIELD_NUMBER: builtins.int
+    EFFECTIVE_DATE_FIELD_NUMBER: builtins.int
     previous_contract_id: builtins.int
     balance_cents_used: builtins.int
+    @property
+    def effective_date(self) -> sentry_protos.billing.v1.date_pb2.Date:
+        """UTC date for balance eligibility. Defaults to today."""
+
     def __init__(
         self,
         *,
         previous_contract_id: builtins.int = ...,
         balance_cents_used: builtins.int = ...,
+        effective_date: sentry_protos.billing.v1.date_pb2.Date | None = ...,
     ) -> None: ...
-    def ClearField(self, field_name: typing.Literal["balance_cents_used", b"balance_cents_used", "previous_contract_id", b"previous_contract_id"]) -> None: ...
+    def HasField(self, field_name: typing.Literal["effective_date", b"effective_date"]) -> builtins.bool: ...
+    def ClearField(self, field_name: typing.Literal["balance_cents_used", b"balance_cents_used", "effective_date", b"effective_date", "previous_contract_id", b"previous_contract_id"]) -> None: ...
 
 global___StageRolloverMonetaryGrantsRequest = StageRolloverMonetaryGrantsRequest
 

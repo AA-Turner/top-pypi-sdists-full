@@ -13,6 +13,7 @@ from typing import Any
 
 from probe.generated.samples import MESSAGE_FIELDS, CaptureField
 from probe.sdk.run.samples import to_sampling_settings
+from probe.sdk.run.samples.tokens import count_tokens
 
 from ..live import LiveBatch
 from ..recorder import Recorder
@@ -137,6 +138,7 @@ class DistillationRecorder(Recorder):
             item = inputs[row] if row < len(inputs) else {}
             prompt = item.get("prompt") if isinstance(item, Mapping) else None
             key = f"{split}:{step}:{call}:0:{row}"
+            mask = to_ints(tool_masks[row]) if tool_masks is not None and row < len(tool_masks) else [1] * len(ids)
             part: dict[str, Any] = {
                 "key": key,
                 **self.tracker.rows.read_task(item, prompt),
@@ -146,8 +148,7 @@ class DistillationRecorder(Recorder):
                 "scheduled_step": seal_step,
                 "generated_by": [{"model": {"kind": "policy", "version": step}}],
                 "scored_by": [scorer],
-                "prompt_tokens": len(prompt_ids[row]) if row < len(prompt_ids) else None,
-                "response_tokens": len(ids),
+                **count_tokens(len(ids), mask, prompt_length=len(prompt_ids[row]) if row < len(prompt_ids) else None),
                 "finish_reason": "stop" if ids and ids[-1] in stops else "length",
                 "host": self.tracker.host,
                 "data_epoch": data_epoch,
@@ -164,7 +165,6 @@ class DistillationRecorder(Recorder):
             self._live.link(part)
             parts.append({name: value for name, value in part.items() if value is not None})
             if split == "train":
-                mask = to_ints(tool_masks[row]) if tool_masks is not None and row < len(tool_masks) else [1] * len(ids)
                 parts.append({"key": key, "role": "trainer", "consumed_step": step + 1, "consumed_until_step": until,
                               "consumed_version": step, "trainer_token_arrays": {"loss_mask": mask}})
         self.tracker.send(parts, seal_step)

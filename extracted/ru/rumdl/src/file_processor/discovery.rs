@@ -13,6 +13,7 @@ use rumdl_lib::discovery::{
     strip_verbatim_prefix,
 };
 use rumdl_lib::rule::Rule;
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::path::Path;
 
@@ -66,6 +67,7 @@ impl AuxiliaryExecutionPlan {
 }
 
 /// Rule sets with deliberately separate outer-document and embedded roles.
+#[derive(Clone)]
 pub struct RuleSets {
     pub mode: CodeBlockToolsMode,
     /// The invocation's rule selection, config and CLI flags resolved, before
@@ -80,8 +82,11 @@ pub struct RuleSets {
 }
 
 impl RuleSets {
-    /// Clone both roles after applying the file's per-file ignores.
-    pub fn for_file(&self, ignored_rules: &HashSet<String>) -> Self {
+    /// Reuse the invocation's rules unless the file needs a filtered set.
+    pub fn for_file(&self, ignored_rules: &HashSet<String>) -> Cow<'_, Self> {
+        if ignored_rules.is_empty() {
+            return Cow::Borrowed(self);
+        }
         let filter = |rules: &[Box<dyn Rule>]| {
             rules
                 .iter()
@@ -90,13 +95,13 @@ impl RuleSets {
                 .collect()
         };
 
-        Self {
+        Cow::Owned(Self {
             mode: self.mode,
             selected: self.selected.clone(),
             document: filter(&self.document),
             embedded_markdown: filter(&self.embedded_markdown),
             auxiliary: self.auxiliary,
-        }
+        })
     }
 
     /// Rules for which an inline enable or rule-specific `.editorconfig`
@@ -201,10 +206,77 @@ pub fn rule_selection(
     }
 }
 
+fn is_all_keyword(name: &str) -> bool {
+    name.eq_ignore_ascii_case("all")
+}
+
+/// Canonical names a CLI list spells correctly. An unknown one has its own warning.
+fn known_flag_rules(list: Option<&str>) -> Vec<String> {
+    let mut names = resolve_flag(list);
+    names.retain(|name| rumdl_config::is_valid_rule_name(name));
+    names
+}
+
+/// Messages for rules, or the `all` keyword, that `--enable` and `--disable` both name.
+pub fn enable_disable_flag_conflicts(flags: &RuleSelectionFlags<'_>) -> Vec<String> {
+    let disabled = known_flag_rules(flags.disable);
+    let mut both = known_flag_rules(flags.enable);
+    both.retain(|name| disabled.contains(name));
+    let mut messages = Vec::new();
+    if both.iter().any(|name| is_all_keyword(name)) {
+        messages.push("ALL is in both --enable and --disable. --enable wins; remove one of them".to_string());
+    }
+    both.retain(|name| !is_all_keyword(name));
+    // `--disable all` spares the rules `--enable` lists, one named in both included.
+    if !both.is_empty() && !disabled.iter().any(|name| is_all_keyword(name)) {
+        messages.push(format!(
+            "In both --enable and --disable: {}. --disable wins; remove the rule from one of them",
+            both.join(", ")
+        ));
+    }
+    messages
+}
+
+/// A message naming the `--extend-enable` rules that `disable = ["ALL"]` cancels in
+/// every config of the run.
+///
+/// A rule that one of `configs` lets through did have an effect, so it is left out.
+pub fn cancelled_extend_enable<'a>(
+    flags: &RuleSelectionFlags<'_>,
+    configs: impl IntoIterator<Item = &'a rumdl_config::GlobalConfig>,
+) -> Option<String> {
+    let selections: Vec<_> = configs
+        .into_iter()
+        .map(|config| rule_selection(flags, config))
+        .collect();
+    if selections.is_empty() {
+        return None;
+    }
+    let mut cancelled = known_flag_rules(flags.extend_enable);
+    cancelled.retain(|name| {
+        selections.iter().all(|selection| {
+            selection.disable.iter().any(|name| is_all_keyword(name))
+                && !selection.enable.iter().any(|name| is_all_keyword(name))
+                && !selection.enable.contains(name)
+        })
+    });
+    if cancelled.is_empty() {
+        return None;
+    }
+    let source = if known_flag_rules(flags.disable).iter().any(|name| is_all_keyword(name)) {
+        "--disable all"
+    } else {
+        "global.disable = [\"ALL\"]"
+    };
+    Some(format!(
+        "--extend-enable has no effect with {source}: {}. Use --enable instead",
+        rumdl_config::display_rule_names(&cancelled)
+    ))
+}
+
 fn selected_rules(args: &crate::CheckArgs, config: &rumdl_config::Config) -> Vec<Box<dyn Rule>> {
     let selection = rule_selection(&RuleSelectionFlags::from(&args.shared), &config.global);
-    let all_rules = rumdl_lib::rules::all_rules(config);
-    rumdl_lib::rules::filter_rules(&all_rules, &selection)
+    rumdl_lib::rules::enabled_rules(config, &selection)
 }
 
 fn print_rules(label: &str, rules: &[Box<dyn Rule>]) {
@@ -1100,21 +1172,28 @@ fn unmatched_include_lines(unmatched: &[&str], withheld_source: Option<&str>) ->
     }
 }
 
-/// The exclude patterns a run applies, as written: none under `--no-exclude`,
-/// the `--exclude` list when one is given (it replaces the configured patterns
-/// rather than adding to them), and the configured list otherwise.
+/// Select the base exclusions before applying additions, regardless of flag order.
 fn effective_exclude_patterns(args: &crate::CheckArgs, config: &rumdl_config::Config) -> Vec<String> {
     if args.no_exclude {
-        Vec::new()
-    } else if let Some(cli_exclude) = args.exclude.as_deref() {
-        cli_exclude
-            .split(',')
-            .map(|p| p.trim().to_string())
-            .filter(|p| !p.is_empty())
-            .collect()
-    } else {
-        config.global.exclude.clone()
+        return Vec::new();
     }
+
+    fn patterns(value: &str) -> impl Iterator<Item = String> + '_ {
+        value
+            .split(',')
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+            .map(str::to_owned)
+    }
+
+    let mut exclude = match args.exclude.as_deref() {
+        Some(value) => patterns(value).collect(),
+        None => config.global.exclude.clone(),
+    };
+    if let Some(extra) = args.extend_exclude.as_deref() {
+        exclude.extend(patterns(extra));
+    }
+    exclude
 }
 
 /// Compile exclude patterns, reporting each one that does not compile. Such a
@@ -1241,7 +1320,6 @@ pub fn find_markdown_files(
         .then_some(config.global.include_withheld.as_deref())
         .flatten();
 
-    // Exclude patterns: CLI > Config (but disabled if --no-exclude is set)
     // A negation is reported by `compile_exclude_matchers` and applied nowhere, so
     // the walker, the named-file matchers and the empty-run notice agree on it.
     let raw_exclude_patterns = effective_exclude_patterns(args, config);

@@ -91,6 +91,23 @@ pub fn next_h26x_nalu_index(buffer: &[u8], search_start_index: usize) -> Option<
   Some((index + NALU_SHORT_START_SEQUENCE_SIZE, prefix_size))
 }
 
+/// Finds the first NAL unit of an Annex B frame, which only has zero bytes before its first
+/// start code. Anything else, such as length prefixed NAL units, is not an Annex B frame.
+fn first_h26x_nalu_index(frame: &[u8]) -> Option<(usize, usize)> {
+  let Some((nal_unit_start_index, start_code_size)) = next_h26x_nalu_index(frame, 0) else {
+    warn!("H26X frame does not contain a NAL unit");
+    return None;
+  };
+
+  let start_code_index = nal_unit_start_index - start_code_size;
+  if frame[..start_code_index].iter().any(|&byte| byte != 0) {
+    warn!("H26X frame does not start with an Annex B start code");
+    return None;
+  }
+
+  Some((nal_unit_start_index, start_code_size))
+}
+
 pub fn process_frame_opus(processor: &mut OutboundFrameProcessor, frame: &[u8]) -> bool {
   processor.add_encrypted_bytes(frame);
   true
@@ -115,12 +132,13 @@ pub fn process_frame_h264(processor: &mut OutboundFrameProcessor, frame: &[u8]) 
     return false;
   }
 
-  let mut nalu_index_pair = next_h26x_nalu_index(frame, 0);
-  while let Some((nal_unit_start_index, _start_code_size)) = nalu_index_pair.take() {
-    if nal_unit_start_index >= frame.len() - 1 {
-      break;
-    }
+  let mut nalu_index_pair = first_h26x_nalu_index(frame);
+  if nalu_index_pair.is_none() {
+    return false;
+  }
 
+  while let Some((nal_unit_start_index, _start_code_size)) = nalu_index_pair.take() {
+    // a start code is always followed by at least the one byte NAL unit header
     let nal_type = frame[nal_unit_start_index] & NAL_HEADER_TYPE_MASK;
 
     // copy the start code and then the NAL unit
@@ -134,6 +152,12 @@ pub fn process_frame_h264(processor: &mut OutboundFrameProcessor, frame: &[u8]) 
       Some(next_nalu_index_pair) => next_nalu_index_pair.0 - next_nalu_index_pair.1,
       None => frame.len(),
     };
+
+    // the header byte read above belongs to the next start code
+    if next_nalu_start < nal_unit_start_index + NAL_UNIT_HEADER_SIZE {
+      warn!("Malformed H264 frame: NAL unit header is truncated");
+      return false;
+    }
 
     if nal_type == NAL_TYPE_SLICE || nal_type == NAL_TYPE_IDR {
       // once we've hit a slice or an IDR
@@ -181,10 +205,15 @@ pub fn process_frame_h265(processor: &mut OutboundFrameProcessor, frame: &[u8]) 
     return false;
   }
 
-  let mut nalu_index_pair = next_h26x_nalu_index(frame, 0);
+  let mut nalu_index_pair = first_h26x_nalu_index(frame);
+  if nalu_index_pair.is_none() {
+    return false;
+  }
+
   while let Some((nal_unit_start_index, _start_code_size)) = nalu_index_pair.take() {
     if nal_unit_start_index >= frame.len() - 1 {
-      break;
+      warn!("Malformed H265 frame: NAL unit header is truncated");
+      return false;
     }
 
     let nal_type = (frame[nal_unit_start_index] & NAL_HEADER_TYPE_MASK) >> 1;
@@ -200,6 +229,11 @@ pub fn process_frame_h265(processor: &mut OutboundFrameProcessor, frame: &[u8]) 
       Some(next_nalu_index_pair) => next_nalu_index_pair.0 - next_nalu_index_pair.1,
       None => frame.len(),
     };
+
+    if next_nalu_start < nal_unit_start_index + NAL_UNIT_HEADER_SIZE {
+      warn!("Malformed H265 frame: NAL unit header is truncated");
+      return false;
+    }
 
     if nal_type < NAL_TYPE_VCL_CUTOFF {
       // found a VCL NAL, encrypt the payload only
@@ -235,11 +269,21 @@ pub fn process_frame_vp8(processor: &mut OutboundFrameProcessor, frame: &[u8]) -
   // if this is a delta frame the depacketizer only needs the first byte of the payload
   // header (since that's where the key frame flag is)
 
-  let unencrypted_header_bytes: usize = if frame[0] & 0x01 == 0 {
+  let Some(first_byte) = frame.first() else {
+    warn!("VP8 frame is empty");
+    return false;
+  };
+
+  let unencrypted_header_bytes: usize = if first_byte & 0x01 == 0 {
     KEY_FRAME_UNENCRYPTED_BYTES
   } else {
     DELTA_FRAME_UNENCRYPTED_BYTES
   };
+
+  if frame.len() < unencrypted_header_bytes {
+    warn!("VP8 frame is too small to contain its payload header");
+    return false;
+  }
 
   processor.add_unencrypted_bytes(&frame[..unencrypted_header_bytes]);
   processor.add_encrypted_bytes(&frame[unencrypted_header_bytes..]);

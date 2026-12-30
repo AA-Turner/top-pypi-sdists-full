@@ -47,6 +47,13 @@ from cayu.sessions._closure_records import (
     closure_size_chunks,
     ranked_closure_statement,
 )
+from cayu.sessions._decided_approvals import (
+    POSTGRES_DECIDED_APPROVALS_SQL,
+    POSTGRES_STORED_DECISION_SQL,
+    STORED_DECISION_KEY,
+    DecidedApproval,
+    decided_approvals,
+)
 from cayu.sessions._event_snapshot import EventSnapshotConsumer
 from cayu.sessions._external_content import (
     ExternalContentOwnerKind,
@@ -54,7 +61,7 @@ from cayu.sessions._external_content import (
     closure_row,
     require_content_read,
 )
-from cayu.sessions._unreturned_claims import LateGiveBacks, give_back_unreturned_claims
+from cayu.sessions._workspace_claims import require_no_native_claim
 from cayu.sessions.event_delivery import (
     PersistedEventSideEffectHealth,
     PersistedEventSideEffectPage,
@@ -102,8 +109,10 @@ from cayu.storage import _postgres_tool_grants as tool_grants_ops
 from cayu.storage import _postgres_transcript as transcript_ops
 from cayu.storage import _postgres_transcript_content as transcript_content
 from cayu.storage import _session_summary_rows as summary_rows
+from cayu.storage._accounting_schema import INTERRUPTED_ACCOUNTING_REVISION
 from cayu.storage._artifact_index_schema import ARTIFACT_INDEX_REVISION
 from cayu.storage._context_selection_fence import PostgresContextSelectionFenceMixin
+from cayu.storage._cost_checkpoint_schema import COST_CHECKPOINT_REVISION
 from cayu.storage._creation_fence import PostgresCreationFenceMixin
 from cayu.storage._diagnostic_inspection import alias_keyring_optional
 from cayu.storage._event_chain import EventChainVerification
@@ -116,11 +125,22 @@ from cayu.storage._event_chain_schema import EVENT_CHAIN_REVISION
 from cayu.storage._event_watcher_schema import EVENT_WATCHER_QUERY_REVISION
 from cayu.storage._external_content_schema import EXTERNAL_CONTENT_REVISION
 from cayu.storage._external_wait_postgres import PostgresExternalWaitMixin
+from cayu.storage._failed_session_look_schema import FAILED_SESSION_LOOK_REVISION
+from cayu.storage._failed_session_looks import PostgresFailedSessionLooksMixin
+from cayu.storage._interrupted_session_work import PostgresInterruptedSessionWorkMixin
+from cayu.storage._interrupted_session_work_schema import INTERRUPTED_SESSION_WORK_REVISION
+from cayu.storage._kept_external_run_schema import KEPT_EXTERNAL_RUNS_REVISION
+from cayu.storage._kept_external_run_store import PostgresKeptExternalRunMixin
+from cayu.storage._knowledge_session_index_schema import KNOWLEDGE_SESSION_INDEX_REVISION
 from cayu.storage._receipt_ledger_rows import join_receipt_ledger
 from cayu.storage._session_execution import PostgresSessionExecutionMixin
 from cayu.storage._session_summary_schema import SESSION_SUMMARY_REVISION
 from cayu.storage._trace_event_schema import TRACE_EVENTS_REVISION
 from cayu.storage._usage_projection_schema import HOSTED_SEARCH_BILLING_REVISION
+from cayu.storage._workspace_claims import (
+    WORKSPACE_CLAIMS_REVISION,
+    PostgresWorkspaceClaimsMixin,
+)
 from cayu.storage.budget_postgres import PostgresBudgetLedger as PostgresBudgetLedger
 from cayu.storage.event_watchers_postgres import (
     PostgresEventWatcherStore as PostgresEventWatcherStore,
@@ -136,12 +156,14 @@ from cayu.storage.work_context_postgres import (
 
 if TYPE_CHECKING:
     from cayu.budgets.usage import SessionUsageSummary
+    from cayu.knowledge.records import KnowledgeRevisionRef
     from cayu.knowledge.usage import KnowledgeLookupTotal
     from cayu.runtime._zero_work_interruption import (
         ZeroWorkInterruptionPublication,
         ZeroWorkInterruptionRequest,
     )
     from cayu.sessions._access_rules import SessionReadBounds, _SessionAccessBounds
+    from cayu.sessions._source_ending import SourceEnding
     from cayu.sessions._temporary_continuation import TemporaryServiceAdmission
     from cayu.sessions.exports import SessionExportLimits, SessionExportSnapshot
     from cayu.sessions.tool_usage import ToolCallHeads, ToolUsageTally
@@ -508,6 +530,13 @@ _POSTGRES_SESSION_MIN_REQUIRED_REVISION = max(
     HOSTED_SEARCH_BILLING_REVISION,
     EXTERNAL_CONTENT_REVISION,
     EVENT_WATCHER_QUERY_REVISION,
+    INTERRUPTED_ACCOUNTING_REVISION,
+    KNOWLEDGE_SESSION_INDEX_REVISION,
+    WORKSPACE_CLAIMS_REVISION,
+    FAILED_SESSION_LOOK_REVISION,
+    INTERRUPTED_SESSION_WORK_REVISION,
+    COST_CHECKPOINT_REVISION,
+    KEPT_EXTERNAL_RUNS_REVISION,
 )
 
 _SESSION_LABELS_QUERY = locked_reads.SESSION_LABELS_QUERY
@@ -638,6 +667,10 @@ async def _touch_session_activity(cur: Any, session_id: str, activity_at: dateti
 class PostgresSessionStore(
     PostgresExternalWaitMixin,
     PostgresSessionExecutionMixin,
+    PostgresWorkspaceClaimsMixin,
+    PostgresFailedSessionLooksMixin,
+    PostgresKeptExternalRunMixin,
+    PostgresInterruptedSessionWorkMixin,
     PostgresContextSelectionFenceMixin,
     PostgresCreationFenceMixin,
     postgres_base._PostgresStoreBase,
@@ -719,6 +752,7 @@ class PostgresSessionStore(
     supports_supervision_events: ClassVar[bool] = True
     supports_fork_controller_reads: ClassVar[bool] = True
     supports_controller_fork_limit: ClassVar[bool] = True
+    supports_fork_source_ending: ClassVar[bool] = True
     child_session_notification_version: ClassVar[int | None] = 1
     supports_incremental_terminal_evidence: ClassVar[bool] = True
     supports_terminal_session_evidence: ClassVar[bool] = True
@@ -784,7 +818,6 @@ class PostgresSessionStore(
 
         self._cost_accounting_authority = CostAccountingAuthority()
         self._session_usage_cache = SessionUsageCache()
-        self._late_give_backs = LateGiveBacks()
         self._clock = utc_clock(clock)
         if public_authority_alias_codec is not None and not isinstance(
             public_authority_alias_codec,
@@ -1103,12 +1136,11 @@ class PostgresSessionStore(
     async def _checked_write_connection(self) -> AsyncIterator[Any]:
         """A connection for one single-statement write, checked as `_ensure_ready` checks.
 
-        On an autocommit connection, the write's first statement is pipelined
-        after a check that fails on the server when the alias configuration is
-        stale, in the same implicit transaction (see `ServerCheckedConnection`):
-        one round trip instead of BEGIN, the write and COMMIT. Each later
-        statement is its own transaction, so only the first may write. A
-        read-only store keeps its transactional guard.
+        On an autocommit connection, ``BEGIN ISOLATION LEVEL READ COMMITTED``,
+        the optional server-side alias check, the write's first statement, and
+        ``COMMIT`` are pipelined in one round trip (see `ServerCheckedConnection`).
+        Each later statement is its own transaction, so only the first may write.
+        A read-only store keeps its transactional guard.
         """
 
         if self._read_only:
@@ -1121,7 +1153,7 @@ class PostgresSessionStore(
         )
         async with self._autocommit_connection() as conn:
             if check is None:
-                yield conn
+                yield alias_checks.ServerCheckedConnection(conn)
                 return
             query, parameters = check
             yield alias_checks.ServerCheckedConnection(
@@ -1663,6 +1695,7 @@ class PostgresSessionStore(
         checkpoint_authority_decoder: ForkCheckpointAuthorityDecoder | None = None,
         operation_initializer: SessionOperationInitializer | None = None,
         max_controller_forks: int | None = None,
+        source_ending: SourceEnding | None = None,
     ) -> ProfiledSessionForkResult:
         relationship, copied_events = _copy_profiled_fork_authority(
             fork=fork,
@@ -1683,6 +1716,7 @@ class PostgresSessionStore(
             checkpoint_authority_decoder=checkpoint_authority_decoder,
             operation_initializer=operation_initializer,
             max_controller_forks=max_controller_forks,
+            source_ending=source_ending,
         )
         return ProfiledSessionForkResult(session=created, events=tuple(copied_events))
 
@@ -1702,6 +1736,7 @@ class PostgresSessionStore(
         checkpoint_authority_decoder: ForkCheckpointAuthorityDecoder | None = None,
         operation_initializer: SessionOperationInitializer | None = None,
         max_controller_forks: int | None = None,
+        source_ending: SourceEnding | None = None,
     ) -> Session:
         return await creation_ops.create_fork(
             self._connection,
@@ -1718,6 +1753,7 @@ class PostgresSessionStore(
             checkpoint_authority_decoder=checkpoint_authority_decoder,
             operation_initializer=operation_initializer,
             max_controller_forks=max_controller_forks,
+            source_ending=source_ending,
             ensure_ready=self._ensure_ready,
             store_now=self._session_store_now,
             lock_closure_lineage=self._lock_closure_lineage,
@@ -1736,6 +1772,7 @@ class PostgresSessionStore(
             supports_model_failover=self._supports_model_failover_stage_protocol,
             unique_violation=UniqueViolation,
             checkpoint_values=_checkpoint_row_values,
+            upsert_checkpoint=self._upsert_checkpoint,
         )
 
     async def load(self, session_id: str) -> Session | None:
@@ -2618,6 +2655,7 @@ class PostgresSessionStore(
             (ids,),
         )
         unsettled_budgets = {row[0] for row in await cur.fetchall()}
+        claims = await self._workspace_claims_of(cur, ids)
 
         def check(session: Session) -> None:
             session_id = session.id
@@ -2669,6 +2707,10 @@ class PostgresSessionStore(
                 raise ValueError(
                     f"Cannot delete a session while {terminal_publication_block}: {session_id}"
                 )
+            from cayu.runtime._shared_allocation_records import require_no_release
+
+            require_no_release(session_id, checkpoint, now=deletion_now)
+            require_no_native_claim(session_id, claims.get(session_id, ()))
             active_operation_id = _active_unexpired_session_operation_id(
                 checkpoint,
                 now=deletion_now,
@@ -3387,6 +3429,7 @@ class PostgresSessionStore(
                         admission_source.status,
                         to_status,
                         await self._load_checkpoint(cur, session_id),
+                        session_id=session_id,
                     )
                 updated_at = await self._session_store_now(cur)
                 params: list[object] = [
@@ -3535,9 +3578,13 @@ class PostgresSessionStore(
                             await self._load_checkpoint(cur, session_id),
                             f"Session status transition not allowed: {loaded.status} -> {to_status}",
                         )
+                    await self._require_ended_run_let_go(cur, loaded, updated_at)
                     if loaded.status in OWED_OUTCOME_STATUSES:
                         require_ending_may_change(
-                            loaded.status, to_status, await self._load_checkpoint(cur, session_id)
+                            loaded.status,
+                            to_status,
+                            await self._load_checkpoint(cur, session_id),
+                            session_id=session_id,
                         )
                     if to_status is SessionStatus.RUNNING:
                         await self._require_external_wait_admission(cur, loaded)
@@ -4279,6 +4326,7 @@ class PostgresSessionStore(
         from_statuses: set[SessionStatus],
         to_status: SessionStatus,
         only_if_no_queued_messages: bool = False,
+        abort_if_queued_messages: bool = False,
         model_completion_stage_settlement: ModelCompletionStageSettlementRequest | None = None,
         checkpoint_mutation: dict[str, Any] | None = None,
         terminal_event: Event | None = None,
@@ -4318,6 +4366,10 @@ class PostgresSessionStore(
         allowed_statuses = set(transition.from_statuses)
         target_status = transition.to_status
         conditional = transition.only_if_no_queued_messages
+        if type(abort_if_queued_messages) is not bool:
+            raise TypeError("abort_if_queued_messages must be a bool.")
+        if abort_if_queued_messages and not conditional:
+            raise ValueError("abort_if_queued_messages requires only_if_no_queued_messages=True.")
         settlement_request = transition.model_completion_stage_settlement
         checkpoint_mutation_request = transition.checkpoint_mutation
         copied_terminal_event = transition.terminal_event
@@ -4513,6 +4565,10 @@ class PostgresSessionStore(
                             (session_id,),
                         )
                         queued = await cur.fetchone() is not None
+                    if queued and abort_if_queued_messages:
+                        raise SessionQueuedMessagesPending(
+                            f"Session {session_id!r} has queued messages pending."
+                        )
                     from cayu.runtime._session_steering import (
                         interaction_completion_steering_key,
                         prepare_interaction_completion_steering_record,
@@ -5038,6 +5094,7 @@ class PostgresSessionStore(
                     ):
                         await conn.commit()
                         return None
+                    await self._require_ended_run_let_go(cur, loaded, now)
                     inactive_before = (
                         None
                         if inactive_for_seconds is None
@@ -5111,6 +5168,7 @@ class PostgresSessionStore(
                             await self._load_checkpoint(cur, session_id),
                             f"Session status cannot be fenced: {loaded.status}",
                         )
+                    await self._require_ended_run_let_go(cur, loaded, updated_at)
                     for owner in await self._closure_lineage_owners(cur, (session_id,)):
                         _check_closure_lineage_owner(owner, (session_id,))
                     current_checkpoint = await self._load_checkpoint(cur, session_id)
@@ -5664,18 +5722,22 @@ class PostgresSessionStore(
         lease_seconds: float = 300.0,
         claim_id: str | None = None,
     ) -> PersistedEventSideEffectClaim | None:
-        return await event_publication_ops.append_events(
-            self._checked_connection,
-            session_id,
-            [event],
-            ensure_ready=self._ensure_aliases_reconciled,
-            lock_session_then_read=self._load_for_update_then_read,
-            append_events=self._append_events_with_cursor,
-            first_existing_event_id=self._first_existing_event_id,
-            unique_violation=UniqueViolation,
-            claim_lease_seconds=lease_seconds,
-            claim_id=claim_id,
-        )
+        async with self._give_backs.claims(
+            partial(self._give_back_unreturned_claim, appended=True)
+        ) as leased:
+            return await event_publication_ops.append_events(
+                self._checked_connection,
+                session_id,
+                [event],
+                ensure_ready=self._ensure_aliases_reconciled,
+                lock_session_then_read=self._load_for_update_then_read,
+                append_events=self._append_events_with_cursor,
+                first_existing_event_id=self._first_existing_event_id,
+                unique_violation=UniqueViolation,
+                claim_lease_seconds=lease_seconds,
+                claim_id=claim_id,
+                leased=leased,
+            )
 
     async def append_tool_effect_conflict(self, request: object) -> Event:
         return await event_publication_ops.append_tool_effect_conflict(
@@ -5747,23 +5809,22 @@ class PostgresSessionStore(
             unique_violation=UniqueViolation,
         )
 
-    async def _give_back_unreturned_claim(self, claim: PersistedEventSideEffectClaim) -> None:
-        give_back = partial(
-            event_delivery_ops.give_back_unreturned_claim, self._ready_connection, claim
+    async def _give_back_unreturned_claim(
+        self, claim: PersistedEventSideEffectClaim, *, appended: bool = False
+    ) -> None:
+        await self._give_backs.give_back(
+            partial(
+                event_delivery_ops.give_back_unreturned_claim,
+                self._ready_connection,
+                claim,
+                appended=appended,
+            )
         )
-        if not await give_back(wait=False):
-            # The claim's own transaction still holds the row, and only the server knows
-            # for how long. The caller has given up, so it must not wait for that.
-            self._late_give_backs.start(partial(give_back, wait=True))
-
-    async def close(self) -> None:
-        await self._late_give_backs.close()
-        await super().close()
 
     async def claim_first_persisted_event_side_effect(
         self, expected: PersistedEventSideEffectDelivery
     ) -> PersistedEventSideEffectClaim | None:
-        async with give_back_unreturned_claims(self._give_back_unreturned_claim) as leased:
+        async with self._give_backs.claims(self._give_back_unreturned_claim) as leased:
             return await event_delivery_ops.claim_first_persisted_event_side_effect(
                 self._ready_connection,
                 expected,
@@ -5778,7 +5839,7 @@ class PostgresSessionStore(
         event_id: str | None = None,
         lease_seconds: float = 300.0,
     ) -> PersistedEventSideEffectClaim | None:
-        async with give_back_unreturned_claims(self._give_back_unreturned_claim) as leased:
+        async with self._give_backs.claims(self._give_back_unreturned_claim) as leased:
             return await event_delivery_ops.claim_persisted_event_side_effect(
                 self._ready_connection,
                 session_id=session_id,
@@ -6999,6 +7060,7 @@ class PostgresSessionStore(
             without_reservation_for=without_reservation_for,
             reserved_for=reserved_for,
             reported_charges=reported_charges,
+            persist_checkpoints=not (self._read_only or self._alias_keyring_optional),
         )
 
     async def fold_event_snapshot(
@@ -7026,6 +7088,26 @@ class PostgresSessionStore(
         self,
     ) -> dict[tuple[str, str], KnowledgeLookupTotal]:
         return await session_queries.stored_knowledge_lookup_totals(self._ready_connection)
+
+    async def knowledge_reader_sessions(
+        self,
+        entry_id: str,
+        *,
+        store_id: str | None = None,
+        merged_from: Collection[Collection[KnowledgeRevisionRef]] = (),
+        written_by: Collection[str] = (),
+        limit: int,
+        after: str | None = None,
+    ) -> list[str]:
+        return await session_queries.knowledge_reader_sessions(
+            self._ready_connection,
+            entry_id,
+            store_id=store_id,
+            merged_from=merged_from,
+            written_by=written_by,
+            limit=limit,
+            after=after,
+        )
 
     async def tool_usage_totals(
         self, *, from_events: bool = False
@@ -7464,6 +7546,11 @@ class PostgresSessionStore(
             self._ready_connection, query, checkpoint_marker="invocation_terminal_decision"
         )
 
+    async def list_decided_approvals(self) -> list[DecidedApproval]:
+        async with self._ready_connection() as conn, conn.cursor() as cur:
+            await cur.execute(POSTGRES_DECIDED_APPROVALS_SQL)
+            return decided_approvals(await cur.fetchall())
+
     async def list_queued_dispatch_terminal_receipts(
         self,
         query: QueuedDispatchTerminalReceiptQuery | None = None,
@@ -7704,7 +7791,11 @@ class PostgresSessionStore(
             "cayu_sessions.metadata -> 'cayu:execution_deadline' AS execution_deadline, "
             "cayu_sessions.metadata ->> 'cayu:execution_deadline_origin' "
             "AS execution_deadline_origin, "
-            "cayu_sessions.metadata -> 'cayu:task_event_deadline' AS task_event_deadline"
+            "cayu_sessions.metadata -> 'cayu:task_event_deadline' AS task_event_deadline, "
+            "cayu_sessions.metadata -> 'cayu:execution_profile' AS execution_profile, "
+            "cayu_sessions.metadata -> 'cayu:tool_capability_ceiling' AS tool_capability_ceiling, "
+            "cayu_sessions.metadata -> 'cayu:fork_simulated_tools' AS fork_simulated_tools, "
+            "cayu_sessions.metadata -> 'cayu:fork_overlay' AS fork_overlay"
         )
         candidate_select_sql = cast(
             "LiteralString",
@@ -7719,7 +7810,7 @@ class PostgresSessionStore(
         )
         # A root the checkpoint lacks is null here. Never strip nulls: that would drop
         # them from a call's arguments too, which are compared with its event's.
-        selected_candidate_sql = """
+        selected_candidate_sql = f"""
             SELECT
                 cayu_checkpoints.session_id AS id,
                 jsonb_build_object(
@@ -7732,7 +7823,9 @@ class PostgresSessionStore(
                     'foreground_child_wait',
                     cayu_checkpoints.state -> 'foreground_child_wait',
                     'pending_wake',
-                    cayu_checkpoints.state -> 'pending_wake'
+                    cayu_checkpoints.state -> 'pending_wake',
+                    '{STORED_DECISION_KEY}',
+                    {POSTGRES_STORED_DECISION_SQL}
                 ) AS pending_state
             FROM cayu_checkpoints
             WHERE cayu_checkpoints.session_id = ANY(%s)
@@ -9147,6 +9240,10 @@ _TERMINAL_EVENT_TYPES = [
     str(EventType.SESSION_FAILED),
     str(EventType.SESSION_INTERRUPTED),
 ]
+
+
+_NATIVE_LOAD_CHECKPOINT = PostgresSessionStore.load_checkpoint
+_NATIVE_LOAD_CHECKPOINTS = PostgresSessionStore.load_checkpoints
 
 
 # Re-exported so callers can construct a pool explicitly when desired.

@@ -2,20 +2,21 @@
 answered head's change against the judged one's, byte for byte, by git's own merge, by the spec's text,
 or with only main's changes and moved pins between them. What git can't read covers nothing"""
 
+import functools
 import json
-import os
 import subprocess
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
+from shipmill.domain.errors import ShipmillError
 from shipmill.domain.gate import patch
-from shipmill.domain.gate.decision_log import LOGS
 from shipmill.domain.gate.merge_verdict import GateError
-from shipmill.domain.gate.renumbering import Read, log_change, moved_ids
+from shipmill.domain.gate.renumbering import log_change
 from shipmill.domain.gate.same_spec import TEMPLATE, SpecComparison, SpecTexts, compared
 from shipmill.domain.grammar import SPEC_NAME
 from shipmill.domain.items.triage_text import spec_status_of
+from shipmill.host.decision_file import committed
 from shipmill.host.merge_base import git, quiet
 
 LINE_DIFF = ("diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--unified=0")
@@ -38,7 +39,20 @@ def own_change(checkout: str, base_ref: str, sha: str, leaving: tuple[str, ...] 
     return git(checkout, "diff", "--no-color", "--no-ext-diff", merge_base, sha, *paths)
 
 
-def file_in(checkout: str) -> Read:
+def log_in(checkout: str) -> Callable[[str], Mapping[str, str]]:
+    """A reader of the decisions log at a commit of the checkout, each commit read once"""
+
+    @functools.cache
+    def read(commit: str) -> Mapping[str, str]:
+        try:
+            return committed(Path(checkout), commit)
+        except ShipmillError as error:
+            raise GateError(str(error)) from error
+
+    return read
+
+
+def file_in(checkout: str) -> Callable[[str, str], str | None]:
     """A reader of a file's text at a commit of the checkout, None when the commit hasn't it"""
 
     def read(commit: str, path: str) -> str | None:
@@ -63,9 +77,7 @@ def spec_comparison(checkout: str, base_ref: str, spec: str, answered: str, head
     head_base = git(checkout, "merge-base", base_ref, head).strip()
     texts = SpecTexts(read(answered_base, spec) or "", then, read(head_base, spec) or "", now)
     template = read(base_ref, (PurePosixPath(spec).parent / "TEMPLATE.md").as_posix()) or TEMPLATE
-    return compared(
-        int(name.group().split("-")[0]), texts, template, moved_ids(read, answered_base, answered, head_base, head)
-    )
+    return compared(int(name.group().split("-")[0]), texts, template)
 
 
 def same_approval(checkout: str, base_ref: str, spec: str, answered: str, head: str) -> bool:
@@ -81,83 +93,48 @@ def same_change(checkout: str, base_ref: str, answered: str, head: str, specs: t
     """Whether the answered head's own change is the judged head's, each against its own merge-base:
     a spec PR's spec files by same-approval (D-81), the decisions log by entry, every other file's
     patch byte for byte, or, when main changed one of those files since, the judged head being what
-    git itself makes of the answered head on its new base (own_merge, #2074). A D-n the PR claims
-    (a heading its change to the log adds) renumbered by a
-    rebase (D-49) is format, matched by its title as same-approval matches it: the one id mapping
-    old to new is applied to the answered side's log and other files, so an entry that differs
-    only in its id, and the lines citing it, read the same, while a changed entry, a second new
-    one, or a line citing another decision differs; when main changed a file citing it too, git's
-    merge reads the same once the lines the PR added citing it are renumbered (#2389). A head the
-    checkout can't read isn't"""
+    git itself makes of the answered head on its new base (own_merge, #2074). A D-n
+    renumbered since is a change like any other (spec 177 section 5). A head the checkout can't
+    read isn't"""
     if not has_commit(checkout, answered) or not has_commit(checkout, head):
         return False
     if not all(same_approval(checkout, base_ref, spec, answered, head) for spec in specs):
         return False
-    read = file_in(checkout)
+    read = log_in(checkout)
     answered_base = git(checkout, "merge-base", base_ref, answered).strip()
     head_base = git(checkout, "merge-base", base_ref, head).strip()
-    moved = moved_ids(read, answered_base, answered, head_base, head)
-    for log in LOGS:
-        if log_change(read, answered_base, answered, log, moved) != log_change(read, head_base, head, log, {}):
-            return False
-    leaving = (*specs, *LOGS)
-    if patch.same_patches(
-        own_change(checkout, base_ref, answered, leaving), own_change(checkout, base_ref, head, leaving), moved
-    ):
+    if log_change(read, answered_base, answered) != log_change(read, head_base, head):
+        return False
+    logged = dict.fromkeys(path for sha in (answered_base, answered, head_base, head) for path in read(sha))
+    leaving = (*specs, *logged)
+    if own_change(checkout, base_ref, answered, leaving) == own_change(checkout, base_ref, head, leaving):
         return True
-    return own_merge(checkout, head_base, answered, head, leaving, moved)
+    return own_merge(checkout, head_base, answered, head, leaving)
 
 
-def own_merge(
-    checkout: str,
-    head_base: str,
-    answered: str,
-    head: str,
-    leaving: tuple[str, ...],
-    moved: Mapping[int, int] | None = None,
-) -> bool:
+def own_merge(checkout: str, head_base: str, answered: str, head: str, leaving: tuple[str, ...]) -> bool:
     """Whether the judged head is what git itself makes of the answered head on the judged head's
     base (#2074): `git merge-tree --write-tree` merges the answered head into head_base, the judged
     head's merge-base with the base, without a conflict, and the tree it writes has every file as
     the judged head has it, the files named aside, which same_change reads its own way. So a
     rebase or a merge of the base that git did on its own keeps the same own change, whatever
     main changed in the pull request's files since, and a line, a file, or a place in a file that
-    differs from git's merge doesn't. With moved, the D-n ids the rebase moved (D-49), two
-    things more read the same (#2389), since main took the id the PR claimed: a conflict only in
-    the files named, the decisions log both appended an entry to, and a file that differs from
-    git's merge only where a line the answered head's own change put there cites a moved id,
-    written there as the id it moved to (only_renumbered). Any other
-    conflict, which someone resolved (S-055-20's case), a git that can't write the tree (before
-    2.38), or any other failure reads as a difference. The names are read as bytes, as git wrote
+    differs from git's merge doesn't. A conflict, which
+    someone resolved (S-055-20's case), a git that can't write the tree (before 2.38), or any
+    other failure reads as a difference. The names are read as bytes, as git wrote
     them: quiet() strips white space, and a file named as one of the files named after a space
     would pass for it"""
-    moved = moved or {}
     aside = {path.encode() for path in leaving}
     cmd = ["git", "-C", checkout, "merge-tree", "--write-tree", "--name-only", "--no-messages", "-z"]
     merging = subprocess.run([*cmd, head_base, answered], capture_output=True)
-    tree, *conflicted = merging.stdout.split(b"\0")
-    # a conflict only in the files same_change reads its own way, over a claim main took
-    spared = merging.returncode == 1 and bool(moved) and all(path in aside for path in conflicted if path)
-    if not tree or not (merging.returncode == 0 or spared):
+    tree = merging.stdout.split(b"\0")[0]
+    if not tree or merging.returncode != 0:
         return False
     cmd = ["git", "-C", checkout, "diff", "--no-renames", "--name-only", "-z", tree.decode(), head]
     differing = subprocess.run(cmd, capture_output=True)
     if differing.returncode != 0:
         return False
-    left = [path for path in differing.stdout.split(b"\0") if path and path not in aside]
-    if not left:
-        return True
-    if not moved:
-        return False
-
-    def between(old: str, new: str, path: bytes, lines_only: bool) -> list[patch.Hunk] | None:
-        found = _lines(checkout, old, new, os.fsdecode(path))
-        return None if found is None else patch.hunks(found, lines_only)
-
-    merged = tree.decode()
-    return all(
-        patch.only_renumbered(between(merged, head, p, True), between(head_base, merged, p, False), moved) for p in left
-    )
+    return all(path in aside for path in differing.stdout.split(b"\0") if path)
 
 
 def _lines(checkout: str, old: str, new: str, *paths: str) -> bytes | None:

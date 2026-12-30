@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+# Python internals
 import datetime
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, TypeVar, cast
+from typing import TYPE_CHECKING, Any, Self, TypeVar, cast
 from uuid import UUID
 
-from attrs import define as _attrs_define
-from attrs import field as _attrs_field
+# Other libraries
+from attrs import define as _attrs_define, field as _attrs_field
 
 from ..models.run_exit_reason import RunExitReason
 from ..models.run_status import RunStatus
@@ -37,7 +38,8 @@ class JobRunResponse:
         logs_url (None | str): A link to the logs of the run
         number (int): Number of the run within its job, counting up from 1; numbers repeat across jobs.
         profile (str): The name of the profile that was used for the run
-        started_at (datetime.datetime | None): When the run started; `null` until it has.
+        started_at (datetime.datetime | None): When the run started; `null` until it has. While an external run is
+            running, when its external runner reported the start.
         status (RunStatus | str): The status of the run
         trigger (str): The trigger the run fired with, e.g. `schedule:0 8 * * *`, `manual:jobs.my_job`,
             `job.success:jobs.upstream`.
@@ -269,11 +271,9 @@ class JobRunResponse:
         return field_dict
 
     @classmethod
-    def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+    def from_dict(cls, src_dict: Mapping[str, Any]) -> Self:
         from ..models.external_run_details import ExternalRunDetails  # noqa: PLC0415
-        from ..models.pipeline_run_summary_response import (
-            PipelineRunSummaryResponse,  # noqa: PLC0415
-        )
+        from ..models.pipeline_run_summary_response import PipelineRunSummaryResponse  # noqa: PLC0415
 
         d = dict(src_dict)
         configuration_id = UUID(d.pop("configuration_id"))

@@ -10,13 +10,13 @@ from typing import Any, TextIO
 from bitfab.exit_status import exit_status
 from bitfab.function_signature import describe_registered_function, register_functions
 from bitfab.replay_cli import _load_registry
-from bitfab.replay_registry import ReplayRegistration, ReplayRegistry
+from bitfab.replay_registry import ReplayRegistration, ScenarioRegistry
 
-RegistryLoader = Callable[[str], ReplayRegistry]
+RegistryLoader = Callable[[str], ScenarioRegistry]
 
 USAGE = "Usage: bitfab-register --registry <path> [key...]"
 DESCRIPTION = (
-    "Send the parameters of each function in a replay registry to Bitfab, so "
+    "Send the parameters of each function in a scenario registry to Bitfab, so "
     "inputs can be written for scenarios before the function has ever been "
     "traced. Reads each function's signature, type annotations, and "
     "docstring. Never calls a traced function. Exits 1 only when nothing "
@@ -31,7 +31,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--registry",
         required=True,
-        help="The replay registry module, the same file bitfab-run-scenarios loads.",
+        help="The scenario registry module, the same file bitfab-run-scenarios loads.",
     )
     parser.add_argument(
         "keys",
@@ -46,7 +46,7 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _selected(
-    registry: ReplayRegistry, keys: Sequence[str]
+    registry: ScenarioRegistry, keys: Sequence[str]
 ) -> list[tuple[str, ReplayRegistration]]:
     if not keys:
         return [(name, registry.get(name)) for name in registry.names]

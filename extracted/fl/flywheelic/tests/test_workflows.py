@@ -58,6 +58,7 @@ RUNNER_SELECTION_FILES = (
     WORKFLOWS_DIR / "build-and-register.yml",
     WORKFLOWS_DIR / "populate-story-acus.yml",
     WORKFLOWS_DIR / "post-exec-notes-gate.yml",
+    WORKFLOWS_DIR / "test-folder-pr-check.yml",
     WORKFLOWS_DIR / "story-lint.yml",
     WORKFLOWS_DIR / "retro-draft.yml",
     WRAPPER_TEMPLATE_ROOT / "flywheel-version-guard.yml",
@@ -117,6 +118,8 @@ REUSABLES_WITH_PYPI_INSTALL = (
     ("populate-story-acus.yml", "populate-acus"),
     ("build-and-register.yml", "build-and-register"),
     ("post-exec-notes-gate.yml", "post-exec-gate"),
+    ("test-folder-pr-check.yml", "test-folder-pr-check"),
+    ("test-story-evidence-gate.yml", "test-story-evidence-gate"),
     ("classify-docs-only.yml", "classify-docs-only"),
     ("story-lint.yml", "story-lint"),
     ("jira-close-on-merge.yml", "close"),
@@ -222,7 +225,13 @@ def test_reusable_workflows_pin_flywheelic_install_by_default() -> None:
     for workflow_name, job_name in REUSABLES_WITH_PYPI_INSTALL:
         workflow = _load_workflow(workflow_name)
         inputs = workflow[True]["workflow_call"]["inputs"]
-        run = _install_step(workflow, job_name)["run"]
+        step = _install_step(workflow, job_name)
+        run = step["run"]
+        for name in ("install_from_local", "flywheel_version"):
+            env_name = name.upper()
+            expression = f"${{{{ inputs.{name} }}}}"
+            if _step_env(step).get(env_name) == expression:
+                run = run.replace(f"${env_name}", expression)
         assert inputs["flywheel_version"]["default"] == ""
         assert 'if [ "${{ inputs.install_from_local }}" = "true" ]' in run
         assert "Framework-internal use" in run
@@ -1605,6 +1614,13 @@ class TestClaudeReviewRefuteJob:
     def _jobs(self) -> list[dict[str, Any]]:
         return [cast(dict[str, Any], self._wf(p)["jobs"]) for p in self.COPIES]
 
+    @staticmethod
+    def _review_step(jobs: dict[str, Any], key: str) -> dict[str, Any]:
+        return cast(
+            dict[str, Any],
+            next(s for s in jobs["review"]["steps"] if key in (s.get("id"), s.get("name"))),
+        )
+
     def test_flywheel_copy_matches_the_consumer_template(self) -> None:
         texts = {p.read_text(encoding="utf-8") for p in self.COPIES}
         assert len(texts) == 1
@@ -1618,7 +1634,7 @@ class TestClaudeReviewRefuteJob:
             assert refute["if"].startswith(shared_guard + " && ")
             # issues: write creates the labels and removes `refute` from the PR.
             assert refute["permissions"] == {**review["permissions"], "issues": "write"}
-            review_action = review["steps"][2]["with"]
+            review_action = self._review_step(jobs, "review")["with"]
             refute_action = next(s for s in refute["steps"] if s.get("id") == "refute")["with"]
             assert refute_action["allowed_bots"] == review_action["allowed_bots"]
             review_args = shlex.split(review_action["claude_args"])
@@ -1635,13 +1651,13 @@ class TestClaudeReviewRefuteJob:
         for jobs in self._jobs():
             steps = jobs["refute"]["steps"]
             at = next(i for i, s in enumerate(steps) if s.get("id") == "shape")
-            assert (
-                steps[:at] == [steps[0]]
-                and steps[0]["name"] == "Ensure the workflow's labels exist"
-            )
+            assert steps[0]["name"] == "Ensure the workflow's labels exist"
+            assert steps[at] == self._review_step(jobs, "shape")
+            assert steps[1 : at + 1] == jobs["review"]["steps"][1 : at + 1]
             script = steps[at]["with"]["script"]
             assert "f.filename.endsWith('.md')" in script
             assert r"/\b[A-Z][A-Z0-9]+-[0-9]+\b/" in script
+            assert "const filing = markdownOnly && !keyed;" in script
             # The label-event steps run on any PR the label lands on, so it is always cleared.
             label_steps = {"threads", "Clear the refute label"}
             for step in steps[at + 1 :]:
@@ -1658,12 +1674,19 @@ class TestClaudeReviewRefuteJob:
             action = next(s for s in jobs["refute"]["steps"] if s.get("id") == "refute")
             prompt = action["with"]["prompt"]
             assert prompt.startswith("/flywheel-pr-review refute\n")
-            review_prompt = jobs["review"]["steps"][2]["with"]["prompt"]
-            context_lines = review_prompt.split("\n", 1)[1]
+            review_prompt = self._review_step(jobs, "review")["with"]["prompt"]
+            review_only = ("Review stage:", "Review categories:", "PR opened by:", "PR comments:")
+            context_lines = "\n".join(
+                line for line in review_prompt.split("\n")[1:] if not line.startswith(review_only)
+            )
+            assert "Review stage: ${{ steps.shape.outputs.stage }}" in review_prompt
+            assert "Review categories: ${{ steps.shape.outputs.categories }}" in review_prompt
             assert prompt.split("\n", 1)[1].startswith(context_lines)
             assert prompt.split("\n", 1)[1].removeprefix(context_lines).splitlines() == [
                 "Round: ${{ steps.cap.outputs.next }} of ${{ env.REFUTATION_ROUND_CAP }}",
                 "Open threads: ${{ steps.threads.outputs.file || 'none' }}",
+                "Refutation stage: ${{ steps.shape.outputs.stage }}",
+                "Refutation categories: ${{ steps.cap.outputs.categories }}",
             ]
 
     def test_refute_grants_no_execution_tool(self) -> None:
@@ -1693,7 +1716,7 @@ class TestClaudeReviewRefuteJob:
             )
             assert ".replace(refutationBlock, '')" in script
             assert "flywheel-review cost_usd" not in script
-            review_script = jobs["review"]["steps"][3]["with"]["script"]
+            review_script = self._review_step(jobs, "Post the review line")["with"]["script"]
             assert "<!-- flywheel-refutation[" in review_script
             assert "startsWith('refutation')" in review_script
 
@@ -1717,13 +1740,13 @@ class TestClaudeReviewRefuteJob:
 
     def _post_steps(self, jobs: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
         return [
-            ("review", jobs["review"]["steps"][3]),
+            ("review", self._review_step(jobs, "Post the review line")),
             ("refute", self._refutation_post(jobs)),
         ]
 
     def test_sticky_review_line_names_the_skip_when_the_action_did_not_run(self) -> None:
         for jobs in self._jobs():
-            post = jobs["review"]["steps"][3]
+            post = self._review_step(jobs, "Post the review line")
             assert post["name"] == "Post the review line"
             script = post["with"]["script"]
             skip = f"Reviewed ${{sha}}: review {self.SKIP_SUBSTRING}."

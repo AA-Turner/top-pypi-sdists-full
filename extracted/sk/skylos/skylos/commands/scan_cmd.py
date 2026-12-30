@@ -10,6 +10,7 @@ from skylos.core.cli_shared import quiet_analyzer_logs
 from skylos.core.diff_scope import DiffBaseUnavailable
 from skylos.core.safe_cache_io import write_text_no_symlink
 from skylos.constants import RIPGREP_INSTALL_URL
+from skylos.reporting.issue_summary import unresolved_path_status
 from skylos.typecheck.cli import scan_type_check_exit
 from skylos.ui.dead_code_evidence import dead_code_uncertainty_summary
 
@@ -100,12 +101,15 @@ def _ai_review_closing_line(result: dict) -> str | None:
 
 
 def _rewritable_dead_code(items, project_root):
-    from skylos.remediation.safety import python_rewrite_blocker
+    from skylos.remediation.safety import python_rewrite_blocker, review_only_blocker
 
     rewritable = []
     blocked = []
     blockers = {}
     for item in items or []:
+        if reason := review_only_blocker(item):
+            blocked.append((item, reason))
+            continue
         file_key = str(item.get("file") or "")
         if file_key not in blockers:
             blockers[file_key] = python_rewrite_blocker(
@@ -150,7 +154,9 @@ def _ci_workflow_exists(project_root) -> bool:
     return (project_root / ".github" / "workflows" / "skylos.yml").exists()
 
 
-def _print_local_next_steps(console, project_root, *, first_fix=None) -> None:
+def _print_local_next_steps(
+    console, project_root, *, first_fix=None, config_tip=None
+) -> None:
     from skylos.cloud.cloud_receipt import local_next_steps
 
     steps = local_next_steps(ci_configured=_ci_workflow_exists(project_root))
@@ -159,6 +165,12 @@ def _print_local_next_steps(console, project_root, *, first_fix=None) -> None:
     console.print()
     if first_fix:
         console.print(f"[bold]{label:<5}[/bold] {escape(first_fix)}", soft_wrap=True)
+        label = ""
+    if config_tip:
+        console.print(
+            f"[bold]{label:<5}[/bold] [dim]{escape(config_tip)}[/dim]",
+            soft_wrap=True,
+        )
         label = ""
     for command, purpose in steps:
         console.print(
@@ -1013,6 +1025,17 @@ def _run_scan_command(
         )
         if receipt_error:
             parser.error(receipt_error)
+    regression_replay = None
+    if getattr(args, "regression_replay", None):
+        if not args.upload:
+            parser.error("--regression-replay is sent with an upload; add --upload")
+        from skylos.api._pr_eval_receipts import load_regression_replay_for_upload
+
+        regression_replay, replay_error = load_regression_replay_for_upload(
+            args.regression_replay
+        )
+        if replay_error:
+            parser.error(replay_error)
     gitlab_output = getattr(args, "format", "rich") == "gitlab"
     if getattr(args, "baseline_ref", None) is not None:
         args.baseline = True
@@ -1458,13 +1481,14 @@ def _run_scan_command(
             from skylos.core.file_discovery import find_git_root
 
             diff_root = find_git_root(project_root) or project_root
-            for category in _DIFF_FINDING_CATEGORIES:
+            for category in (*_DIFF_FINDING_CATEGORIES, "suppressed"):
                 items = result.get(category, [])
                 if items:
                     result[category] = [
                         item
                         for item in items
-                        if _precommit_finding_targets_report_file(
+                        if (category == "suppressed" and not unresolved_path_status(item))
+                        or _precommit_finding_targets_report_file(
                             item, project_root, changed_files
                         )
                         or (
@@ -1527,12 +1551,17 @@ def _run_scan_command(
             config_new = _config_findings_new_since_base(
                 result, diff_root, base_ref, changed_ranges, console, machine_output
             )
-            for category in _DIFF_FINDING_CATEGORIES:
+            for category in (*_DIFF_FINDING_CATEGORIES, "suppressed"):
                 items = result.get(category, [])
                 if items:
                     try:
+                        scoped = items
+                        if category == "suppressed":
+                            scoped = [row for row in items if unresolved_path_status(row)]
+                            if not scoped:
+                                continue
                         diff_findings = filter_findings_to_diff(
-                            items, changed_ranges, project_root=diff_root,
+                            scoped, changed_ranges, project_root=diff_root,
                             postgres_base_ref=base_ref if category == "danger" else None,
                             include_working_tree=True,
                         )
@@ -1546,7 +1575,8 @@ def _run_scan_command(
                     result[category] = [
                         item
                         for item in items
-                        if id(item) in diff_finding_ids
+                        if (category == "suppressed" and not unresolved_path_status(item))
+                        or id(item) in diff_finding_ids
                         or item.get("report_scope") == "dependency_impact"
                         # These findings describe removed controls; their
                         # deletion anchor need not be an added source line.
@@ -1958,6 +1988,8 @@ def _run_scan_command(
             _attach_upload_project_context(result, project_root)
             if done_receipt is not None:
                 result["done_receipt"] = done_receipt
+            if regression_replay is not None:
+                result["regression_replay"] = regression_replay
             try:
                 upload_resp = upload_report(
                     result,
@@ -2312,6 +2344,7 @@ def _run_scan_command(
                 result,
                 config,
                 args,
+                display_result=display_result,
                 provenance=prov_report,
             )
             if exit_code:
@@ -2432,6 +2465,13 @@ def _run_scan_command(
             _attach_upload_project_context(result, project_root)
             if done_receipt is not None:
                 result["done_receipt"] = done_receipt
+            if regression_replay is not None:
+                result["regression_replay"] = regression_replay
+            from skylos.api._pr_eval_collect import attach_branch_pr_eval_receipts
+
+            attach_branch_pr_eval_receipts(
+                result, project_root, done_receipt=done_receipt
+            )
             upload_resp = upload_report(
                 result,
                 is_forced=args.force,
@@ -2799,7 +2839,15 @@ def _run_scan_command(
             total_findings += len(result.get(k, []) or [])
 
         if total_findings > 0:
-            _print_local_next_steps(console, project_root, first_fix=first_fix)
+            from skylos.ui.config_hints import terminal_config_tip
+            from skylos.ui.nudge import _is_ci, _nudges_enabled
+
+            config_tip = None
+            if not _is_ci() and _nudges_enabled(project_root):
+                config_tip = terminal_config_tip(output_result, project_root)
+            _print_local_next_steps(
+                console, project_root, first_fix=first_fix, config_tip=config_tip
+            )
         elif not getattr(args, "diff", None) and changed_files is None:
             console.print()
             console.print("[good]No findings reported at current settings.[/good]")
@@ -2848,6 +2896,13 @@ def _run_scan_command(
         _attach_upload_project_context(result, project_root)
         if done_receipt is not None:
             result["done_receipt"] = done_receipt
+        if regression_replay is not None:
+            result["regression_replay"] = regression_replay
+        from skylos.api._pr_eval_collect import attach_branch_pr_eval_receipts
+
+        attach_branch_pr_eval_receipts(
+            result, project_root, done_receipt=done_receipt
+        )
         cloud_command = getattr(args, "_cloud_command", False)
         if cloud_command:
             with command_project_context(project_root):

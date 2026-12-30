@@ -212,13 +212,19 @@ def _blocked_sensitive_read_path(path: str, *, allowed_roots: Optional[List[str]
         return f"refusing to read sensitive credential file '{fget('os', os).path.basename(real)}'"
     if fget("os", os).name == "nt":
         low = real.replace("/", "\\").lower()
-        for win_sys in ("c:\\windows", "c:\\programdata"):
+        if low.startswith("\\\\?\\"):
+            low = low[4:]
+        sys_root = (fget("os", os).environ.get("SystemRoot") or "C:\\Windows").replace("/", "\\").lower().rstrip("\\")
+        prog_data = (fget("os", os).environ.get("ProgramData") or "C:\\ProgramData").replace("/", "\\").lower().rstrip("\\")
+        for win_sys in {sys_root, prog_data, "c:\\windows", "c:\\programdata"}:
             if low == win_sys or low.startswith(win_sys + "\\"):
                 return f"refusing to read sensitive system path '{path}'"
     else:
+        low_real = real.lower() if fget("os", os).name == "posix" else real
         for sys_dir in fget("_SENSITIVE_SYSTEM_DIRS", _SENSITIVE_SYSTEM_DIRS):
             sys_real = fget("os", os).path.realpath(sys_dir)
-            if real == sys_real or real.startswith(sys_real + fget("os", os).sep):
+            low_sys = sys_real.lower() if fget("os", os).name == "posix" else sys_real
+            if low_real == low_sys or low_real.startswith(low_sys + fget("os", os).sep):
                 return f"refusing to read sensitive system path '{path}'"
     home = fget("os", os).path.expanduser("~")
     if home and home != "~":
@@ -1409,44 +1415,334 @@ def _find_mapped_test_file(abs_path: str, root: str) -> str:
     return ""
 
 
+_COMPACT_SLICE_EXTS = frozenset({
+    ".py", ".js", ".ts", ".tsx", ".jsx", ".go", ".rs", ".java",
+    ".c", ".cpp", ".cs", ".rb", ".php", ".swift", ".kt",
+})
+
+
+def _slice_comment_and_literal_lines(text: str, ext: str, n_lines: int) -> Optional[Tuple[set, set]]:
+    """Return (comment_only_lines, protected_lines) using 0-based line indexes.
+
+    comment_only_lines: lines containing only a real single-line comment (excluding
+        shebangs and `// [` annotations).
+    protected_lines: lines spanned by multiline string/template literals or block comments
+        where blank-line collapsing must not touch content.
+    Returns None when lexing fails so callers can fail closed without corrupting code.
+    """
+    if ext == ".rb":
+        return set(), set()
+    if ext == ".py":
+        import io as _io
+        import tokenize as _tok
+        comment_only: set = set()
+        protected: set = set()
+        lines = text.splitlines()
+        try:
+            for tok in _tok.generate_tokens(_io.StringIO(text).readline):
+                if tok.type == _tok.COMMENT:
+                    row = tok.start[0] - 1
+                    if 0 <= row < n_lines:
+                        stripped = lines[row].strip()
+                        if stripped.startswith("#") and not stripped.startswith("#!"):
+                            comment_only.add(row)
+                elif tok.type == _tok.STRING:
+                    s_row = tok.start[0] - 1
+                    e_row = tok.end[0] - 1
+                    if e_row > s_row:
+                        for r in range(max(0, s_row), min(n_lines, e_row + 1)):
+                            protected.add(r)
+        except (_tok.TokenError, IndentationError):
+            return None
+        return comment_only, protected
+    # C/JS/TS/Go/Rust/Java/C++/C#/PHP/Swift/Kotlin lexer for // comments, /* */, backticks, """ / " / '
+    comment_only = set()
+    protected = set()
+    raw_lines = text.splitlines()
+    length = len(text)
+    idx = 0
+    line_no = 0
+    state = "code"  # code | block | line | backtick | triple | dquote | squote
+    while idx < length:
+        ch = text[idx]
+        nxt = text[idx + 1] if idx + 1 < length else ""
+        if state == "code":
+            if ch == "\n":
+                line_no += 1
+                idx += 1
+                continue
+            if ch == "/" and nxt == "*":
+                state = "block"
+                protected.add(line_no)
+                idx += 2
+                continue
+            if ch == "/" and nxt == "/":
+                if 0 <= line_no < n_lines:
+                    stripped = raw_lines[line_no].strip()
+                    if stripped.startswith("//") and not stripped.startswith("// ["):
+                        comment_only.add(line_no)
+                state = "line"
+                idx += 2
+                continue
+            if ch == "`":
+                state = "backtick"
+                protected.add(line_no)
+                idx += 1
+                continue
+            if ch == '"' and text[idx:idx + 3] == '"""':
+                state = "triple"
+                protected.add(line_no)
+                idx += 3
+                continue
+            if ch == '"':
+                state = "dquote"
+                idx += 1
+                continue
+            if ch == "'":
+                # Ignore C++ digit separators (1'000) and Rust lifetimes ('a).
+                if idx > 0 and text[idx - 1].isdigit() and nxt.isdigit():
+                    idx += 1
+                    continue
+                if ext == ".rs" and (nxt.isalpha() or nxt == "_") and (idx + 2 >= length or text[idx + 2] != "'"):
+                    idx += 1
+                    continue
+                state = "squote"
+                idx += 1
+                continue
+            idx += 1
+            continue
+        if state == "line":
+            if ch == "\n":
+                line_no += 1
+                state = "code"
+            idx += 1
+            continue
+        if state == "block":
+            protected.add(line_no)
+            if ch == "*" and nxt == "/":
+                state = "code"
+                idx += 2
+                continue
+            if ch == "\n":
+                line_no += 1
+            idx += 1
+            continue
+        if state == "backtick":
+            protected.add(line_no)
+            if ch == "\\" and ext != ".go":
+                if nxt == "\n":
+                    line_no += 1
+                    protected.add(line_no)
+                idx += 2
+                continue
+            if ch == "`":
+                state = "code"
+                idx += 1
+                continue
+            if ch == "\n":
+                line_no += 1
+            idx += 1
+            continue
+        if state == "triple":
+            protected.add(line_no)
+            if ch == "\\":
+                if nxt == "\n":
+                    line_no += 1
+                    protected.add(line_no)
+                idx += 2
+                continue
+            if ch == '"' and text[idx:idx + 3] == '"""':
+                state = "code"
+                idx += 3
+                continue
+            if ch == "\n":
+                line_no += 1
+            idx += 1
+            continue
+        if state == "dquote":
+            if ch == "\\":
+                if nxt == "\n":
+                    line_no += 1
+                    protected.add(line_no)
+                idx += 2
+                continue
+            if ch == '"':
+                state = "code"
+                idx += 1
+                continue
+            if ch == "\n":
+                line_no += 1
+                state = "code"
+            idx += 1
+            continue
+        if state == "squote":
+            if ch == "\\":
+                if nxt == "\n":
+                    line_no += 1
+                    protected.add(line_no)
+                idx += 2
+                continue
+            if ch == "'":
+                state = "code"
+                idx += 1
+                continue
+            if ch == "\n":
+                line_no += 1
+                state = "code"
+            idx += 1
+            continue
+    return comment_only, protected
+
+
+def _raw_slice_compact_gear() -> Tuple[bool, int]:
+    """Return (should_compact, gear) for RAW_SLICE compaction."""
+    env = fget("os", os).environ.get("TOKENSAFE_COMPACT_RAW_SLICE", "").strip()
+    if env == "1":
+        return True, 1
+    if env == "0":
+        return False, 0
+    try:
+        from tokensafe.quota_autopilot import evaluate_autopilot as _qa_eval
+        _qa_s = _qa_eval()
+        if _qa_s.enabled and _qa_s.gear >= 1:
+            return True, int(_qa_s.gear)
+    except Exception:
+        pass
+    return False, 0
+
+
+def _compact_raw_slice(text: str, ext: str, start_line: int, *, gear: int = 1) -> Tuple[str, bool]:
+    """Compact blank-line runs and long comment-only blocks in a RAW_SLICE.
+
+    Pure stdlib; never modifies code lines, strings, or indentation. Returns
+    (compacted_text, changed). Gear >= 2 lowers the minimum to 40 lines / 8%
+    savings; Gear 0-1 keeps 60 lines / 10%.
+    """
+    if ext not in _COMPACT_SLICE_EXTS:
+        return text, False
+    lines = (text or "").splitlines()
+    min_lines = 40 if gear >= 2 else 60
+    keep_ratio = 0.92 if gear >= 2 else 0.90
+    if len(lines) < min_lines:
+        return text, False
+    lexed = _slice_comment_and_literal_lines(text, ext, len(lines))
+    if lexed is None:
+        return text, False
+    comment_only, protected = lexed
+    comment_prefix = "#" if ext == ".py" else "//"
+    out: List[str] = []
+    blank_run = 0
+    i = 0
+    while i < len(lines):
+        ln = lines[i]
+        stripped = ln.strip()
+        if not stripped:
+            if i in protected:
+                blank_run = 0
+                out.append(ln)
+            else:
+                blank_run += 1
+                if blank_run <= 1:
+                    out.append("")
+            i += 1
+            continue
+        blank_run = 0
+        if i in comment_only and i not in protected:
+            j = i + 1
+            while j < len(lines) and j in comment_only and j not in protected:
+                j += 1
+            if (j - i) >= 5:
+                a = start_line + i
+                b = start_line + j - 1
+                indent = ln[:len(ln) - len(ln.lstrip())]
+                out.append(f"{indent}{comment_prefix} ... [L{a}-L{b}: {j - i} comment lines omitted]")
+                i = j
+                continue
+        out.append(ln)
+        i += 1
+    candidate = "\n".join(out)
+    if len(candidate) >= len(text) * keep_ratio:
+        return text, False
+    raw_tok = fget("count_tokens", count_tokens)(text)
+    new_tok = fget("count_tokens", count_tokens)(candidate)
+    if new_tok >= raw_tok * keep_ratio:
+        return text, False
+    return candidate, True
+
+
+def _make_workset_digest(text: str) -> str:
+    lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip() and not ln.strip().startswith("// [")]
+    defs = [ln for ln in lines if ln.startswith(("def ", "async def ", "class ", "export ", "function ", "func ", "struct ", "impl "))]
+    picked = (defs[:6] + lines[:4]) if defs else lines[:8]
+    return " | ".join(dict.fromkeys(picked))[:450]
+
+
 def handle_smart_read_file(name: str, args: dict, tracker: Any, quota: dict, is_quota_exceeded: bool) -> dict:
     _args = args if isinstance(args, dict) else {}
     _force_full = bool(_args.get("force_full", False))
     _raw_p = str(_args.get("path") or "").strip()
     _raw_sym = str(_args.get("symbol") or _args.get("sym") or "").strip()
-    _root_pre = str(_args.get("root") or _args.get("cwd") or fget("_workspace_root", _workspace_root)() or "")
+    _active_ws = str(fget("_workspace_root", _workspace_root)() or "")
+    _root_pre = str(_args.get("root") or _args.get("cwd") or _active_ws or "")
     _abs_pre = (_raw_p if os.path.isabs(_raw_p) else os.path.join(_root_pre, _raw_p)) if (_raw_p and _root_pre) else ""
     _sid = str(fget("_mcp_session_id", _mcp_session_id)())
+    _is_partial_args = bool(
+        _raw_sym
+        or _args.get("endpoint")
+        or _args.get("start_line") is not None
+        or _args.get("end_line") is not None
+        or _args.get("keys")
+        or _args.get("dep_mode")
+        or _args.get("targets")
+    )
+    _pre_safe = False
+    if _abs_pre and os.path.isfile(_abs_pre):
+        try:
+            _allowed_pre = [r for r in (_active_ws, *known_roots()) if r]
+            _blocked_pre = _blocked_sensitive_read_path(_abs_pre, allowed_roots=_allowed_pre)
+            _pre_safe = (not _blocked_pre) and (os.path.getsize(_abs_pre) <= 262144)
+        except OSError:
+            _pre_safe = False
 
     # 1. Post-Edit Semantic Delta for whole-file re-reads (explicit start_line/end_line
     #    stays on `_handle_smart_read_file_core`'s battle-tested `_slice_coverage` paging/dedupe).
-    if _abs_pre and os.path.isfile(_abs_pre) and not _force_full and not _raw_sym and not _args.get("endpoint"):
+    if _pre_safe and not _force_full and not _is_partial_args:
         try:
-            _sl = _args.get("start_line")
-            _el = _args.get("end_line")
-            if _sl is None and _el is None:
-                with open(_abs_pre, "r", encoding="utf-8", errors="replace") as _fh:
-                    _full_src = _fh.read()
-                from tokensafe import delta_read as _dr
-                _pdiff = _dr.compute_post_edit_delta(_sid, _abs_pre, _full_src)
-                if _pdiff:
-                    _dr.record_delivered_slice(_sid, _abs_pre, _full_src, 1, max(1, len(_full_src.splitlines())))
-                    return {"content": [{"type": "text", "text": _pdiff["text"]}]}
+            with open(_abs_pre, "r", encoding="utf-8", errors="replace") as _fh:
+                _full_src = _fh.read()
+            from tokensafe import delta_read as _dr
+            _pdiff = _dr.compute_post_edit_delta(_sid, _abs_pre, _full_src)
+            if _pdiff:
+                _dr.record_delivered_slice(_sid, _abs_pre, _full_src, 1, max(1, len(_full_src.splitlines())))
+                return {"content": [{"type": "text", "text": _pdiff["text"]}]}
         except Exception as _ts_exc:
             _ts_record_swallowed("mcp.read_tools", _ts_exc)
 
     # 1.5 Cross-Agent Shared Working-Set Bus (sibling/subagent hit at identical SHA)
-    if _abs_pre and os.path.isfile(_abs_pre) and not _force_full and not _raw_sym and not _args.get("endpoint") and not _args.get("start_line"):
+    _can_workset_lookup = (
+        _pre_safe
+        and not _force_full
+        and not _raw_sym
+        and not _args.get("endpoint")
+        and not _args.get("keys")
+        and not _args.get("dep_mode")
+        and not _args.get("targets")
+    )
+    if _can_workset_lookup:
         try:
             from tokensafe import shared_workset as _sw
-            _sib = _sw.lookup_sibling_fact(_root_pre, _abs_pre, session_id=_sid)
+            _ws_sl = int(_args["start_line"]) if _args.get("start_line") is not None else None
+            _ws_el = int(_args["end_line"]) if _args.get("end_line") is not None else None
+            _sib = _sw.lookup_sibling_fact(
+                _root_pre, _abs_pre, session_id=_sid, start_line=_ws_sl, end_line=_ws_el,
+            )
             if _sib:
                 return {"content": [{"type": "text", "text": _sib["text"]}]}
         except Exception as _ts_exc:
             _ts_record_swallowed("mcp.read_tools", _ts_exc)
 
     # 2. Intra-Symbol L1 Class Outline for giant classes/structs/impls (>120 lines)
-    if _abs_pre and os.path.isfile(_abs_pre) and _raw_sym and "." not in _raw_sym and not _force_full and not _args.get("endpoint"):
+    if _pre_safe and _raw_sym and "." not in _raw_sym and not _force_full and not _args.get("endpoint"):
         try:
             from tokensafe.intra_symbol import outline_class_symbol
             with open(_abs_pre, "r", encoding="utf-8", errors="replace") as _fh:
@@ -1473,21 +1769,51 @@ def handle_smart_read_file(name: str, args: dict, tracker: Any, quota: dict, is_
     result = _handle_smart_read_file_core(name, args, tracker, quota, is_quota_exceeded)
 
     # Record delivered lines into delta_read snapshot cache for subsequent calls.
-    if _abs_pre and os.path.isfile(_abs_pre) and isinstance(result, dict) and not result.get("isError"):
+    if _pre_safe and isinstance(result, dict) and not result.get("isError"):
         try:
-            _sl = int(_args.get("start_line") or 1)
-            with open(_abs_pre, "r", encoding="utf-8", errors="replace") as _fh:
-                _full_src = _fh.read()
-            _total_ln = max(1, len(_full_src.splitlines()))
-            _el = min(_total_ln, int(_args.get("end_line") or _total_ln))
-            if not _raw_sym:
+            _txt_pub = ""
+            if isinstance(result.get("content"), list) and result["content"]:
+                _txt_pub = str(result["content"][0].get("text") or "")
+            _is_folded_or_skel = (
+                not _txt_pub
+                or "[TOCP" in _txt_pub[:200]
+                or "[TokenSafe folded:" in _txt_pub
+                or "[TokenSafe: lines " in _txt_pub
+                or "Skeleton" in _txt_pub[:120]
+                or _txt_pub.startswith("// [TS:")
+            )
+            if not _raw_sym and not _is_folded_or_skel:
+                _sl = int(_args.get("start_line") if _args.get("start_line") is not None else 1)
+                with open(_abs_pre, "r", encoding="utf-8", errors="replace") as _fh:
+                    _full_src = _fh.read()
+                _total_ln = max(1, len(_full_src.splitlines()))
+                _raw_el = _args.get("end_line")
+                _el = min(_total_ln, int(_raw_el) if _raw_el is not None else _total_ln)
                 from tokensafe import delta_read as _dr
                 _dr.record_delivered_slice(_sid, _abs_pre, _full_src, _sl, _el)
-            if _root_pre and isinstance(result.get("content"), list) and result["content"]:
+            _is_raw_slice = (
+                _txt_pub.startswith("// [TOCP Raw Slice:")
+                and "[TokenSafe folded:" not in _txt_pub
+                and "not delivered (response budget)" not in _txt_pub[-300:]
+            )
+            if _root_pre and (not _is_folded_or_skel or _is_raw_slice) and len(_txt_pub) > 80 and not _raw_sym:
                 from tokensafe import shared_workset as _sw
-                _txt_pub = str(result["content"][0].get("text") or "")
-                if _txt_pub and not _txt_pub.startswith("// [TS:") and len(_txt_pub) > 80:
-                    _sw.publish_fact(_root_pre, _abs_pre, session_id=_sid, digest=_txt_pub[:380])
+                if _is_partial_args:
+                    _rsl = _args.get("start_line")
+                    _rel = _args.get("end_line")
+                    if _rsl is not None and _rel is not None:
+                        try:
+                            _isl, _iel = int(_rsl), int(_rel)
+                        except (TypeError, ValueError):
+                            _isl, _iel = 0, -1
+                        if _isl > 0 and (_iel - _isl + 1) >= 40:
+                            _sw.publish_fact(
+                                _root_pre, _abs_pre, session_id=_sid,
+                                digest=_make_workset_digest(_txt_pub),
+                                start_line=_isl, end_line=_iel,
+                            )
+                else:
+                    _sw.publish_fact(_root_pre, _abs_pre, session_id=_sid, digest=_make_workset_digest(_txt_pub))
         except Exception as _ts_exc:
             _ts_record_swallowed("mcp.read_tools", _ts_exc)
     try:
@@ -1496,7 +1822,7 @@ def handle_smart_read_file(name: str, args: dict, tracker: Any, quota: dict, is_
             if isinstance(content, list) and content and isinstance(content[0], dict):
                 txt = str(content[0].get("text") or "")
                 raw_p = str((args or {}).get("path") or "").strip()
-                if raw_p and "// test:" not in txt[:300] and txt and not txt.startswith("// [TS: unchanged"):
+                if raw_p and not txt.lstrip().startswith("// test:") and txt and not txt.startswith("// [TS: unchanged"):
                     root = str((args or {}).get("root") or (args or {}).get("cwd") or fget("_workspace_root", _workspace_root)() or "")
                     if root:
                         abs_p = raw_p if os.path.isabs(raw_p) else os.path.join(root, raw_p)
@@ -1660,7 +1986,7 @@ def _handle_smart_read_file_core(name: str, args: dict, tracker: Any, quota: dic
         )
     blocked_read = fget("_blocked_sensitive_read_path", _blocked_sensitive_read_path)(
         path,
-        allowed_roots=[r for r in [args.get("root") or args.get("project_path") or args.get("workspace_dir") or args.get("cwd"), active_ws, *fget("known_roots", known_roots)()] if r],
+        allowed_roots=[r for r in [active_ws, *fget("known_roots", known_roots)()] if r],
     )
     if blocked_read:
         return fget("_input_error", _input_error)(
@@ -2126,6 +2452,38 @@ def _handle_smart_read_file_core(name: str, args: dict, tracker: Any, quota: dic
         if not force_full and not sym_clean:
             deduped = fget("_slice_dedup_response", _slice_dedup_response)(path, start_line, end_line)
             if deduped is not None:
+                try:
+                    _first_d = 1 if start_line is None or start_line < 1 else int(start_line)
+                    _last_d = int(end_line) if end_line is not None else None
+                    _snap_lines = None
+                    if _last_d is not None and _last_d >= _first_d:
+                        try:
+                            _dkey = _shared._window_key(path)
+                        except OSError:
+                            _dkey = fget("os", os).path.abspath(path)
+                        with _shared._LAST_READ_WINDOWS_LOCK:
+                            _dsnap = _shared._READ_SNAPSHOTS.get(_dkey)
+                            if _dsnap is not None:
+                                _snap_lines = _dsnap[1]
+                    if _snap_lines is not None and _last_d is not None:
+                        _full_s = "\n".join(_snap_lines[_first_d - 1:_last_d])
+                        _orig_dt = fget("count_tokens", count_tokens)(_full_s)
+                        _opt_dt = fget("count_tokens", count_tokens)(swap_note + deduped)
+                        if _orig_dt > _opt_dt:
+                            tracker.record_event(
+                                session_id=fget("_mcp_session_id", _mcp_session_id)(),
+                                event_type="READ_DEDUPE",
+                                original_tokens=_orig_dt,
+                                optimized_tokens=_opt_dt,
+                                details={
+                                    "file": fget("os", os).path.basename(path),
+                                    "lines": f"{_first_d}-{_last_d}",
+                                    "kind": "slice_dedup",
+                                },
+                                measurement="measured",
+                            )
+                except Exception as _ts_exc:
+                    _ts_record_swallowed('mcp.read_tools', _ts_exc)
                 return {"content": [{"type": "text", "text": swap_note + deduped}]}
         content, err = fget("_read_line_slice", _read_line_slice)(path, start_line, end_line)
         if err:
@@ -2186,9 +2544,19 @@ def _handle_smart_read_file_core(name: str, args: dict, tracker: Any, quota: dic
         continuation = ""
         if cut:
             continuation = fget("_slice_continuation", _slice_continuation)(cut, requested_last, range_hash)
+        _raw_page_text = page_text
+        _slice_compacted = False
+        if not force_full and page_text:
+            _do_compact, _comp_gear = _raw_slice_compact_gear()
+            if _do_compact:
+                _ext_s = fget("os", os).path.splitext(path)[1].lower()
+                page_text, _slice_compacted = _compact_raw_slice(page_text, _ext_s, slice_first, gear=_comp_gear)
+        _r_base = fget("os", os).path.basename(path)
+        _r_hdr_plain = f"// [TOCP Raw Slice: lines {range_label} of {_r_base}]\n"
+        _r_hdr = f"// [TOCP Raw Slice: lines {range_label} of {_r_base} · compacted]\n" if _slice_compacted else _r_hdr_plain
         delivered = (
             (prefetch_block or "")
-            + f"// [TOCP Raw Slice: lines {range_label} of {fget('os', os).path.basename(path)}]\n"
+            + _r_hdr
             + page_text
             + continuation
         )
@@ -2197,7 +2565,7 @@ def _handle_smart_read_file_core(name: str, args: dict, tracker: Any, quota: dic
             continuation = fget("_slice_continuation", _slice_continuation)(cut, requested_last)
             delivered = (
                 (prefetch_block or "")
-                + f"// [TOCP Raw Slice: lines {range_label} of {fget('os', os).path.basename(path)}]\n"
+                + _r_hdr
                 + page_text
                 + continuation
             )
@@ -2209,13 +2577,24 @@ def _handle_smart_read_file_core(name: str, args: dict, tracker: Any, quota: dic
         if _sym_tip:
             delivered += _sym_tip
         delivered_tokens = fget("count_tokens", count_tokens)(delivered)
+        if _slice_compacted:
+            _slice_orig_tok = max(
+                delivered_tokens,
+                fget("count_tokens", count_tokens)(
+                    (prefetch_block or "") + _r_hdr_plain + _raw_page_text + continuation + (_sym_tip or "")
+                ),
+            )
+        else:
+            _slice_orig_tok = delivered_tokens
         tracker.record_event(
             session_id=fget("_mcp_session_id", _mcp_session_id)(),
             event_type="RAW_SLICE",
-            original_tokens=delivered_tokens,
+            original_tokens=_slice_orig_tok,
             optimized_tokens=delivered_tokens,
             details={"file": fget("os", os).path.basename(path), "lines": range_label,
-                     "symbol": sym_clean[:120], "counterfactual": "same_range",
+                     "symbol": sym_clean[:120],
+                     "counterfactual": "same_range",
+                     "compacted": _slice_compacted,
                      "paged": bool(cut)}
         )
         return {"content": [{"type": "text", "text": delivered}]}
@@ -2440,11 +2819,20 @@ def _handle_smart_read_file_core(name: str, args: dict, tracker: Any, quota: dic
                     _pf, page_text, cut = fget("_page_range_slice", _page_range_slice)(
                         "", fget("os", os).path.basename(path), 1, raw_content, range_hash
                     )
+                _raw_fb_page = page_text
+                _fb_compacted = False
+                if not force_full and page_text:
+                    _do_compact, _comp_gear = _raw_slice_compact_gear()
+                    if _do_compact:
+                        _ext_s = fget("os", os).path.splitext(path)[1].lower()
+                        page_text, _fb_compacted = _compact_raw_slice(page_text, _ext_s, 1, gear=_comp_gear)
                 last_line = (cut - 1) if cut else total_lines
                 fget("_remember_read_window", _remember_read_window)(path, 1, last_line)
+                _fb_base = fget("os", os).path.basename(path)
+                _fb_hdr_plain = f"// [TOCP Raw Slice: lines 1-{last_line} of {_fb_base}]\n"
                 header = (
-                    f"// [TOCP Raw Slice: lines 1-{last_line} of "
-                    f"{fget('os', os).path.basename(path)}]\n"
+                    f"// [TOCP Raw Slice: lines 1-{last_line} of {_fb_base} · compacted]\n"
+                    if _fb_compacted else _fb_hdr_plain
                 )
                 tail = fget("_slice_continuation", _slice_continuation)(cut, total_lines, range_hash) if cut else ""
                 delivered = header + page_text + tail
@@ -2452,13 +2840,20 @@ def _handle_smart_read_file_core(name: str, args: dict, tracker: Any, quota: dic
                     tail = fget("_slice_continuation", _slice_continuation)(cut, total_lines)
                     delivered = header + page_text + tail
                 delivered_tokens = fget("count_tokens", count_tokens)(delivered)
+                if _fb_compacted:
+                    _fb_orig_tok = max(
+                        delivered_tokens,
+                        fget("count_tokens", count_tokens)(_fb_hdr_plain + _raw_fb_page + tail),
+                    )
+                else:
+                    _fb_orig_tok = delivered_tokens
                 tracker.record_event(
                     session_id=fget("_mcp_session_id", _mcp_session_id)(),
                     event_type="RAW_SLICE",
-                    original_tokens=delivered_tokens,
+                    original_tokens=_fb_orig_tok,
                     optimized_tokens=delivered_tokens,
                     details={"file": fget("os", os).path.basename(path), "lines": f"1-{last_line}",
-                             "counterfactual": "same_range", "paged": bool(cut)}
+                             "counterfactual": "same_range", "compacted": _fb_compacted, "paged": bool(cut)}
                 )
                 return {"content": [{"type": "text", "text": delivered}]}
         except Exception as _ts_exc:
@@ -2494,6 +2889,12 @@ def handle_smart_bundle(name: str, args: dict, tracker: Any, quota: dict, is_quo
     # root (possibly another repo) and then the process cwd (`/` for a
     # GUI-spawned server), answering "File(s) not found: /pkg/x.py".
     explicit_root = args.get("root") or args.get("cwd")
+    if explicit_root:
+        _er = str(explicit_root).strip()
+        if not fget("os", os).path.isabs(_er) and active_ws and fget("os", os).path.isdir(fget("os", os).path.join(active_ws, _er)):
+            explicit_root = fget("os", os).path.abspath(fget("os", os).path.join(active_ws, _er))
+        elif not fget("os", os).path.isabs(_er):
+            explicit_root = None
     bundle_bases = [explicit_root, active_ws]
     by_file: Dict[str, List[str]] = {}
     unresolved: List[str] = []
@@ -2518,7 +2919,7 @@ def handle_smart_bundle(name: str, args: dict, tracker: Any, quota: dict, is_quo
             target_p = resolved_p
         blocked_read = fget("_blocked_sensitive_read_path", _blocked_sensitive_read_path)(
             target_p,
-            allowed_roots=[r for r in [explicit_root, active_ws, *fget("known_roots", known_roots)()] if r],
+            allowed_roots=[r for r in [active_ws, *fget("known_roots", known_roots)()] if r],
         )
         if blocked_read:
             return fget("_input_error", _input_error)(

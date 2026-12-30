@@ -19,14 +19,19 @@ You should have received a copy of the GNU General Public License
 along with evo.  If not, see <http://www.gnu.org/licenses/>.
 """
 
+from __future__ import annotations
+
 import logging
 import sys
+from typing import TYPE_CHECKING
 
 import colorama
 from colorama import Fore
 
-from evo.tools.settings import SETTINGS, GLOBAL_LOGFILE_PATH
-from evo.tools._typing import PathStr
+from evo.tools.settings import GLOBAL_LOGFILE_PATH, SETTINGS
+
+if TYPE_CHECKING:
+    from evo.tools._typing import PathStr
 
 colorama.init()
 
@@ -44,7 +49,7 @@ DEFAULT_LONG_FMT = (
 
 class ConsoleFormatter(logging.Formatter):
     def __init__(self, fmt="%(msg)s"):
-        super(ConsoleFormatter, self).__init__(fmt)
+        super().__init__(fmt)
         self.critical_fmt = CONSOLE_ERROR_FMT
         self.error_fmt = CONSOLE_ERROR_FMT
         self.warning_fmt = CONSOLE_WARN_FMT
@@ -52,9 +57,7 @@ class ConsoleFormatter(logging.Formatter):
         self.debug_fmt = fmt
 
     def format(self, record):
-        if record.levelno == logging.CRITICAL:
-            self._fmt = self.error_fmt
-        elif record.levelno == logging.ERROR:
+        if record.levelno in (logging.CRITICAL, logging.ERROR):
             self._fmt = self.error_fmt
         elif record.levelno == logging.WARNING:
             self._fmt = self.warning_fmt

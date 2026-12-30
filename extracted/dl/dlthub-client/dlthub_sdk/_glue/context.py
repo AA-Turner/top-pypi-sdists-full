@@ -10,24 +10,18 @@ from __future__ import annotations
 # Python internals
 import asyncio
 import time
-from dataclasses import dataclass, replace
-from functools import cached_property
-from typing import (
-    TYPE_CHECKING,
-    Any,
+from collections.abc import (
     AsyncIterable,
     AsyncIterator,
     Awaitable,
     Callable,
-    Generic,
     Iterable,
     Iterator,
-    Literal,
-    Protocol,
     Sequence,
-    TypeVar,
-    cast,
 )
+from dataclasses import dataclass, replace
+from functools import cached_property
+from typing import TYPE_CHECKING, Any, Generic, Literal, Protocol, TypeVar, cast
 
 # Current package
 from dlthub_sdk._glue.enums import EntityKind

@@ -1,10 +1,13 @@
+import asyncio
 import functools
 import importlib.metadata
 import inspect
 import re
+import sys
 import traceback
 import warnings
 from collections.abc import Callable, Generator, Iterable, Sequence
+from enum import Enum
 from types import ModuleType
 from typing import Any, ClassVar, Literal, cast
 
@@ -134,20 +137,39 @@ def _get_help_record(ctx: click.Context, opt: click.core.Option) -> tuple[str, s
         extras.append(
             ':default: ``{!r}``'.format(ANSI_ESC_SEQ_RE.sub('', show_default))
         )
+    elif show_default and callable(opt.default):
+        extras.append(':default: ``(dynamic)``')
     elif show_default and opt.default is not None:
-        extras.append(
-            ':default: ``%s``'
-            % (
-                ', '.join(repr(d) for d in opt.default)
-                if isinstance(opt.default, (list, tuple))
-                else repr(opt.default)
-            )
+        default = (
+            ', '.join(repr(d) for d in opt.default)
+            if isinstance(opt.default, (list, tuple))
+            else repr(opt.default)
         )
+        # Like Click, show nothing for an empty sequence. Empty inline literals
+        # are not valid reStructuredText and would be parsed as a section title.
+        if default:
+            extras.append(f':default: ``{default}``')
 
     if isinstance(opt.type, click.Choice):
-        extras.append(
-            ':options: {}'.format(' | '.join(str(x) for x in opt.type.choices))
-        )
+        choices = (x.name if isinstance(x, Enum) else str(x) for x in opt.type.choices)
+        extras.append(':options: {}'.format(' | '.join(choices)))
+
+    if isinstance(opt.type, (click.IntRange, click.FloatRange)):
+        minimum = opt.type.min
+        maximum = opt.type.max
+        lower_op = '<' if opt.type.min_open else '<='
+        upper_op = '<' if opt.type.max_open else '<='
+        range_description = ''
+        if minimum is not None and maximum is not None:
+            range_description = f'{minimum}{lower_op}x{upper_op}{maximum}'
+        elif minimum is not None and not (opt.count and minimum == 0):
+            # Click omits the implicit, unbounded range of a count option.
+            op = '>' if opt.type.min_open else '>='
+            range_description = f'x{op}{minimum}'
+        elif maximum is not None:
+            range_description = f'x{upper_op}{maximum}'
+        if range_description:
+            extras.append(f':range: ``{range_description}``')
 
     if extras:
         if out:
@@ -235,15 +257,19 @@ def _format_options(ctx: click.Context) -> Generator[str, None, None]:
         yield ''
 
 
-def _format_argument(arg: click.Argument) -> Generator[str, None, None]:
+def _format_argument(
+    arg: click.Argument, show_label: bool = True
+) -> Generator[str, None, None]:
     """Format the output of a `click.Argument`."""
     yield f'.. option:: {arg.human_readable_name}'
-    yield ''
-    yield _indent(
-        '{} argument{}'.format(
-            'Required' if arg.required else 'Optional', '(s)' if arg.nargs != 1 else ''
+    if show_label:
+        yield ''
+        yield _indent(
+            '{} argument{}'.format(
+                'Required' if arg.required else 'Optional',
+                '(s)' if arg.nargs != 1 else '',
+            )
         )
-    )
     # Subclasses of click.Argument may add a `help` attribute (like typer.main.TyperArgument)
     help = getattr(arg, 'help', None)
     if help:
@@ -258,9 +284,11 @@ def _format_arguments(ctx: click.Context) -> Generator[str, None, None]:
     """Format all `click.Argument` for a `click.Command`."""
     click = _get_click_module(ctx.command)
     params = [x for x in ctx.command.params if isinstance(x, click.Argument)]
+    env = ctx.meta.get('sphinx-click-env')
+    show_label = env is None or env.config.sphinx_click_show_argument_labels
 
     for param in params:
-        yield from _format_argument(param)
+        yield from _format_argument(param, show_label)
         yield ''
 
 
@@ -311,7 +339,7 @@ def _format_subcommand(name: str, command: click.Command) -> Generator[str, None
     """Format a sub-command of a `click.Command` or `click.Group`."""
     yield f'.. object:: {name}'
 
-    short_help = command.get_short_help_str()
+    short_help = command.get_short_help_str(limit=sys.maxsize)
 
     if short_help:
         yield ''
@@ -334,11 +362,24 @@ def _format_epilog(ctx: click.Context) -> Generator[str, None, None]:
 
 def _get_lazyload_commands(ctx: click.Context) -> dict[str, click.Command]:
     group = cast(click.Group, ctx.command)
-    commands = {}
-    for command in group.list_commands(ctx):
-        commands[command] = cast(click.Command, group.get_command(ctx, command))
 
-    return commands
+    def discover() -> dict[str, click.Command]:
+        commands = {}
+        for command in group.list_commands(ctx):
+            commands[command] = cast(click.Command, group.get_command(ctx, command))
+        return commands
+
+    if _get_click_module(group) is click:
+        with ctx.scope():
+            return discover()
+
+    # AsyncClick has an asynchronous context manager, even though its command
+    # discovery methods are synchronous. Sphinx's directive runs synchronously.
+    async def discover_async() -> dict[str, click.Command]:
+        async with cast(Any, ctx).scope():
+            return discover()
+
+    return asyncio.run(discover_async())
 
 
 def _filter_commands(
@@ -588,6 +629,17 @@ class ClickDirective(rst.Directive):
             LOG.debug(line)
             result.append(line, source_name)
 
+        # MyST parses nested content as Markdown. Use its eval-rst fence for
+        # the generated reStructuredText, leaving real RST states alone.
+        myst = sys.modules.get('myst_parser.mocking')
+        if myst is not None and isinstance(self.state, myst.MockState) and result:
+            fence = '```'
+            while any(line.lstrip().startswith(fence) for line in result):
+                fence += '`'
+            result = statemachine.StringList(
+                [f'{fence}{{eval-rst}}', *result, fence], source=source_name
+            )
+
         sphinx_nodes.nested_parse_with_titles(self.state, result, section)
 
         # Subcommands
@@ -687,6 +739,7 @@ def setup(app: application.Sphinx) -> dict[str, Any]:
     app.add_config_value(
         'sphinx_click_mock_imports', lambda config: config.autodoc_mock_imports, 'env'
     )
+    app.add_config_value('sphinx_click_show_argument_labels', True, 'env', bool)
 
     return {
         'parallel_read_safe': True,

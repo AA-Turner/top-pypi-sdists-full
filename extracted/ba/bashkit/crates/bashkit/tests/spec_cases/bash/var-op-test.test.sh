@@ -109,20 +109,18 @@ v=foo
 
 ### vop_error_when_empty
 # Error when empty
-### bash_diff: uses bash -c which may differ in sandbox
 bash -c 'empty=""; echo ${empty:?"is empty"}' 2>/dev/null
 echo status=$?
 ### expect
-status=1
+status=127
 ### end
 
 ### vop_error_when_unset
 # Error when unset
-### bash_diff: bash -c exit code differs in sandbox (127 vs 1)
 bash -c 'echo ${vop_unset3?"is unset"}' 2>/dev/null
 echo status=$?
 ### expect
-status=1
+status=127
 ### end
 
 ### vop_assign_dynamic_scope
@@ -137,7 +135,6 @@ hello=x
 
 ### vop_array_assign_default
 # array ${arr[0]=x}
-### skip: TODO ${arr[0]=x} array element default assignment not implemented
 arr=()
 echo ${#arr[@]}
 : ${arr[0]=x}

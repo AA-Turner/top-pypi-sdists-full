@@ -264,10 +264,10 @@ class AppendMixin:
         self, kind: str, run_ref: str | None, *, anchor_run: str | None = None, path: str | None = None,
         op_id: str | None = None,
     ) -> dict:
-        """Every queued op starts here. ``anchor_run``: an upload's run anchor; ``path``: an http
-        op's path. Raises `errors.ForeignRunWrite` for a write a per-run token may not make (A2):
-        nothing is queued, so nothing dead-letters later. Each run the op names is checked on its
-        own, so one key naming this run cannot hide another naming a different one."""
+        """Every queued op starts here. ``anchor_run``: an upload's run anchor; ``path``: an http op's path. Raises
+        `errors.ForeignRunWrite` for a write a per-run token may not make (A2): nothing is queued, so nothing
+        dead-letters later. Each run the op names is checked on its own: one of this run hides no other."""
+        self._check_new_op(path, is_imported=_importing_spool.get())
         path_run = routes.classify("POST", path).run if path is not None else None
         self._refuse_foreign_run(run_ref, anchor_run, path_run)
         session = queued_session()

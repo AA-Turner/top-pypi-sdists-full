@@ -316,7 +316,7 @@ class BitfabOpenAITracingProcessor(TracingProcessor):
         Assign the raw values: sanitization (and lossy-capture reporting) happens
         once in ``finalize_span_payload``. Pre-stubbing input/response here would
         turn a lossy value into a plain placeholder string before the reporting
-        pass runs, so its loss would never be marked non-replayable. This runs at
+        pass runs, so its loss would never be marked non-runnable. This runs at
         span end (send time), so there is no snapshot window to guard against."""
         if getattr(span.span_data, "type", None) != "response":
             return

@@ -3,7 +3,7 @@
 A streaming function (an ``async def`` that yields LLM chunks) hands each chunk
 to the caller as it arrives; the span records a serializable summary instead of
 the raw chunks. These helpers receive the **list of yielded chunks** collected
-by the async-generator span path and assemble a replayable ``dict``.
+by the async-generator span path and assemble a ``dict`` a scenario run can use.
 
 They are duck-typed: no hard dependency on ``openai`` / ``anthropic``, so they
 work across SDK versions and on plain dict chunks alike.

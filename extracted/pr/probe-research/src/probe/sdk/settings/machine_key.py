@@ -9,11 +9,17 @@ import hashlib
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from probe.foundation.compat.compat import StrEnum
 from probe.foundation.key_limit import KeyLimit, make_limit_headers
-from probe.foundation.machine_slot import PERSON_MCP_TOKEN_KEY, drop_moved_mcp_token, get_person_token_server
+from probe.foundation.machine_slot import (
+    PERSON_MCP_TOKEN_KEY,
+    drop_moved_mcp_token,
+    get_person_token_server,
+    can_send_key,
+)
 
 if TYPE_CHECKING:
     import urllib.request
@@ -129,6 +135,19 @@ def load_machine_key(context: Mapping | None) -> str | None:
     return token.strip()
 
 
+def can_capture_with_machine_key(folder: Path, context: Mapping, pinned_url: str | None = None) -> bool:
+    """The local tap must be enabled and its server must match this computer's active key."""
+    from probe.sdk.settings.hosted import is_same_service
+    from probe.sdk.settings.settings import normalize_endpoint
+
+    key = load_machine_key(context)
+    if not folder.is_dir() or (folder / ".disabled").exists() or key is None:
+        return False
+    home = normalize_endpoint(str(context.get("base_url") or ""))
+    url = normalize_endpoint(os.environ.get("PROBE_BASE_URL")) or normalize_endpoint(pinned_url) or home
+    return bool(home) and is_same_service(url, home) and can_send_key(key, url, context)
+
+
 def has_machine_key(context: Mapping | None) -> bool:
     """Does the context hold a machine key?"""
     return load_machine_key(context) is not None
@@ -146,19 +165,19 @@ def get_person_mcp_token(context: Mapping | None) -> str | None:
     """The context's `mcp_token` when a person saved it for the server the context names, else None (one a sign-in
     saved, or from before the mark)."""
     from .hosted import is_same_service
-    from .settings import BASE_URL_KEY, DEFAULT_BASE_URL
+    from .key_home import get_saved_server
 
     context = context if isinstance(context, Mapping) else {}
-    is_here = is_same_service(get_person_token_server(context), context.get(BASE_URL_KEY) or DEFAULT_BASE_URL)
+    is_here = is_same_service(get_person_token_server(context), get_saved_server(context))
     return _get_text(context.get(MCP_TOKEN_KEY)) if is_here else None
 
 
 def get_mcp_token_server(context: Mapping) -> str:
     """The server the context's `mcp_token` is for: the one a person saved it for, else the context's own. Read from
     the context as stored: `load_context` leaves out a token whose account moved to another server."""
-    from .settings import BASE_URL_KEY, DEFAULT_BASE_URL
+    from .key_home import get_saved_server
 
-    return str(get_person_token_server(context) or context.get(BASE_URL_KEY) or DEFAULT_BASE_URL)
+    return get_person_token_server(context) or get_saved_server(context)
 
 
 def find_person_mcp_tokens(base_url: str | None, *, skip: str | None = None) -> dict[str, str]:
@@ -166,14 +185,14 @@ def find_person_mcp_tokens(base_url: str | None, *, skip: str | None = None) -> 
     `mcp` key per computer, person and team, so what one context lets go or replaces may be another's. Raises
     `ConfigUnreadable` rather than read an unreadable config as none saved."""
     from .hosted import is_same_service
-    from .settings import BASE_URL_KEY, CONTEXTS_KEY, DEFAULT_BASE_URL, load_file
+    from .key_home import get_saved_server
+    from .settings import CONTEXTS_KEY, DEFAULT_BASE_URL, load_file
 
     contexts = load_file(strict=True).get(CONTEXTS_KEY)
     found: dict[str, str] = {}
     for name, context in (contexts.items() if isinstance(contexts, dict) else ()):
         token = get_person_mcp_token(context)
-        if token and name != skip and is_same_service(context.get(BASE_URL_KEY) or DEFAULT_BASE_URL,
-                                                      base_url or DEFAULT_BASE_URL):
+        if token and name != skip and is_same_service(get_saved_server(context), base_url or DEFAULT_BASE_URL):
             found[name] = token
     return found
 
@@ -198,16 +217,19 @@ def get_mcp_key(context: Mapping | None, env: Mapping[str, str] | None = None, *
     """The local MCP server's key, always with the `read` limit: `PROBE_MCP_TOKEN`, else the machine key, else
     the legacy `mcp_token`. Never a bare `token` that is not the machine key (a plain `api` key may write).
     `base_url`: the server this call goes to (`--base-url` or PROBE_BASE_URL can name another than the context's):
-    a token a person saved for another one is left out."""
+    a token a person saved for another one is left out, and a self-hosted server's key when the server is ours."""
     from .settings import BASE_URL_KEY
 
     env = os.environ if env is None else env
     context = dict(context) if isinstance(context, Mapping) else {}
+    saved = context
     if base_url:
         context = drop_moved_mcp_token({**context, BASE_URL_KEY: base_url})
     token = _get_text(env.get(MCP_TOKEN_ENV)) or load_machine_key(context) or _get_text(
         context.get(MCP_TOKEN_KEY)
     )
+    if base_url and not can_send_key(token, base_url, saved):
+        return None
     return LimitedKey(token, KeyLimit.READ) if token else None
 
 
@@ -321,6 +343,8 @@ def fetch_key_answer(base_url: str, token: str, timeout: float = 5.0) -> KeyAnsw
 
     from .sign_in_here import read_other_machine_key
 
+    if not can_send_key(token, base_url):
+        return KeyAnswer.NO_ANSWER
     request = urllib.request.Request(f"{base_url.rstrip('/')}/v1/me", method="GET")
     LimitedKey(token, None).add_to_request(request)
     try:

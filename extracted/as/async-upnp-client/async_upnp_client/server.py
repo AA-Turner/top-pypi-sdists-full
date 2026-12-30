@@ -233,7 +233,7 @@ class UpnpEventableStateVariable(UpnpStateVariable):
         """Initialize."""
         super().__init__(state_variable_info, schema)
         self._last_sent = datetime.fromtimestamp(0, UTC)
-        self._defered_event: asyncio.TimerHandle | None = None
+        self._deferred_event: asyncio.TimerHandle | None = None
         self._sent_event = asyncio.Event()
 
     @property
@@ -258,15 +258,29 @@ class UpnpEventableStateVariable(UpnpStateVariable):
         if self._value == value:
             return
         super(UpnpEventableStateVariable, self.__class__).value.__set__(self, value)  # type: ignore
-        if not self.service or self._defered_event:
+        if not self.service or self._deferred_event:
             return
         assert self._updated_at
         next_update = self._last_sent + timedelta(seconds=self.max_rate)
         if self._updated_at >= next_update:
+            self._last_sent = datetime.now(UTC)
             asyncio.create_task(self.trigger_event())
         else:
             loop = asyncio.get_running_loop()
-            self._defered_event = loop.call_at(next_update.timestamp(), self.trigger_event)
+            delay = (next_update - self._updated_at).total_seconds()
+            self._deferred_event = loop.call_later(delay, self._trigger_deferred_event)
+
+    def _trigger_deferred_event(self) -> None:
+        """Send the event which was deferred to respect max_rate."""
+        self._deferred_event = None
+        self._last_sent = datetime.now(UTC)
+        asyncio.create_task(self.trigger_event())
+
+    def cancel_deferred_event(self) -> None:
+        """Cancel the deferred event, if any."""
+        if self._deferred_event:
+            self._deferred_event.cancel()
+            self._deferred_event = None
 
     async def trigger_event(self) -> None:
         """Update any waiting subscribers."""
@@ -1421,6 +1435,16 @@ class UpnpServer:
         """Stop server."""
         await self._async_stop_ssdp()
         await self._async_stop_http_server()
+        self._cancel_deferred_events()
+
+    def _cancel_deferred_events(self) -> None:
+        """Cancel deferred state variable events, so nothing is sent after stopping."""
+        if not self._device:
+            return
+        for service in self._device.all_services:
+            for state_var in service.state_variables.values():
+                if isinstance(state_var, UpnpEventableStateVariable):
+                    state_var.cancel_deferred_event()
 
     async def _async_stop_ssdp(self) -> None:
         """Stop SSDP handling."""

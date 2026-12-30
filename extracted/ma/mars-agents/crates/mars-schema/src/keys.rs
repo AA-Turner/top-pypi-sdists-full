@@ -10,6 +10,8 @@ use std::fmt;
 pub enum Surface {
     /// Agent frontmatter.
     AgentProfile,
+    /// Skill frontmatter.
+    SkillProfile,
     /// `[package]` in `mars.toml`.
     Package,
     /// A top-level table of a package's `mars.toml`, such as `[plugin]`.
@@ -74,7 +76,8 @@ pub struct Gated {
 }
 
 use crate::agent::EffortRequest;
-use crate::tool_names::parse_mars_tool_name;
+use crate::mcp::{McpSegment, underscored};
+use crate::tool_names::{parse_mars_tool_name, split_tool_name};
 use Surface::*;
 
 fn denies_or_asks(_: &str, action: &str) -> bool {
@@ -88,6 +91,28 @@ fn defers(_: &str, action: &str) -> bool {
 fn loads_or_defers_mcp(key: &str, action: &str) -> bool {
     let names_mcp = || parse_mars_tool_name(key).is_ok_and(|name| name.capability.names_mcp());
     action == "load" || action == "defer" && names_mcp()
+}
+
+fn restricts_by_partial_mcp_name(key: &str, action: &str) -> bool {
+    let partial = |segment: &McpSegment| matches!(segment, McpSegment::Pattern(_));
+    denies_or_asks(key, action)
+        && parse_mars_tool_name(key)
+            .ok()
+            .and_then(|name| name.capability.mcp_ref())
+            .is_some_and(|mcp| partial(&mcp.server) || partial(&mcp.tool))
+}
+
+/// A rule on an MCP call's parameter, or a name written with characters Mars turns into `_`.
+fn restricts_by_mcp_parameter_or_renamed(key: &str, action: &str) -> bool {
+    let renamed = |name: &str| underscored(name.trim()) != name.trim();
+    let any_renamed = || match split_tool_name(key) {
+        (token, "") => renamed(token),
+        (_, names) => names.trim_matches(['(', ')']).split('/').any(renamed),
+    };
+    denies_or_asks(key, action)
+        && parse_mars_tool_name(key).is_ok_and(|name| {
+            name.capability.names_mcp() && (name.pattern.is_some() || any_renamed())
+        })
 }
 
 /// Effort requests Mars before 0.35.0 refuses. `null` is YAML's spelling of `auto`.
@@ -169,6 +194,25 @@ pub static GATED: &[Gated] = &[
         surfaces: &[Package, Settings, AgentOverlay, AgentProfile],
         since: Release(0, 56, 8),
         gate: Gate::Rules(loads_or_defers_mcp),
+    },
+    // A `deny` or `ask` on part of an MCP name (`mcp(github/delete_*)`). Mars before 0.56.11 reads
+    // the `*` as a character of the name: Meridian Flow is given no name for the rule, and Claude
+    // agent files get one Claude ignores, with nothing reported.
+    Gated {
+        key: "tools",
+        surfaces: &[Package, Settings, AgentOverlay, AgentProfile],
+        since: Release(0, 56, 11),
+        gate: Gate::Rules(restricts_by_partial_mcp_name),
+    },
+    // A `deny` or `ask` on an MCP call's parameter (`mcp(github/create_issue(repo:x))`): Mars before
+    // 0.56.11 reads it as a tool's name, so nothing applies it and nothing says so, and 0.56.11 refuses
+    // it. On a name with a character Mars turns into `_` (`mcp(claude.ai Gmail)`): Mars before 0.56.13
+    // writes the name as typed, which Claude Code ignores.
+    Gated {
+        key: "tools",
+        surfaces: &[Package, Settings, AgentOverlay, AgentProfile],
+        since: Release(0, 56, 13),
+        gate: Gate::Rules(restricts_by_mcp_parameter_or_renamed),
     },
     // Mars before 0.39.0 reads a local `targets` as the whole list, not an addition to the
     // project's, and under its advised `--force` rewrites the shared lock to match.
@@ -323,6 +367,20 @@ pub static GATED: &[Gated] = &[
         since: Release(0, 55, 12),
         gate: Gate::Present,
     },
+    // A skill's `skills` and `subagents`. Mars before 0.56.14 ignores both: it installs a companion
+    // only if something else names it, and nobody is told to load it.
+    Gated {
+        key: "skills",
+        surfaces: &[SkillProfile],
+        since: Release(0, 56, 14),
+        gate: Gate::Present,
+    },
+    Gated {
+        key: "subagents",
+        surfaces: &[SkillProfile],
+        since: Release(0, 56, 14),
+        gate: Gate::Present,
+    },
     // `append_instructions` / `append-instructions` in `[settings]`, on a model alias, an agent
     // overlay, a `models` entry, or a `model-policies` override. Mars before 0.52.0 ignores the key
     // in settings, on aliases, overlays, and `models` entries and rejects unknown `override` keys.
@@ -429,6 +487,16 @@ impl Used {
             key: "append-instructions".into(),
             written: Written::Present,
             at: format!("agent `{agent}` `{label}`"),
+        }
+    }
+
+    /// `key` (`skills` or `subagents`) in a skill's frontmatter.
+    pub fn skill_companions(skill: &str, key: &str) -> Self {
+        Self {
+            surface: SkillProfile,
+            key: key.into(),
+            written: Written::Present,
+            at: format!("skill `{skill}` `{key}`"),
         }
     }
 

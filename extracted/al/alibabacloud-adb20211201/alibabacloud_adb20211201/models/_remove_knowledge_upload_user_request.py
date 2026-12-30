@@ -20,7 +20,7 @@ class RemoveKnowledgeUploadUserRequest(DaraModel):
         self.file_id = file_id
         # The address of the knowledge base document.
         self.file_location = file_location
-        # The JSON string of the array of authorized users to delete.
+        # The JSON string of the authorized users to remove.
         # 
         # This parameter is required.
         self.users = users

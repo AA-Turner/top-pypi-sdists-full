@@ -3,19 +3,10 @@
 from __future__ import annotations
 
 # Python internals
+from collections.abc import AsyncIterable, Awaitable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from typing import (
-    TYPE_CHECKING,
-    Any,
-    AsyncIterable,
-    Awaitable,
-    Generic,
-    Iterable,
-    Mapping,
-    Sequence,
-    overload,
-)
+from typing import TYPE_CHECKING, Any, Generic, overload
 
 # Other libraries
 from typing_extensions import ReadOnly, TypedDict
@@ -23,7 +14,7 @@ from typing_extensions import ReadOnly, TypedDict
 # Current package
 from dlthub_sdk._glue.base import Collection, Entity
 from dlthub_sdk._glue.context import Async, Listing, M, Sync, _Ctx
-from dlthub_sdk._glue.enums import EntityKind, StrEnum
+from dlthub_sdk._glue.enums import EntityKind, StrEnum, TriggerStatus
 from dlthub_sdk._glue.keep import KEEP, Keep
 from dlthub_sdk.domain.job_runs import JobRun, JobRuns
 from dlthub_sdk.errors import NotFound
@@ -62,39 +53,6 @@ class JobType(StrEnum):
 MANUAL_TRIGGER = "manual:"
 
 
-class TriggerStatus(StrEnum):
-    """What became of a request to run a job."""
-
-    TRIGGERED = "triggered"
-    """The runtime created a job run."""
-    SKIPPED_PAUSED = "skipped_paused"
-    """The job is paused."""
-    SKIPPED_FRESH = "skipped_fresh"
-    """A job that its freshness constraints depend on is not fresh yet. ``reasons``
-    names which.
-    """
-    SKIPPED_ALREADY_COVERED = "skipped_already_covered"
-    """A succeeded job run already covers this interval."""
-    SKIPPED_OUT_OF_INTERVAL = "skipped_out_of_interval"
-    """The trigger is outside the interval of the job."""
-    SKIPPED_UPSTREAM_PENDING = "skipped_upstream_pending"
-    """The same request also starts a job that this job depends on. This job runs
-    after that job finishes.
-    """
-    SKIPPED_CONCURRENCY_LIMIT = "skipped_concurrency_limit"
-    """The job already has as many active job runs as its concurrency limit allows."""
-    SKIPPED_ORG_CONCURRENCY_LIMIT = "skipped_org_concurrency_limit"
-    """The organization is at its limit of active job runs."""
-    SKIPPED_MINUTES_LIMIT = "skipped_minutes_limit"
-    """The plan has no credits left."""
-    SKIPPED_TRIAL_EXPIRED = "skipped_trial_expired"
-    """The trial has ended."""
-    SKIPPED_WORKSPACE_ARCHIVED = "skipped_workspace_archived"
-    """The workspace is archived."""
-    UNKNOWN = "unknown"
-    """A status that this SDK version does not know."""
-
-
 @dataclass(frozen=True)
 class TriggerResult:
     """The outcome of a request to run a job through :meth:`Jobs.trigger`.
@@ -124,8 +82,8 @@ class TriggerResult:
     """
     # doc: sdk
     matched_triggers: tuple[str, ...]
-    """Every trigger that selected this job: its default trigger when ``refs`` names
-    it, plus any selector matches.
+    """Every trigger that selected this job: ``manual:<ref>`` when ``refs`` names it,
+    plus any selector matches.
     """
 
     @property
@@ -638,9 +596,11 @@ class Jobs(Collection[M]):
         """Ask several jobs to run, by ref or by selector.
 
         Unlike :meth:`Job.start_run`, this call does not take a trigger of its own.
-        A job named in ``refs`` fires its ``default_trigger``, or a manual trigger
-        when it has none. A job matched by ``selectors`` fires the trigger that it
-        matched. When its ``default_trigger`` also matched, that trigger wins.
+        A job named in ``refs`` fires ``manual:<ref>``. A job matched by
+        ``selectors`` fires the trigger that it matched. When several matched,
+        ``manual:<ref>`` wins, then the job's ``default_trigger``. A job that fires
+        its ``schedule:`` trigger is skipped when its last completed run already
+        covers the current period, unless ``refresh`` is set.
 
         Args:
             refs: Job refs to run. Each resolves to exactly one job.
@@ -737,7 +697,8 @@ class Jobs(Collection[M]):
                 ``None``, the default, is an ad-hoc deploy: the runtime adds and
                 updates jobs but never archives them. With a module, the runtime
                 archives the jobs that the module owns and that the deployment
-                manifest no longer lists.
+                manifest no longer lists, so a manifest with no jobs archives them
+                all.
             description: Workspace description, applied only when
                 ``deployment_module`` is ``"__deployment__"``. ``None`` and the
                 default leave it as it is.
@@ -757,11 +718,8 @@ class Jobs(Collection[M]):
             NotAuthorized: The caller lacks the access that this call needs. `message`
                 says why.
             ScopeMissing: No workspace in scope.
-            ValueError: The deployment manifest lists no jobs.
         """
         definitions = list(manifest["jobs"])
-        if not definitions:
-            raise ValueError("the deployment manifest lists no jobs to deploy")
         engine_version = manifest["engine_version"]
         workspace_id = self._ctx.require_workspace()
         return self._ctx.run(

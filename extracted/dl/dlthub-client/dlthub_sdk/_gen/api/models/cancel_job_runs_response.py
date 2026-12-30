@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+# Python internals
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any, Self, TypeVar
 
-from attrs import define as _attrs_define
-from attrs import field as _attrs_field
+# Other libraries
+from attrs import define as _attrs_define, field as _attrs_field
 
 if TYPE_CHECKING:
     from ..models.bulk_item_failure import BulkItemFailure
@@ -18,9 +19,10 @@ T = TypeVar("T", bound="CancelJobRunsResponse")
 class CancelJobRunsResponse:
     """
     Attributes:
-        failed (list[BulkItemFailure]): Requested runs that do not exist in the workspace.
-        skipped (list[CancelledJobRun]): Runs already finished or already being cancelled.
-        succeeded (list[CancelledJobRun]): Runs moved to `cancelling` (or that would be, in dry-run).
+        failed (list[BulkItemFailure]): Requested runs that do not exist in the workspace or that an external runner
+            controls.
+        skipped (list[CancelledJobRun]): Runs already finished with no retry waiting.
+        succeeded (list[CancelledJobRun]): Runs cancelled or whose waiting retry was dropped (or would be, in dry-run).
     """
 
     failed: list[BulkItemFailure]
@@ -57,7 +59,7 @@ class CancelJobRunsResponse:
         return field_dict
 
     @classmethod
-    def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+    def from_dict(cls, src_dict: Mapping[str, Any]) -> Self:
         from ..models.bulk_item_failure import BulkItemFailure  # noqa: PLC0415
         from ..models.cancelled_job_run import CancelledJobRun  # noqa: PLC0415
 

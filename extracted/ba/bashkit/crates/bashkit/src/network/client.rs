@@ -34,6 +34,10 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 use super::allowlist::{NetworkAllowlist, UrlMatch, is_private_ip};
+#[cfg(feature = "mcpfs")]
+use super::transport::HttpStreamingResponse;
+#[cfg(all(feature = "mcpfs", not(target_family = "wasm")))]
+use super::transport::HttpTransportError;
 use super::transport::{HttpTransport, HttpTransportRequest};
 use crate::error::{Error, Result};
 
@@ -144,6 +148,34 @@ impl HttpLimits {
     }
 }
 
+/// The pooled client, built on first use.
+///
+/// Important decision: `HttpClient` holds it as a trait object, so its type is
+/// not part of every future that borrows an `HttpClient`. rustc proves `Send`
+/// for each async function anew, and with the plain `reqwest::Client` it walked
+/// all of reqwest and hyper hundreds of times.
+#[cfg(not(target_family = "wasm"))]
+trait PooledClient: Send + Sync {
+    #[cfg(test)]
+    fn get(&self) -> Option<&BuiltClient>;
+    fn get_or_build(&self, timeout: Duration, block_private_ips: bool) -> &BuiltClient;
+}
+
+#[cfg(not(target_family = "wasm"))]
+type BuiltClient = std::result::Result<Client, String>;
+
+#[cfg(not(target_family = "wasm"))]
+impl PooledClient for OnceLock<BuiltClient> {
+    #[cfg(test)]
+    fn get(&self) -> Option<&BuiltClient> {
+        OnceLock::get(self)
+    }
+
+    fn get_or_build(&self, timeout: Duration, block_private_ips: bool) -> &BuiltClient {
+        self.get_or_init(|| build_client(timeout, None, block_private_ips))
+    }
+}
+
 /// HTTP client with allowlist-based access control.
 ///
 /// # Security Features
@@ -153,9 +185,10 @@ impl HttpLimits {
 /// - Configurable timeouts to prevent hanging
 /// - No automatic redirect following (to prevent allowlist bypass)
 pub struct HttpClient {
+    scope: Option<Arc<crate::execution_capability::ExecutionScope>>,
     #[cfg(not(target_family = "wasm"))]
-    client: OnceLock<std::result::Result<Client, String>>,
-    allowlist: NetworkAllowlist,
+    client: Arc<dyn PooledClient>,
+    allowlist: Arc<NetworkAllowlist>,
     default_timeout: Duration,
     /// Maximum response body size in bytes
     max_response_bytes: usize,
@@ -163,11 +196,11 @@ pub struct HttpClient {
     transport: Option<Arc<dyn HttpTransport>>,
     /// Optional bot-auth config for transparent request signing
     #[cfg(feature = "bot-auth")]
-    bot_auth: Option<super::bot_auth::BotAuthConfig>,
+    bot_auth: Option<Arc<super::bot_auth::BotAuthConfig>>,
     /// Interceptor hooks fired before each HTTP request
-    before_http: Vec<crate::hooks::Interceptor<crate::hooks::HttpRequestEvent>>,
+    before_http: Arc<[crate::hooks::Interceptor<crate::hooks::HttpRequestEvent>]>,
     /// Interceptor hooks fired after each HTTP response
-    after_http: Vec<crate::hooks::Interceptor<crate::hooks::HttpResponseEvent>>,
+    after_http: Arc<[crate::hooks::Interceptor<crate::hooks::HttpResponseEvent>]>,
 }
 
 /// HTTP request method
@@ -230,7 +263,45 @@ impl Response {
     }
 }
 
+/// A request that passed every policy step.
+struct Admitted {
+    url: String,
+    headers: Vec<(String, String)>,
+    signing_headers: Vec<(String, String)>,
+    pinned_addrs: Vec<IpAddr>,
+}
+
 impl HttpClient {
+    // TM-ISO-027: share the connection pool and policy but bind every clone
+    // handed to a scoped builtin to this execution, including pending I/O.
+    pub(crate) fn scoped(
+        &self,
+        scope: Arc<crate::execution_capability::ExecutionScope>,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            scope: Some(scope),
+            #[cfg(not(target_family = "wasm"))]
+            client: self.client.clone(),
+            allowlist: self.allowlist.clone(),
+            default_timeout: self.default_timeout,
+            max_response_bytes: self.max_response_bytes,
+            transport: self.transport.clone(),
+            #[cfg(feature = "bot-auth")]
+            bot_auth: self.bot_auth.clone(),
+            before_http: self.before_http.clone(),
+            after_http: self.after_http.clone(),
+        })
+    }
+
+    fn check_scope(&self) -> Result<()> {
+        if let Some(scope) = &self.scope {
+            scope
+                .ensure_active()
+                .map_err(|err| Error::Network(err.to_string()))?;
+        }
+        Ok(())
+    }
+
     /// Create a new HTTP client with the given allowlist.
     ///
     /// Uses default security settings:
@@ -265,15 +336,16 @@ impl HttpClient {
     ) -> Self {
         Self {
             #[cfg(not(target_family = "wasm"))]
-            client: OnceLock::new(),
-            allowlist,
+            client: Arc::new(OnceLock::<BuiltClient>::new()),
+            scope: None,
+            allowlist: Arc::new(allowlist),
             default_timeout: timeout,
             max_response_bytes,
             transport: None,
             #[cfg(feature = "bot-auth")]
             bot_auth: None,
-            before_http: Vec::new(),
-            after_http: Vec::new(),
+            before_http: Arc::default(),
+            after_http: Arc::default(),
         }
     }
 
@@ -294,7 +366,7 @@ impl HttpClient {
     /// Signing failures are non-blocking — the request is sent unsigned.
     #[cfg(feature = "bot-auth")]
     pub fn set_bot_auth(&mut self, config: super::bot_auth::BotAuthConfig) {
-        self.bot_auth = Some(config);
+        self.bot_auth = Some(Arc::new(config));
     }
 
     /// Produce bot-auth signing headers for the given request.
@@ -333,7 +405,7 @@ impl HttpClient {
         &mut self,
         hooks: Vec<crate::hooks::Interceptor<crate::hooks::HttpRequestEvent>>,
     ) {
-        self.before_http = hooks;
+        self.before_http = hooks.into();
     }
 
     /// Set `after_http` interceptor hooks.
@@ -344,7 +416,7 @@ impl HttpClient {
         &mut self,
         hooks: Vec<crate::hooks::Interceptor<crate::hooks::HttpResponseEvent>>,
     ) {
-        self.after_http = hooks;
+        self.after_http = hooks.into();
     }
 
     /// Fire `before_http` hooks. Returns the (possibly modified) event,
@@ -357,7 +429,7 @@ impl HttpClient {
             return Some(event);
         }
         let mut current = event;
-        for hook in &self.before_http {
+        for hook in self.before_http.iter() {
             match hook(current) {
                 crate::hooks::HookAction::Continue(e) => current = e,
                 crate::hooks::HookAction::Cancel(_) => return None,
@@ -372,7 +444,7 @@ impl HttpClient {
             return;
         }
         let mut current = event;
-        for hook in &self.after_http {
+        for hook in self.after_http.iter() {
             match hook(current) {
                 crate::hooks::HookAction::Continue(e) => current = e,
                 crate::hooks::HookAction::Cancel(_) => return,
@@ -385,7 +457,7 @@ impl HttpClient {
         let block_private = self.allowlist.is_blocking_private_ips();
         let client = self
             .client
-            .get_or_init(|| build_client(self.default_timeout, None, block_private));
+            .get_or_build(self.default_timeout, block_private);
         client
             .as_ref()
             .map_err(|err| Error::Internal(format!("failed to build HTTP client: {err}")))
@@ -685,6 +757,24 @@ impl HttpClient {
         timeout: Option<Duration>,
         connect_timeout: Option<Duration>,
     ) -> Result<Response> {
+        let request = self.dispatch(method, url, body, headers, timeout, connect_timeout);
+        match &self.scope {
+            Some(scope) => scope
+                .run(request)
+                .await
+                .map_err(|err| Error::Network(err.to_string()))?,
+            None => request.await,
+        }
+    }
+
+    /// Every policy step before a request leaves: allowlist, SSRF precheck,
+    /// header rules, `before_http` hooks (credential injection) and signing.
+    async fn admit(
+        &self,
+        method: Method,
+        url: &str,
+        headers: &[(String, String)],
+    ) -> Result<Admitted> {
         // Check allowlist + private IP policy BEFORE making any network request.
         self.enforce_url_security(url).await?;
         let initial_url = Self::canonicalize_dispatch_url(url)?;
@@ -718,6 +808,7 @@ impl HttpClient {
             validate_header(name, value)?;
         }
 
+        self.check_scope()?;
         // Fire before_http hooks — may modify URL/headers or cancel the request
         let (url, headers) = if !self.before_http.is_empty() {
             let event = crate::hooks::HttpRequestEvent {
@@ -740,16 +831,16 @@ impl HttpClient {
                 std::borrow::Cow::Borrowed(headers),
             )
         };
-        let headers: &[(String, String)] = &headers;
+        let headers = headers.into_owned();
         // Re-check security and canonicalize after hooks in case URL was rewritten.
         // The canonical URL is forwarded to signing, custom transports, and reqwest.
         let pinned_addrs = self.enforce_url_security(&url).await?;
         let canonical_url = Self::canonicalize_dispatch_url(&url)?;
-        let url: &str = &canonical_url;
 
+        self.check_scope()?;
         // Compute bot-auth signing headers (transparent, non-blocking)
         #[cfg(feature = "bot-auth")]
-        let signing_headers = self.bot_auth_headers(method, url);
+        let signing_headers = self.bot_auth_headers(method, &canonical_url);
         #[cfg(not(feature = "bot-auth"))]
         let signing_headers: Vec<(String, String)> = Vec::new();
 
@@ -757,6 +848,31 @@ impl HttpClient {
         for (name, value) in headers.iter().chain(&signing_headers) {
             validate_header(name, value)?;
         }
+
+        Ok(Admitted {
+            url: canonical_url,
+            headers,
+            signing_headers,
+            pinned_addrs,
+        })
+    }
+
+    async fn dispatch(
+        &self,
+        method: Method,
+        url: &str,
+        body: Option<&[u8]>,
+        headers: &[(String, String)],
+        timeout: Option<Duration>,
+        connect_timeout: Option<Duration>,
+    ) -> Result<Response> {
+        let Admitted {
+            url,
+            headers,
+            signing_headers,
+            pinned_addrs,
+        } = self.admit(method, url, headers).await?;
+        let (url, headers) = (url.as_str(), headers.as_slice());
 
         let request_timeout = timeout.unwrap_or(self.default_timeout);
 
@@ -777,6 +893,7 @@ impl HttpClient {
             };
             // The deadline is enforced here regardless of whether the
             // transport honors `timeout` itself.
+            self.check_scope()?;
             let response =
                 crate::time_compat::timeout(request_timeout, transport.execute(transport_request))
                     .await
@@ -792,6 +909,7 @@ impl HttpClient {
                     self.max_response_bytes
                 )));
             }
+            self.check_scope()?;
             self.fire_after_http(crate::hooks::HttpResponseEvent {
                 url: url.to_string(),
                 status: response.status,
@@ -816,6 +934,115 @@ impl HttpClient {
             connect_timeout,
         )
         .await
+    }
+
+    /// A POST whose reply body is read as it arrives, after the same policy
+    /// steps as every other request. `timeout` bounds the wait for the reply's
+    /// headers only: the caller ends the body by dropping it.
+    #[cfg(feature = "mcpfs")]
+    pub(crate) async fn post_streaming(
+        &self,
+        url: &str,
+        body: &[u8],
+        headers: &[(String, String)],
+        timeout: Duration,
+    ) -> Result<HttpStreamingResponse> {
+        let send = async {
+            let Admitted {
+                url,
+                mut headers,
+                signing_headers,
+                pinned_addrs,
+            } = self.admit(Method::Post, url, headers).await?;
+            headers.extend(signing_headers);
+            self.check_scope()?;
+            let response = if let Some(transport) = &self.transport {
+                transport
+                    .execute_streaming(HttpTransportRequest {
+                        method: Method::Post,
+                        url: url.clone(),
+                        headers,
+                        body: Some(body.to_vec()),
+                        timeout,
+                        connect_timeout: None,
+                        pinned_addrs,
+                        max_response_bytes: self.max_response_bytes,
+                    })
+                    .await
+                    .map_err(|e| Error::Network(e.to_string()))?
+            } else {
+                self.open_stream_with_reqwest(&url, body, &headers).await?
+            };
+            self.check_scope()?;
+            self.fire_after_http(crate::hooks::HttpResponseEvent {
+                url,
+                status: response.status,
+                headers: response.headers.clone(),
+            });
+            Ok(response)
+        };
+        crate::time_compat::timeout(timeout, send)
+            .await
+            .map_err(|_| Error::Network("operation timed out".to_string()))?
+    }
+
+    /// Whether [`Self::post_streaming`] can work: an injected transport has to
+    /// support it, and wasm has no transport of its own.
+    #[cfg(feature = "mcpfs")]
+    pub(crate) fn can_stream(&self) -> bool {
+        match &self.transport {
+            Some(transport) => transport.supports_streaming(),
+            None => cfg!(not(target_family = "wasm")),
+        }
+    }
+
+    #[cfg(all(feature = "mcpfs", target_family = "wasm"))]
+    async fn open_stream_with_reqwest(
+        &self,
+        _url: &str,
+        _body: &[u8],
+        _headers: &[(String, String)],
+    ) -> Result<HttpStreamingResponse> {
+        Err(Error::Network(
+            "no HTTP transport configured: wasm builds need BashBuilder::http_transport"
+                .to_string(),
+        ))
+    }
+
+    #[cfg(all(feature = "mcpfs", not(target_family = "wasm")))]
+    async fn open_stream_with_reqwest(
+        &self,
+        url: &str,
+        body: &[u8],
+        headers: &[(String, String)],
+    ) -> Result<HttpStreamingResponse> {
+        use futures_util::StreamExt;
+        // The pooled client's own timeout covers the body; a stream has none.
+        const NO_TIMEOUT: Duration = Duration::from_secs(365 * 24 * 60 * 60);
+        let mut request = self.client()?.post(url).timeout(NO_TIMEOUT);
+        for (name, value) in headers {
+            request = request.header(name.as_str(), value.as_str());
+        }
+        let response = request
+            .body(body.to_vec())
+            .send()
+            .await
+            .map_err(|e| Error::network_sanitized("request failed", &e))?;
+        Ok(HttpStreamingResponse {
+            status: response.status().as_u16(),
+            headers: response
+                .headers()
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_str().unwrap_or("").to_string()))
+                .collect(),
+            body: Box::pin(response.bytes_stream().map(|chunk| {
+                chunk.map(|bytes| bytes.to_vec()).map_err(|e| {
+                    HttpTransportError::Transport(
+                        Error::network_sanitized("connection lost", &e).to_string(),
+                    )
+                })
+            })),
+        })
     }
 
     /// The built-in transport, after every policy step in
@@ -865,6 +1092,7 @@ impl HttpClient {
         }
 
         // Send request
+        self.check_scope()?;
         let response = request.send().await.map_err(|e| {
             // Check if this was a timeout error
             if e.is_timeout() {
@@ -883,6 +1111,7 @@ impl HttpClient {
             .collect();
 
         // Fire after_http hooks
+        self.check_scope()?;
         self.fire_after_http(crate::hooks::HttpResponseEvent {
             url: url.to_string(),
             status,
@@ -939,7 +1168,7 @@ impl HttpClient {
 /// a pure-Rust provider ships PQ key exchange or when ring's provider is
 /// removed (a 0.24 break, not a patch).
 #[cfg(not(target_family = "wasm"))]
-fn install_default_crypto_provider() {
+pub(super) fn install_default_crypto_provider() {
     use std::sync::Once;
     static INIT: Once = Once::new();
     INIT.call_once(|| {
@@ -954,37 +1183,72 @@ fn install_default_crypto_provider() {
 }
 
 #[cfg(not(target_family = "wasm"))]
-fn build_client(
+pub(super) fn build_client(
     timeout: Duration,
     connect_timeout: Option<Duration>,
     block_private_ips: bool,
 ) -> std::result::Result<Client, String> {
     install_default_crypto_provider();
-    let mut builder = Client::builder()
-        .timeout(timeout)
-        .connect_timeout(connect_timeout.unwrap_or(Duration::from_secs(10)))
-        .user_agent("bashkit/0.1.2")
-        // Disable automatic redirects to prevent allowlist bypass via redirect
-        // Scripts can follow redirects manually if needed
-        .redirect(reqwest::redirect::Policy::none())
-        // Disable automatic decompression to prevent zip bomb attacks
-        // and match real curl behavior (which requires --compressed flag)
-        // With decompression enabled, a 10KB gzip could expand to 10GB
-        .no_gzip()
-        .no_brotli()
-        .no_deflate()
-        // THREAT[TM-NET-033]: Ignore host proxy env vars (HTTP_PROXY, HTTPS_PROXY, ALL_PROXY)
-        // to prevent sandboxed HTTP traffic from being redirected through a host proxy
-        .no_proxy();
+    let builder = || {
+        let mut builder = Client::builder()
+            .timeout(timeout)
+            .connect_timeout(connect_timeout.unwrap_or(Duration::from_secs(10)))
+            .user_agent("bashkit/0.1.2")
+            // Disable automatic redirects to prevent allowlist bypass via redirect
+            // Scripts can follow redirects manually if needed
+            .redirect(reqwest::redirect::Policy::none())
+            // Disable automatic decompression to prevent zip bomb attacks
+            // and match real curl behavior (which requires --compressed flag)
+            // With decompression enabled, a 10KB gzip could expand to 10GB
+            .no_gzip()
+            .no_brotli()
+            .no_deflate()
+            // THREAT[TM-NET-033]: Ignore host proxy env vars (HTTP_PROXY, HTTPS_PROXY, ALL_PROXY)
+            // to prevent sandboxed HTTP traffic from being redirected through a host proxy
+            .no_proxy();
 
-    // THREAT[TM-NET-002 TOCTOU]: install a DNS resolver that filters private IPs
-    // at connect time, so DNS rebinding cannot slip a private address past the
-    // pre-resolve check.
-    if block_private_ips {
-        builder = builder.dns_resolver(Arc::new(PrivateIpFilteringResolver));
+        // THREAT[TM-NET-002 TOCTOU]: install a DNS resolver that filters private IPs
+        // at connect time, so DNS rebinding cannot slip a private address past the
+        // pre-resolve check.
+        if block_private_ips {
+            builder = builder.dns_resolver(Arc::new(PrivateIpFilteringResolver));
+        }
+        builder
+    };
+
+    #[cfg(all(
+        unix,
+        not(target_family = "wasm"),
+        not(target_vendor = "apple"),
+        not(target_os = "android")
+    ))]
+    return super::bundled_roots::build(
+        super::bundled_roots::configured_store(),
+        |roots| match roots {
+            None => builder().build(),
+            Some(roots) => builder().tls_certs_only(roots).build(),
+        },
+    );
+    #[cfg(not(all(
+        unix,
+        not(target_family = "wasm"),
+        not(target_vendor = "apple"),
+        not(target_os = "android")
+    )))]
+    builder().build().map_err(|e| error_with_causes(&e))
+}
+
+/// reqwest prints only "builder error"; the reason is in its source chain.
+#[cfg(not(target_family = "wasm"))]
+pub(super) fn error_with_causes(err: &dyn std::error::Error) -> String {
+    let mut message = err.to_string();
+    let mut source = err.source();
+    while let Some(cause) = source {
+        message.push_str(": ");
+        message.push_str(&cause.to_string());
+        source = cause.source();
     }
-
-    builder.build().map_err(|e| e.to_string())
+    message
 }
 
 #[cfg(test)]
@@ -993,6 +1257,7 @@ mod tests {
     use std::time::Duration as StdDuration;
     use tokio::time::sleep;
 
+    #[cfg(any(not(feature = "mcpfs"), target_family = "wasm"))]
     use super::super::transport::HttpTransportError;
     use std::sync::Mutex;
 
@@ -1435,6 +1700,25 @@ mod tests {
             .await;
         assert!(result.is_err());
         assert!(result.unwrap_err().to_string().contains("access denied"));
+    }
+
+    #[tokio::test]
+    async fn scoped_http_revocation_cancels_pending_transport() {
+        let scope = crate::execution_capability::ExecutionScope::new();
+        let mut client = HttpClient::new(NetworkAllowlist::allow_all());
+        client.set_transport(Arc::new(SlowTransport {
+            delay: StdDuration::from_secs(30),
+        }));
+        let scoped = client.scoped(scope.clone());
+        let request = scoped.get("https://93.184.216.34/");
+        tokio::pin!(request);
+        assert!(futures_util::poll!(&mut request).is_pending());
+        scope.revoke(0);
+        let err = tokio::time::timeout(StdDuration::from_secs(1), request)
+            .await
+            .expect("revocation must wake pending I/O")
+            .unwrap_err();
+        assert!(err.to_string().contains("execution capability revoked"));
     }
 
     #[tokio::test]

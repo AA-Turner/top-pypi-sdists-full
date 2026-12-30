@@ -67,6 +67,7 @@ class BaseTauWithHeReionization(ReionizationModel):
         ("max_redshift", c_double, "Maximum redshift allowed when mapping tau into reionization redshift"),
         ("__min_redshift", c_double, "Minimum redshift allowed when mapping tau into reionization redshift"),
         ("__fHe", c_double, "Helium fraction"),
+        ("__fraction_used", c_double, "Reionization fraction used, with the default for -1"),
         ("__state", f_pointer),
     )
 
@@ -170,11 +171,15 @@ class ExpReionization(BaseTauWithHeReionization):
     An ionization fraction that decreases exponentially at high z, saturating to fully ionized at fixed redshift.
     This model has a minimum non-zero tau around 0.04 for reion_redshift_complete=6.1.
     Similar to e.g. arXiv:1509.02785, arXiv:2006.16828, but not attempting to fit shape near x_e~1 at z<6.1
+
+    The reionization redshift parameter is where the exponential is a half before including the smoothing
+    (reion_exp_smooth_width). The ionization fraction is then larger than a half there, mainly if it is close to
+    reion_redshift_complete.
     """
 
     _fields_ = (
         ("reion_redshift_complete", c_double, "end of reionization"),
-        ("reion_exp_smooth_width", c_double, "redshift scale to smooth exponential"),
+        ("reion_exp_smooth_width", c_double, "square of the redshift scale to smooth the end of reionization"),
         ("reion_exp_power", c_double, "power in exponential, exp(-lambda(z-redshift_complete)^exp_power)"),
     )
 
@@ -188,7 +193,8 @@ class ExpReionization(BaseTauWithHeReionization):
 
         :param reion_redshift_complete: redshift at which reionization complete (e.g. around 6)
         :param reion_exp_power: power in exponential decay with redshift
-        :param reion_exp_smooth_width: smoothing parameter to keep derivative smooth
+        :param reion_exp_smooth_width: smoothing parameter to keep derivatives smooth at the end of reionization, equal to
+                                       the square of the redshift range smoothed (default 0.1)
         :param max_zrei: maximum redshift allowed when mapping tau into reionization
         """
         super().set_extra_params(max_zrei)
@@ -201,4 +207,5 @@ class ExpReionization(BaseTauWithHeReionization):
 
     def write_ini(self, state) -> None:
         super().write_ini(state)
+        state.set("reionization_model", "ExpReionization")
         state.write_fields(self, names=("reion_redshift_complete", "reion_exp_power", "reion_exp_smooth_width"))

@@ -27,7 +27,7 @@ from dashscope.errors import (
     response_error,
     sdk_error,
 )
-from dashscope.transport._options import request_options
+from dashscope.transport._options import next_page_query, request_options
 from dashscope.types._parse import parse_model
 from dashscope.types.common import (
     ResponseBase,
@@ -213,6 +213,11 @@ def _is_valid_jsonl(file_path: str) -> bool:
     try:
         with open(file_path, encoding="utf-8") as f:
             for line in f:
+                # Blank lines are skipped, matching the batch row scanner
+                # (batches._validate_input_rows) so validate_input and the
+                # upload gate agree on the same file.
+                if not line.strip():
+                    continue
                 try:
                     json.loads(line)
                 except json.decoder.JSONDecodeError:
@@ -255,7 +260,7 @@ def _upload_form(file_path: str, description: Optional[str]):
 def _require_file_id(file_id: str) -> None:
     # An empty id would collapse the path to "/files/", silently hitting
     # the list endpoint (or a confusing gateway error); fail locally.
-    if not file_id or not file_id.strip():
+    if not isinstance(file_id, str) or not file_id.strip():
         raise ValueError("file_id must be a non-empty string")
 
 
@@ -471,7 +476,11 @@ class Files:
                 api_key=api_key,
                 workspace=workspace,
                 extra_headers=extra_headers,
-                extra_query=extra_query,
+                extra_query=next_page_query(
+                    extra_query,
+                    "page_no",
+                    "page_size",
+                ),
                 extra_body=extra_body,
                 max_retries=max_retries,
             ),
@@ -831,7 +840,11 @@ class AsyncFiles:
                 api_key=api_key,
                 workspace=workspace,
                 extra_headers=extra_headers,
-                extra_query=extra_query,
+                extra_query=next_page_query(
+                    extra_query,
+                    "page_no",
+                    "page_size",
+                ),
                 extra_body=extra_body,
                 max_retries=max_retries,
             ),

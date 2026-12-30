@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: python-debian
-Version: 1.1.1
+Version: 1.2.0
 Summary: Modules to read and manipulate many file formats related to Debian packages and repositories
 Author-email: Debian python-debian Maintainers <pkg-python-debian-maint@lists.alioth.debian.org>
 License-Expression: GPL-2.0-or-later

@@ -1,6 +1,6 @@
+import math
 import warnings
-
-import numpy as np
+from typing import Any, SupportsFloat, TypeVar
 
 from folium.elements import JSCSSMixin
 from folium.map import Layer
@@ -13,6 +13,15 @@ from folium.utilities import (
     validate_location,
 )
 
+_GradientKeyT = TypeVar("_GradientKeyT", bound=float | str)
+
+
+def _validate_weight(value: SupportsFloat) -> float:
+    weight = float(value)
+    if not math.isfinite(weight):
+        raise ValueError("Heat map weights must be finite (no NaNs or infinities).")
+    return weight
+
 
 class HeatMap(JSCSSMixin, Layer):
     """
@@ -21,7 +30,8 @@ class HeatMap(JSCSSMixin, Layer):
     Parameters
     ----------
     data : list of points of the form [lat, lng] or [lat, lng, weight]
-        The points you want to plot.
+        The points you want to plot. Points without a weight default to 1
+        and can be mixed with weighted points.
         You can also provide a numpy.array of shape (n,2) or (n,3).
     name : string, default None
         The name of the Layer, as it will appear in LayerControls.
@@ -61,29 +71,44 @@ class HeatMap(JSCSSMixin, Layer):
         ),
     ]
 
+    data: list[list[float]]
+    options: dict[str, Any]
+
     def __init__(
         self,
-        data,
-        name=None,
-        min_opacity=0.5,
-        max_zoom=18,
-        radius=25,
-        blur=15,
-        gradient=None,
-        overlay=True,
-        control=True,
-        show=True,
-        **kwargs,
+        data: Any,
+        name: str | None = None,
+        min_opacity: float = 0.5,
+        max_zoom: float = 18,
+        radius: int = 25,
+        blur: int = 15,
+        gradient: dict[_GradientKeyT, str] | None = None,
+        overlay: bool = True,
+        control: bool = True,
+        show: bool = True,
+        **kwargs: Any,
     ):
         super().__init__(name=name, overlay=overlay, control=control, show=show)
         self._name = "HeatMap"
         data = if_pandas_df_convert_to_numpy(data)
+        weights: dict[float, float] = {}
+
+        def convert_weight(value: SupportsFloat) -> float:
+            weight = _validate_weight(value)
+            # Keep negative zero distinct from positive zero in the output.
+            if weight == 0.0 and math.copysign(1.0, weight) < 0:
+                return weight
+            if len(weights) < 256:
+                return weights.setdefault(weight, weight)
+            return weights.get(weight, weight)
+
         self.data = [
-            [*validate_location(line[:2]), *[float(w) for w in line[2:]]]
+            validate_location(line[:2]) + [convert_weight(w) for w in line[2:]]
             for line in data  # noqa: E999
         ]
-        if np.any(np.isnan(self.data)):
-            raise ValueError("data may not contain NaNs.")
+        widths = {len(row) for row in self.data}
+        if not widths <= {2, 3}:
+            raise ValueError("Expected [lat, lng] or [lat, lng, weight] points.")
         if kwargs.pop("max_val", None):
             warnings.warn(
                 "The `max_val` parameter is no longer necessary. "
@@ -99,14 +124,14 @@ class HeatMap(JSCSSMixin, Layer):
             **kwargs,
         )
 
-    def _get_self_bounds(self):
+    def _get_self_bounds(self) -> list[list[float | None]]:
         """
         Computes the bounds of the object itself (not including it's children)
         in the form [[lat_min, lon_min], [lat_max, lon_max]].
 
         """
 
-        bounds = [[None, None], [None, None]]
+        bounds: list[list[float | None]] = [[None, None], [None, None]]
         for point in self.data:
             bounds = [
                 [

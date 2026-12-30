@@ -162,14 +162,17 @@ def main():
                         audit_footer(tracker, conversation_id, final_text=final_text or None)
                     except Exception:
                         pass
-                    from tokensafe.adapter_core import record_turn_end
-                    record_turn_end(
-                        tracker,
-                        conversation_id,
-                        agent="antigravity",
-                        terminationReason=termination_reason or None,
-                        fullyIdle=fully_idle,
-                    )
+                    try:
+                        from tokensafe.adapter_core import record_turn_end
+                        record_turn_end(
+                            tracker,
+                            conversation_id,
+                            agent="antigravity",
+                            terminationReason=termination_reason or None,
+                            fullyIdle=fully_idle,
+                        )
+                    except Exception:
+                        pass
                     try:
                         from tokensafe.host_session import clear_conversation
                         clear_conversation(conversation_id)
@@ -177,10 +180,10 @@ def main():
                         pass
                     try:
                         _tp = str(payload.get("transcriptPath") or payload.get("transcript_path") or "")
-                        _cwd = str(payload.get("cwd") or "")
+                        _ws_cap = str(workspace or payload.get("cwd") or "")
                         if _tp and os.path.isfile(_tp):
                             from tokensafe.session_handoff import compile_resume_capsule
-                            compile_resume_capsule(_tp, _cwd, session_id=conversation_id, agent="antigravity")
+                            compile_resume_capsule(_tp, _ws_cap, session_id=conversation_id, agent="antigravity")
                     except Exception:
                         pass
                     try:

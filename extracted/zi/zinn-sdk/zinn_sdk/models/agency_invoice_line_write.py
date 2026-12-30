@@ -31,6 +31,9 @@ class AgencyInvoiceLineWrite:
             discount_bps (int | Unset):
             tax_rate_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
                 0190f1a2-3b4c-7d8e-9f01-234567890abc.
+            source_ref (str | Unset): Editing a draft only: send back the `source_ref` the line was read with, and an empty
+                string on a line typed by hand. Logged work whose line is no longer on the draft then becomes billable again.
+                When any line leaves this out, no work is given back until the draft is deleted or voided.
     """
 
     description: str | Unset = UNSET
@@ -42,6 +45,7 @@ class AgencyInvoiceLineWrite:
     unit_label: str | Unset = UNSET
     discount_bps: int | Unset = UNSET
     tax_rate_id: UUID | Unset = UNSET
+    source_ref: str | Unset = UNSET
 
     def to_dict(self) -> dict[str, Any]:
         description = self.description
@@ -66,6 +70,8 @@ class AgencyInvoiceLineWrite:
         if not isinstance(self.tax_rate_id, Unset):
             tax_rate_id = str(self.tax_rate_id)
 
+        source_ref = self.source_ref
+
         field_dict: dict[str, Any] = {}
 
         field_dict.update({})
@@ -87,6 +93,8 @@ class AgencyInvoiceLineWrite:
             field_dict["discount_bps"] = discount_bps
         if tax_rate_id is not UNSET:
             field_dict["tax_rate_id"] = tax_rate_id
+        if source_ref is not UNSET:
+            field_dict["source_ref"] = source_ref
 
         return field_dict
 
@@ -121,6 +129,8 @@ class AgencyInvoiceLineWrite:
         else:
             tax_rate_id = UUID(_tax_rate_id)
 
+        source_ref = d.pop("source_ref", UNSET)
+
         agency_invoice_line_write = cls(
             description=description,
             kind=kind,
@@ -131,6 +141,7 @@ class AgencyInvoiceLineWrite:
             unit_label=unit_label,
             discount_bps=discount_bps,
             tax_rate_id=tax_rate_id,
+            source_ref=source_ref,
         )
 
         return agency_invoice_line_write

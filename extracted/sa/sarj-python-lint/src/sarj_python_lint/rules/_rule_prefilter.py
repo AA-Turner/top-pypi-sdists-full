@@ -180,6 +180,14 @@ RULE_PREFILTERS: Mapping[str, RulePrefilter] = MappingProxyType(
         "no-empty-before-validator-return": RulePrefilter("prod", ((False, ("model_validator",)),)),
         "no-empty-nominal-id": RulePrefilter("prod"),
         "no-empty-string-default": RulePrefilter("prod"),
+        "no-copied-column-list": RulePrefilter("prod", ((False, ("psycopg", "psycopg2", "psycopg_pool", "asyncpg")),)),
+        "no-copied-time-condition": RulePrefilter(
+            "prod", ((False, ("psycopg", "psycopg2", "psycopg_pool", "asyncpg")),)
+        ),
+        "no-numbered-row-columns": RulePrefilter(
+            "prod", ((False, ("fetchone", "fetchall", "fetchmany", "first_row", "result_rows")),)
+        ),
+        "no-nearly-copied-model": RulePrefilter("prod", ((False, ("pydantic", "pydantic_settings")),)),
         "no-empty-update-model": RulePrefilter("prod", ((False, ("MISSING", "model_fields_set", "exclude_unset")),)),
         "no-erased-enum-argument": RulePrefilter("prod"),
         "no-erased-literal-argument": RulePrefilter("prod"),

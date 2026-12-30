@@ -1,8 +1,10 @@
 """Test application module."""
 
 import asyncio
+import functools
 import logging
 from unittest import mock
+from unittest.mock import AsyncMock, MagicMock, patch, sentinel
 
 import pytest
 import zigpy.application
@@ -16,8 +18,6 @@ from zigpy_deconz import types as t
 import zigpy_deconz.api as deconz_api
 import zigpy_deconz.exception
 import zigpy_deconz.zigbee.application as application
-
-from .async_mock import AsyncMock, MagicMock, patch, sentinel
 
 ZIGPY_NWK_CONFIG = {
     zigpy.config.CONF_NWK: {
@@ -78,38 +78,8 @@ def app(device_path, api):
 
 
 @pytest.fixture
-def ieee():
-    return EUI64.deserialize(b"\x00\x01\x02\x03\x04\x05\x06\x07")[0]
-
-
-@pytest.fixture
 def nwk():
     return t.uint16_t(0x0100)
-
-
-@pytest.fixture
-def addr_ieee(ieee):
-    addr = t.DeconzAddress()
-    addr.address_mode = t.AddressMode.IEEE
-    addr.address = ieee
-    return addr
-
-
-@pytest.fixture
-def addr_nwk(nwk):
-    addr = t.DeconzAddress()
-    addr.address_mode = t.AddressMode.NWK
-    addr.address = nwk
-    return addr
-
-
-@pytest.fixture
-def addr_nwk_and_ieee(nwk, ieee):
-    addr = t.DeconzAddress()
-    addr.address_mode = t.AddressMode.NWK_AND_IEEE
-    addr.address = nwk
-    addr.ieee = ieee
-    return addr
 
 
 @patch("zigpy_deconz.zigbee.application.CHANGE_NETWORK_POLL_TIME", 0.001)
@@ -141,6 +111,10 @@ async def test_start_network(app, proto_ver, target_state, returned_state):
         target_state == deconz_api.NetworkState.CONNECTED
         and returned_state != deconz_api.NetworkState.CONNECTED
     ):
+        app._change_network_state = functools.partial(
+            app._change_network_state, timeout=0.01
+        )
+
         with pytest.raises(zigpy.exceptions.FormationFailure):
             await app.start_network()
 
@@ -184,20 +158,46 @@ async def test_connect(app):
         assert app._api.connect.await_count == 1
 
 
-async def test_connect_failure(app):
+@pytest.mark.parametrize(
+    "error", [RuntimeError("Broken"), asyncio.CancelledError()], ids=repr
+)
+async def test_connect_failure(app, error):
     with patch.object(application, "Deconz") as api_mock:
         api = api_mock.return_value = MagicMock()
-        api.connect = AsyncMock(side_effect=RuntimeError("Broken"))
+        api.connect = AsyncMock(side_effect=error)
         api.disconnect = AsyncMock()
 
         app._api = None
 
-        with pytest.raises(RuntimeError):
+        with pytest.raises(type(error)):
             await app.connect()
 
         assert app._api is None
         api.connect.assert_called_once()
         api.disconnect.assert_called_once()
+
+
+@pytest.mark.parametrize("valid_baudrate", [38400, 115200])
+async def test_probe_baudrates(device_path, valid_baudrate):
+    """Test that probing also tries the baudrate used by the RaspBee."""
+
+    def new_api(app, device_config):
+        api = MagicMock()
+        api.connect = AsyncMock()
+        api.disconnect = AsyncMock()
+
+        if device_config[zigpy.config.CONF_DEVICE_BAUDRATE] != valid_baudrate:
+            api.connect.side_effect = TimeoutError()
+
+        return api
+
+    with patch.object(application, "Deconz", new=new_api):
+        result = await application.ControllerApplication.probe(
+            {zigpy.config.CONF_DEVICE_PATH: device_path}
+        )
+
+    assert result
+    assert result[zigpy.config.CONF_DEVICE_BAUDRATE] == valid_baudrate
 
 
 async def test_disconnect(app):
@@ -390,19 +390,6 @@ async def test_restore_neighbours(app, caplog):
         zdo_t.Neighbor(ieee=device_5.ieee),
         zdo_t.Neighbor(ieee=device_6.ieee),
     ]
-
-    max_neighbors = 1
-
-    def mock_add_neighbour(nwk, ieee, mac_capability_flags):
-        nonlocal max_neighbors
-        max_neighbors -= 1
-
-        if max_neighbors < 0:
-            raise zigpy_deconz.exception.CommandError(
-                "Failure",
-                status=deconz_api.Status.FAILURE,
-                command=None,
-            )
 
     p = patch.object(app, "_api", spec_set=zigpy_deconz.api.Deconz(None, None))
 
@@ -733,7 +720,7 @@ async def test_energy_scan_conbee_3(app):
 
     app._device.zdo.Mgmt_NWK_Update_req = AsyncMock(
         side_effect=[
-            asyncio.TimeoutError(),
+            TimeoutError(),
             list(
                 {
                     "Status": zdo_t.Status.SUCCESS,
@@ -753,6 +740,7 @@ async def test_energy_scan_conbee_3(app):
     assert results == {c: c for c in Channels.ALL_CHANNELS}
 
 
+@patch.object(application, "CHANGE_NETWORK_STATE_DELAY", 0.001)
 async def test_channel_migration(app):
     app._api.write_parameter = AsyncMock()
     app._change_network_state = AsyncMock()

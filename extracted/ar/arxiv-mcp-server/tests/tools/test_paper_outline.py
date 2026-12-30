@@ -226,6 +226,26 @@ def _overlap_ratio(a: dict, b: dict) -> float:
     return overlap / shorter if shorter else 0.0
 
 
+@pytest.mark.parametrize(
+    ("query", "expected"), [("NEEDLE", "needle"), ("STRASSE", "Straße"), ("FI", "ﬁ")]
+)
+def test_search_passages_uses_original_unicode_offsets(query, expected):
+    # PDF text can contain single-character ligatures that fold to two letters.
+    md = "# Body\n" + "ﬂ " * 80 + "Straße ﬁ needle\n# Next\n" + "x" * 150
+    passages = search_passages(
+        md, parse_markdown_sections(md), query, max_passages=1, passage_chars=64
+    )
+    (passage,) = passages
+    start = md.index(expected)
+    assert (passage["match_start"], passage["match_end"]) == (
+        start,
+        start + len(expected),
+    )
+    assert passage["section_title"] == "Body"
+    assert passage["excerpt"] == md[passage["start"] : passage["end"]]
+    assert expected in passage["excerpt"]
+
+
 def test_search_passages_dedupes_overlapping_windows():
     """Nearby repeats of the same term must not flood max_passages."""
     # Cluster "routing" hits ~100 chars apart in one section (repro pattern).
@@ -2119,6 +2139,35 @@ def test_daop_guards_golden_outline():
     assert "Ours" not in titles
     assert "14.37" not in titles
     assert "27.07" not in titles
+
+
+@pytest.mark.parametrize("marker", ["2.", "2"])
+def test_split_list_label_does_not_take_next_section_number(marker):
+    """A comma after an inline label continues the list item, not a new section."""
+    md = f"""1
+Introduction
+We compare two models:
+1.
+Base Model
+, trained on the original dataset.
+{marker}
+Chat Model
+, tuned for dialogue.
+
+2
+Pretraining
+Training details follow.
+2.1
+Training Data
+We use the same corpus.
+"""
+    sections = parse_markdown_sections(md)
+    assert [(s.section_id, s.title) for s in sections] == [
+        ("1", "Introduction"),
+        ("2", "Pretraining"),
+        ("2.1", "Training Data"),
+    ]
+    assert sections[0].end == sections[1].start == md.index("2\nPretraining")
 
 
 def test_sequence_check_applied_to_period_form_split_numbers():

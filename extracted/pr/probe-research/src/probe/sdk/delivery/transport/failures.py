@@ -11,9 +11,11 @@ from probe.foundation.server_messages import parse_server_message
 from probe.sdk.settings import workspace_limit as _workspace_limit
 
 from ... import errors, routes
+from ...settings.deployment import get_docs_prefix
 from ...settings.hosted import HOSTED_API_URLS, get_non_api_name, is_hosted_api
 from .team_key import explain_key_refusal
 from ...settings.key_refusal import record_ended_login
+from ...settings.read_only_seat import record_refusal
 from ...settings.sign_in_here import read_other_machine_key, save_refused_key
 
 
@@ -240,11 +242,12 @@ class ErrorMappingMixin:
 
     def _to_error(self, resp: httpx.Response) -> errors.RosError:
         body: object = None
+        docs_prefix = get_docs_prefix(self.settings.base_url)
         try:
             body = resp.json()
             detail = body.get("detail")
             if body.get("code") == errors.CLIENT_TOO_OLD:
-                message = parse_server_message(resp.status_code, body)
+                message = parse_server_message(resp.status_code, body, docs_prefix)
                 too_old = errors.ClientTooOldError(
                     errors.upgrade_message(message.text, message.min_version),
                     status=resp.status_code,
@@ -261,7 +264,7 @@ class ErrorMappingMixin:
             if in_trash and isinstance(body.get("message"), str):
                 detail = body["message"]
             # The flat shape's typed keys sit beside `detail`; the sentence is `detail` as read here.
-            message = parse_server_message(resp.status_code, {**body, "detail": detail})
+            message = parse_server_message(resp.status_code, {**body, "detail": detail}, docs_prefix)
         except (json.JSONDecodeError, ValueError, AttributeError):
             detail, in_trash, trashed = resp.text, False, (None, None)
             message = parse_server_message(resp.status_code, resp.text)
@@ -281,6 +284,7 @@ class ErrorMappingMixin:
             )
         if resp.status_code == 403:  # only a refusal names its route; a bare test Response has no request
             error = explain_key_refusal(error, resp.request.method, resp.request.url.path)
+            record_refusal(*_get_sent_bearer(resp), detail)
         if resp.status_code == 401:
             bearer, base_url = _get_sent_bearer(resp)
             # This machine's login ended for good: the service stops and stays down until a sign-in (T6). A key

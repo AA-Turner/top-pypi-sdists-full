@@ -11,6 +11,7 @@ from sahi.logger import logger
 from sahi.utils.coco import (
     Coco,
     CocoAnnotation,
+    CocoCategory,
     CocoImage,
     CocoVid,
     CocoVideo,
@@ -356,7 +357,13 @@ def test_split_and_subsample_keep_export_settings() -> None:
             coco_image.add_annotation(CocoAnnotation(bbox=[1, 1, 3, 3], category_id=1, category_name="a"))
         coco.add_image(coco_image)
 
-    derived = [*coco.split_coco_as_train_val(train_split_rate=0.5).values(), coco.get_subsampled_coco(1)]
+    splits = coco.split_coco_as_train_val(train_split_rate=0.5)
+    assert [split.name for split in splits.values()] == ["dataset_train", "dataset_val"]
+    splits["train_coco"].update_categories({"a": 7})
+    splits["val_coco"].update_categories({"a": 7})
+    assert coco.images[0].annotations[0].category_id == 1
+
+    derived = [*splits.values(), coco.get_subsampled_coco(1)]
     for derived_coco in derived:
         assert derived_coco.ignore_negative_samples
         assert derived_coco.image_id_setting == "manual"
@@ -417,7 +424,7 @@ def test_export_yolo_with_a_pool(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     from sahi.utils.coco import Coco, export_yolo_images_and_txts_from_coco_object
 
     class SerialPool:
-        def __init__(self, processes: int) -> None:
+        def __init__(self) -> None:
             pass
 
         def __enter__(self) -> "SerialPool":
@@ -643,8 +650,13 @@ def test_merge(tmp_path: Path) -> None:
     # merge without desired_name2id
     merged_coco_dict = merge(coco_dict1, coco_dict2)
     assert len(merged_coco_dict["images"]) == 2
-    assert len(merged_coco_dict["annotations"]) == 7
-    assert len(merged_coco_dict["categories"]) == 1
+    assert len(merged_coco_dict["annotations"]) == 12
+    # the first dataset keeps its ids, a category that only the second one has gets the next free id
+    assert [(category["id"], category["name"]) for category in merged_coco_dict["categories"]] == [
+        (1, "human"),
+        (2, "car"),
+    ]
+    assert [annotation["category_id"] for annotation in merged_coco_dict["annotations"]] == [1] * 7 + [2] * 5
 
     # merge with desired_name2id
     desired_name2id = {"human": 1, "car": 2, "big_vehicle": 3}
@@ -1309,7 +1321,7 @@ def test_coco_object_reprs_and_setters() -> None:
 
 @pytest.mark.parametrize("segmentation", [[], [[1, 1, 4, 1, 4, 5, 1, 5]]], ids=["bbox", "polygon"])
 def test_from_coco_annotation_dict(segmentation: list) -> None:
-    """Annotations and predictions read boxes and polygons, and skip RLE masks."""
+    """Annotations and predictions read boxes and polygons."""
     from sahi.utils.coco import CocoAnnotation, CocoPrediction
 
     annotation_dict = {"id": 1, "bbox": [1, 1, 3, 4], "segmentation": segmentation, "category_id": 2}
@@ -1329,8 +1341,20 @@ def test_from_coco_annotation_dict(segmentation: list) -> None:
         "area": 12,
     }
 
-    rle = CocoAnnotation.from_coco_annotation_dict({**annotation_dict, "segmentation": {"counts": "x"}}, "car")
-    assert (rle.bbox, rle.segmentation) == ([1, 1, 3, 4], [])
+
+def test_coco_threads_keep_order_and_raise_errors() -> None:
+    """Loading with threads keeps the order of the images and does not hide a broken annotation."""
+    coco_dict = {
+        "images": [{"id": i, "file_name": f"{i}.jpg", "height": 9, "width": 9} for i in range(200)],
+        "categories": [{"id": 1, "name": "car"}],
+        "annotations": [{"id": i, "image_id": i, "category_id": 1, "bbox": [1, 1, 3, 3]} for i in range(200)],
+    }
+    coco = Coco.from_coco_dict_or_path(coco_dict, use_threads=True)
+    assert [image.id for image in coco.images] == list(range(200))
+
+    coco_dict["annotations"][50]["category_id"] = 99
+    with pytest.raises(KeyError):
+        Coco.from_coco_dict_or_path(coco_dict, use_threads=True)
 
 
 @pytest.mark.parametrize("use_threads", [False, True])
@@ -1413,28 +1437,36 @@ def test_coco_file_helpers(tmp_path: Path) -> None:
     from sahi.utils.file import save_json
 
     coco_dict = {
-        "images": [{"id": i, "file_name": f"{i}.jpg", "height": 20, "width": 20} for i in (1, 2)],
+        "images": [{"id": i, "file_name": f"{i}.jpg", "height": 20, "width": 20} for i in (1, 2, 3, 4)],
         "categories": [{"id": 0, "name": "car"}, {"id": 1, "name": "bus"}],
         "annotations": [
             {"id": 1, "image_id": 1, "category_id": 0, "segmentation": [[1, 2, 5, 2, 5, 8, 1, 8]]},
             {"id": 2, "image_id": 1, "category_id": 0, "segmentation": [[0, 0, 2, 0, 2, 2]]},
             {"id": 3, "image_id": 2, "category_id": 1, "segmentation": [[0, 0, 4, 0, 4, 4, 0, 4]]},
+            {"id": 4, "image_id": 3, "category_id": 1, "bbox": [1, 1, 3, 3], "area": 9, "segmentation": []},
+            {
+                "id": 5,
+                "image_id": 3,
+                "category_id": 1,
+                "segmentation": {"size": [20, 20], "counts": [42, 5, 15, 5, 15, 5, 313]},
+            },
         ],
     }
     source_path, target_path = str(tmp_path / "source.json"), str(tmp_path / "target.json")
     save_json(coco_dict, source_path)
 
     filled = add_bbox_and_area_to_coco(source_path, target_path)
-    assert [a["bbox"] for a in filled["annotations"]] == [[1, 2, 4, 6], [0, 0, 2, 2], [0, 0, 4, 4]]
-    assert [a["area"] for a in filled["annotations"]] == [24, 2, 16]
+    assert [a["bbox"] for a in filled["annotations"]][:4] == [[1, 2, 4, 6], [0, 0, 2, 2], [0, 0, 4, 4], [1, 1, 3, 3]]
+    assert filled["annotations"][4]["bbox"][:2] == [2, 2]
+    assert [a["area"] for a in filled["annotations"]][:4] == [24, 2, 16, 9]
     assert load_json(target_path) == filled
     assert "bbox" not in load_json(source_path)["annotations"][0]
 
     counts = count_images_with_category(source_path)
-    assert counts == DatasetClassCounts({0: 1, 1: 1}, total_images=2)
-    assert counts.frequencies() == {0: 0.5, 1: 0.5}
+    assert counts == DatasetClassCounts({0: 1, 1: 2}, total_images=4)
+    assert counts.frequencies() == {0: 0.25, 1: 0.5}
     total = counts + DatasetClassCounts({1: 3, 5: 1}, total_images=4)
-    assert total == DatasetClassCounts({0: 1, 1: 4, 5: 1}, total_images=6)
+    assert total == DatasetClassCounts({0: 1, 1: 5, 5: 1}, total_images=8)
 
 
 def test_remove_invalid_coco_results(tmp_path: Path) -> None:
@@ -1456,3 +1488,24 @@ def test_remove_invalid_coco_results(tmp_path: Path) -> None:
         (str(tmp_path / "results.json"), str(tmp_path / "dataset.json")),
     ):
         assert remove_invalid_coco_results(result_list, dataset_dict) == results[:1]
+
+
+@pytest.mark.parametrize("mp", [False, True])
+def test_yolo_export_with_the_same_file_names(tmp_path: Path, mp: bool) -> None:
+    """Images with the same name in different folders all get exported and the originals stay as they are."""
+    coco = Coco(image_dir=str(tmp_path / "images"))
+    coco.add_category(CocoCategory(id=1, name="car"))
+    for i in range(40):
+        path = tmp_path / "images" / str(i) / "a.jpg"
+        path.parent.mkdir(parents=True)
+        path.write_text(str(i))
+        image = CocoImage(file_name=f"{i}/a.jpg", height=100, width=100)
+        image.add_annotation(CocoAnnotation(bbox=[0, 0, i + 1, 10], category_id=1, category_name="car"))
+        coco.add_image(image)
+    coco.export_as_yolo(tmp_path / "yolo", mp=mp)
+
+    assert [(tmp_path / "images" / str(i) / "a.jpg").read_text() for i in range(40)] == [str(i) for i in range(40)]
+    labels = list((tmp_path / "yolo" / "train").glob("*.txt"))
+    assert len(labels) == 40
+    for label in labels:
+        assert round(float(label.read_text().split()[3]) * 100) == int(label.with_suffix(".jpg").read_text()) + 1

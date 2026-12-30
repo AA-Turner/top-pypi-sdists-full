@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: rdflib-turbo
-Version: 0.2.65
+Version: 0.2.78
 Requires-Dist: rdflib>=7.3,<8
 Requires-Dist: packaging>=26.3 ; extra == 'test'
 Requires-Dist: owlrl==7.6.2 ; extra == 'test'
@@ -366,8 +366,8 @@ This is **not a complete drop-in RDFLib replacement**: unsupported RDFLib APIs
 raise explicit errors (see below). Dataset and Graph provide inference/SHACL integration over the native
 Store, which also supplies persistence, SPARQL Update and explicit transactions.
 Dataset and StoreDataset name the same RDFLib Dataset facade. Arbitrary RDFLib
-storage plugins, initial query bindings, custom functions and remote SERVICE
-execution are not provided. RDFLib conversions
+storage plugins and remote SERVICE execution are not provided. Functions of your own in SPARQL
+[are called](https://github.com/legra-ai/rdflib-turbo#functions-of-your-own-in-sparql). RDFLib conversions
 copy data and explicitly preserve caller blank-node identifiers. Query results are
 eagerly materialized. Performance results apply to their recorded versions and
 workloads; complete conformance is not claimed.
@@ -550,8 +550,8 @@ this includes a prefix that later elements declare for another namespace: `ex`
 then also gives `ex1`. One difference remains: for `xmlns=""` RDFLib binds a
 made-up prefix, `default1`, to an empty namespace, and rdflib-turbo binds nothing.
 
-SPARQL uses the native processor. Queries accept strings or supported prepared
-RDFLib queries; updates require strings. Both accept RDFLib `initBindings`,
+SPARQL uses the native processor. Queries accept strings or prepared RDFLib
+queries; updates require strings. Both accept RDFLib `initBindings`,
 including variables hidden by nested projections. Parameter terms remain native;
 they are never inserted into query text. Graph.update() uses that graph for
 unqualified reads and writes, including graphs identified by blank nodes, and
@@ -561,6 +561,116 @@ graphs and arbitrary RDFLib store plugins are unsupported. See the
 [facade decision](docs/adr/0009-native-rdflib-graph-facade.md),
 [scoped UPDATE contract](docs/adr/0051-scoped-native-graph-update.md) and
 [bounded read contract](docs/adr/0011-bounded-typed-scoped-reads.md).
+
+### Functions of your own in SPARQL
+
+Functions that you register with RDFLib's `register_custom_function` or `custom_function` are
+called in queries, updates, prepared queries and SHACL shapes, on the thread of the caller:
+
+```python
+from rdflib import Literal, URIRef
+from rdflib.plugins.sparql.operators import register_custom_function
+from rdflib_turbo import Graph
+
+register_custom_function(URIRef("urn:f:twice"), lambda value: Literal(int(value) * 2))
+
+graph = Graph().parse(data="<urn:a> <urn:p> 1, 2 .", format="turtle")
+rows = graph.query("SELECT ?v { ?s <urn:p> ?v FILTER(<urn:f:twice>(?v) > 2) }")
+[row.v.toPython() for row in rows]  # [2]
+```
+
+These points differ from RDFLib:
+
+- **Return an RDF term, such as `Literal(...)`.** `BIND(:f(?v) AS ?t)` with a function that returns
+  the Python value `2` gives `2` in the row in RDFLib. Here it gives `Literal(2)`:
+  `row.t.toPython() == 2` holds, `row.t == 2` doesn't. A `RegisteredFunctionWarning` names the
+  function once. `None` still means no value.
+- An argument with an error, such as `1/0`, makes the call an error, as in SPARQL 1.1 (section 17.2).
+  RDFLib passes the exception to the function.
+- A boolean or number with an invalid text, such as `"True"^^xsd:boolean`, is false in a condition
+  (section 17.2.2), so `FILTER(:f(?v))` leaves out the row, as `FILTER(?v)` does. RDFLib takes it for
+  true. The term itself never changes: a function that returns its argument gives back that very term.
+- A function without arguments, `:f()`, is called. In RDFLib 7.6.0 that is always an error.
+- An exception comes from `query()` itself, not while you read the rows. A [prepared
+  query](#prepared-queries) with a function is evaluated as you read, so there it comes later, as in
+  RDFLib. An update with such an exception changes nothing; RDFLib keeps the operations before it.
+  In an explicit transaction it ends the transaction, without changes.
+- A `KeyError` in a function always reaches you. RDFLib loses it if the call is part of another
+  expression: `STR(:f(1))` then gives `"None"`.
+- In an update a function can read the graph, as it was before the update, but not change it. A
+  function can't use the transaction that calls it. Both give a `RuntimeError`.
+  A function that starts a thread and waits for it, while that thread uses this transaction, waits
+  forever.
+- How often and in which order a function is called isn't fixed. A call that can't change the result,
+  as in `FILTER(:f(?v) || true)`, may be left out.
+
+As in RDFLib, a `SPARQLError` or `TypeError` in a function is an error in the expression, so `BIND`
+gives no value and `FILTER` leaves the row out. Any other exception stops the query and reaches you.
+A function that isn't registered is also an error in the expression, without a message.
+
+A statement that calls a function registered with `raw=True` is evaluated by RDFLib's own engine,
+because the function needs its expressions. So is every statement while `CUSTOM_EVALS` has an
+entry, which installed packages can add too. This is slower, the rows are RDFLib's, and exceptions
+of a query can come while you read them. `SERVICE` is refused there. The low-level `Store` raises
+`NotImplementedError` for a `raw=True` function and doesn't use `CUSTOM_EVALS`.
+
+**In SHACL shapes**, all SPARQL calls these functions: constraints, validators, targets, rules and the
+functions that the shapes graph declares. The rules above hold there too. Compiled shapes see each
+later change of the registration.
+
+- A function that the shapes graph declares itself (`sh:SPARQLFunction`, with `advanced=True`) comes
+  first. pySHACL then also removes yours from RDFLib; here it stays.
+- An exception comes out of `validate()`, and rules then change nothing. pySHACL loses a `KeyError` in
+  some validators.
+- `sh:expression` can't name such a function, as in pySHACL. It can call a declared function that
+  calls yours.
+- A shape that calls a function registered with `raw=True` gives a `NotImplementedError`.
+- `CUSTOM_EVALS` has no effect on shapes.
+- A function that doesn't exist gives an `UnknownFunctionWarning` with its name, once. pySHACL says
+  nothing. In both, the call is an error in the expression, so a `FILTER` with it finds nothing.
+- `ShapesGraph.add_shacl_function` makes a function known to `sh:expression` and rules, and not to
+  SPARQL, as in pySHACL. For SPARQL, register it with RDFLib.
+
+### Prepared queries
+
+The native engine runs a query from `prepareQuery` if it has only graph patterns, `OPTIONAL`,
+`UNION`, `MINUS`, `EXISTS`, `VALUES`, `ORDER BY`, `LIMIT`, comparisons and `&&`, `||`, `!`.
+**All other prepared queries run in RDFLib's Python evaluator on our graph, at about RDFLib's
+speed.** That is the case for paths, functions such as `STR` and `REGEX`, `IN`, arithmetic,
+`COUNT` and other aggregates, `GROUP BY`, registered functions, and `CONSTRUCT WHERE`.
+Pass the query as text to run it natively:
+
+| At RDFLib's speed | Native |
+|---|---|
+| `graph.query(prepareQuery("SELECT (COUNT(*) AS ?n) { ?s ?p ?o }"))` | `graph.query("SELECT (COUNT(*) AS ?n) { ?s ?p ?o }")` |
+
+Such a prepared query gives RDFLib's results, except that [functions of your
+own](#functions-of-your-own-in-sparql) have the same rules as in text. Threads can share a prepared query on our graph
+classes. RDFLib's own `Graph`, `Dataset` and `ConjunctiveGraph` on our store evaluate such a query
+themselves, and can then lose rows or mix up values, as in RDFLib. Give each thread its own
+prepared query there.
+
+These are the main other cases in which RDFLib's results differ from the native ones:
+
+| Query | Native | In RDFLib's evaluator |
+|---|---|---|
+| Comparison of different types, such as `?v > false` for a number | An error, so no value | An order of the types, so `true` or `false` |
+| `CONSTRUCT` with a literal as subject | Leaves the statement out | Adds the statement |
+| `SUM` with a value that is not a number | No value | Raises an exception |
+| `GRAPH` on a `Graph`, not a `Dataset` | No row | Raises an exception |
+| `GROUP BY` when nothing matches | No row | One empty row, which a loop skips |
+| `ORDER BY` an expression with an error in several rows, such as `ABS(?v)` for texts | Those rows come first | Raises a `TypeError` |
+| `ORDER BY` equal texts with different language tags | Without regard to the case of the tag: `@de` before `@Fr`. SPARQL leaves this order open | By the text of the tag, so capitals come first: `@Fr` before `@de` |
+| A condition on a boolean with an invalid text, such as `"True"^^xsd:boolean` | False | True |
+| `sameTerm` of an expression with an error, such as `1/0` | No value | False |
+| `COUNT(DISTINCT ?x)` with `VALUES ?x { 1 01 1.0 }` | 3 | 2: RDFLib's parser reads `01` as `1` |
+
+Without `ORDER BY`, a `SELECT` in RDFLib's evaluator finds its rows while you read them. If its
+transaction has closed by then, reading them raises an error.
+
+While `CUSTOM_EVALS` has an entry, every prepared query runs in RDFLib's evaluator. `SERVICE`
+raises `RuntimeError`, and `FROM` chooses graphs of the dataset and opens no address. Prepared
+updates raise `TypeError`: pass the text. See [ADR 0046](docs/adr/0046-owned-prepared-query-algebra.md).
 
 ### N3 formulas and variables
 
@@ -620,23 +730,25 @@ canonical N-Quads (`hash_algorithm=HashAlgorithm.SHA256` by default, or
 `SHA384`) with the stored lexical forms. `rdflib_turbo.compare` mirrors
 `rdflib.compare`: `isomorphic`, `to_canonical_graph` and `graph_diff` run
 natively; `IsomorphicGraph`, `to_isomorphic` and `similar` are RDFLib's own.
-With the alias on, `rdflib.compare` stays RDFLib's module and works on native
-graphs. See ADR 0080.
+With the alias on, `rdflib.compare` runs RDFLib's own algorithm, and ignores the
+case of language tags if one of the graphs is native. See ADR 0080 and ADR 0081.
 
 Intentional differences from RDFLib:
 
 | Behaviour | RDFLib 7.6 | rdflib-turbo |
 | --- | --- | --- |
 | Lexical forms of parsed typed literals | Normalized by default: `"2020-04-22T17:56:44Z"^^xsd:dateTime` becomes `"2020-04-22T17:56:44+00:00"` | Kept as written in the document, including when read back, queried and serialized. Two spellings of one value are two RDF terms, so compare values (`literal.value`, SPARQL `=`) rather than terms when matching against graphs parsed by plain RDFLib |
-| `Graph.isomorphic(other)` | Heuristic: compares sizes and ground triples only, so it can return `True` for graphs that differ in blank-node structure | Exact, the same answer as `rdflib.compare.isomorphic` |
+| `Graph.isomorphic(other)` | Heuristic: compares sizes and ground triples only, so it can return `True` for graphs that differ in blank-node structure | Exact, the same answer as `rdflib_turbo.compare.isomorphic`. With the alias on, `rdflib.compare.isomorphic` gives it too |
 | Canonical blank-node labels (`to_canonical_graph`, `graph_diff`) | `cb<hash>` from RGDA1 | RDFC-1.0 `c14n0`, `c14n1`, ...; equally deterministic, not equal to RDFLib's labels; `stats` holds only `triple_count` |
 | JSON-LD with a `@base` that is no IRI, such as `http://e.org/{x}/` | Uses it | Raises `ValueError`, because relative IRIs would have no base |
 | `<x/y>` in Turtle or TriG against a base with dot segments, such as `http://e.org/a/../b` | `http://e.org/a/../x/y` | `http://e.org/x/y`, as RFC 3986 says and RDFLib reads it in RDF/XML |
 | An RDF/XML entity that contains markup, refers to itself, or could only be declared in an external DTD | Reads the document; leaves out an entity it does not know | Raises `ValueError`. Nothing external is ever fetched |
-| Namespace declarations in an XML literal | Those that its elements use | All that are in scope |
+| Text of an XML literal in RDF/XML (`rdf:parseType="Literal"`) | Leaves out the namespace of a prefix that only attributes use, or when another prefix already stands for that namespace, so the text may be no valid XML. Keeps the order of attributes, and may give an element another prefix of its namespace | Exclusive canonical XML: declares every prefix that elements and attributes use, sorts attributes, and keeps the prefix of each element. Otherwise the parsers give the same text, which RDFLib then normalizes by default, for example `<b></b>` to `<b/>` |
 | JSON-LD that expands far beyond its own size, such as a `@vocab` of 500 KB with 400 names | Reads it, with as much memory as that takes | Raises `ValueError` and leaves the graph unchanged |
 | Turtle, TriG and N3 names that the grammar forbids, such as `e:µm`, a prefix `1`, or a namespace cut inside `%E6` | Written, and refused by other readers | Written as full IRIs |
-| The case of a language tag, such as `en-US` | Kept | `en-us` is returned and written, in every format. Both compare language tags without regard to case |
+| Equal literals whose language tags differ only in case, such as `"x"@en-GB` and `"x"@en-gb`, in several triples | A search by predicate shows one spelling for all of them | Each triple shows its own spelling. Both compare language tags without regard to case |
+| Graphs that differ only in the case of a language tag, in `isomorphic` and `graph_diff` | `rdflib.compare` says different, although `Graph.isomorphic` says they are the same. If one graph has a tag in two spellings, it can even call an exact copy different | The same, if at least one of the graphs is native: in `rdflib_turbo.compare`, in `Graph.isomorphic`, and with the alias on in `rdflib.compare`. The graphs that `graph_diff` and `to_canonical_graph` return keep the tags as written; `graph_digest()` of a native graph is computed from tags in lower case, so it can differ from the digest that RDFLib gives the same graph. With the alias off, `rdflib.compare` answers as RDFLib does, and so do `similar` and `to_isomorphic` of `rdflib_turbo.compare` |
+| A language tag of more than 56 characters | Kept | Letters after the 56th come back in lower case |
 | A number or boolean in Turtle, TriG or N3 whose text has no short form with the same meaning, such as `"1"^^xsd:boolean`, `"1."^^xsd:decimal` or `" 1"^^xsd:integer` | Written without quotes, and then an integer, other text or an error when it is read | Written in quotes with its datatype. `"1"^^xsd:decimal` is `1.0` and `"1"^^xsd:double` is `1e+00`, as in RDFLib |
 | A string of several lines in Turtle, TriG or N3 that ends with `\"` | Written with that quote unescaped, which Turtle does not allow. RDFLib reads it, other parsers do not | Written with the last quote escaped |
 | A list in Turtle or N3 below a blank node that is used twice, a list that shares cells, has no end or runs in a circle | Can be written twice in part, loses a statement or never finishes, depending on the names of the blank nodes | Written once and completely |
@@ -654,10 +766,14 @@ Intentional differences from RDFLib:
 | SPARQL `GROUP_CONCAT` or `COUNT` of an expression with an error, such as `1/?x` for 0 | Joins the message `divide by 0`, or counts the error | `GROUP_CONCAT` gives no value, `COUNT` leaves the error out |
 | SPARQL `MIN` and `MAX` of IRIs | A string with the text of the IRI | The IRI |
 | SPARQL `STRDT` of a number, date, IRI or text with a language, and `STRLANG("a", "")` | A literal | No value, as the W3C tests want |
+| SPARQL paths of length zero from a term that is not in the graph, if the term comes from `VALUES` or `BIND` or the path has a second open end: `VALUES ?s { :absent } ?s :p* ?z`, or `:absent :p?/:q? ?z` | One row, with `:absent` for `?z` | No row. There such a path starts at a variable, and SPARQL 1.1 section 18.4 then takes only the nodes of the graph. So `FILTER NOT EXISTS` with it is true, and a `DELETE` with that filter deletes. `:absent :p* ?z` gives `:absent` in both |
 | Pathological ("poison") inputs | Runs without a limit | Raises `CanonicalizationBudgetExceeded` (a `RuntimeError`) once `work_budget` (default 1,000,000 units) is spent; pass a larger budget to continue |
 | `DELETE WHERE { ... }`, `DELETE DATA { ... }` and `CLEAR DEFAULT` on a `Dataset`, without `GRAPH` | Also delete from the named graphs, with and without `default_union` | Delete only from the default graph, as SPARQL says. To delete a statement everywhere, run `DELETE { GRAPH ?g { ... } } WHERE { GRAPH ?g { ... } } ; DELETE WHERE { ... }`, and `CLEAR ALL` to empty all graphs |
 | `ADD`, `COPY` and `MOVE DEFAULT TO <graph>` on a `Dataset` | Raise `ValueError`; `COPY` and `MOVE` empty the target first | Copy or move the statements of the default graph itself, also with `default_union` |
 | `LOAD <address>` in an update | Reads Turtle, RDF/XML, N3 or N-Triples from a web address or a file | Not supported: raises `RuntimeError`, and `LOAD SILENT` loads nothing. Use `parse` |
+| **A query in which a nested group gives a variable another value**, as in `SELECT * { ?s :p ?x { BIND(:zz AS ?s) } }`, or with `GRAPH ?g { ?s ?p ?o } { BIND(:g1 AS ?g) }` | Returns all rows, also those with another value; an update with such a `WHERE` leaves them out | Leaves out the rows with another value, as SPARQL 1.1 says (section 18.5): the first example gives no rows, the second only those of `:g1`. Updates do the same. **Not yet if the group uses a variable from outside its braces**, as in `?y :p ?x { BIND(COALESCE(?y, :zz) AS ?x) }`: then all rows stay, and an update can change too much |
+| A path in a named graph that does not exist: `GRAPH :nowhere { :absent :p* ?z }` | One row, with `:absent` for `?z`. So `FILTER NOT EXISTS` with it is false | No row, by SPARQL 1.1 section 18.6. So `FILTER NOT EXISTS` with it is true, and a `DELETE` with that filter deletes |
+| **An update with such a group inside `OPTIONAL`**, as in `?y :p ?x OPTIONAL { ?y :p ?x { ?y :q ?w BIND(?y AS ?x) } BIND(1 AS ?hit) } FILTER(!BOUND(?hit))` | Loses the value of `?y` in the `BIND`, so the group always matches and nothing changes | Matches only where `?x` is `?y`, as SPARQL 1.1 says, so the other statements change |
 | `SERVICE <endpoint> { ... }` in a query | Asks the endpoint, once for each row found before it. With `SILENT`, a prefixed name or a variable as the endpoint, it asks nothing and gives no rows | Not supported: raises `RuntimeError`. **`SERVICE SILENT` gives no error:** the endpoint is never asked, and the rows come without its data, as if it had failed |
 | Datasets passed to `isomorphic` | Fails on 4-tuples | Compared quad by quad, including graph names |
 | A relative path against a base without a path, as in `@base <urn:x> . <y> ...` | Refused in Turtle; RDF/XML keeps `y` | Raises `ValueError` in both |
@@ -777,15 +893,33 @@ destination (the default graph when omitted). `output` selects what it writes:
 | `InferenceOutput.GENERALIZED` | What Python owlrl writes: also generalized statements with a literal subject, such as `"lit" owl:sameAs "lit"`, which are not valid RDF, and, for `rdfs` and optional axioms, asserted statements repeated in a separate destination |
 
 Both derive the same ordinary conclusions. Select `GENERALIZED` to reproduce
-Python owlrl's output exactly; owlrl-turbo and pyshacl-turbo do. See
-[ADR 0089](https://github.com/legra-ai/rdflib-turbo/blob/main/docs/adr/0089-select-inference-output.md).
+Python owlrl's output, except where owlrl has a bug; owlrl-turbo and pyshacl-turbo
+do. See [ADR 0089](https://github.com/legra-ai/rdflib-turbo/blob/main/docs/adr/0089-select-inference-output.md)
+and, for the bugs,
+[Bugs of owlrl](https://github.com/legra-ai/rdflib-turbo/blob/main/docs/owlrl-bugs.md).
 Inference sees pending updates;
 errors abort the entire transaction. Standalone store.infer(...) is atomic.
+
+The RDF list of an OWL axiom can be incomplete, for example when only part of an
+ontology is loaded, or have cells with several values, for example after `owl:sameAs`.
+A list is complete when every cell has `rdf:first` and `rdf:rest`, with `rdf:nil` after
+the last one.
+
+| List | Result |
+| --- | --- |
+| Incomplete, missing or empty | nothing follows where all members count: being in the class of an `owl:intersectionOf`, `owl:hasKey` and `owl:propertyChainAxiom`. owlrl uses the members that it finds |
+| Incomplete | the other conclusions stay, because they hold for each member by itself: the members of an `owl:unionOf` or `owl:oneOf`, the superclasses of an `owl:intersectionOf`, and the pairs of `owl:AllDifferent`, `owl:AllDisjointProperties` and `owl:AllDisjointClasses` |
+| Several values in one cell | each value counts, whatever the order of the statements. They are alternatives, never two members. owlrl uses only the first value in the graph |
+| A loop | `ValueError` with the name of the list, as in owlrl |
+
 See the [direct inference contract](docs/adr/0008-direct-transaction-inference.md).
 Dataset, Store and Transaction also accept `axiomatic_triples=True` and
 `datatype_axioms=True` on `infer`; Dataset supports these flags on `infer_delta`
 as well. Both flags default to false and apply only to that invocation. They add
-the selected reference RDFS/OWL-RL axiom tables before reasoning. Programmatic
+the selected reference RDFS/OWL-RL axiom tables before reasoning. With
+`axiomatic_triples=True`, `rdfs` and `both` describe `rdf:_1` up to the largest
+`rdf:_n` that the graph uses. When that number is above 100,000, they describe only
+the numbers that the graph uses, without an error or a warning. Programmatic
 results retain generalized RDF terms, including literal subjects; document
 formats keep their own syntax contracts. Global Python datatype-conversion hooks
 are not supported. See the [axiom options contract](docs/adr/0038-per-call-inference-axioms.md).

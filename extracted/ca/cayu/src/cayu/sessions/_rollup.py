@@ -74,6 +74,7 @@ from cayu.tools._failure_owners import (
     WRONG_REFERENCE_REASONS,
     ToolFailureOwner,
 )
+from cayu.tools.outcomes import tool_call_held
 
 ROLLUP_MAX_SESSIONS_PER_PAGE = 500
 # Distinct (tool, kind) failure counts one group keeps; the rest are counted as "other".
@@ -549,7 +550,7 @@ async def _scan_session(
             waited = wait_open.pop(("approval", _text(payload.get("approval_id")) or ""), None)
             if waited is not None:
                 wait_spans.append((waited, at))
-            if event.type != EventType.TOOL_CALL_COMPLETED:
+            if event.type != EventType.TOOL_CALL_COMPLETED and not tool_call_held(payload):
                 tool = event.tool_name or _NO_VALUE
                 failure = (tool, tool_failure_kind(event), tool_failure_owner(event))
                 facts.tool_failures[failure] += 1
@@ -987,7 +988,8 @@ def tool_failure_kind(event: Event) -> str:
 
     payload = event.payload
     if event.type == EventType.TOOL_CALL_BLOCKED:
-        return f"blocked:{_identifier(payload.get('blocked_by')) or 'policy'}"
+        held = tool_call_held(payload)
+        return f"blocked:{_identifier(payload.get('blocked_by')) or ('held' if held else 'policy')}"
     evidence = payload.get("failure_evidence")
     if isinstance(evidence, dict):
         types = evidence.get("exception_types")
@@ -1049,6 +1051,8 @@ def tool_failure_owner(event: Event) -> ToolFailureOwner:
         return "platform"
     if code := next(filter(None, (_identifier(structured.get(key)) for key in CODE_FIELDS)), None):
         return CODE_OWNERS.get(code, "unknown")
+    if payload.get("registration_state") == "unregistered_at_policy_plan":
+        return "agent"
     if payload.get("terminal_outcome") == "invalid_tool_output":
         # Set only when the value the tool returned is what was wrong.
         returned = "durable_value_error_code" in payload or (

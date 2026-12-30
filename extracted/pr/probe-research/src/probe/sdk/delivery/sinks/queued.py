@@ -348,7 +348,9 @@ class QueuedSink:
             # Once per drop (review of #2014: each drop rewrote the producer file twice).
             # A busy append lock is not sent around (a holder may be publishing this run's
             # write) nor recorded as a gap here: recording takes the same busy lock (the backlog records it later).
-            if not getattr(enqueue_error, "gap_recorded", False) and not isinstance(enqueue_error, AppendLockBusy):
+            # Nor a read-only seat's: the gap is a write too, and would wait here for a seat that may write.
+            is_gap_due = cause is not DropCause.READ_ONLY_SEAT and not isinstance(enqueue_error, AppendLockBusy)
+            if is_gap_due and not getattr(enqueue_error, "gap_recorded", False):
                 if isinstance(enqueue_error, OutboxFull):
                     client.journal.note_refusal(enqueue_error)
                 else:

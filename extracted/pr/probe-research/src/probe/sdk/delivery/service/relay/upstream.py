@@ -3,12 +3,75 @@ network settings, `api.call`'s timeouts, and the failure kind an exception answe
 
 from __future__ import annotations
 
+import os
+
 from probe.foundation.service_api.vocabularies import RelayFailure
+from probe.foundation.machine_slot import is_our_address
+from probe.foundation.tls.server_ca import (
+    CA_BUNDLE_ENV, INLINE_PREFIX, CaBundleError, SavedServers, ServerCas, choose_server_cas, read_ca_value,
+)
+from probe.foundation.tls.tls import load_servers
+
+from .background_read import BackgroundRead
 
 #: A response body up to this size rides in the answer (base64 keeps the line under 1 MiB).
 INLINE_BYTES = 512 * 1024
 #: Headers that describe the wire, not the body handed back (it is decoded here).
 DECODED_DROPS = frozenset({"content-encoding", "content-length", "transfer-encoding"})
+
+
+def _get_own_value() -> str:
+    return (os.environ.get(CA_BUNDLE_ENV) or "").strip()
+
+
+def _read_own_ca() -> str | CaBundleError:
+    """The certificates this service's own `CA_BUNDLE_ENV` names, or why it cannot be used."""
+    try:
+        return read_ca_value(_get_own_value())
+    except CaBundleError as exc:
+        return exc
+
+
+#: The CAs saved with this machine's own servers, and this service's own CA file: both may be in the home, so a call
+#: never reads them itself.
+_saved_servers = BackgroundRead(load_servers, name="probe-relay-cas")
+_own_ca = BackgroundRead(_read_own_ca, name="probe-relay-ca-file")
+#: What each last said: it serves on while the home does not answer.
+_last_saved: list[SavedServers | None] = [None]
+_last_own: list[str | CaBundleError] = [CaBundleError("its file has not answered yet")]
+
+
+def _is_own_file(value: str) -> bool:
+    return bool(value) and value == _get_own_value() and not value.startswith(INLINE_PREFIX)
+
+
+def start_reads() -> None:
+    """Starts reading the servers' CAs, for the first call to find."""
+    _saved_servers.start()
+    if _is_own_file(_get_own_value()):
+        _own_ca.start()
+
+
+def get_server_cas(env: dict) -> ServerCas:
+    """What the servers are trusted with for a caller with `env`: this machine's saved CAs, and the caller's own
+    (`CA_BUNDLE_ENV`) over them."""
+    saved = _saved_servers.get()
+    if saved is not None:
+        _last_saved[0] = saved
+    return choose_server_cas(_last_saved[0], env, is_our_address, _get_certificates)
+
+
+def _get_certificates(value: str) -> str:
+    """`read_ca_value(value)`, the file this service's own setting names read off the call (a caller's value carries
+    its certificates)."""
+    if not _is_own_file(value):
+        return read_ca_value(value)
+    found = _own_ca.get()
+    if found is not None:
+        _last_own[0] = found
+    if isinstance(_last_own[0], CaBundleError):  # a new one: a kept error keeps the frames of every raise
+        raise CaBundleError(str(_last_own[0]))
+    return _last_own[0]
 
 
 def make_client(env: dict, limits):
@@ -18,7 +81,7 @@ def make_client(env: dict, limits):
 
     from probe.foundation.tls.tls import ssl_context
 
-    verify = ssl_context(env)
+    verify = ssl_context(env, get_server_cas(env))
     mounts = {pattern: (None if proxy is None else httpx.HTTPTransport(proxy=proxy, verify=verify))
               for pattern, proxy in _get_proxy_mounts(env).items()}
     # No cookie jar: a client is shared by every caller with these settings, so a cookie one answer set would

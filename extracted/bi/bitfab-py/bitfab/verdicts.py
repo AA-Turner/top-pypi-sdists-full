@@ -40,9 +40,10 @@ EXTERNAL_VERDICTS_PATH = "/api/sdk/traces/verdicts/external"
 class VerdictUpdate(TypedDict):
     """One agent verdict, skip, or archive for ``verdicts.save_all``.
 
-    Name the trace with ``traceId``, or with ``originalTraceId`` plus ``attempt`` for a replay.
-    Set ``verdict`` to record a judgement, ``skip`` to withhold one, or ``archive`` to clear one.
-    ``annotation`` is required for a pass or fail and optional for an abstention.
+    Name the trace with ``traceId``, or with ``originalTraceId`` plus ``attempt`` for a
+    scenario run. Set ``verdict`` to record a judgement, ``skip`` to withhold one, or
+    ``archive`` to clear one. ``annotation`` is required for a pass or fail and optional
+    for an abstention.
     """
 
     traceId: NotRequired[str]
@@ -118,7 +119,7 @@ class ExternalVerdictUpdate(TypedDict):
     """One verdict your own system decided for an external assertion, which Bitfab never judges.
 
     It names only the assertion: Bitfab finds the trace the assertion is on.
-    ``attempt`` picks the replay attempt when an ``experiment_id`` is passed.
+    ``attempt`` picks the attempt when an ``experiment_id`` is passed.
     """
 
     assertionId: str
@@ -431,7 +432,7 @@ class VerdictsClient:
 
         It counts in every pass rate as soon as it is saved; a person's or an
         agent's verdict on the same assertion still counts over it. Pass
-        ``experiment_id`` to save it on that experiment's replay of the
+        ``experiment_id`` to save it on that experiment's run of the
         assertion's trace instead.
         """
         update: ExternalVerdictUpdate = {
@@ -476,7 +477,7 @@ class VerdictsClient:
     def generate_evidence(
         self, trace_id: str, assertion_id: str
     ) -> list[AssertionVerdictEvidence]:
-        """Generate suggested verdict evidence from an original or replay trace."""
+        """Generate suggested verdict evidence from an original trace or a run's trace."""
         encoded_trace_id = quote(trace_id, safe="")
         encoded_assertion_id = quote(assertion_id, safe="")
         result = self._http_client.get(
@@ -703,7 +704,7 @@ def _apply_target(
     if (trace_id is None) == (original_trace_id is None):
         raise ValueError(
             "Pass exactly one of trace_id or original_trace_id. "
-            "Use original_trace_id for a replay verdict, with the experiment_id it ran under."
+            "Use original_trace_id for the verdict on a scenario run, with the experiment_id it ran under."
         )
     if assertion_id is not None:
         update["assertionId"] = assertion_id

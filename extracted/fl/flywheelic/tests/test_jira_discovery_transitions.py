@@ -5,6 +5,8 @@ from __future__ import annotations
 from typing import Any
 from unittest.mock import MagicMock
 
+import pytest
+
 from methodology_framework.jira_discovery import (
     STATUS_NAME_BLOCKED,
     STATUS_NAME_DONE,
@@ -14,6 +16,7 @@ from methodology_framework.jira_discovery import (
     STATUS_NAME_TO_DO,
     STATUS_NAME_WAITING,
     STATUS_NAME_WONT_DO,
+    DiscoveryError,
     discover_transitions,
 )
 
@@ -65,3 +68,43 @@ def test_discover_transitions_uses_post_search_jql() -> None:
     assert transitions[STATUS_NAME_WONT_DO] == "4"
     session.post.assert_called_once()
     session.get.assert_called_once()
+
+
+def _mock_session(response: dict[str, list[dict[str, str]]]) -> MagicMock:
+    session = MagicMock()
+    session.post.return_value.json.return_value = {"issues": [{"key": "METH-1"}]}
+    session.get.return_value.json.return_value = response
+    return session
+
+
+def test_discovers_transitions_ignoring_case() -> None:
+    response = _transition_response()
+    for transition in response["transitions"]:
+        if transition["name"] == STATUS_NAME_WONT_DO:
+            transition["name"] = "Won't Do"
+
+    result = discover_transitions(_mock_session(response), BASE_URL, "METH")
+
+    assert result[STATUS_NAME_WONT_DO] == "4"
+    assert "Won't Do" not in result
+
+
+def test_raises_on_transition_case_collision() -> None:
+    response = _transition_response()
+    response["transitions"].append({"name": "Won't Do", "id": "99"})
+    with pytest.raises(DiscoveryError) as exc_info:
+        discover_transitions(_mock_session(response), BASE_URL, "METH")
+    message = str(exc_info.value)
+    assert "Won't do" in message and "id=4" in message
+    assert "Won't Do" in message and "id=99" in message
+
+
+def test_empty_transition_list_names_all_missing_transitions_in_order() -> None:
+    with pytest.raises(DiscoveryError) as exc_info:
+        discover_transitions(_mock_session({"transitions": []}), BASE_URL, "METH")
+    assert str(exc_info.value) == (
+        "Project METH's workflow is missing required transition(s): "
+        "Blocked, Done, In Progress, In Review, Ready for AI agent, To Do, Waiting, Won't do. "
+        "Run 'methodology-framework bootstrap-jira --verify --project-key=METH' "
+        "to identify the gaps."
+    )

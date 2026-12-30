@@ -941,7 +941,7 @@ def received_authorization(monkeypatch: Any) -> Generator[list[str]]:
     try:
         # Validate the remote target as usual, then dial only the test server.
         with grpc.insecure_channel(f"127.0.0.1:{port}") as channel:
-            monkeypatch.setattr(grpc, "insecure_channel", lambda _target: channel)
+            monkeypatch.setattr(grpc, "insecure_channel", lambda _target, **_: channel)
             yield headers
     finally:
         server.stop(None)
@@ -1917,7 +1917,7 @@ def test_from_active_cluster_fills_client_credentials_from_metadata(
 def test_sandbox_client_rejects_bearer_auth_on_remote_plaintext(
     monkeypatch: Any, bearer_token: Any
 ) -> None:
-    def insecure_channel(_endpoint: str) -> Any:
+    def insecure_channel(_endpoint: str, **_: Any) -> Any:
         pytest.fail("plaintext channel must not be opened")
 
     monkeypatch.setattr(sandbox_module.grpc, "insecure_channel", insecure_channel)
@@ -1949,7 +1949,7 @@ def test_sandbox_client_sends_remote_plaintext_bearer_when_allowed(
 def test_allow_plaintext_bearer_does_not_apply_to_client_credentials(
     monkeypatch: Any, as_bearer: bool, allow_plaintext_bearer: bool
 ) -> None:
-    def insecure_channel(_endpoint: str) -> Any:
+    def insecure_channel(_endpoint: str, **_: Any) -> Any:
         pytest.fail("plaintext channel must not be opened")
 
     monkeypatch.setattr(sandbox_module.grpc, "insecure_channel", insecure_channel)

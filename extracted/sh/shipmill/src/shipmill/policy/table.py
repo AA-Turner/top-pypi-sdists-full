@@ -1,7 +1,6 @@
 """The config file's reader (spec 166 section 6, R-1, R-14): its path, its TOML read raw or with
 the `requires` check, `Table`, the strict reader every section parser uses, the branch-name rule,
-and `Invalid`, the error `policy.load` raises (O-5). Lifted from `config.py`, which imports each
-name back"""
+and `Invalid`, the error `policy.load` raises (O-5)"""
 
 import math
 import tomllib
@@ -225,6 +224,15 @@ def near_miss(name: str, names: Iterable[str]) -> str | None:
     edits = {known: _edits(name.casefold(), known.casefold()) for known in names}
     found = min(edits, key=edits.__getitem__, default=None)
     return found if found is not None and edits[found] <= NEAR else None
+
+
+def lost_table(found: Mapping[str, Any], declared: Iterable[str], guards: Iterable[str]) -> str | None:
+    """Why a table of found that isn't declared would lose one of guards unseen: its name is a near miss of the
+    guard's (D-234), None without one. A key that is no table sets no guard, so it is passed over"""
+    for name in sorted(set(found) - set(declared)):
+        if isinstance(found[name], dict) and (meant := near_miss(name, guards)):
+            return f"[{name}] is no table shipmill knows; did you mean [{meant}]?"
+    return None
 
 
 def _edits(one: str, other: str) -> int:

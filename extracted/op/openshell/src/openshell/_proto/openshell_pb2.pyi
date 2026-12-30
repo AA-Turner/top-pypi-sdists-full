@@ -104,6 +104,12 @@ class ConfigUpdateOperationState(int, metaclass=_enum_type_wrapper.EnumTypeWrapp
     CONFIG_UPDATE_OPERATION_STATE_SUPERSEDED: _ClassVar[ConfigUpdateOperationState]
     CONFIG_UPDATE_OPERATION_STATE_CANCELLED: _ClassVar[ConfigUpdateOperationState]
 
+class SandboxLogProvenance(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    SANDBOX_LOG_PROVENANCE_UNSPECIFIED: _ClassVar[SandboxLogProvenance]
+    SANDBOX_LOG_PROVENANCE_LIVE: _ClassVar[SandboxLogProvenance]
+    SANDBOX_LOG_PROVENANCE_RECOVERED_UNVERIFIED: _ClassVar[SandboxLogProvenance]
+
 class ProviderCredentialTokenGrantType(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     __slots__ = ()
     PROVIDER_CREDENTIAL_TOKEN_GRANT_TYPE_UNSPECIFIED: _ClassVar[ProviderCredentialTokenGrantType]
@@ -120,6 +126,13 @@ class ProviderCredentialRefreshStrategy(int, metaclass=_enum_type_wrapper.EnumTy
     PROVIDER_CREDENTIAL_REFRESH_STRATEGY_GOOGLE_SERVICE_ACCOUNT_JWT: _ClassVar[ProviderCredentialRefreshStrategy]
     PROVIDER_CREDENTIAL_REFRESH_STRATEGY_AWS_STS_ASSUME_ROLE: _ClassVar[ProviderCredentialRefreshStrategy]
     PROVIDER_CREDENTIAL_REFRESH_STRATEGY_GITHUB_APP_INSTALLATION: _ClassVar[ProviderCredentialRefreshStrategy]
+    PROVIDER_CREDENTIAL_REFRESH_STRATEGY_OAUTH2_JWT_BEARER: _ClassVar[ProviderCredentialRefreshStrategy]
+
+class JwtBearerScopePlacement(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    JWT_BEARER_SCOPE_PLACEMENT_UNSPECIFIED: _ClassVar[JwtBearerScopePlacement]
+    JWT_BEARER_SCOPE_PLACEMENT_FORM: _ClassVar[JwtBearerScopePlacement]
+    JWT_BEARER_SCOPE_PLACEMENT_JWT: _ClassVar[JwtBearerScopePlacement]
 
 class ProviderProfileCategory(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     __slots__ = ()
@@ -280,6 +293,9 @@ CONFIG_UPDATE_OPERATION_STATE_INACTIVE: ConfigUpdateOperationState
 CONFIG_UPDATE_OPERATION_STATE_FAILED: ConfigUpdateOperationState
 CONFIG_UPDATE_OPERATION_STATE_SUPERSEDED: ConfigUpdateOperationState
 CONFIG_UPDATE_OPERATION_STATE_CANCELLED: ConfigUpdateOperationState
+SANDBOX_LOG_PROVENANCE_UNSPECIFIED: SandboxLogProvenance
+SANDBOX_LOG_PROVENANCE_LIVE: SandboxLogProvenance
+SANDBOX_LOG_PROVENANCE_RECOVERED_UNVERIFIED: SandboxLogProvenance
 PROVIDER_CREDENTIAL_TOKEN_GRANT_TYPE_UNSPECIFIED: ProviderCredentialTokenGrantType
 PROVIDER_CREDENTIAL_TOKEN_GRANT_TYPE_CLIENT_CREDENTIALS: ProviderCredentialTokenGrantType
 PROVIDER_CREDENTIAL_TOKEN_GRANT_TYPE_TOKEN_EXCHANGE: ProviderCredentialTokenGrantType
@@ -291,6 +307,10 @@ PROVIDER_CREDENTIAL_REFRESH_STRATEGY_OAUTH2_CLIENT_CREDENTIALS: ProviderCredenti
 PROVIDER_CREDENTIAL_REFRESH_STRATEGY_GOOGLE_SERVICE_ACCOUNT_JWT: ProviderCredentialRefreshStrategy
 PROVIDER_CREDENTIAL_REFRESH_STRATEGY_AWS_STS_ASSUME_ROLE: ProviderCredentialRefreshStrategy
 PROVIDER_CREDENTIAL_REFRESH_STRATEGY_GITHUB_APP_INSTALLATION: ProviderCredentialRefreshStrategy
+PROVIDER_CREDENTIAL_REFRESH_STRATEGY_OAUTH2_JWT_BEARER: ProviderCredentialRefreshStrategy
+JWT_BEARER_SCOPE_PLACEMENT_UNSPECIFIED: JwtBearerScopePlacement
+JWT_BEARER_SCOPE_PLACEMENT_FORM: JwtBearerScopePlacement
+JWT_BEARER_SCOPE_PLACEMENT_JWT: JwtBearerScopePlacement
 PROVIDER_PROFILE_CATEGORY_UNSPECIFIED: ProviderProfileCategory
 PROVIDER_PROFILE_CATEGORY_OTHER: ProviderProfileCategory
 PROVIDER_PROFILE_CATEGORY_INFERENCE: ProviderProfileCategory
@@ -726,7 +746,7 @@ class SandboxCondition(_message.Message):
     def __init__(self, type: _Optional[str] = ..., status: _Optional[str] = ..., reason: _Optional[str] = ..., message: _Optional[str] = ..., transition_time: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
 
 class PlatformEvent(_message.Message):
-    __slots__ = ("event_time", "source", "type", "reason", "message", "metadata")
+    __slots__ = ("event_time", "source", "type", "reason", "message", "metadata", "provenance")
     class MetadataEntry(_message.Message):
         __slots__ = ("key", "value")
         KEY_FIELD_NUMBER: _ClassVar[int]
@@ -740,13 +760,15 @@ class PlatformEvent(_message.Message):
     REASON_FIELD_NUMBER: _ClassVar[int]
     MESSAGE_FIELD_NUMBER: _ClassVar[int]
     METADATA_FIELD_NUMBER: _ClassVar[int]
+    PROVENANCE_FIELD_NUMBER: _ClassVar[int]
     event_time: _timestamp_pb2.Timestamp
     source: str
     type: str
     reason: str
     message: str
     metadata: _containers.ScalarMap[str, str]
-    def __init__(self, event_time: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., source: _Optional[str] = ..., type: _Optional[str] = ..., reason: _Optional[str] = ..., message: _Optional[str] = ..., metadata: _Optional[_Mapping[str, str]] = ...) -> None: ...
+    provenance: SandboxLogProvenance
+    def __init__(self, event_time: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., source: _Optional[str] = ..., type: _Optional[str] = ..., reason: _Optional[str] = ..., message: _Optional[str] = ..., metadata: _Optional[_Mapping[str, str]] = ..., provenance: _Optional[_Union[SandboxLogProvenance, str]] = ...) -> None: ...
 
 class CreateSandboxRequest(_message.Message):
     __slots__ = ("workspace_scope", "spec", "name", "labels", "annotations", "await_main_process_attachment", "workload_template", "request_id", "service_exposures", "parent")
@@ -1580,7 +1602,7 @@ class SandboxStreamEvent(_message.Message):
     def __init__(self, sandbox: _Optional[_Union[Sandbox, _Mapping]] = ..., log: _Optional[_Union[SandboxLogLine, _Mapping]] = ..., event: _Optional[_Union[PlatformEvent, _Mapping]] = ..., warning: _Optional[_Union[SandboxStreamWarning, _Mapping]] = ..., draft_policy_update: _Optional[_Union[DraftPolicyUpdate, _Mapping]] = ..., cursor: _Optional[str] = ...) -> None: ...
 
 class SandboxLogLine(_message.Message):
-    __slots__ = ("sandbox_id", "event_time", "level", "target", "message", "source", "fields")
+    __slots__ = ("sandbox_id", "event_time", "level", "target", "message", "source", "fields", "provenance")
     class FieldsEntry(_message.Message):
         __slots__ = ("key", "value")
         KEY_FIELD_NUMBER: _ClassVar[int]
@@ -1595,6 +1617,7 @@ class SandboxLogLine(_message.Message):
     MESSAGE_FIELD_NUMBER: _ClassVar[int]
     SOURCE_FIELD_NUMBER: _ClassVar[int]
     FIELDS_FIELD_NUMBER: _ClassVar[int]
+    PROVENANCE_FIELD_NUMBER: _ClassVar[int]
     sandbox_id: str
     event_time: _timestamp_pb2.Timestamp
     level: str
@@ -1602,7 +1625,8 @@ class SandboxLogLine(_message.Message):
     message: str
     source: str
     fields: _containers.ScalarMap[str, str]
-    def __init__(self, sandbox_id: _Optional[str] = ..., event_time: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., level: _Optional[str] = ..., target: _Optional[str] = ..., message: _Optional[str] = ..., source: _Optional[str] = ..., fields: _Optional[_Mapping[str, str]] = ...) -> None: ...
+    provenance: SandboxLogProvenance
+    def __init__(self, sandbox_id: _Optional[str] = ..., event_time: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., level: _Optional[str] = ..., target: _Optional[str] = ..., message: _Optional[str] = ..., source: _Optional[str] = ..., fields: _Optional[_Mapping[str, str]] = ..., provenance: _Optional[_Union[SandboxLogProvenance, str]] = ...) -> None: ...
 
 class SandboxStreamWarning(_message.Message):
     __slots__ = ("message",)
@@ -1861,7 +1885,7 @@ class ProviderCredentialRefreshOutput(_message.Message):
     def __init__(self, output: _Optional[str] = ..., credential: _Optional[str] = ...) -> None: ...
 
 class ProviderCredentialRefresh(_message.Message):
-    __slots__ = ("strategy", "token_url", "scopes", "refresh_before", "max_lifetime", "material", "additional_outputs")
+    __slots__ = ("strategy", "token_url", "scopes", "refresh_before", "max_lifetime", "material", "additional_outputs", "audience", "scope_placement")
     STRATEGY_FIELD_NUMBER: _ClassVar[int]
     TOKEN_URL_FIELD_NUMBER: _ClassVar[int]
     SCOPES_FIELD_NUMBER: _ClassVar[int]
@@ -1869,6 +1893,8 @@ class ProviderCredentialRefresh(_message.Message):
     MAX_LIFETIME_FIELD_NUMBER: _ClassVar[int]
     MATERIAL_FIELD_NUMBER: _ClassVar[int]
     ADDITIONAL_OUTPUTS_FIELD_NUMBER: _ClassVar[int]
+    AUDIENCE_FIELD_NUMBER: _ClassVar[int]
+    SCOPE_PLACEMENT_FIELD_NUMBER: _ClassVar[int]
     strategy: ProviderCredentialRefreshStrategy
     token_url: str
     scopes: _containers.RepeatedScalarFieldContainer[str]
@@ -1876,7 +1902,9 @@ class ProviderCredentialRefresh(_message.Message):
     max_lifetime: _duration_pb2.Duration
     material: _containers.RepeatedCompositeFieldContainer[ProviderCredentialRefreshMaterial]
     additional_outputs: _containers.RepeatedCompositeFieldContainer[ProviderCredentialRefreshOutput]
-    def __init__(self, strategy: _Optional[_Union[ProviderCredentialRefreshStrategy, str]] = ..., token_url: _Optional[str] = ..., scopes: _Optional[_Iterable[str]] = ..., refresh_before: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., max_lifetime: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., material: _Optional[_Iterable[_Union[ProviderCredentialRefreshMaterial, _Mapping]]] = ..., additional_outputs: _Optional[_Iterable[_Union[ProviderCredentialRefreshOutput, _Mapping]]] = ...) -> None: ...
+    audience: str
+    scope_placement: JwtBearerScopePlacement
+    def __init__(self, strategy: _Optional[_Union[ProviderCredentialRefreshStrategy, str]] = ..., token_url: _Optional[str] = ..., scopes: _Optional[_Iterable[str]] = ..., refresh_before: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., max_lifetime: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., material: _Optional[_Iterable[_Union[ProviderCredentialRefreshMaterial, _Mapping]]] = ..., additional_outputs: _Optional[_Iterable[_Union[ProviderCredentialRefreshOutput, _Mapping]]] = ..., audience: _Optional[str] = ..., scope_placement: _Optional[_Union[JwtBearerScopePlacement, str]] = ...) -> None: ...
 
 class ProviderCredentialRefreshStatus(_message.Message):
     __slots__ = ("provider", "provider_id", "credential_key", "strategy", "status", "expiration_time", "next_refresh_time", "last_refresh_time", "last_error", "recovery_action", "failure_code", "provider_error_subtype", "last_error_time", "material_secrets")
@@ -2824,7 +2852,7 @@ class SupervisorMessage(_message.Message):
     def __init__(self, hello: _Optional[_Union[SupervisorHello, _Mapping]] = ..., heartbeat: _Optional[_Union[SupervisorHeartbeat, _Mapping]] = ..., relay_open_result: _Optional[_Union[RelayOpenResult, _Mapping]] = ..., relay_close: _Optional[_Union[RelayClose, _Mapping]] = ..., config_update_result: _Optional[_Union[ConfigUpdateResult, _Mapping]] = ..., service_advertisement: _Optional[_Union[SupervisorServiceAdvertisement, _Mapping]] = ...) -> None: ...
 
 class GatewayMessage(_message.Message):
-    __slots__ = ("session_accepted", "session_rejected", "heartbeat", "relay_open", "relay_close", "session_redirect", "config_update", "service_route_lease", "service_advertisement_ack")
+    __slots__ = ("session_accepted", "session_rejected", "heartbeat", "relay_open", "relay_close", "session_redirect", "config_update", "service_route_lease", "service_advertisement_ack", "forwarded_record")
     SESSION_ACCEPTED_FIELD_NUMBER: _ClassVar[int]
     SESSION_REJECTED_FIELD_NUMBER: _ClassVar[int]
     HEARTBEAT_FIELD_NUMBER: _ClassVar[int]
@@ -2834,6 +2862,7 @@ class GatewayMessage(_message.Message):
     CONFIG_UPDATE_FIELD_NUMBER: _ClassVar[int]
     SERVICE_ROUTE_LEASE_FIELD_NUMBER: _ClassVar[int]
     SERVICE_ADVERTISEMENT_ACK_FIELD_NUMBER: _ClassVar[int]
+    FORWARDED_RECORD_FIELD_NUMBER: _ClassVar[int]
     session_accepted: SessionAccepted
     session_rejected: SessionRejected
     heartbeat: GatewayHeartbeat
@@ -2843,10 +2872,11 @@ class GatewayMessage(_message.Message):
     config_update: ConfigUpdate
     service_route_lease: ServiceRouteLease
     service_advertisement_ack: ServiceAdvertisementAck
-    def __init__(self, session_accepted: _Optional[_Union[SessionAccepted, _Mapping]] = ..., session_rejected: _Optional[_Union[SessionRejected, _Mapping]] = ..., heartbeat: _Optional[_Union[GatewayHeartbeat, _Mapping]] = ..., relay_open: _Optional[_Union[RelayOpen, _Mapping]] = ..., relay_close: _Optional[_Union[RelayClose, _Mapping]] = ..., session_redirect: _Optional[_Union[SessionRedirect, _Mapping]] = ..., config_update: _Optional[_Union[ConfigUpdate, _Mapping]] = ..., service_route_lease: _Optional[_Union[ServiceRouteLease, _Mapping]] = ..., service_advertisement_ack: _Optional[_Union[ServiceAdvertisementAck, _Mapping]] = ...) -> None: ...
+    forwarded_record: SandboxStreamEvent
+    def __init__(self, session_accepted: _Optional[_Union[SessionAccepted, _Mapping]] = ..., session_rejected: _Optional[_Union[SessionRejected, _Mapping]] = ..., heartbeat: _Optional[_Union[GatewayHeartbeat, _Mapping]] = ..., relay_open: _Optional[_Union[RelayOpen, _Mapping]] = ..., relay_close: _Optional[_Union[RelayClose, _Mapping]] = ..., session_redirect: _Optional[_Union[SessionRedirect, _Mapping]] = ..., config_update: _Optional[_Union[ConfigUpdate, _Mapping]] = ..., service_route_lease: _Optional[_Union[ServiceRouteLease, _Mapping]] = ..., service_advertisement_ack: _Optional[_Union[ServiceAdvertisementAck, _Mapping]] = ..., forwarded_record: _Optional[_Union[SandboxStreamEvent, _Mapping]] = ...) -> None: ...
 
 class SupervisorHello(_message.Message):
-    __slots__ = ("sandbox_id", "instance_id", "connection_epoch", "supports_provider_readiness", "redirected", "supports_session_redirect", "supports_config_push", "supports_service_advertisements", "supported_capabilities")
+    __slots__ = ("sandbox_id", "instance_id", "connection_epoch", "supports_provider_readiness", "redirected", "supports_session_redirect", "supports_config_push", "supports_service_advertisements", "supported_capabilities", "supports_log_retrieval")
     SANDBOX_ID_FIELD_NUMBER: _ClassVar[int]
     INSTANCE_ID_FIELD_NUMBER: _ClassVar[int]
     CONNECTION_EPOCH_FIELD_NUMBER: _ClassVar[int]
@@ -2856,6 +2886,7 @@ class SupervisorHello(_message.Message):
     SUPPORTS_CONFIG_PUSH_FIELD_NUMBER: _ClassVar[int]
     SUPPORTS_SERVICE_ADVERTISEMENTS_FIELD_NUMBER: _ClassVar[int]
     SUPPORTED_CAPABILITIES_FIELD_NUMBER: _ClassVar[int]
+    SUPPORTS_LOG_RETRIEVAL_FIELD_NUMBER: _ClassVar[int]
     sandbox_id: str
     instance_id: str
     connection_epoch: int
@@ -2865,7 +2896,8 @@ class SupervisorHello(_message.Message):
     supports_config_push: bool
     supports_service_advertisements: bool
     supported_capabilities: _containers.RepeatedScalarFieldContainer[str]
-    def __init__(self, sandbox_id: _Optional[str] = ..., instance_id: _Optional[str] = ..., connection_epoch: _Optional[int] = ..., supports_provider_readiness: bool = ..., redirected: bool = ..., supports_session_redirect: bool = ..., supports_config_push: bool = ..., supports_service_advertisements: bool = ..., supported_capabilities: _Optional[_Iterable[str]] = ...) -> None: ...
+    supports_log_retrieval: bool
+    def __init__(self, sandbox_id: _Optional[str] = ..., instance_id: _Optional[str] = ..., connection_epoch: _Optional[int] = ..., supports_provider_readiness: bool = ..., redirected: bool = ..., supports_session_redirect: bool = ..., supports_config_push: bool = ..., supports_service_advertisements: bool = ..., supported_capabilities: _Optional[_Iterable[str]] = ..., supports_log_retrieval: bool = ...) -> None: ...
 
 class SessionAccepted(_message.Message):
     __slots__ = ("session_id", "bootstrap", "config_push_enabled", "heartbeat_interval")
@@ -2972,20 +3004,52 @@ class FinalizeMainProcessExitResponse(_message.Message):
     def __init__(self) -> None: ...
 
 class RelayOpen(_message.Message):
-    __slots__ = ("channel_id", "ssh", "tcp", "service_id")
+    __slots__ = ("channel_id", "ssh", "tcp", "logs", "service_id")
     CHANNEL_ID_FIELD_NUMBER: _ClassVar[int]
     SSH_FIELD_NUMBER: _ClassVar[int]
     TCP_FIELD_NUMBER: _ClassVar[int]
+    LOGS_FIELD_NUMBER: _ClassVar[int]
     SERVICE_ID_FIELD_NUMBER: _ClassVar[int]
     channel_id: str
     ssh: SshRelayTarget
     tcp: TcpRelayTarget
+    logs: SupervisorLogRequest
     service_id: str
-    def __init__(self, channel_id: _Optional[str] = ..., ssh: _Optional[_Union[SshRelayTarget, _Mapping]] = ..., tcp: _Optional[_Union[TcpRelayTarget, _Mapping]] = ..., service_id: _Optional[str] = ...) -> None: ...
+    def __init__(self, channel_id: _Optional[str] = ..., ssh: _Optional[_Union[SshRelayTarget, _Mapping]] = ..., tcp: _Optional[_Union[TcpRelayTarget, _Mapping]] = ..., logs: _Optional[_Union[SupervisorLogRequest, _Mapping]] = ..., service_id: _Optional[str] = ...) -> None: ...
 
 class SshRelayTarget(_message.Message):
     __slots__ = ()
     def __init__(self) -> None: ...
+
+class SupervisorLogRequest(_message.Message):
+    __slots__ = ("history", "watch", "provisioning_events")
+    HISTORY_FIELD_NUMBER: _ClassVar[int]
+    WATCH_FIELD_NUMBER: _ClassVar[int]
+    PROVISIONING_EVENTS_FIELD_NUMBER: _ClassVar[int]
+    history: GetSandboxLogsRequest
+    watch: WatchSandboxRequest
+    provisioning_events: SupervisorProvisioningEvents
+    def __init__(self, history: _Optional[_Union[GetSandboxLogsRequest, _Mapping]] = ..., watch: _Optional[_Union[WatchSandboxRequest, _Mapping]] = ..., provisioning_events: _Optional[_Union[SupervisorProvisioningEvents, _Mapping]] = ...) -> None: ...
+
+class SupervisorProvisioningEvents(_message.Message):
+    __slots__ = ("events",)
+    EVENTS_FIELD_NUMBER: _ClassVar[int]
+    events: _containers.RepeatedCompositeFieldContainer[PlatformEvent]
+    def __init__(self, events: _Optional[_Iterable[_Union[PlatformEvent, _Mapping]]] = ...) -> None: ...
+
+class SupervisorLogReply(_message.Message):
+    __slots__ = ("event", "buffer_total", "error_code", "error", "end")
+    EVENT_FIELD_NUMBER: _ClassVar[int]
+    BUFFER_TOTAL_FIELD_NUMBER: _ClassVar[int]
+    ERROR_CODE_FIELD_NUMBER: _ClassVar[int]
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    END_FIELD_NUMBER: _ClassVar[int]
+    event: SandboxStreamEvent
+    buffer_total: int
+    error_code: int
+    error: str
+    end: bool
+    def __init__(self, event: _Optional[_Union[SandboxStreamEvent, _Mapping]] = ..., buffer_total: _Optional[int] = ..., error_code: _Optional[int] = ..., error: _Optional[str] = ..., end: bool = ...) -> None: ...
 
 class TcpRelayTarget(_message.Message):
     __slots__ = ("host", "port")
@@ -3026,6 +3090,20 @@ class PeerRelayFrame(_message.Message):
     init: PeerRelayInit
     data: bytes
     def __init__(self, init: _Optional[_Union[PeerRelayInit, _Mapping]] = ..., data: _Optional[bytes] = ...) -> None: ...
+
+class PeerForwardSandboxRecordRequest(_message.Message):
+    __slots__ = ("sandbox_id", "record", "legacy_ingestion")
+    SANDBOX_ID_FIELD_NUMBER: _ClassVar[int]
+    RECORD_FIELD_NUMBER: _ClassVar[int]
+    LEGACY_INGESTION_FIELD_NUMBER: _ClassVar[int]
+    sandbox_id: str
+    record: SandboxStreamEvent
+    legacy_ingestion: bool
+    def __init__(self, sandbox_id: _Optional[str] = ..., record: _Optional[_Union[SandboxStreamEvent, _Mapping]] = ..., legacy_ingestion: bool = ...) -> None: ...
+
+class PeerForwardSandboxRecordResponse(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
 
 class PeerConfigSandboxTarget(_message.Message):
     __slots__ = ("sandbox_id", "session_id")

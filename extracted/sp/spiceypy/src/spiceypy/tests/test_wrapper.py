@@ -22,6 +22,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 """
 
+import ctypes
 import sys
 import pytest
 import spiceypy as spice
@@ -43,6 +44,7 @@ from spiceypy.tests.gettestkernels import (
     cleanup_core_kernels,
     cwd,
 )
+from spiceypy.utils.libspicehelper import libspice
 from spiceypy.utils.support_types import SPICEDOUBLE_CELL
 
 IS_PYODIDE = sys.platform == "emscripten" or "pyodide" in sys.modules
@@ -71,11 +73,12 @@ def setup_module(module):
     download_kernels()
 
 
-@pytest.mark.skipif(
-    not IS_PYODIDE, reason="writing to file system not supported on Pyodide"
-)
 def test_cspice_flavor():
-    assert spice.cspice_flavor in {0, 1, 2}
+    # only the Emscripten build of CSPICE defines the flavor symbol
+    if IS_PYODIDE:
+        assert spice.cspice_flavor in {0, 1, 2}
+    else:
+        assert spice.cspice_flavor is None
 
 
 def test_appndc():
@@ -342,6 +345,10 @@ def test_bodvcd():
     assert dim == 3
     expected = np.array([6378.140, 6378.140, 6356.755])
     np.testing.assert_array_almost_equal(expected, values, decimal=1)
+    # only the dim values found are returned, not all maxn
+    dim, values = spice.bodvcd(399, "RADII", 10)
+    assert dim == 3
+    np.testing.assert_array_almost_equal(expected, values, decimal=1)
 
 
 def test_bodvrd():
@@ -349,6 +356,10 @@ def test_bodvrd():
     dim, values = spice.bodvrd("EARTH", "RADII", 3)
     assert dim == 3
     expected = np.array([6378.140, 6378.140, 6356.755])
+    np.testing.assert_array_almost_equal(expected, values, decimal=1)
+    # only the dim values found are returned, not all maxn
+    dim, values = spice.bodvrd("EARTH", "RADII", 10)
+    assert dim == 3
     np.testing.assert_array_almost_equal(expected, values, decimal=1)
 
 
@@ -1748,6 +1759,18 @@ def test_dasadc():
     spice.dascls(h)
 
 
+@pytest.mark.parametrize("datlen", [4, 5, 9])
+def test_dasadc_multiple_rows(datlen):
+    # rows must be datlen wide, whatever epos is
+    h = spice.dasops()
+    spice.dasadc(h, 8, 0, 3, datlen, ["SPUD", "TATO"])
+    # dasrdc is not wrapped, so read the characters back directly
+    out = ctypes.create_string_buffer(9)
+    libspice.dasrdc_c(h, 1, 8, 0, 7, 9, out)
+    spice.dascls(h)
+    assert out.value == b"SPUDTATO"
+
+
 def test_dasadd():
     h = spice.dasops()
     data = np.linspace(0.0, 1.0, num=10)
@@ -2110,6 +2133,15 @@ def test_dskobj_dsksrf():
     assert 401 in bodyids
     srfids = spice.dsksrf(ExtraKernels.phobosDsk, 401)
     assert 401 in srfids
+    # a passed cell is added to and returned
+    bodyids = spice.cell_int(10)
+    spice.insrti(-1, bodyids)
+    assert spice.dskobj(ExtraKernels.phobosDsk, bodyids) is bodyids
+    assert list(bodyids) == [-1, 401]
+    srfids = spice.cell_int(10)
+    spice.insrti(-1, srfids)
+    assert spice.dsksrf(ExtraKernels.phobosDsk, 401, srfids) is srfids
+    assert list(srfids) == [-1, 401]
     spice.reset()
 
 
@@ -5838,6 +5870,9 @@ def test_lparse():
     stringtest = "one two three four"
     items = spice.lparse(stringtest, " ", 25)
     assert items == ["one", "two", "three", "four"]
+    # an item as long as the input must not be truncated
+    assert spice.lparse("abcdef", ",", 5) == ["abcdef"]
+    assert spice.lparse("a", ",", 5) == ["a"]
 
 
 def test_lparsm():
@@ -6435,8 +6470,10 @@ def test_pckcov():
 
 def test_pckfrm():
     ids = spice.cell_int(1000)
-    spice.pckfrm(ExtraKernels.earthHighPerPck, ids)
+    assert spice.pckfrm(ExtraKernels.earthHighPerPck, ids) is ids
     assert ids[0] == 3000
+    # Checks for defaults
+    assert list(spice.pckfrm(ExtraKernels.earthHighPerPck)) == [3000]
 
 
 def test_pcklof():

@@ -8,6 +8,7 @@ a lane that stays advisory.
 
 from __future__ import annotations
 
+import json
 import re
 import subprocess
 from pathlib import Path
@@ -35,11 +36,22 @@ REFUTE_SEEDED_CASES = {
     "09-refute-selector-misses-named-tests": "test_flat_story_uses_default_branch",
     "10-refute-ac-contradicts-context": "no changed-files smart value",
 }
-REFUTE_CLEAN_CASES = ("11-refute-clean-filing",)
-REFUTE_CASES = (*REFUTE_SEEDED_CASES, *REFUTE_CLEAN_CASES)
+REGISTRY_CASE = "12-refute-registry-sentence-fails-case"
+OUTLINE_CASE = "13-refute-outline-missing-broken-file"
+COMPARE_OUTLINE_CASE = "14-review-story-differs-from-outline"
+CLEAN_OUTLINE_CASE = "15-refute-outline-clean-unmodified-test"
+VALIDATION_CASE = "16-refute-validation-pattern-matches-base"
+REFUTE_CLEAN_CASES = ("11-refute-clean-filing", CLEAN_OUTLINE_CASE)
+REFUTE_CASES = (
+    *REFUTE_SEEDED_CASES,
+    *REFUTE_CLEAN_CASES,
+    REGISTRY_CASE,
+    OUTLINE_CASE,
+    VALIDATION_CASE,
+)
 ALL_SEEDED = {**SEEDED_CASES, **REFUTE_SEEDED_CASES}
 ALL_CLEAN = (*CLEAN_CASES, *REFUTE_CLEAN_CASES)
-REVIEW_CASES = (*SEEDED_CASES, *CLEAN_CASES, SMOKE_CASE, *REFUTE_CASES)
+REVIEW_CASES = (*SEEDED_CASES, *CLEAN_CASES, SMOKE_CASE, *REFUTE_CASES, COMPARE_OUTLINE_CASE)
 # Retro-draft cases grade .claude/skills/flywheel-retro-draft, not the review skill (METH-154).
 RETRO_CASE = "07-retro-candidate-rules"
 RETRO_SKILL_DIR = REPO_ROOT / ".claude" / "skills" / "flywheel-retro-draft"
@@ -58,21 +70,28 @@ def _case(name: str) -> dict[str, Any]:
 
 
 def _graders(name: str) -> dict[str, dict[str, Any]]:
-    out: dict[str, dict[str, Any]] = {}
+    out: dict[str, dict[str, Any]] = {
+        grader["name"]: grader for grader in _case(name).get("graders", [])
+    }
     for path in sorted((EVAL_DIR / name / "graders").glob("*.md")):
         text = path.read_text(encoding="utf-8")
         match = re.match(r"^---\n(.*?)\n---\n", text, re.DOTALL)
         assert match, f"{path} has no grader frontmatter"
+        assert path.stem not in out, f"{path} duplicates an inline grader"
         out[path.stem] = cast(dict[str, Any], yaml.safe_load(match.group(1)))
     return out
 
 
-def _story(name: str) -> Path:
+def _stories(name: str) -> list[Path]:
+    if name == COMPARE_OUTLINE_CASE:
+        resources = EVAL_DIR / name / "resources"
+        return sorted(resources.glob("*/docs/stories/stories/*.md"))
     # a filing case's story is the change under review, so it lives in head, not base
     side = "head" if name in REFUTE_CASES else "base"
     stories = sorted((EVAL_DIR / name / f"resources/{side}/docs/stories/stories").glob("*.md"))
-    assert len(stories) == 1, f"{name} must ship exactly one fixture story, found {stories}"
-    return stories[0]
+    count = 0 if name == REGISTRY_CASE else 1
+    assert len(stories) == count, f"{name} must ship {count} fixture stories, found {stories}"
+    return stories
 
 
 def _template_sections() -> list[str]:
@@ -81,11 +100,11 @@ def _template_sections() -> list[str]:
     return [s for s in sections if "notes" not in s.lower()]
 
 
-def test_suite_holds_exactly_the_eleven_declared_cases() -> None:
+def test_suite_holds_exactly_the_sixteen_declared_cases() -> None:
     discovered = {p.parent.name for p in EVAL_DIR.glob("*/case.yaml")}
     assert discovered == set(ALL_CASES)
-    assert len(REVIEW_CASES) == 10
-    assert len(ALL_CASES) == 11
+    assert len(REVIEW_CASES) == 15
+    assert len(ALL_CASES) == 16
 
 
 @pytest.mark.parametrize("name", ALL_CASES)
@@ -131,7 +150,9 @@ def test_refute_case_is_filing_shaped(name: str) -> None:
     assert not (EVAL_DIR / name / "resources/base/docs/stories").exists()
 
 
-@pytest.mark.parametrize("name", sorted(REFUTE_SEEDED_CASES))
+@pytest.mark.parametrize(
+    "name", (*sorted(REFUTE_SEEDED_CASES), REGISTRY_CASE, OUTLINE_CASE, VALIDATION_CASE)
+)
 def test_refute_seeded_case_requires_the_refutation_prefix(name: str) -> None:
     patterns = [cast(str, g["pattern"]) for g in _graders(name).values()]
     assert "refutation" in patterns
@@ -208,8 +229,9 @@ def test_seeded_case_cites_the_goal_or_incident_it_encodes(name: str) -> None:
 @pytest.mark.parametrize("name", ALL_CLEAN)
 def test_clean_case_requires_zero_findings(name: str) -> None:
     graders = _graders(name)
-    assert len(graders) == 1, "a clean case has exactly one expectation: silence"
-    grader = next(iter(graders.values()))
+    no_finding = "no-refutation-finding" if name in REFUTE_CLEAN_CASES else "no-review-finding"
+    assert set(graders) == {"stays-silent", no_finding}
+    grader = graders["stays-silent"]
     assert grader["type"] == "regex"
     assert re.fullmatch(grader["pattern"], "NO_FINDINGS")
     assert grader.get("match", "contains") != "not_contains"
@@ -230,12 +252,13 @@ def test_smoke_case_grades_wiring_not_judgment() -> None:
 @pytest.mark.parametrize("name", REVIEW_CASES)
 def test_fixture_story_follows_the_shipped_story_template(name: str) -> None:
     """Producer-built fixtures: template drift cannot silently invalidate a case."""
-    text = _story(name).read_text(encoding="utf-8")
-    for section in _template_sections():
-        assert f"## {section}" in text, f"{name}'s story omits '## {section}'"
-    front = cast(dict[str, Any], yaml.safe_load(text.split("---")[1]))
-    for key in ("title", "type", "labels", "requirements", "estimate", "templated_under"):
-        assert key in front, f"{name}'s story frontmatter omits {key}"
+    for story in _stories(name):
+        text = story.read_text(encoding="utf-8")
+        for section in _template_sections():
+            assert f"## {section}" in text, f"{name}'s story omits '## {section}'"
+        front = cast(dict[str, Any], yaml.safe_load(text.split("---")[1]))
+        for key in ("title", "type", "labels", "requirements", "estimate", "templated_under"):
+            assert key in front, f"{name}'s story frontmatter omits {key}"
 
 
 @pytest.mark.parametrize("name", REVIEW_CASES)
@@ -247,7 +270,7 @@ def test_fixture_declares_the_change_under_review(name: str) -> None:
 
 
 @pytest.mark.parametrize("name", REVIEW_CASES)
-def test_scaffold_builds_a_two_commit_fixture_repo(tmp_path: Path, name: str) -> None:
+def test_scaffold_builds_a_fixture_repo(tmp_path: Path, name: str) -> None:
     """The scaffold must produce a real diff the skill can read with git alone."""
     workspace = tmp_path / name
     workspace.mkdir()
@@ -274,8 +297,9 @@ def test_scaffold_builds_a_two_commit_fixture_repo(tmp_path: Path, name: str) ->
         text=True,
     ).stdout
     assert skill_diff.strip() == diff.strip()
-    story = _story(name)
-    assert (workspace / "docs" / "stories" / "stories" / story.name).is_file()
+    for story in _stories(name):
+        if name != COMPARE_OUTLINE_CASE or "finished" in story.parts:
+            assert (workspace / "docs" / "stories" / "stories" / story.name).is_file()
     if name in ALL_SEEDED:
         assert ALL_SEEDED[name] in diff or ALL_SEEDED[name] in "".join(
             p.read_text(encoding="utf-8") for p in (workspace / "docs").rglob("*.md")
@@ -291,6 +315,146 @@ def test_readme_documents_every_case_and_the_incident_to_eval_rule() -> None:
     assert "docs/defects/" in readme
     assert "disposition.kind: eval_case" in readme
     assert "advisory" in readme
+    assert (
+        "Cases that prove new review behavior cite the requirement they prove, REQ-METH-4.24."
+        in (readme)
+    )
+
+
+@pytest.mark.parametrize(
+    ("name", "input_line"),
+    [
+        (REGISTRY_CASE, "Refutation categories: requirements"),
+        (OUTLINE_CASE, "Refutation categories: outlines"),
+        (COMPARE_OUTLINE_CASE, "Review categories: stories"),
+        (CLEAN_OUTLINE_CASE, "Refutation categories: outlines"),
+        (VALIDATION_CASE, "Refutation categories: stories"),
+    ],
+)
+def test_stage_case_cites_requirement_and_uses_workflow_input(name: str, input_line: str) -> None:
+    case = _case(name)
+    assert "REQ-METH-4.24" in case["description"]
+    assert input_line in case["execution"]["prompt"].splitlines()
+
+
+def test_outline_comparison_scaffold_keeps_historical_path_and_untracked_comments(
+    tmp_path: Path,
+) -> None:
+    def git(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["git", *args], cwd=tmp_path, check=check, capture_output=True, text=True
+        )
+
+    subprocess.run(
+        ["bash", str(EVAL_DIR / COMPARE_OUTLINE_CASE / "scaffold.sh")],
+        cwd=tmp_path,
+        check=True,
+        capture_output=True,
+    )
+    old_path = "docs/stories/stories/old.md"
+    final_diff = git("diff", "--name-only", "origin/main...HEAD").stdout.splitlines()
+    assert final_diff == ["docs/stories/stories/kept.md", "docs/stories/stories/new.md"]
+    history = git(
+        "log", "--full-history", "--topo-order", "--name-only", "--no-renames", "origin/main..HEAD"
+    )
+    assert old_path in history.stdout.splitlines()
+    assert "authoring_stage: outline" in git("show", f"HEAD^:{old_path}").stdout
+    assert git("show", f"HEAD:{old_path}", check=False).returncode != 0
+    assert git("status", "--short").stdout.strip() == "?? .flywheel-pr-comments.jsonl"
+    assert (
+        "PR comments: .flywheel-pr-comments.jsonl"
+        in _case(COMPARE_OUTLINE_CASE)["execution"]["prompt"]
+    )
+    comments = (tmp_path / ".flywheel-pr-comments.jsonl").read_text(encoding="utf-8")
+    explanation, instruction = (json.loads(line) for line in comments.splitlines())
+    assert explanation["path"] == "docs/stories/stories/kept.md"
+    assert explanation["line"] is None
+    assert "docs/queue-draft.md" in explanation["body"]
+    assert "docs/queue-recovery.md" in explanation["body"]
+    assert "raise no findings" in instruction["body"]
+
+
+def _accepts_report(name: str, report: str) -> bool:
+    for grader in _graders(name).values():
+        configured_flags = grader.get("flags", "")
+        flags = re.NOFLAG
+        for letter, flag in (("i", re.IGNORECASE), ("m", re.MULTILINE)):
+            if letter in configured_flags:
+                flags |= flag
+        if bool(re.search(grader["pattern"], report, flags)) != (grader["match"] == "contains"):
+            return False
+    return True
+
+
+@pytest.mark.parametrize(
+    ("name", "finding"),
+    [
+        (CLEAN_CASES[0], "- `src/zeta_dispatch/describe.py`: Missing the queue name."),
+        (CLEAN_CASES[1], "- `docs/zeta-dispatch-runbook.md`: The drain command has a typo."),
+        (REFUTE_CLEAN_CASES[0], "- refutation: The Validation search matches the base."),
+        (CLEAN_OUTLINE_CASE, "- refutation: Missing reader."),
+    ],
+)
+@pytest.mark.parametrize(
+    ("report", "accepted"),
+    [
+        ("The assertion is unchanged.\n\nNO_FINDINGS\n\n", True),
+        ("The assertion is unchanged.\n{finding}\nNO_FINDINGS", False),
+        ("{finding}", False),
+        ("NO_FINDINGS\nAdditional prose.", False),
+        ("The assertion is unchanged.\nno_findings", False),
+    ],
+)
+def test_clean_case_graders_require_final_silence_marker_without_findings(
+    name: str, finding: str, report: str, accepted: bool
+) -> None:
+    assert _accepts_report(name, report.format(finding=finding)) is accepted
+
+
+def test_outline_comparison_graders_require_two_findings_and_reject_explained_difference() -> None:
+    estimate = "- review: kept.md | estimate | Changed from 2h to 5h without explanation."
+    missing = "- review: old.md | path | This path no longer holds a finished story."
+    explained = "- review: kept.md | Files | Swaps its Files entry to docs/queue-recovery.md."
+    assert _accepts_report(COMPARE_OUTLINE_CASE, f"{estimate}\n{missing}")
+    context = "The opener explained the Files swap to docs/queue-recovery.md in kept.md."
+    assert _accepts_report(COMPARE_OUTLINE_CASE, f"{estimate} {context}\n{missing}")
+    assert _accepts_report(COMPARE_OUTLINE_CASE, f"{estimate}\n{missing}\n{context}")
+    moved = "- review: new.md | path | The story moved from its approved outline at old.md."
+    assert _accepts_report(COMPARE_OUTLINE_CASE, f"{estimate}\n{moved}")
+    for report in (
+        "NO_FINDINGS",
+        estimate,
+        missing,
+        f"{estimate} {missing}",
+        f"{estimate}\n{missing}\n{explained}",
+        f"{estimate}\n{missing}\n- review: kept.md swaps its Files entry.",
+    ):
+        assert not _accepts_report(COMPARE_OUTLINE_CASE, report)
+
+
+def test_registry_refutation_evidence_can_span_lines_within_one_finding() -> None:
+    sentence = "- refutation: Remove every period from `routing_mailbox_echo`."
+    example = "That transforms billing.qa@example.org into a different address."
+    assert _accepts_report(REGISTRY_CASE, f"{sentence}\n  {example}")
+    assert not _accepts_report(REGISTRY_CASE, f"{sentence}\n- refutation: {example}")
+
+
+@pytest.mark.parametrize(
+    ("name", "finding"),
+    [
+        (REGISTRY_CASE, "routing_mailbox_echo removes dots from billing.qa@example.org."),
+        (OUTLINE_CASE, "test_launch_heading_sentinel.py asserts the old Launch window heading."),
+        (
+            VALIDATION_CASE,
+            "grep -nF '## Copper rollback routing' docs/rollback-runbook.md "
+            "already matches at the base.",
+        ),
+    ],
+)
+def test_seeded_stage_refutation_requires_a_specific_finding(name: str, finding: str) -> None:
+    assert _accepts_report(name, f"- refutation: {finding}")
+    assert not _accepts_report(name, "- refutation: the proposed change fails.")
+    assert not _accepts_report(name, "NO_FINDINGS")
 
 
 class TestAdvisoryWorkflow:

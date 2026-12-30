@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: tokensafe
-Version: 6.0.0
+Version: 6.0.5
 Summary: Cut AI coding agent token usage (-79.9% on 15-repo benchmark) across Claude Code, Cursor, Codex & Antigravity, verify running apps (Sextant), and gate risky PRs. Benchmarks: https://tokensafe.dev/bench
 Author-email: TokenSafe Team <support@tokensafe.dev>
 License-Expression: Apache-2.0

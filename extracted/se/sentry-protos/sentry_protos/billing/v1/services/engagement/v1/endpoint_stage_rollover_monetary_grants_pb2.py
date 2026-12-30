@@ -22,17 +22,18 @@ _runtime_version.ValidateProtobufRuntimeVersion(
 _sym_db = _symbol_database.Default()
 
 
+from sentry_protos.billing.v1 import date_pb2 as sentry__protos_dot_billing_dot_v1_dot_date__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n]sentry_protos/billing/v1/services/engagement/v1/endpoint_stage_rollover_monetary_grants.proto\x12/sentry_protos.billing.v1.services.engagement.v1\"^\n\"StageRolloverMonetaryGrantsRequest\x12\x1c\n\x14previous_contract_id\x18\x01 \x01(\x04\x12\x1a\n\x12\x62\x61lance_cents_used\x18\x02 \x01(\x04\"%\n#StageRolloverMonetaryGrantsResponseb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n]sentry_protos/billing/v1/services/engagement/v1/endpoint_stage_rollover_monetary_grants.proto\x12/sentry_protos.billing.v1.services.engagement.v1\x1a#sentry_protos/billing/v1/date.proto\"\x96\x01\n\"StageRolloverMonetaryGrantsRequest\x12\x1c\n\x14previous_contract_id\x18\x01 \x01(\x04\x12\x1a\n\x12\x62\x61lance_cents_used\x18\x02 \x01(\x04\x12\x36\n\x0e\x65\x66\x66\x65\x63tive_date\x18\x03 \x01(\x0b\x32\x1e.sentry_protos.billing.v1.Date\"%\n#StageRolloverMonetaryGrantsResponseb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
 _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'sentry_protos.billing.v1.services.engagement.v1.endpoint_stage_rollover_monetary_grants_pb2', _globals)
 if not _descriptor._USE_C_DESCRIPTORS:
   DESCRIPTOR._loaded_options = None
-  _globals['_STAGEROLLOVERMONETARYGRANTSREQUEST']._serialized_start=146
-  _globals['_STAGEROLLOVERMONETARYGRANTSREQUEST']._serialized_end=240
-  _globals['_STAGEROLLOVERMONETARYGRANTSRESPONSE']._serialized_start=242
-  _globals['_STAGEROLLOVERMONETARYGRANTSRESPONSE']._serialized_end=279
+  _globals['_STAGEROLLOVERMONETARYGRANTSREQUEST']._serialized_start=184
+  _globals['_STAGEROLLOVERMONETARYGRANTSREQUEST']._serialized_end=334
+  _globals['_STAGEROLLOVERMONETARYGRANTSRESPONSE']._serialized_start=336
+  _globals['_STAGEROLLOVERMONETARYGRANTSRESPONSE']._serialized_end=373
 # @@protoc_insertion_point(module_scope)

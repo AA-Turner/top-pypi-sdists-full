@@ -1,11 +1,28 @@
 use super::report_namespaces::ReportNamespaces;
 use super::*;
+use crate::graph_write::GraphWrite;
+use crate::literal_facts::LiteralFacts;
 
 impl CompiledShapes {
     /// Expand rules, then discover validation targets on the resulting graph.
     pub fn validate(&self, data: &mut Dataset, options: Options) -> Result<ValidationReport> {
-        let warnings = self.expand_rules(data, options.clone())?;
-        self.validate_expanded(data, options, warnings)
+        self.expand_and_validate(data, options)
+    }
+
+    /// The report also uses what the rules say about literals, which `data` never gets.
+    pub(super) fn expand_and_validate(
+        &self,
+        data: &mut (impl GraphWrite + ?Sized),
+        options: Options,
+    ) -> Result<ValidationReport> {
+        let mut facts = LiteralFacts::default();
+        let warnings = self.expand_rules_inner(data, &mut facts, options.clone(), None)?;
+        let mut report = match facts.with(&*data) {
+            None => self.validate_expanded(&*data, options, warnings)?,
+            Some(both) => self.validate_expanded(&both, options, warnings)?,
+        };
+        report.left_out = facts.into_left_out();
+        Ok(report)
     }
 
     /// Validate a borrowed indexed source without copying it or permitting rule mutation.
@@ -80,7 +97,7 @@ impl CompiledShapes {
         evaluation.abort = options
             .abort_on_first
             .then_some((options.allow_infos, options.allow_warnings));
-        evaluation.functions = self.functions.clone();
+        evaluation.functions = self.functions.with_registered(options.registered.as_ref());
         self.activate_extensions(&options, &mut evaluation)?;
         let log = std::cell::RefCell::new(super::description_log::DescriptionLog::default());
         let mut violations = Results::logged(&log);
@@ -210,6 +227,7 @@ impl CompiledShapes {
             text,
             recursion_warnings,
             boolean_values,
+            left_out: Vec::new(),
         })
     }
 }

@@ -14,6 +14,7 @@ from probe.foundation.compat.compat import StrEnum
 from probe.foundation.safe_warn import safe_warn
 from probe.sdk import errors, routes, session_marker
 from probe.sdk.settings import workspace_limit as _workspace_limit
+from probe.sdk.settings.key_home import refuse_foreign_key
 from probe.sdk.settings.settings import DAEMON_SHELL_CONFIG
 
 from ....foundation.request_identity.request_identity import device_headers  # noqa: F401 -- the front door re-exports it
@@ -184,7 +185,10 @@ class RequestHeadersMixin:
         is_ingest = routes.is_ingest(path)
         if is_ingest:
             if not self.settings.ingest_token:
+                if getattr(self.settings, "foreign_key", None):
+                    raise errors.AuthError(self.settings.foreign_key)
                 raise errors.AuthError("no ingest token configured (set PROBE_INGEST_TOKEN)")
+            refuse_foreign_key(self.settings.ingest_token, self.settings.base_url)
             headers["Authorization"] = f"Bearer {self.settings.ingest_token}"
             if self.settings.hmac_secret:
                 sig = hmac.new(
@@ -199,6 +203,8 @@ class RequestHeadersMixin:
                 raise errors.AuthError(conflict)
             bearer = self.settings.get_api_bearer()
             if not bearer:
+                if getattr(self.settings, "foreign_key", None):
+                    raise errors.AuthError(self.settings.foreign_key)
                 if os.environ.get("PROBE_CONFIG_PATH") == DAEMON_SHELL_CONFIG:
                     raise errors.AuthError(
                         "no API token here: this is the Probe daemon's shell, which has no Probe key on "
@@ -206,7 +212,7 @@ class RequestHeadersMixin:
                         "`cd x && probe ...`): the daemon writes to Probe only that way, with its checks."
                     )
                 self._refuse_other_machine_key()
-                raise errors.AuthError(
+                refusal = errors.AuthError(
                     "no API token configured: no Probe login here and no PROBE_TOKEN or PROBE_SERVICE_TOKEN "
                     f"in the environment. On your machine, {session_marker.SIGN_IN_HINT}. A job on another "
                     "machine (a cluster, a pod, a queue) needs PROBE_TOKEN passed into its environment: the "
@@ -215,6 +221,9 @@ class RequestHeadersMixin:
                     "--name <job> --project <slug> --ttl <job length + margin>`. PROBE_SERVICE_TOKEN (a team "
                     "API key) only reads"
                 )
+                refusal.is_signed_out = True
+                raise refusal
+            refuse_foreign_key(bearer, self.settings.base_url)
             headers["Authorization"] = f"Bearer {bearer}"
         return headers
 

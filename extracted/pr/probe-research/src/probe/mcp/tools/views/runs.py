@@ -10,6 +10,7 @@ from ....sdk.values.run_command_words import CommandListPart
 from ....shared.reads.search_contract import (
     EntityType,
     MissingMarker)
+from ....shared.reads.status_labels import add_status_labels
 from probe.mcp.tools.shaping.cards import _entity_projection, _record_field
 from probe.mcp.tools.view import _Req, _ViewData
 from probe.mcp.tools.views.files import _PAGE_FETCH
@@ -308,7 +309,7 @@ class RunViewsMixin:
         payload's ``completeness`` block: they are judgment calls (no notes, no
         inputs decision) and legacy gaps (a pre-capture-core run has no launch
         context), never a degraded response."""
-        record = make_agent_record(self.source.reproduce(str(entity["id"])))
+        record = add_status_labels(make_agent_record(self.source.reproduce(str(entity["id"]))))
         completeness = record.get("completeness") or {}
         return _ViewData(payload=record, missing=list(completeness.get("missing") or []))
 
@@ -473,4 +474,4 @@ class RunViewsMixin:
         record = self.source.experiment_reproduce(
             str(entity["id"]), version=int(version) if version is not None else None
         )
-        return _ViewData(payload=record)
+        return _ViewData(payload=add_status_labels(record))

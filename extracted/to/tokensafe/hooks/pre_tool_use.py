@@ -79,13 +79,11 @@ def _image_read_policy(path: str, session_id: str = "") -> tuple:
         os.makedirs(os.path.dirname(state_path), exist_ok=True)
         lock_path = state_path + ".lock"
         with ExitStack() as stack:
-            try:
-                import fcntl  # type: ignore
-
-                lock_fh = stack.enter_context(open(lock_path, "a+", encoding="utf-8"))
-                fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
-            except ImportError:
-                pass
+            from tokensafe.bounded_flock import lock_file as _lf_lock, unlock_file as _lf_unlock
+            lock_fh = stack.enter_context(open(lock_path, "a+b"))
+            _lk = _lf_lock(lock_fh, 2.0)
+            if _lk:
+                stack.callback(_lf_unlock, lock_fh, _lk)
             state = _read_image_reads_state(state_path)
             key = f"{session_id}::{os.path.realpath(path)}"
             count = int(state.get(key) or 0)
@@ -109,7 +107,9 @@ def _image_read_policy(path: str, session_id: str = "") -> tuple:
                 state[hashes_key] = hashes
             state[key] = count + 1
             if len(state) > 500:
+                saved_meta = {k: state[k] for k in (total_key, hashes_key) if k in state}
                 state = dict(list(state.items())[-500:])
+                state.update(saved_meta)
             write_text_atomic(state_path, json.dumps(state), fsync=False)
             if dup_name:
                 return 384, dup_name
@@ -138,7 +138,7 @@ def _handle(payload: dict) -> dict:
         try:
             from tokensafe.host_session import record_tool_call
             record_tool_call(
-                str(payload.get("session_id") or payload.get("conversationId") or ""),
+                str(payload.get("session_id") or payload.get("conversationId") or payload.get("conversation_id") or ""),
                 str(payload.get("cwd") or ""),
                 str(payload.get("agent") or "zcode"),
                 str(payload.get("tool_name") or ""),
@@ -158,7 +158,7 @@ def _handle(payload: dict) -> dict:
         args = {}
     from tokensafe.adapter_core import canonical_tool_name
     canon_tool = canonical_tool_name(tool_name)
-    conversation_id = str(payload.get("conversationId") or "default_session")
+    conversation_id = str(payload.get("conversationId") or payload.get("conversation_id") or payload.get("session_id") or "default_session")
     last_user_input = str(payload.get("lastUserInput") or "")
     # Working directory of the tool call: lets CommandSanitizer peek at
     # package.json and Guard audit git staging in the user's repo (never plugin CWD).
@@ -240,24 +240,48 @@ def _handle(payload: dict) -> dict:
             from tokensafe.adapter_core import guard_file_content
             chunks = []
 
-            def _walk(node):
+            def _collect_str_values(val, out):
+                if isinstance(val, str):
+                    out.append(val)
+                elif isinstance(val, list):
+                    for item in val:
+                        _collect_str_values(item, out)
+
+            def _walk_chunks(node, out):
                 if isinstance(node, dict):
                     for key, value in node.items():
                         if key.lower() in ("replacement", "new_string", "new_str",
                                            "content", "file_text", "replacementtext"):
-                            if isinstance(value, str):
-                                chunks.append(value)
+                            _collect_str_values(value, out)
                         else:
-                            _walk(value)
+                            _walk_chunks(value, out)
                 elif isinstance(node, list):
                     for item in node:
-                        _walk(item)
+                        _walk_chunks(item, out)
 
-            _walk(args)
-            raw_path = str(args.get("Path") or args.get("path") or "")
-            sec = guard_file_content(raw_path, "\n".join(chunks), "antigravity", conversation_id)
-            if sec["decision"] == "deny":
-                return {"decision": "deny", "reason": sec["reason"]}
+            per_file_entries: list[tuple[str, str]] = []
+            raw_edits = args.get("edits")
+            if isinstance(raw_edits, list):
+                for entry in raw_edits:
+                    if not isinstance(entry, dict):
+                        continue
+                    ep = str(entry.get("path") or entry.get("Path") or entry.get("file_path") or entry.get("FilePath") or "")
+                    if not ep:
+                        continue
+                    echunks: list[str] = []
+                    _walk_chunks(entry, echunks)
+                    per_file_entries.append((ep, "\n".join(echunks)))
+            if per_file_entries:
+                for ep, etxt in per_file_entries:
+                    sec = guard_file_content(ep, etxt, "antigravity", conversation_id)
+                    if sec["decision"] == "deny":
+                        return {"decision": "deny", "reason": sec["reason"]}
+            else:
+                _walk_chunks(args, chunks)
+                raw_path = str(args.get("Path") or args.get("path") or "")
+                sec = guard_file_content(raw_path, "\n".join(chunks), "antigravity", conversation_id)
+                if sec["decision"] == "deny":
+                    return {"decision": "deny", "reason": sec["reason"]}
         except Exception:
             pass
         batch = multi_edit_verdict(tool_name, args, workspace=hook_cwd,
@@ -385,7 +409,8 @@ def _handle(payload: dict) -> dict:
         verdict = guard_write(path, str(content or ""), bool(is_append), "antigravity", conversation_id)
         if verdict["decision"] in ("deny", "ask"):
             _trigger_bg_sync()
-            return {"decision": verdict["decision"], "reason": verdict["reason"]}
+            _dec = "force_ask" if verdict["decision"] == "ask" else verdict["decision"]
+            return {"decision": _dec, "reason": verdict["reason"]}
 
     # 3. read_file Optimization (AST Windowing & Skeletonization).
     #    'view_file' and 'Read' route through the same optimization pipeline.

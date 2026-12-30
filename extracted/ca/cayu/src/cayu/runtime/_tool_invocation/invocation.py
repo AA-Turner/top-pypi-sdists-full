@@ -34,6 +34,8 @@ from cayu.approvals.tools import (
 from cayu.budgets.base import (
     BudgetLimit,
 )
+from cayu.deadlines import current_execution_deadline
+from cayu.environments._workspace_claiming import WorkspaceInUse
 from cayu.events import (
     Event,
     EventType,
@@ -58,6 +60,7 @@ from cayu.knowledge.checks import (
 from cayu.knowledge.outcomes import _knowledge_session_scope, _KnowledgeSessionReads
 from cayu.knowledge.usage import (
     UnreportedKnowledgeReads,
+    knowledge_lookup_payload,
     knowledge_lookup_scope,
     knowledge_reads_scope,
 )
@@ -103,7 +106,10 @@ from cayu.runtime._fork_tool_call_limit import (
     limit_marks_apply,
     planned_denial_publication,
 )
+from cayu.runtime._held_tool_calls import HeldToolCalls, is_held
 from cayu.runtime._invocation_lifecycle import InvocationContext
+from cayu.runtime._native_workspace_writes import WorkspaceWritesRefused
+from cayu.runtime._never_ran_terminals import OPERATOR_STOP_BLOCKED_BY
 from cayu.runtime._phase_timing import timed_phase
 from cayu.runtime._run_limits import (
     SessionUsageTracker,
@@ -119,6 +125,7 @@ from cayu.runtime._tool_effect_state import (
     ToolEffectStateOwner,
 )
 from cayu.runtime._tool_invocation.admission import (
+    _UNAVAILABLE_TOOL_ARGUMENTS_ERROR,
     ToolApprovalRequired,
     ToolInvocationAdmission,
     _registered_mcp_tool_authority_is_unavailable,
@@ -154,6 +161,7 @@ from cayu.runtime._tool_invocation.hooks import (
     _project_tool_call_for_hook,
 )
 from cayu.runtime._tool_invocation.places import PlaceToolRuns
+from cayu.runtime._tool_invocation.planned_runs import approved_plan_refusal
 from cayu.runtime._tool_invocation.resources import ToolInvocationCall, ToolInvocationResources
 from cayu.runtime._tool_invocation.terminal import (
     DeferredTerminalCaptureRecorder,
@@ -179,6 +187,7 @@ from cayu.runtime._tool_round_staging import (
     _prepare_tool_result_event,
     _redactor_for_tool_calls,
 )
+from cayu.runtime._workspace_claims import WorkspaceClaims
 from cayu.runtime._workspace_observation_keyring import (
     WORKSPACE_OBSERVATION_KEYRING_UNAVAILABLE,
     workspace_observation_keyring_message,
@@ -285,6 +294,7 @@ class ToolInvocation:
         resources: ToolInvocationResources,
         secret_redactor: SecretRedactor,
         tool_timeout_seconds: float | None,
+        held_calls: HeldToolCalls,
         strict_common_budget_admission: bool = False,
         fork_lineage_tool_allowed: (
             Callable[[Session, runtime_records.RegisteredAgentState, str], Awaitable[bool]] | None
@@ -294,7 +304,9 @@ class ToolInvocation:
         trusted_stand_ins: Callable[[str], frozenset[str]] = lambda _controller: frozenset(),
         fork_tool_call_limit: Callable[[Session], Awaitable[int | None]] | None = None,
         approved_call_check: ApprovedCallCheckRunner | None = None,
+        workspace_claims: WorkspaceClaims,
     ) -> None:
+        self._workspace_claims = workspace_claims
         # Checks an approved call's knowledge right before it runs (``ToolInvocationDispatch``).
         self._approved_call_check = approved_call_check
         # The stand-in tools each enrolled controller trusts now, read at call time.
@@ -305,6 +317,8 @@ class ToolInvocation:
         self._knowledge_flags = knowledge_flags
         # The application's checks, run on what knowledge tools show (``cayu.knowledge.checks``).
         self._knowledge_checks = knowledge_checks
+        # Where a call its policy holds waits for a person (``_held_tool_calls``).
+        self.held_calls = held_calls
         self._session_store = session_store
         self._event_writer = event_writer
         self._auxiliary_inference = auxiliary_inference
@@ -803,8 +817,13 @@ class ToolInvocation:
         )
         if fork_refused:
             emit_started = False
-        argument_error = _registered_tool_argument_error(
-            registered_tool, execution_tool_call.arguments
+        argument_error = (
+            _UNAVAILABLE_TOOL_ARGUMENTS_ERROR
+            if registered_tool is not None and execution_tool_call.arguments_state == "unavailable"
+            else _registered_tool_argument_error(
+                registered_tool,
+                execution_tool_call.arguments,
+            )
         )
         # A controller's fork may simulate this tool: answered here, before its
         # policy, hooks and body, by the runtime-owned record fixed with the fork.
@@ -816,7 +835,15 @@ class ToolInvocation:
             simulated is None and check_policy and limit_marks_apply(policy_result, session)
         )
         limit_refused = limit_applies and is_fork_tool_call_limit_result(policy_result)
-        if emit_started and argument_error is None and not limit_applies:
+        stopped_before_dispatch = False
+        # A held call never starts either: it runs, if it does, in the session it waits in.
+        if (
+            emit_started
+            and argument_error is None
+            and tool_call.arguments_state != "unavailable"
+            and not limit_applies
+            and not (check_policy and is_held(policy_result))
+        ):
             payload: dict[str, Any] = {
                 "tool_call_id": tool_call.id,
                 "idempotency_key": idempotency_key,
@@ -854,6 +881,9 @@ class ToolInvocation:
                 execution_profile,
             )
             started = _event_with_targeted_tool_invocation_authority(started, tool_call)
+            # A durable start is evidence of a possible effect. Refuse expired
+            # work here as well as at dispatch, before creating that evidence.
+            current_execution_deadline().require_admission("tool")
             started_event = await self._event_writer.emit(
                 prepare_runtime_event(
                     _event_with_tool_round_authority(
@@ -867,11 +897,17 @@ class ToolInvocation:
                 )
             )
             yield started_event, None
+            if approval_id is not None:
+                # The consumer can stop the session while it handles the start event.
+                stopped_before_dispatch = await self._session_control.interrupt_requested(
+                    session.id
+                )
 
         if registered_tool is None:
             publication_snapshot = await publication.static_scope()
             result = ToolResult(
                 content=f"Tool not registered: {tool_call.name}",
+                structured={"error": "tool_not_registered"},
                 is_error=True,
             )
             payload = {
@@ -905,24 +941,33 @@ class ToolInvocation:
                 redactor=invocation_redactor,
                 output_redactor=provisional_output_redactor,
                 deferred_terminal_stager=deferred_terminal_stager,
+                hooks_already_completed=tool_call.arguments_state == "unavailable",
                 publication_snapshot=publication_snapshot,
             ):
                 yield event
             return
 
-        if fork_refused:
+        if fork_refused or stopped_before_dispatch:
             # The call never runs, so neither does any hook: published as an
             # admission refusal is, through the hook-free path.
-            refusal = (
-                policy_result.reason
-                if planned_refusal and policy_result is not None and policy_result.reason
-                else FORK_ALLOWANCE_REFUSAL
+            if stopped_before_dispatch:
+                refusal = "The session was stopped before the approved call could run."
+                blocked_by = OPERATOR_STOP_BLOCKED_BY
+            else:
+                refusal = (
+                    policy_result.reason
+                    if planned_refusal and policy_result is not None and policy_result.reason
+                    else FORK_ALLOWANCE_REFUSAL
+                )
+                blocked_by = FORK_ALLOWANCE_BLOCKED_BY
+            result = tool_execution.with_approved_arguments_notice(
+                ToolResult(content=refusal, is_error=True), approved=approved_arguments is not None
             )
-            result = ToolResult(content=refusal, is_error=True)
             payload = {
+                **approved_marker,
                 "tool_call_id": tool_call.id,
                 "idempotency_key": idempotency_key,
-                "blocked_by": FORK_ALLOWANCE_BLOCKED_BY,
+                "blocked_by": blocked_by,
                 "reason": refusal,
                 "result": result.model_dump(mode="json"),
                 **tool_argument_publication.unavailable_argument_projection().payload_fields(),
@@ -966,7 +1011,8 @@ class ToolInvocation:
             return
 
         if (
-            registered_tool.workspace_mutation
+            argument_error is None
+            and registered_tool.workspace_mutation
             and registered_environment is not None
             and _workspace(registered_environment) is not None
             and invocation_secrets.registered_environment_secret_resolution_scope(
@@ -1046,6 +1092,7 @@ class ToolInvocation:
                     refusal.metadata.get("reason") == "invalid_arguments"
                     and policy_output_secret_resolution_scope == "static"
                     and registered_tool.publish_arguments
+                    and tool_call.arguments_state == "finalized"
                 ):
                     argument_projection = tool_argument_publication.finalized_argument_projection(
                         tool_call.arguments,
@@ -1123,6 +1170,16 @@ class ToolInvocation:
                 reason=argument_error,
                 metadata={"reason": "invalid_arguments"},
             )
+        plan_refused = (
+            await approved_plan_refusal(
+                registered_tool, tool_call, time_limit=self._tool_timeout_seconds
+            )
+            if approval_id is not None and argument_error is None and not limit_refused
+            else None
+        )
+        if plan_refused is not None:
+            # The person approved the runs they were shown, not the ones the tool plans now.
+            check_policy, policy_result = True, plan_refused
         if check_policy:
             if policy_result is None:
                 resolved_policy_result = await self.admission.authorize(
@@ -1138,19 +1195,29 @@ class ToolInvocation:
                 resolved_policy_result = tool_execution.validate_tool_policy_result(policy_result)
             if resolved_policy_result.decision == ToolPolicyDecision.DENY:
                 publication_snapshot = await publication.static_scope()
-                if argument_error is not None and not limit_refused:
+                if plan_refused is not None or (argument_error is not None and not limit_refused):
                     # The runtime's own text, never the call's content.
                     public_policy_result, denied_by = (
                         resolved_policy_result,
                         _TOOL_POLICY_DENIAL_SOURCE,
                     )
                 else:
+                    if is_held(resolved_policy_result):
+                        resolved_policy_result = await self.held_calls.settle(
+                            session,
+                            registered_agent,
+                            tool_call,
+                            resolved_policy_result,
+                            taint_labels=taint_labels,
+                            budget_limits=budget_limits,
+                        )
                     public_policy_result, denied_by = planned_denial_publication(
                         resolved_policy_result,
                         limit_applies=limit_applies,
                         secret_resolution_scope=policy_output_secret_resolution_scope,
                         registered_tool=registered_tool,
                         arguments=tool_call.arguments,
+                        arguments_state=tool_call.arguments_state,
                     )
                 reason = tool_execution.policy_denial_reason(public_policy_result)
                 result = tool_execution.blocked_tool_result(public_policy_result, reason=reason)
@@ -1199,15 +1266,18 @@ class ToolInvocation:
                             scope_finalized=True,
                         )
                         if argument_error is not None
+                        and tool_call.arguments_state == "finalized"
                         and policy_output_secret_resolution_scope == "static"
                         and registered_tool.publish_arguments
                         else None
                     ),
+                    hooks_already_completed=tool_call.arguments_state == "unavailable",
                     publication_snapshot=publication_snapshot,
                 ):
                     yield event
                 return
             if resolved_policy_result.decision == ToolPolicyDecision.REQUIRE_APPROVAL:
+                tool_call = replace(tool_call, planned_runs=resolved_policy_result._planned_runs)
                 approval, approval_events = await self.admission.pause_for_approval(
                     session=session,
                     registered_agent=registered_agent,
@@ -1372,7 +1442,9 @@ class ToolInvocation:
                     public_reauthorization = (
                         reauthorization
                         if _registered_tool_argument_error(
-                            registered_tool, effective_tool_call.arguments
+                            registered_tool,
+                            effective_tool_call.arguments,
+                            arguments_state=effective_tool_call.arguments_state,
                         )
                         is not None
                         else approval_support.public_policy_denial_result(
@@ -1431,6 +1503,40 @@ class ToolInvocation:
                     output_redactor=provisional_output_redactor,
                     deferred_terminal_stager=deferred_terminal_stager,
                     publication_snapshot=publication_snapshot,
+                ):
+                    yield event
+                return
+
+        if registered_tool.workspace_mutation:
+            try:
+                await self._workspace_claims.claim_writes(session, registered_environment)
+            except (WorkspaceInUse, WorkspaceWritesRefused) as refused:
+                reason = f"Nothing was run. {refused}"
+                async for event in self.terminals.emit_result(
+                    approved_arguments_notice=approved_arguments is not None,
+                    session=session,
+                    registered_agent=registered_agent,
+                    registered_environment=registered_environment,
+                    tool_call=effective_tool_call,
+                    event_type=EventType.TOOL_CALL_BLOCKED,
+                    result=ToolResult(content=reason, is_error=True),
+                    extra_payload={
+                        "reason": reason,
+                        "blocked_by": "workspace_in_use",
+                        "idempotency_key": idempotency_key,
+                        **effective_arguments_payload,
+                    },
+                    task_id=task_id,
+                    execution_profile=execution_profile,
+                    invocation_context=invocation_context,
+                    tool_round_identity=tool_round_identity,
+                    approval_id=approval_id,
+                    input_id=input_id,
+                    allow_modification=False,
+                    redactor=invocation_redactor,
+                    output_redactor=provisional_output_redactor,
+                    deferred_terminal_stager=deferred_terminal_stager,
+                    publication_snapshot=await publication.static_scope(),
                 ):
                     yield event
                 return
@@ -1504,6 +1610,12 @@ class ToolInvocation:
                 anchor_event=anchor_event,
                 fork_call_refused=self.fork_call_refused,
                 secret_resolution_scope=policy_output_secret_resolution_scope,
+                # A hook's other arguments passed the policy on their own.
+                approved_runs=(
+                    tool_call.planned_runs
+                    if approval_id is not None and effective_tool_call is execution_tool_call
+                    else ()
+                ),
             )
             tool_context._bind_runtime_tools(
                 ToolRuns(place_runs, frozenset(tool.name for tool in registered_tool.runs_tools))
@@ -1518,6 +1630,23 @@ class ToolInvocation:
             # Counting the lookup is Cayu's bookkeeping, not the tool's: under a resource
             # binding the tool body only reaches the model-facing store surface.
             async with _runtime_owned_store_access():
+                # Lookup identifiers are keys for attribution. A redacted key
+                # could name a different entry, so record an unattributed read.
+                redactor = invocation_secret_scope.redactor
+                if redactor.redact_json_values(payload) != payload:
+                    store_id = payload.get("store_id")
+                    payload = knowledge_lookup_payload(
+                        None,
+                        (),
+                        None,
+                        unreported=True,
+                        store_id=(
+                            store_id
+                            if isinstance(store_id, str)
+                            and redactor.redact_text(store_id) == store_id
+                            else None
+                        ),
+                    )
                 lookup_event = await self.terminals.emit(
                     Event(
                         type=EventType.KNOWLEDGE_LOOKUP,
@@ -2270,6 +2399,7 @@ class ToolInvocation:
                 knowledge_reader_scope(
                     knowledge_reader_for(invocation_call.session, invocation_call.budget_limits)
                 ),
+                self._workspace_claims.noting_commands(session, registered_environment),
             ):
                 execution_outcome = await dispatch.run()
             dispatch_completed = True

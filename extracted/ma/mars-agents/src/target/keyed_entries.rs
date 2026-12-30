@@ -88,13 +88,86 @@ pub(crate) fn validate(section: &KeyedSection, path: &Path) -> Result<(), MarsEr
     Doc::load(path, section.format).map(|_| ())
 }
 
+/// Every entry of the section at `at`, by name; none when the file cannot be read.
+pub(crate) fn entries(layout: &Layout, at: KeyedSection) -> Vec<(String, Value)> {
+    let Ok(Some(doc)) = Doc::load(&layout.file(at.path), at.format) else {
+        return Vec::new();
+    };
+    doc.names()
+        .into_iter()
+        .filter_map(|name| Some((doc.get(&name)?, name)))
+        .map(|(value, name)| (name, value))
+        .collect()
+}
+
+/// Whether [`reconcile`] with `force` writes over an entry that Mars did not write or that was
+/// edited since.
+pub(crate) fn takes_over(
+    kind: &KeyedKind,
+    section: &KeyedSection,
+    layout: &Layout,
+    previous: &BTreeMap<String, ConfigEntryRecord>,
+    desired: &[Rendered],
+) -> bool {
+    let current: BTreeMap<_, _> = entries(layout, *section).into_iter().collect();
+    desired.iter().any(|entry| {
+        current.get(&entry.name).is_some_and(|current| {
+            *current != entry.value
+                && !matches!(
+                    ownership(previous.get(&entry.key(kind)), current),
+                    Ownership::Owned
+                )
+        })
+    })
+}
+
+/// The sections looked into so far, each read once.
+#[derive(Default)]
+pub(crate) struct Sections(Vec<(KeyedSection, Option<Doc>)>);
+
+impl Sections {
+    /// Whether `target`'s file holds the entry `key` names exactly as `record` has it. A file that
+    /// cannot be read holds nothing.
+    pub(crate) fn hold(
+        &mut self,
+        layout: &Layout,
+        target: &str,
+        key: &str,
+        record: &ConfigEntryRecord,
+    ) -> bool {
+        super::keyed_sections(target)
+            .into_iter()
+            .filter_map(|(kind, section)| Some((key.strip_prefix(kind.key_prefix)?, section)))
+            .any(|(name, section)| {
+                self.doc(layout, section)
+                    .and_then(|doc| doc.get(name))
+                    .is_some_and(|current| {
+                        matches!(ownership(Some(record), &current), Ownership::Owned)
+                    })
+            })
+    }
+
+    fn doc(&mut self, layout: &Layout, at: KeyedSection) -> Option<&Doc> {
+        let index = self
+            .0
+            .iter()
+            .position(|(section, _)| *section == at)
+            .unwrap_or_else(|| {
+                let doc = Doc::load(&layout.file(at.path), at.format).ok().flatten();
+                self.0.push((at, doc));
+                self.0.len() - 1
+            });
+        self.0[index].1.as_ref()
+    }
+}
+
 /// Whether the file at `rel_path` (project-relative) holds nothing but entries Mars recorded
 /// in `lock` and that still equal what it wrote. A user's entry, an edited one or an
 /// unreadable file make it the user's.
 pub(crate) fn holds_only_owned(
     layout: &Layout,
     rel_path: &str,
-    lock: &crate::lock::LockFile,
+    lock: &crate::lock::InstalledRecords,
 ) -> bool {
     let mut sections = Vec::new();
     for (target, records) in &lock.config_entries {
@@ -164,12 +237,16 @@ pub(crate) struct Reconciled {
     pub removed: Vec<String>,
     /// Whether this reconcile wrote or deleted the file (or, in a dry run, would).
     pub changed: bool,
+    /// Whether the file is one Mars created and still holds an entry of
+    /// ([`crate::lock::InstalledRecords::created_files`]).
+    pub created: bool,
 }
 
 /// On failure nothing is retired: the result is `previous`'s records of this
 /// kind, so the next sync retries.
 ///
-/// A `dry_run` computes the same result and `changed` without saving or deleting the file.
+/// `created` says whether Mars created the file: only then is a file this change leaves empty
+/// deleted. A `dry_run` computes the same result and `changed` without saving or deleting the file.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn reconcile(
     kind: &KeyedKind,
@@ -179,6 +256,7 @@ pub(crate) fn reconcile(
     previous: &BTreeMap<String, ConfigEntryRecord>,
     desired: &[Rendered],
     force: bool,
+    created: bool,
     dry_run: bool,
     diag: &mut DiagnosticCollector,
 ) -> Reconciled {
@@ -191,7 +269,7 @@ pub(crate) fn reconcile(
         return Reconciled::default();
     }
     match try_reconcile(
-        kind, section, layout, target, &prior, desired, force, dry_run, diag,
+        kind, section, layout, target, &prior, desired, force, created, dry_run, diag,
     ) {
         Ok(reconciled) => reconciled,
         Err(error) => {
@@ -206,6 +284,7 @@ pub(crate) fn reconcile(
                     .collect(),
                 removed: Vec::new(),
                 changed: false,
+                created,
             }
         }
     }
@@ -220,11 +299,18 @@ fn try_reconcile(
     prior: &BTreeMap<&str, &ConfigEntryRecord>,
     desired: &[Rendered],
     force: bool,
+    created: bool,
     dry_run: bool,
     diag: &mut DiagnosticCollector,
 ) -> Result<Reconciled, MarsError> {
     let noun = kind.noun;
     let mut open = Open::load(layout, *section)?;
+    let created = super::still_created(
+        &open.path,
+        created,
+        open.existed,
+        prior.keys().any(|name| open.doc.get(name).is_some()),
+    );
     let wanted: BTreeSet<&str> = desired.iter().map(|entry| entry.name.as_str()).collect();
     let mut kept = BTreeSet::new();
 
@@ -305,16 +391,17 @@ fn try_reconcile(
         }
     }
 
-    // Only a file this reconcile changed can be deleted: one mars never touched
-    // may be the user's, empty on purpose.
+    // Only a file Mars created and this reconcile emptied is deleted: any other was there first.
     let changed = open.changed;
+    let delete = changed && created && open.existed && open.doc.is_empty();
     if changed && !dry_run {
-        if open.existed && open.doc.is_empty() {
+        if delete {
             crate::target::remove_emptied_file(&open.path)?;
         } else {
             open.doc.save(&open.path)?;
         }
     }
+    let exists = if changed { !delete } else { open.existed };
 
     let removed = prior
         .keys()
@@ -322,6 +409,7 @@ fn try_reconcile(
         .map(|name| kind.key(name))
         .collect();
     Ok(Reconciled {
+        created: created && exists && !records.is_empty(),
         records,
         removed,
         changed,

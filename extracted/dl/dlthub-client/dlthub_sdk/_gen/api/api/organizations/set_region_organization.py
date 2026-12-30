@@ -1,8 +1,10 @@
+# Python internals
 from http import HTTPStatus
 from typing import Any
 from urllib.parse import quote
 from uuid import UUID
 
+# Other libraries
 import httpx
 
 from ... import errors
@@ -102,8 +104,6 @@ def sync_detailed(
     irreversible: a second attempt returns 409. An unknown `dataplane_id` returns 400. List the
     available data planes with `list_dataplanes`.
 
-    Requires the organization owner role.
-
     Args:
         organization_id (UUID):
         body (SetRegionOrganizationRequest):
@@ -139,8 +139,6 @@ def sync(
     irreversible: a second attempt returns 409. An unknown `dataplane_id` returns 400. List the
     available data planes with `list_dataplanes`.
 
-    Requires the organization owner role.
-
     Args:
         organization_id (UUID):
         body (SetRegionOrganizationRequest):
@@ -170,8 +168,6 @@ async def asyncio_detailed(
     Sets the organization's region, its data plane. This is one-time and
     irreversible: a second attempt returns 409. An unknown `dataplane_id` returns 400. List the
     available data planes with `list_dataplanes`.
-
-    Requires the organization owner role.
 
     Args:
         organization_id (UUID):
@@ -205,8 +201,6 @@ async def asyncio(
     Sets the organization's region, its data plane. This is one-time and
     irreversible: a second attempt returns 409. An unknown `dataplane_id` returns 400. List the
     available data planes with `list_dataplanes`.
-
-    Requires the organization owner role.
 
     Args:
         organization_id (UUID):

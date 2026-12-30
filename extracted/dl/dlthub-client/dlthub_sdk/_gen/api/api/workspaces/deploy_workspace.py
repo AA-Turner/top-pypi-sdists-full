@@ -1,8 +1,10 @@
+# Python internals
 from http import HTTPStatus
 from typing import Any
 from urllib.parse import quote
 from uuid import UUID
 
+# Other libraries
 import httpx
 
 from ... import errors
@@ -96,7 +98,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: DeployWorkspaceRequest,
 ) -> Response[DeployWorkspaceResponse | ErrorResponse]:
-    """Deploy
+    """DeployWorkspace
 
     Deploys a set of job definitions from a deployment manifest. Creates new jobs,
     updates existing ones, and archives orphaned jobs (those previously deployed from
@@ -112,8 +114,6 @@ def sync_detailed(
 
     With `dry_run`, the changes are previewed without being saved; created and updated jobs then
     carry the zero UUID as `id` and version 0.
-
-    Requires the developer role (or higher) in the workspace.
 
     Args:
         workspace_id (UUID):
@@ -144,7 +144,7 @@ def sync(
     client: AuthenticatedClient | Client,
     body: DeployWorkspaceRequest,
 ) -> DeployWorkspaceResponse | ErrorResponse | None:
-    """Deploy
+    """DeployWorkspace
 
     Deploys a set of job definitions from a deployment manifest. Creates new jobs,
     updates existing ones, and archives orphaned jobs (those previously deployed from
@@ -160,8 +160,6 @@ def sync(
 
     With `dry_run`, the changes are previewed without being saved; created and updated jobs then
     carry the zero UUID as `id` and version 0.
-
-    Requires the developer role (or higher) in the workspace.
 
     Args:
         workspace_id (UUID):
@@ -187,7 +185,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: DeployWorkspaceRequest,
 ) -> Response[DeployWorkspaceResponse | ErrorResponse]:
-    """Deploy
+    """DeployWorkspace
 
     Deploys a set of job definitions from a deployment manifest. Creates new jobs,
     updates existing ones, and archives orphaned jobs (those previously deployed from
@@ -203,8 +201,6 @@ async def asyncio_detailed(
 
     With `dry_run`, the changes are previewed without being saved; created and updated jobs then
     carry the zero UUID as `id` and version 0.
-
-    Requires the developer role (or higher) in the workspace.
 
     Args:
         workspace_id (UUID):
@@ -233,7 +229,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: DeployWorkspaceRequest,
 ) -> DeployWorkspaceResponse | ErrorResponse | None:
-    """Deploy
+    """DeployWorkspace
 
     Deploys a set of job definitions from a deployment manifest. Creates new jobs,
     updates existing ones, and archives orphaned jobs (those previously deployed from
@@ -249,8 +245,6 @@ async def asyncio(
 
     With `dry_run`, the changes are previewed without being saved; created and updated jobs then
     carry the zero UUID as `id` and version 0.
-
-    Requires the developer role (or higher) in the workspace.
 
     Args:
         workspace_id (UUID):

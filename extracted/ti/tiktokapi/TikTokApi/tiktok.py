@@ -58,7 +58,7 @@ class TikTokPlaywrightSession:
 class TikTokApi:
     """The main TikTokApi class that contains all the endpoints.
 
-    Import With:
+    Example:
         .. code-block:: python
 
             from TikTokApi import TikTokApi
@@ -390,8 +390,20 @@ class TikTokApi:
             a, b = random.randint(1, 50), random.randint(100, 200)
 
             await page.mouse.move(x, y)
-            await page.wait_for_load_state("networkidle")
-            await page.mouse.move(a, b)
+            try:
+                await page.wait_for_load_state("networkidle")
+            except TimeoutError:
+                signing = page.evaluate("window.byted_acrawler !== undefined")
+                try:
+                    ready = await asyncio.wait_for(signing, 5)
+                    await asyncio.wait_for(page.mouse.move(a, b), 5)
+                except (asyncio.TimeoutError, PlaywrightError):
+                    ready = False
+                if not ready or request_headers is None:
+                    raise
+                self.logger.info("TikTok is still loading, continuing anyway")
+            else:
+                await page.mouse.move(a, b)
 
             session = TikTokPlaywrightSession(
                 context,
@@ -436,7 +448,7 @@ class TikTokApi:
         self,
         num_sessions: int = 5,
         headless: bool = True,
-        ms_tokens: list[str] | None = None,
+        ms_tokens: str | list[str] | None = None,
         proxies: list[dict[str, Any] | ProxySettings] | None = None,
         proxy_provider: Optional[ProxyProvider] = None,
         proxy_algorithm: Optional[Algorithm] = None,
@@ -465,7 +477,7 @@ class TikTokApi:
         Args:
             num_sessions (int): The amount of sessions you want to create.
             headless (bool): Whether or not you want the browser to be headless.
-            ms_tokens (list[str]): A list of msTokens to use for the sessions, you can get these from your cookies after visiting TikTok.
+            ms_tokens (str | list[str]): One msToken or a list of msTokens to use for the sessions, you can get these from your cookies after visiting TikTok.
                                    If you don't provide any, the sessions will try to get them themselves, but this is not guaranteed to work.
             proxies (list): **DEPRECATED - Use proxy_provider instead.** A list of proxies to use for the sessions.
                            This parameter is maintained for backwards compatibility but will be removed in a future version.
@@ -476,19 +488,19 @@ class TikTokApi:
             sleep_after (int): The amount of time to sleep after creating a session, this is to allow the msToken to be generated.
             starting_url (str): The url to start the sessions on, this is usually https://www.tiktok.com.
             context_options (dict): Options to pass to the playwright context.
-            override_browser_args (list[dict]): A list of dictionaries containing arguments to pass to the browser.
-            cookies (list[dict]): A list of cookies to use for the sessions, you can get these from your cookies after visiting TikTok.
+            override_browser_args (list[str]): Command line arguments to pass to the browser.
+            cookies (list[dict]): Sets of cookies such as {'name': 'value'}. Each session picks one set at random.
             suppress_resource_load_types (list[str]): Types of resources to suppress playwright from loading, excluding more types will make playwright faster.. Types: document, stylesheet, image, media, font, script, textrack, xhr, fetch, eventsource, websocket, manifest, other.
             browser (str): firefox, chromium, or webkit; default is chromium
             executable_path (str): Path to the browser executable
             page_factory (Callable[[BrowserContext], Awaitable[Page]]) | None: Optional async function for instantiating pages.
             browser_context_factory (Callable[[Playwright], Awaitable[BrowserContext]]) | None: Optional async function for creating browser contexts. When provided, you can choose any browser (chromium/firefox/webkit) inside the factory, and the 'browser' parameter is ignored.
             timeout (int): The timeout in milliseconds for page navigation
-            enable_session_recovery (bool): Enable automatic session recovery on failures (default: True)
+            enable_session_recovery (bool): Drop dead sessions and use the ones that still work (default: True). It does not create new ones.
             allow_partial_sessions (bool): If True, succeed even if some sessions fail to create. If False (default), fail if any session fails
             min_sessions (int | None): Minimum number of sessions required. Only used if allow_partial_sessions=True. If None, defaults to 1.
 
-        Example Usage:
+        Example:
             .. code-block:: python
 
                 from TikTokApi import TikTokApi
@@ -501,12 +513,15 @@ class TikTokApi:
             see examples/proxy_provider_example.py
 
         Custom Launchers:
-            To implement custom functionality, such as login or captcha solving, when the session is being created,
+            To set up the browser or page yourself when the session is being created,
             you may use the keyword arguments `browser_context_factory` and `page_factory`.
             These arguments are callable functions that TikTok-Api will use to launch your browser and pages,
             and allow you to perform custom actions on the page before the session is created.
             You can find examples in the test file: tests/test_custom_launchers.py
         """
+        if ms_tokens and isinstance(ms_tokens, str):
+            ms_tokens = [ms_tokens]
+
         self._session_recovery_enabled = enable_session_recovery
         self._proxy_provider = proxy_provider
         self._proxy_algorithm = proxy_algorithm
@@ -521,6 +536,7 @@ class TikTokApi:
         if browser_context_factory is not None:
             self.browser = await browser_context_factory(self.playwright)
         elif browser == "chromium":
+            hide_headless = headless and "user_agent" not in context_options
             if headless and override_browser_args is None:
                 override_browser_args = ["--headless=new"]
                 headless = False  # managed by the arg
@@ -530,6 +546,14 @@ class TikTokApi:
                 proxy=random_choice(proxies),
                 executable_path=executable_path,
             )
+            if hide_headless:
+                page = await self.browser.new_page()
+                user_agent = await page.evaluate("navigator.userAgent")
+                await page.close()
+                context_options = {
+                    **context_options,
+                    "user_agent": user_agent.replace("HeadlessChrome", "Chrome"),
+                }
         elif browser == "firefox":
             self.browser = await self.playwright.firefox.launch(
                 headless=headless,
@@ -696,7 +720,7 @@ class TikTokApi:
 
         Args:
             session (TikTokPlaywrightSession): The session to set the cookies for.
-            cookies (dict): The cookies to set for the session.
+            cookies (list[dict]): The cookies to set for the session, in Playwright's format.
         """
         await session.context.add_cookies(cookies)
 
@@ -741,14 +765,7 @@ class TikTokApi:
             await self._mark_session_invalid(session)
             raise
 
-    async def generate_x_bogus(self, url: str, **kwargs):
-        """Generate the X-Bogus header for a url"""
-        try:
-            _, session = await self._get_valid_session_index(**kwargs)
-        except Exception:
-            # Fallback to old method for backwards compatibility
-            _, session = self._get_session(**kwargs)
-
+    async def _wait_for_page_signing(self, session: TikTokPlaywrightSession):
         max_attempts = 5
         attempts = 0
         while attempts < max_attempts:
@@ -775,9 +792,19 @@ class TikTokApi:
                 await session.page.goto(random.choice(try_urls))
             except PlaywrightError as e:
                 # Session died
-                self.logger.error(f"Session died during x-bogus generation: {e}")
+                self.logger.error(f"Session died waiting for page signing: {e}")
                 await self._mark_session_invalid(session)
                 raise
+
+    async def generate_x_bogus(self, url: str, **kwargs):
+        """Generate the X-Bogus header for a url"""
+        try:
+            _, session = await self._get_valid_session_index(**kwargs)
+        except Exception:
+            # Fallback to old method for backwards compatibility
+            _, session = self._get_session(**kwargs)
+
+        await self._wait_for_page_signing(session)
 
         try:
             result = await session.page.evaluate(
@@ -826,17 +853,18 @@ class TikTokApi:
         Makes a request to TikTok through a session.
 
         Args:
-            url (str): The url to make the request to.
+            url (str): The url to make the request to. End it with a slash, or TikTok's page won't sign the request.
             headers (dict): The headers to use for the request.
-            params (dict): The params to use for the request.
-            retries (int): The amount of times to retry the request if it fails.
+            params (dict): The params to use for the request. Pass an empty dict if you have none.
+            retries (int): The total attempts for invalid JSON, or for a session that breaks during the request. Empty responses are not retried.
             exponential_backoff (bool): Whether or not to use exponential backoff when retrying the request.
             session_index (int): The index of the session you want to use, if not provided a random session will be used.
 
         Returns:
-            dict: The json response from TikTok.
+            dict: The json response from TikTok. It can be an error from TikTok, so check status_code.
 
         Raises:
+            EmptyResponseException: If TikTok refuses the request.
             Exception: If the request fails.
         """
         try:
@@ -853,30 +881,16 @@ class TikTokApi:
         else:
             headers = session.headers
 
-        # get msToken
-        if params.get("msToken") is None:
-            # try to get msToken from session
-            if session.ms_token is not None:
-                params["msToken"] = session.ms_token
-            else:
-                # we'll try to read it from cookies
-                cookies = await self.get_session_cookies(session)
-                ms_token = cookies.get("msToken")
-                if ms_token is None:
-                    self.logger.warn(
-                        "Failed to get msToken from cookies, trying to make the request anyway (probably will fail)"
-                    )
-                params["msToken"] = ms_token
-
-        encoded_params = f"{url}?{urlencode(params, safe='=', quote_via=quote)}"
-        signed_url = await self.sign_url(encoded_params, session_index=i)
+        params = {k: v for k, v in params.items() if k not in ("msToken", "X-Bogus")}
+        request_url = f"{url}?{urlencode(params, safe='=', quote_via=quote)}"
+        await self._wait_for_page_signing(session)
 
         retry_count = 0
         while retry_count < retries:
             retry_count += 1
             try:
                 result = await self.run_fetch_script(
-                    signed_url, headers=headers, session_index=i
+                    request_url, headers=headers, session_index=i
                 )
 
                 if result is None:
@@ -885,7 +899,7 @@ class TikTokApi:
                 if result == "":
                     raise EmptyResponseException(
                         result,
-                        "TikTok returned an empty response. They are detecting you're a bot, try some of these: headless=False, browser='webkit', consider using a proxy",
+                        "TikTok returned an empty response. They are detecting you're a bot. Wait a few minutes and try again, or consider using a proxy. See https://davidteather.github.io/TikTok-Api/troubleshooting.html",
                     )
 
                 try:
@@ -896,7 +910,9 @@ class TikTokApi:
                 except json.decoder.JSONDecodeError:
                     if retry_count == retries:
                         self.logger.error(f"Failed to decode json response: {result}")
-                        raise InvalidJSONException()
+                        raise InvalidJSONException(
+                            result, "TikTok returned invalid JSON."
+                        )
 
                     self.logger.info(
                         f"Failed a request, retrying ({retry_count}/{retries})"
@@ -917,6 +933,7 @@ class TikTokApi:
                     # Get a new valid session for the retry
                     try:
                         i, session = await self._get_valid_session_index(**kwargs)
+                        await self._wait_for_page_signing(session)
                     except Exception as session_error:
                         self.logger.error(
                             f"Failed to get valid session: {session_error}"
@@ -946,7 +963,7 @@ class TikTokApi:
             self.logger.debug(f"Error stopping playwright: {e}")
 
     async def get_session_content(self, url: str, **kwargs):
-        """Get the content of a url"""
+        """Get the HTML of the page the session has open. The url is not used."""
         try:
             _, session = await self._get_valid_session_index(**kwargs)
         except Exception:

@@ -30,6 +30,10 @@ class BulkJobParams:
         Attributes:
             reason_code (BulkJobParamsReasonCode | Unset): site_delete only. Why the sites are deleted. Optional.
             reason_note (str | Unset): The customer's own words. Optional.
+            restore_point (bool | Unset): Take a full backup (files and database) of each site just before the change; a
+                site whose backup fails is left unchanged (`restore_point_failed`). `plugin_update`, `theme_update` and
+                `core_update` do this unless it is `false`, for every site that has something to update. `wp_search_replace`,
+                `delete_file` and `plugin_remove` do it only when it is `true`. Other operations ignore it.
             slug (str | Unset):  Example: wordpress-seo.
             slugs (list[str] | Unset):  Example: ['wordpress-seo', 'wp-super-cache'].
             search (str | Unset): `wp_search_replace` only. The exact text to find. ⛔ Free text rather than a slug — a
@@ -79,6 +83,7 @@ class BulkJobParams:
 
     reason_code: BulkJobParamsReasonCode | Unset = UNSET
     reason_note: str | Unset = UNSET
+    restore_point: bool | Unset = UNSET
     slug: str | Unset = UNSET
     slugs: list[str] | Unset = UNSET
     search: str | Unset = UNSET
@@ -105,6 +110,8 @@ class BulkJobParams:
             reason_code = self.reason_code.value
 
         reason_note = self.reason_note
+
+        restore_point = self.restore_point
 
         slug = self.slug
 
@@ -167,6 +174,8 @@ class BulkJobParams:
             field_dict["reason_code"] = reason_code
         if reason_note is not UNSET:
             field_dict["reason_note"] = reason_note
+        if restore_point is not UNSET:
+            field_dict["restore_point"] = restore_point
         if slug is not UNSET:
             field_dict["slug"] = slug
         if slugs is not UNSET:
@@ -219,6 +228,8 @@ class BulkJobParams:
             reason_code = BulkJobParamsReasonCode(_reason_code)
 
         reason_note = d.pop("reason_note", UNSET)
+
+        restore_point = d.pop("restore_point", UNSET)
 
         slug = d.pop("slug", UNSET)
 
@@ -286,6 +297,7 @@ class BulkJobParams:
         bulk_job_params = cls(
             reason_code=reason_code,
             reason_note=reason_note,
+            restore_point=restore_point,
             slug=slug,
             slugs=slugs,
             search=search,

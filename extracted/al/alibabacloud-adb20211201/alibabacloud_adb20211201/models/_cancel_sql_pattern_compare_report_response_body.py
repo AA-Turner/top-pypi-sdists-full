@@ -14,7 +14,7 @@ class CancelSqlPatternCompareReportResponseBody(DaraModel):
     ):
         # The time of the first cancellation. The time is displayed in UTC in the yyyy-MM-ddTHH:mmZ format.
         self.cancel_time = cancel_time
-        # Indicates whether the report is canceled. true is returned if the cancellation is successful or if the report is repeatedly canceled.
+        # Indicates whether the report is canceled. Returns true upon successful or repeated cancellation.
         self.canceled = canceled
         # The ID of the SQL pattern comparison report.
         self.report_id = report_id

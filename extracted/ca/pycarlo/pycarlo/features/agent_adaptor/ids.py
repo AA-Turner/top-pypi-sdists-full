@@ -40,7 +40,8 @@ def trace_id(*parts: IdPart) -> str:
     """32-hex trace id: SHA-256 over the JSON list of ``parts``, truncated.
 
     Scope the parts to the source tenant, for example
-    ``trace_id(org_id, agent_api_name, interaction_id)``.
+    ``trace_id(org_id, agent_api_name, interaction_id)``. Leave the tenant out only when
+    the parts include a random id the source generated at trace-id width, such as a UUIDv4.
     """
     return _hash(parts, TRACE_ID_LENGTH)
 
@@ -48,13 +49,14 @@ def trace_id(*parts: IdPart) -> str:
 def span_id(*parts: IdPart) -> str:
     """16-hex span id: SHA-256 over the JSON list of ``parts``, truncated.
 
-    Where the source has no span id, hash the conversation id, turn index, and step index.
+    Where the source has no span id, hash the source tenant, the parts that identify the turn,
+    and the step index.
     """
     return _hash(parts, SPAN_ID_LENGTH)
 
 
 def scoped_id(platform: str, tenant: str, source_id: str) -> str:
-    """``<platform>:<tenant>:<source id>``, the shape of ``gen_ai.conversation.id``."""
+    """``<platform>:<tenant>:<source id>``, the shape of ``montecarlo.agent_name``."""
     for name, value in (("platform", platform), ("tenant", tenant), ("source_id", source_id)):
         if not isinstance(value, str) or not value:
             raise TraceOutputError(f"{name} must be a non-empty string")
@@ -62,13 +64,6 @@ def scoped_id(platform: str, tenant: str, source_id: str) -> str:
         if ":" in value:
             raise TraceOutputError(f"{name} must not contain ':'")
     return f"{platform}:{tenant}:{source_id}"
-
-
-def is_scoped_id(value: object) -> bool:
-    if not isinstance(value, str):
-        return False
-    parts = value.split(":", 2)
-    return len(parts) == 3 and all(parts)
 
 
 def validate_trace_id(value: object, field: str = "trace_id") -> str:

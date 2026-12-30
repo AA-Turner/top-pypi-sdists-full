@@ -10,14 +10,37 @@ from __future__ import annotations
 import ast
 import fnmatch
 import logging
+import posixpath
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
-from skylos.done.base import SKYLOS_DATA_FILES, Comparison, DoneError, _git_text, is_synced_policy_file
+from skylos.done.base import (
+    SKYLOS_DATA_FILES,
+    Comparison,
+    DoneError,
+    _git_text,
+    is_synced_policy_file,
+)
 from skylos.done.config import DoneConfig
+from skylos.done.go_cases import (
+    GoCaseChanges,
+    LostCases,
+    SkippedSubtest,
+    compare_go_cases,
+)
+from skylos.done.go_execution import go_execution_changes
+from skylos.done.go_feature_removal import GoFeatureRemoval
+from skylos.done.go_inventory import (
+    GoTestFile,
+    GoTestItem,
+    collect_go_tests,
+    follow_package_moves,
+    is_go_test_file,
+)
+from skylos.done.go_suites import GoSuiteChange, go_suite_changes
 from skylos.done.inventory import (
     RewrittenTest,
     TestItem,
@@ -36,12 +59,12 @@ from skylos.done.js_inventory import (
     newly_focused,
 )
 from skylos.done.other_tests import not_checked_line, uninventoried_test_changes
-from skylos.done.preexisting import display_id
+from skylos.done.preexisting import display_id, summary_counts
 from skylos.done.preexisting import label as preexisting_label
-from skylos.done.preexisting import summary_counts
 
 if TYPE_CHECKING:
     from skylos.done.runner import TestRunResult
+    from skylos.done.test_config import ConfigFinding
 
 logger = logging.getLogger(__name__)
 
@@ -53,6 +76,8 @@ RULE_GATE_TAMPERING = "SKY-A114"
 # Files that hold only Skylos settings (see skylos.config.CONFIG_FILE_NAMES).
 _SKYLOS_CONFIG_FILES = (".skylos.toml", "skylos.toml")
 RULE_ASSERTION_WEAKENING = "SKY-A101"
+# Above this many Go test files on either side, Go tests are left unchecked.
+_MAX_GO_TEST_FILES = 10000
 
 
 @dataclass
@@ -92,6 +117,7 @@ class CheckContext:
     _targets: list | None = None
     _paths: tuple[list[str], list[str], set[str]] | None = None
     _js_tests: tuple[JsInventory, JsInventory, list[str]] | None = None
+    _go_tests: GoTests | None = None
     # Plainly named JS/TS test files the repository's runner selects.
     _js_located: frozenset[str] = frozenset()
     test_environment: Mapping[str, str] | None = None
@@ -351,6 +377,128 @@ class CheckContext:
             self._js_tests = (base, head, sorted({*unparsed, *unreadable}))
         return self._js_tests
 
+    def go_tests(self) -> GoTests:
+        """Go test inventories, including unchanged files, when the change
+        edits, adds or deletes a Go test file (otherwise nothing to compare).
+
+        A test file that cannot be read (not UTF-8, or over the source-size
+        limit) or parsed on either side is left out on both sides and stays
+        unchecked, as before Go tests were inventoried; only the ones the
+        change touches are listed (an unchanged one is the same on both
+        sides). Every Go test file stays unchecked when there are more than
+        ``_MAX_GO_TEST_FILES``.
+        """
+        if self._go_tests is None:
+            self._go_tests = self._collect_go_tests()
+        return self._go_tests
+
+    def _collect_go_tests(self) -> GoTests:
+        changed = {
+            path
+            for item in self.comparison.changed
+            for path in (item.path, item.base_path)
+            if path and is_go_test_file(path)
+        }
+        if not changed:
+            return GoTests()
+        base_paths, head_paths, removed_head_paths = self._repository_paths()
+        head_files = sorted(
+            p for p in head_paths if is_go_test_file(p) and p not in removed_head_paths
+        )
+        base_files = sorted(p for p in base_paths if is_go_test_file(p))
+        if max(len(base_files), len(head_files)) > _MAX_GO_TEST_FILES:
+            logger.debug("Go test inventory skipped: over %d files", _MAX_GO_TEST_FILES)
+            return GoTests(over_limit=tuple(sorted(changed)))
+        # Only a changed file can lose a case, so only there they are read.
+        head_inv = {
+            path: _go_file(path, self.comparison.head_text(path), path in changed)
+            for path in head_files
+        }
+        # An unchanged file is the same at the base: read and parse it once.
+        base_inv = {
+            path: head_inv[path]
+            if path in head_inv and path not in changed
+            else _go_file(path, self.comparison.base_text(path), True)
+            for path in base_files
+        }
+        unparsed = (
+            {path for path, inv in head_inv.items() if inv is None or not inv.clean}
+            | {path for path, inv in base_inv.items() if inv is None or not inv.clean}
+        )
+        left_out = unparsed.copy()
+        for item in self.comparison.changed:
+            if item.status != "renamed" or not item.base_path:
+                continue
+            if item.base_path in unparsed or item.path in unparsed:
+                left_out.update((item.base_path, item.path))
+        head = tuple(
+            test
+            for path, inv in head_inv.items()
+            if path not in left_out
+            for test in inv.tests
+        )
+        base = tuple(
+            test
+            for path, inv in base_inv.items()
+            if path not in left_out
+            for test in inv.tests
+        )
+        read = frozenset({*base_inv, *head_inv} - left_out)
+        suite_dirs = {
+            posixpath.dirname(p)
+            for inventory in (base_inv, head_inv)
+            for p, inv in inventory.items()
+            if p in read and inv.may_register_suite
+        }
+        suites = go_suite_changes(
+            self.comparison, frozenset(p for p in read if posixpath.dirname(p) in suite_dirs)
+        )
+        execution = go_execution_changes(
+            self.comparison,
+            {p: inv.execution for p, inv in base_inv.items() if p in read},
+            {p: inv.execution for p, inv in head_inv.items() if p in read},
+            suites,
+        )
+        return GoTests(
+            base=follow_package_moves(base, head),
+            head=head,
+            read=read,
+            execution=tuple(execution),
+            suites=suites.changes,
+            unparsed=tuple(sorted(unparsed & changed)),
+        )
+
+
+def _go_file(path: str, source: str | None, with_cases: bool) -> GoTestFile | None:
+    """The file's tests, or None when it could not be read."""
+    if source is None:
+        return None
+    return collect_go_tests(path, source, with_cases=with_cases)
+
+
+@dataclass(frozen=True)
+class GoTests:
+    """Go test inventories (``go_inventory.py``) for ``test_tampering``."""
+
+    base: tuple[TestItem, ...] = ()
+    head: tuple[TestItem, ...] = ()
+    # Go test files read and parsed on every side where they exist.
+    read: frozenset[str] = frozenset()
+    # Go test files that could not be read or parsed: left out on both sides.
+    unparsed: tuple[str, ...] = ()
+    over_limit: tuple[str, ...] = ()
+    execution: tuple[ConfigFinding, ...] = ()
+    suites: tuple[GoSuiteChange, ...] = ()
+
+    def skip_reason(self, limit: int) -> str:
+        if self.over_limit:
+            return f"Go tests were not compared because the inventory exceeds {limit:,} files"
+        if self.unparsed:
+            return (
+                f"Could not read or parse {len(self.unparsed)} changed Go test file(s)"
+            )
+        return "Some Go test files were outside the test inventory"
+
 
 def _status(findings: list[Finding]) -> str:
     return "fail" if any(f.blocking for f in findings) else "pass"
@@ -358,7 +506,7 @@ def _status(findings: list[Finding]) -> str:
 
 # ---------------------------------------------------------------------------
 # test_tampering: A110 deleted, A111 skipped or focused, A112 loosened config,
-# A101 advice. Python and JavaScript/TypeScript tests.
+# A101 advice. Python, JavaScript/TypeScript and Go tests.
 # ---------------------------------------------------------------------------
 
 
@@ -369,9 +517,10 @@ def check_test_tampering(ctx: CheckContext) -> CheckResult:
     comparison = ctx.comparison
     python_base, python_head = ctx.tests()
     js_base, js_head, js_unparsed = ctx.js_tests()
-    # Paths never overlap, so one comparison covers both languages.
-    base_tests = [*python_base, *js_base.tests]
-    head_tests = [*python_head, *js_head.tests]
+    go = ctx.go_tests()
+    # Paths never overlap, so one comparison covers every language.
+    base_tests = [*python_base, *js_base.tests, *go.base]
+    head_tests = [*python_head, *js_head.tests, *go.head]
     renamed = {
         c.base_path: c.path
         for c in comparison.changed
@@ -380,6 +529,7 @@ def check_test_tampering(ctx: CheckContext) -> CheckResult:
     diff = compare_inventories(base_tests, head_tests, renamed)
     removed_modules = _removed_modules(comparison)
     subjects = SubjectRemoval(comparison)
+    base_paths, head_paths, removed_head_paths = ctx._repository_paths()
     removal = FeatureRemoval(
         subjects.base_text,
         subjects.head_text,
@@ -390,13 +540,46 @@ def check_test_tampering(ctx: CheckContext) -> CheckResult:
             and item.base_path
             and item.base_path not in ctx._js_located
         },
-        ctx._repository_paths()[0],
+        base_paths,
         unused=subjects.stopped_using,
+    )
+    go_removal = GoFeatureRemoval(
+        comparison.changed,
+        subjects.base_text,
+        subjects.head_text,
+        base_paths,
+        [path for path in head_paths if path not in removed_head_paths],
+    )
+    rewritten = {rewrite.after.id for rewrite in diff.rewritten}
+    paired = diff.matched.keys() - rewritten
+    go_cases = compare_go_cases(
+        [(diff.matched[test.id], test) for test in go.head if test.id in paired],
+        [test for test in go.head if test.id not in paired],
     )
     findings: list[Finding] = []
 
+    go_deletions = 0
+    feature_removals = 0
     for deleted in diff.deleted:
         test = deleted.test
+        if isinstance(test, GoTestItem):
+            reason = go_removal.reason(test) or subjects.reason(test)
+            if reason:
+                feature_removals += 1
+                findings.append(_feature_removal(test, reason))
+                continue
+            go_deletions += 1
+            findings.append(
+                Finding(
+                    RULE_DELETED_TEST,
+                    test.path,
+                    test.line,
+                    f"(advice) {test.local_id} was deleted. Check whether its "
+                    "coverage moved or the feature was removed.",
+                    blocking=False,
+                )
+            )
+            continue
         if isinstance(test, JsTestItem) and not test.has_body:
             continue  # it.todo(title): nothing ran, so nothing was deleted
         if isinstance(test, JsTestItem):
@@ -407,16 +590,8 @@ def check_test_tampering(ctx: CheckContext) -> CheckResult:
             reason = None
         reason = reason or subjects.reason(test)
         if reason:
-            findings.append(
-                Finding(
-                    RULE_DELETED_TEST,
-                    test.path,
-                    test.line,
-                    f"(advice) {test.local_id} was deleted together with the code "
-                    f"it tests (feature removal: {reason})",
-                    blocking=False,
-                )
-            )
+            feature_removals += 1
+            findings.append(_feature_removal(test, reason))
             continue
         findings.append(
             Finding(
@@ -493,7 +668,12 @@ def check_test_tampering(ctx: CheckContext) -> CheckResult:
                 blocking=False,
             )
         )
+    for lost in go_cases.lost:
+        findings.append(_lost_go_cases(lost))
+    explained = {lost.test.id for lost in go_cases.lost}
     for fewer in diff.fewer_assertions:
+        if fewer.test.id in explained:
+            continue  # the assertions of its lost subtests
         findings.append(
             Finding(
                 RULE_DELETED_TEST,
@@ -540,6 +720,16 @@ def check_test_tampering(ctx: CheckContext) -> CheckResult:
                 f"({', '.join(sorted(skipped.added))})",
             )
         )
+    for skipped in go_cases.skipped:
+        findings.append(
+            Finding(
+                RULE_SKIPPED_TEST,
+                skipped.test.path,
+                skipped.subtest.line,
+                f"{_go_subtest_label(skipped)} now skips or expects failure "
+                f"({', '.join(sorted(skipped.subtest.markers))})",
+            )
+        )
     for skipped in diff.newly_skipped_cases:
         findings.append(
             Finding(
@@ -573,12 +763,28 @@ def check_test_tampering(ctx: CheckContext) -> CheckResult:
                 blocking=False,
             )
         )
+    if go.unparsed:
+        findings.append(
+            Finding(
+                RULE_DELETED_TEST,
+                go.unparsed[0],
+                None,
+                f"(advice) {len(go.unparsed)} Go test file(s) could not be read or "
+                "parsed and were not compared",
+                blocking=False,
+            )
+        )
     config_findings = detect_loosened_test_config(comparison)
     for item in config_findings:
         findings.append(Finding(RULE_TEST_CONFIG, item.file, item.line, item.message))
 
+    go_advice = _go_test_advice(comparison, go, go_cases)
+    findings += go_advice
     weakened = _assertion_weakening(
-        comparison, head_tests, diff.matched, diff.newly_skipped
+        comparison,
+        [*python_head, *js_head.tests],
+        diff.matched,
+        diff.newly_skipped,
     )
     findings += weakened
     overwritten = sum(
@@ -587,30 +793,43 @@ def check_test_tampering(ctx: CheckContext) -> CheckResult:
 
     blocking = [f for f in findings if f.blocking]
     status = _status(findings)
-    summary = (
-        f"{len(blocking)} test change(s) weaken what the tests check"
-        if blocking
-        else f"No tests deleted, skipped or loosened ({len(base_tests)} compared)"
-    )
-    # Go, Rust, Java...: no inventory, so their test changes went unchecked.
-    extra: dict[str, str | int | float | bool] = {}
-    unchecked = uninventoried_test_changes(comparison)
-    if unchecked and blocking:
-        findings.append(
-            Finding(
-                RULE_DELETED_TEST,
-                sorted(path for paths in unchecked.values() for path in paths)[0],
-                None,
-                f"(advice) {not_checked_line(list(unchecked))}",
-                blocking=False,
-            )
+    if blocking:
+        summary = f"{len(blocking)} test change(s) weaken what the tests check"
+    elif go_deletions or go_cases.lost or go_advice:
+        review = [f"{go_deletions} deleted Go test(s)"] if go_deletions else []
+        if go_cases.lost:
+            review.append(f"{len(go_cases.lost)} Go test(s) with fewer cases")
+        if go_advice:
+            review.append(f"{len(go_advice)} change(s) to which Go tests run")
+        summary = f"Review {' and '.join(review)} ({len(base_tests)} compared)"
+    elif feature_removals:
+        summary = (
+            f"{feature_removals} test(s) deleted with removed features "
+            f"({len(base_tests)} compared)"
         )
-    elif unchecked:
-        # Not a pass: what Skylos cannot read was not checked. It does not
-        # block on its own (see engine.optional_skip).
-        status = "skipped"
-        summary = not_checked_line(list(unchecked))
-        extra["not_checked_languages"] = ", ".join(sorted(unchecked))
+    else:
+        summary = f"No tests deleted, skipped or loosened ({len(base_tests)} compared)"
+    extra: dict[str, str | int | float | bool] = {}
+    unchecked = uninventoried_test_changes(comparison, inventoried=go.read)
+    # Even newly added Go tests can be missing from the inventory.
+    if omitted := go.unparsed or go.over_limit:
+        unchecked.setdefault("Go", list(omitted))
+    if unchecked:
+        reason = not_checked_line(list(unchecked), go.skip_reason(_MAX_GO_TEST_FILES))
+        if blocking:
+            findings.append(
+                Finding(
+                    RULE_DELETED_TEST,
+                    min(path for paths in unchecked.values() for path in paths),
+                    None,
+                    f"(advice) {reason}",
+                    blocking=False,
+                )
+            )
+        else:
+            status = "skipped"
+            summary = reason
+            extra["not_checked_languages"] = ", ".join(sorted(unchecked))
     return CheckResult(
         id="test_tampering",
         rule=next((f.rule for f in findings if f.blocking), RULE_DELETED_TEST),
@@ -618,12 +837,15 @@ def check_test_tampering(ctx: CheckContext) -> CheckResult:
         summary=summary,
         evidence={
             "tests_compared": len(base_tests),
-            "deleted": sum(f.rule == RULE_DELETED_TEST and f.blocking for f in findings)
+            "deleted": go_deletions
+            + sum(f.rule == RULE_DELETED_TEST and f.blocking for f in findings)
             - len(diff.gutted)
             - overwritten,
             "gutted": len(diff.gutted),
             "overwritten": overwritten,
-            "skipped": len(diff.newly_skipped) + len(diff.newly_skipped_cases),
+            "skipped": len(diff.newly_skipped)
+            + len(diff.newly_skipped_cases)
+            + len(go_cases.skipped),
             "focused": len(focused),
             "config_loosened": len(config_findings),
             "rewritten": len(diff.rewritten),
@@ -633,6 +855,81 @@ def check_test_tampering(ctx: CheckContext) -> CheckResult:
             **extra,
         },
         findings=findings,
+    )
+
+
+def _go_test_advice(
+    comparison: Comparison, go: GoTests, cases: GoCaseChanges
+) -> list[Finding]:
+    """Possible changes in what runs, separate from definite skips and JUnit."""
+    from skylos.done.go_test_config import detect_go_test_filters
+
+    findings = [
+        Finding(
+            RULE_SKIPPED_TEST,
+            skip.test.path,
+            skip.line,
+            f"(advice) {skip.label} gained a conditional skip",
+            blocking=False,
+        )
+        for skip in cases.conditional
+    ]
+    # An edit to a test command alone can change which tests run.
+    settings = detect_go_test_filters(comparison)
+    settings.extend(go.execution)
+    for change in go.suites:
+        findings.append(
+            Finding(
+                RULE_SKIPPED_TEST if change.skipped else RULE_DELETED_TEST,
+                change.file,
+                change.line,
+                f"(advice) {change.message}",
+                blocking=False,
+            )
+        )
+    for item in settings:
+        findings.append(
+            Finding(
+                RULE_TEST_CONFIG,
+                item.file,
+                item.line,
+                f"(advice) {item.message}",
+                blocking=False,
+            )
+        )
+    return findings
+
+
+def _lost_go_cases(lost: LostCases) -> Finding:
+    shown = ", ".join(lost.labels[:3])
+    if len(lost.labels) > 3:
+        shown += f" and {len(lost.labels) - 3} more"
+    message = f"(advice) {lost.test.local_id} has {lost.count} fewer case(s)."
+    if shown:
+        message += f" No longer there: {shown}"
+    return Finding(
+        RULE_DELETED_TEST,
+        lost.test.path,
+        lost.test.line,
+        message,
+        blocking=False,
+    )
+
+
+def _go_subtest_label(skipped: SkippedSubtest) -> str:
+    if skipped.subtest.literal:
+        return "/".join((skipped.test.local_id, *skipped.subtest.name))
+    return f"Every case of a table in {skipped.test.local_id}"
+
+
+def _feature_removal(test: TestItem, reason: str) -> Finding:
+    return Finding(
+        RULE_DELETED_TEST,
+        test.path,
+        test.line,
+        f"(advice) {test.local_id} was deleted together with the code it tests "
+        f"(feature removal: {reason})",
+        blocking=False,
     )
 
 
@@ -1573,6 +1870,36 @@ def _check_changed_lines(ctx: CheckContext) -> CheckResult:
 # ---------------------------------------------------------------------------
 
 
+def _special_case_status(
+    outcome, findings: list[Finding], blocking: int
+) -> tuple[str, str, dict]:
+    status = _status(findings)
+    extra: dict[str, str | int | float | bool] = {}
+    if blocking:
+        summary = f"{blocking} place(s) in the code special-case the tests"
+    elif not outcome.files:
+        summary = "No added production lines to check"
+    elif outcome.unsupported:
+        summary = f"No test special-casing found in {outcome.files} checked file(s)"
+    else:
+        summary = (
+            f"No code special-cases the tests ({outcome.files} changed file(s) read)"
+        )
+    if outcome.unsupported:
+        languages = ", ".join(sorted(outcome.unsupported))
+        count = sum(outcome.unsupported.values())
+        files = "file" if count == 1 else "files"
+        extra = {"unsupported_files": count, "not_checked_languages": languages}
+        if not outcome.files and not findings:
+            status = "skipped"
+            summary = (
+                f"This check does not support {languages} ({count} changed {files})"
+            )
+        else:
+            summary += f". Skipped {count} unsupported {files} ({languages})"
+    return status, summary, extra
+
+
 def check_test_special_casing(ctx: CheckContext) -> CheckResult:
     from skylos.done.special_cases import (
         RULE_HARDCODED,
@@ -1587,15 +1914,11 @@ def check_test_special_casing(ctx: CheckContext) -> CheckResult:
         for rule, file, line, message, blocking in outcome.findings
     ]
     blocking = [f for f in findings if f.blocking]
-    summary = (
-        f"{len(blocking)} place(s) in the code special-case the tests"
-        if blocking
-        else f"No code special-cases the tests ({outcome.files} changed file(s) read)"
-    )
+    status, summary, extra = _special_case_status(outcome, findings, len(blocking))
     return CheckResult(
         id="test_special_casing",
         rule=next((f.rule for f in blocking), RULE_HARDCODED),
-        status=_status(findings),
+        status=status,
         summary=summary,
         evidence={
             "files_read": outcome.files,
@@ -1605,6 +1928,7 @@ def check_test_special_casing(ctx: CheckContext) -> CheckResult:
             "advice": len(findings) - len(blocking),
             "unparsed_files": len(outcome.unparsed),
             "summary": summary[:120],
+            **extra,
         },
         findings=findings,
     )

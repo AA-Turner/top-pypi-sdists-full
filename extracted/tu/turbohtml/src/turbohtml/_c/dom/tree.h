@@ -173,6 +173,9 @@ struct th_node {
     /* Element of an XSLT html-method result written as XML (section 16.2) under an unprefixed void name: HTML syntax
        ends it with "/>" when it has no children, where an end tag would read back as one more element. */
     uint8_t xml_empty : 1;
+    /* Element of an XSLT result copied from an HTML element of an HTML parse: it is in the XHTML namespace, which the
+       xml method declares for it, while its ns enum stays TH_NS_HTML for the html method. */
+    uint8_t xhtml : 1;
     /* The origin seq for shared attribute values or an attribute-less parser clone, so checks can identify copies of
        one authored element. th_node_values_seq reads it only for shared attribute values. */
     uint32_t values_seq;
@@ -212,6 +215,12 @@ static inline void th_node_share_values(th_node *src) {
 /* A sequence that every element pointing at the same attribute value buffers reports alike. */
 static inline uint32_t th_node_values_seq(const th_node *node) {
     return node->attr_values_shared ? node->values_seq : node->seq;
+}
+
+/* Whether node is character data the DOM reads as text: a Text node, or a CDATA section, which the DOM makes a kind of
+   Text, so textContent and the text accessors take its characters. */
+static inline int th_node_is_text(const th_node *node) {
+    return node->type == TH_NODE_TEXT || node->type == TH_NODE_CDATA;
 }
 
 /* The next node of a pre-order walk bounded to root's subtree, or NULL once the walk is done. */
@@ -900,12 +909,12 @@ int th_node_text_is_blank(th_tree *tree, th_node *node);
    *out_len receives the length; returns NULL on allocation failure. */
 Py_UCS4 *th_node_data(th_tree *tree, th_node *node, Py_ssize_t *out_len);
 
-/* The concatenated character data of every Text descendant of node, in document
-   order. PyMem-allocated; *out_len receives the length. NULL on failure. */
+/* The concatenated character data of every Text and CDATA descendant of node (th_node_is_text), in document
+   order: the DOM text content. PyMem-allocated; *out_len receives the length. NULL on failure. */
 Py_UCS4 *th_node_text(th_tree *tree, th_node *node, Py_ssize_t *out_len);
 /* th_node_text that also stores in *walked how many descendants it visited, so a caller can charge the walk. */
 Py_UCS4 *th_node_text_walked(th_tree *tree, th_node *node, Py_ssize_t *out_len, size_t *walked);
-/* The concatenated character data of node's Text children only, in order (the
+/* The concatenated character data of node's Text and CDATA children only, in order (the
    DOM "child text content"). Every Text node has one parent, so reading it for
    each element of a walk stays linear, where th_node_text on nested elements
    reads the innermost text once per ancestor. */
@@ -1140,6 +1149,8 @@ typedef struct {
                                       declares the label, so the caller refuses C1 controls that label misreads */
     int xml_prefixes;              /* TH_XML_PREFIXES_*, set with xml_unwrap */
     int xml_declared_ns;           /* the xmlns attributes alone place each element: its ns enum declares none */
+    int xml_html_unnamespaced;     /* XML output of an HTML tree writes its HTML elements in no namespace, as
+                                      lxml.html elements are, rather than in XHTML */
     int cdata_runs;                /* XML: adjacent CDATA siblings are one section, the text node of an XSLT result
                                       that its builder left in pieces */
 } th_serialize_opts;

@@ -213,6 +213,10 @@ export interface SkillFields {
   metadata: JsonValue | null;
   "model-invocable": boolean;
   "user-invocable": boolean;
+  /** The companion skills: `load` ones load with this skill, `available` ones can be loaded once it is. */
+  skills: { load: string[]; available: string[] };
+  /** The Agents this skill offers to start once it is loaded. */
+  subagents: string[];
 }
 
 /** The frontmatter keys Mars reads, in catalog order. Throws `input.invalid` for other kinds. */
@@ -513,6 +517,8 @@ export interface ToolCatalog {
     /** Human-readable syntax for the authored MCP reference. */
     syntax: string;
     support:
+      /** `singleToolAcrossServers`: whether an `allow` can name one tool on every server,
+       * with `*` for the server. A deny or an ask can on every `per-reference` host. */
       | { kind: "per-reference"; singleToolAcrossServers: boolean }
       | { kind: "no-name"; note: string }
       | { kind: "ungated" };
@@ -537,14 +543,15 @@ export interface ProjectedRule {
    * none. `null` for `*`, which names no tool.
    *
    * On `meridian-flow`, `mcp(...)` rules and MCP wire tokens name the tool as `mcp(server/tool)`
-   * (`*` for a whole segment), with or without an allow-list. A name `matchToolPattern`
-   * cannot match (`mcp__server__`, `mcp(github/delete_*)`) is `unknown` with a `note` saying why,
-   * and a wire token with a pattern (`mcp__server__tool(x)`) is `unscopable`.
+   * (any `*` as written, and `_` for each character other than an ASCII letter, a digit, `_` or `-`),
+   * with or without an allow-list. A name with an empty part (`mcp__server__`) is `unknown` with a `note`.
+   * A rule on an MCP call's parameter is `known` there and on `claude`, and `unknown` elsewhere.
    */
   status: "known" | "absent" | "unknown" | "unscopable" | null;
   /** The permission names the rule keeps. Empty for a gap, and when a stricter rule won every name. */
   native: string[];
-  /** The unscoped tool names behind `native`. */
+  /** The unscoped tool names behind `native`. Empty for a rule on an MCP call's parameter, which makes no tool
+   * available and removes none. */
   native_tools: string[];
   /** Why the rule is not applied as written: the gap's reason, the overlap with a stricter rule, or a
    * `load` or `defer` this host is given as `allow`; joined with `; `. */
@@ -568,6 +575,12 @@ export interface ToolProjection {
   defer: string[];
   deny: string[];
   ask: string[];
+  /** Rules on one parameter of an MCP tool's calls, as `mcp(server/tool(parameter:value))`: refuse a call that
+   * `matchMcpCall` matches, whatever the lists above say of its tool. They are in none of those lists.
+   * Empty except on `meridian-flow`. */
+  deny_calls: string[];
+  /** The same for `ask`. */
+  ask_calls: string[];
   /** Every allow, load, defer and ask rule's names before conflicts were resolved: what an allowlist keeps available. */
   available: string[];
 }
@@ -575,7 +588,7 @@ export interface ToolProjection {
 /**
  * Lower tool rules (an Agent's `tools` as `prepare` reports it) onto a host, the way `mars sync`
  * does for a harness. Throws `input.invalid` for an unknown host, a rule that does not parse or a
- * `load` or `defer` with a pattern.
+ * `load` or `defer` with a pattern, or a grant on an MCP call's parameter.
  * A consumer must refuse a rule whose `status` is `unscopable` or `unknown` rather than read only
  * `allow`/`load`/`defer`/`deny`/`ask`: an unscopable `read(src/**): deny` leaves `allow: ["read"]` granting every read.
  * When a tool is in both `available` and `deny`, `deny` wins.
@@ -583,11 +596,21 @@ export interface ToolProjection {
 export function project(rules: { /** A capability, or a whole key such as `bash(git *)` or `Bash(git push:*)` when `pattern` is absent. */ capability: string; pattern?: string | null; action: ToolAction; origin?: ToolRule["origin"] }[], host: Host): ToolProjection;
 
 /**
+ * Whether one MCP call matches `rule`, an entry of `deny_calls` or `ask_calls`, as Claude Code matches it.
+ * `tool` is the call's real `server/tool`; another tool is `false`. `input` is the call's arguments, an object:
+ * `{}` when it has none. A parameter that is absent or `null` never matches. Throws `input.invalid` for a rule
+ * with no parameter, an unreadable `tool` or an `input` that is not an object; refuse the call then.
+ */
+export function matchMcpCall(rule: string, tool: string, input: Record<string, unknown>): boolean;
+
+/**
  * Match a concrete simple command, skill name, or MCP `server/tool` key. Capability names
  * accept Mars aliases. For MCP, the server is everything before the first `/` and the tool is
- * the rest, so a tool name may contain `/`. Returns undefined for inputs without a defined
- * meaning, including path scopes, nonliteral skill patterns, invalid MCP patterns, a `*`
- * inside an MCP name (`github/delete_*`), and MCP subjects with a segment that is empty or `*`.
+ * the rest, so a tool name may contain `/`. Both sides are compared with `_` for each character
+ * other than an ASCII letter, a digit, `_` or `-`, so pass the call's real names; a `*` in the pattern matches any characters of
+ * either name (`github/delete_*`). Returns undefined for inputs without a defined meaning,
+ * including path scopes, nonliteral skill patterns, invalid MCP patterns and those with a parameter, and MCP subjects
+ * with a segment that is empty or holds a `*`.
  */
 export function matchToolPattern(capability: string, pattern: string, subject: string): boolean | undefined;
 
@@ -736,8 +759,8 @@ export interface Check {
    */
   diagnostics: { [sourcePath: string]: Diagnostic[] };
   /**
-   * `skill-ref.dependency` only: a dependency's own Agent, or its `[package.agents]`, names a skill
-   * no package ships. By the dependency's name, then the Agent's output path in it or `mars.toml`.
+   * `skill-ref.dependency` only: a dependency's own Agent or skill, or its `[package.agents]`, names a
+   * skill no package ships. By the dependency's name, then the item's output path in it or `mars.toml`.
    * Not the root's to fix.
    */
   dependency_diagnostics: { [dependency: string]: { [outputPath: string]: Diagnostic[] } };
@@ -984,11 +1007,11 @@ export interface SelectionPackage {
 }
 
 export type Requester =
-  /** An entry of the consumer or of `root`, an item of `root`, or one of the root's Agents' skill refs. */
+  /** An entry of the consumer or of `root`, an item of `root`, or a skill ref of one of the root's Agents or skills. */
   | { by: "consumer" }
   /** An entry of this dependency's manifest: its `[package.agents]`, however the dependency is reached, or a `[dependencies]` entry, for which (except for an MCP server) the dependency is reached only through entries with no filter or with `exclude`. */
   | { by: "package"; package: string }
-  /** A skill ref of this Agent. */
+  /** A skill ref of this Agent or skill. */
   | { by: "item"; package: string; kind: ItemKind; slug: string };
 
 export interface SelectedItem {
@@ -1007,8 +1030,10 @@ export interface SelectedItem {
 /** A skill ref that no package ships. */
 export interface MissingSkill {
   skill: string;
-  /** The Agent that names it. */
+  /** The Agent or skill that names it. */
   agent: string;
+  /** Which of the two `agent` is. */
+  requesterKind: "agent" | "skill";
   /** Its package; `null` for the root. */
   package: string | null;
   /** `[package.agents.<agent>]` of `package` names the skill, not an Agent of its own. Absent when false. */
@@ -1082,7 +1107,7 @@ export interface SelectionResult {
  * and sync are guaranteed to agree only on Agents, skills and bootstrap documents. `{ root, packages }` is the whole call for an
  * imported package: `root` is selected whole, and its manifest entries (`[dependencies]`, with
  * their filters and `exclude`) are applied as the consumer's own requests, so a filtered
- * dependency contributes what its filter names plus the skills the selected Agents name.
+ * dependency contributes what its filter names plus the skills the selected Agents and skills name.
  * `requests` holds further consumer entries, in order, for a project whose configuration is not
  * in `root`'s manifest.
  *

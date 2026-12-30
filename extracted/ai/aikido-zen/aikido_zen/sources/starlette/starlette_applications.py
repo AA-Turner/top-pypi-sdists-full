@@ -37,7 +37,6 @@ async def _with_request_context(app, scope, receive, send, context, request_stat
     context_token = current_context.set(context)
     state_token = outer_request_state.set(request_state)
     try:
-        request_handler(stage="init")
         blocked = request_handler(stage="pre_response")
         if blocked:
             return await send_status_code_and_text(send, blocked)

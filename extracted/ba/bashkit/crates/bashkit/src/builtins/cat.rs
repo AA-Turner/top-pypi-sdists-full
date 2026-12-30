@@ -62,9 +62,35 @@ impl Builtin for Cat {
         if plain && let Some(stream) = ctx.stdout_stream() {
             return stream_plain(&ctx, &files, &stream).await;
         }
+        let mut display = Display {
+            ends: show_ends,
+            tabs: show_tabs,
+            nonprinting: show_nonprinting,
+            number_all,
+            number_nonblank,
+            squeeze,
+            ..Display::default()
+        };
+        // `producer | cat -n` shows each line as it comes.
+        if files.iter().all(|f| f == "-")
+            && ctx.stdin_stream().is_some()
+            && let Some(stream) = ctx.stdout_stream()
+        {
+            let mut input = super::InputChunks::stdin(&ctx)?;
+            while let Some(piece) = input.next(super::cut_records(b'\n')).await? {
+                ctx.consume_budget_work(1)?;
+                if !stream.write(&display.render(&piece)).await? {
+                    return Ok(ExecResult::with_code(String::new(), 141));
+                }
+            }
+            return Ok(ExecResult::ok(String::new()));
+        }
 
         let budget = ctx.shell.as_ref().map(|s| s.execution_budget);
         let mut raw = crate::limits::BudgetedBytes::new(budget)?;
+        // Stdin that starts the output: shared, not copied, unless something
+        // follows it (#3215).
+        let mut head: Option<crate::StreamData> = None;
         let mut stderr = String::new();
         // Buffered stdin is read once: `cat - -` sees it at the first `-`.
         let mut stdin_used = false;
@@ -73,10 +99,20 @@ impl Builtin for Cat {
                 if let Some(stdin) = ctx.stdin
                     && !std::mem::replace(&mut stdin_used, true)
                 {
-                    raw.try_extend_from_slice(stdin.as_bytes())?;
+                    if raw.is_empty() {
+                        head = Some(stdin.clone());
+                    } else {
+                        raw.try_extend_from_slice(stdin.as_bytes())?;
+                    }
                 }
                 if let Some(input) = ctx.stdin_stream() {
-                    raw.try_extend_from_slice(&input.read_to_end().await?)?;
+                    loop {
+                        let chunk = input.read().await?;
+                        if chunk.is_empty() {
+                            break;
+                        }
+                        append(&mut raw, &mut head, &chunk)?;
+                    }
                 }
             } else {
                 let path = if Path::new(file).has_root() {
@@ -84,8 +120,14 @@ impl Builtin for Cat {
                 } else {
                     vfs_join(ctx.cwd, file).to_string_lossy().into_owned()
                 };
+                if let Some(mut parts) = ctx.open_parts(Path::new(&path)).await? {
+                    while let Some(part) = next_part(&mut parts, file, &mut stderr).await? {
+                        append(&mut raw, &mut head, &part)?;
+                    }
+                    continue;
+                }
                 match ctx.fs.read_file(Path::new(&path)).await {
-                    Ok(bytes) => raw.try_extend_from_slice(&bytes)?,
+                    Ok(bytes) => append(&mut raw, &mut head, &bytes)?,
                     // GNU cat reports the operand and goes on with the rest.
                     Err(e) => {
                         let reason = crate::error::io_error_reason(&e);
@@ -97,17 +139,15 @@ impl Builtin for Cat {
 
         let (raw, _raw_storage) = raw.into_parts();
         let mut result = if plain {
-            ExecResult::ok_bytes(raw)
+            let mut result = ExecResult::ok_bytes(raw);
+            if let Some(mut stdin) = head {
+                stdin.set_origin(0);
+                result.stdout = stdin;
+            }
+            result
         } else {
-            ExecResult::ok_bytes(render(
-                &raw,
-                show_ends,
-                show_tabs,
-                show_nonprinting,
-                number_all,
-                number_nonblank,
-                squeeze,
-            ))
+            let raw = head.as_ref().map_or(&raw[..], |stdin| stdin.as_bytes());
+            ExecResult::ok_bytes(display.render(raw))
         };
         if !stderr.is_empty() {
             result.stderr = stderr.into();
@@ -115,6 +155,39 @@ impl Builtin for Cat {
         }
         Ok(result)
     }
+}
+
+/// The next part of a large file, `None` at its end. A read that fails is
+/// reported; what came before it stays.
+async fn next_part(
+    parts: &mut crate::fs::FileParts,
+    file: &str,
+    stderr: &mut String,
+) -> Result<Option<Vec<u8>>> {
+    match parts.read(crate::fs::PART_BYTES).await {
+        Ok(part) => Ok((!part.is_empty()).then_some(part)),
+        Err(e @ (crate::Error::ResourceLimit(_) | crate::Error::Cancelled)) => Err(e),
+        Err(e) => {
+            let reason = crate::error::io_error_reason(&e);
+            stderr.push_str(&format!("cat: {file}: {reason}\n"));
+            Ok(None)
+        }
+    }
+}
+
+/// Add `data` to `raw`, after the stdin that was only shared so far.
+fn append(
+    raw: &mut crate::limits::BudgetedBytes,
+    head: &mut Option<crate::StreamData>,
+    data: &[u8],
+) -> Result<()> {
+    if !data.is_empty() {
+        if let Some(stdin) = head.take() {
+            raw.try_extend_from_slice(stdin.as_bytes())?;
+        }
+        raw.try_extend_from_slice(data)?;
+    }
+    Ok(())
 }
 
 /// Plain `cat` as a pipeline stage: copy each operand into the stage pipe
@@ -179,6 +252,18 @@ async fn stream_plain(
                 code = 1;
                 continue;
             }
+            if let Some(mut parts) = ctx.open_parts(Path::new(&path)).await? {
+                let before = stderr.len();
+                while let Some(part) = next_part(&mut parts, file, &mut stderr).await? {
+                    if !send(ctx, stream, &part).await? {
+                        return Ok(ExecResult::err(stderr, 141));
+                    }
+                }
+                if stderr.len() > before {
+                    code = 1;
+                }
+                continue;
+            }
             match ctx.fs.read_file(Path::new(&path)).await {
                 Ok(bytes) => send(ctx, stream, &bytes).await?,
                 Err(e) => {
@@ -200,65 +285,66 @@ async fn stream_plain(
 ///
 /// One pass because numbering interacts with squeezing — squeezed blank
 /// lines must not be numbered. Two passes mis-number `cat -ns`.
-fn render(
-    raw: &[u8],
-    show_ends: bool,
-    show_tabs: bool,
-    show_nonprinting: bool,
+#[derive(Default)]
+struct Display {
+    ends: bool,
+    tabs: bool,
+    nonprinting: bool,
     number_all: bool,
     number_nonblank: bool,
     squeeze: bool,
-) -> Vec<u8> {
-    let mut out = Vec::with_capacity(raw.len());
-    let mut counter: u64 = 0;
-    let mut prev_blank = false;
+    /// Lines numbered so far.
+    counter: u64,
+    prev_blank: bool,
+}
 
-    let mut iter = raw.split_inclusive(|byte| *byte == b'\n').peekable();
-    if iter.peek().is_none() {
-        return out;
-    }
+impl Display {
+    /// Show `raw`, which starts and ends between lines, except that the
+    /// input may end inside its last line.
+    fn render(&mut self, raw: &[u8]) -> Vec<u8> {
+        let mut out = Vec::with_capacity(raw.len());
+        for chunk in raw.split_inclusive(|byte| *byte == b'\n') {
+            let (body, has_newline): (&[u8], bool) = match chunk.strip_suffix(b"\n") {
+                Some(body) => (body, true),
+                None => (chunk, false),
+            };
+            let is_blank = body.is_empty();
 
-    for chunk in iter {
-        let (body, has_newline): (&[u8], bool) = match chunk.strip_suffix(b"\n") {
-            Some(body) => (body, true),
-            None => (chunk, false),
-        };
-        let is_blank = body.is_empty();
-
-        if squeeze && is_blank && prev_blank {
-            continue;
-        }
-        prev_blank = is_blank;
-
-        if number_all || (number_nonblank && !is_blank) {
-            counter += 1;
-            out.extend_from_slice(format!("{counter:>6}\t").as_bytes());
-        }
-
-        // GNU `-E` shows a CR right before the newline as `^M` (`x^M$`).
-        let (body, cr_end) = match body.strip_suffix(b"\r") {
-            Some(rest) if show_ends && has_newline && !show_nonprinting => (rest, true),
-            _ => (body, false),
-        };
-        if show_nonprinting || show_tabs {
-            for &b in body {
-                emit_byte(&mut out, b, show_tabs, show_nonprinting);
+            if self.squeeze && is_blank && self.prev_blank {
+                continue;
             }
-        } else {
-            out.extend_from_slice(body);
-        }
+            self.prev_blank = is_blank;
 
-        if cr_end {
-            out.extend_from_slice(b"^M");
+            if self.number_all || (self.number_nonblank && !is_blank) {
+                self.counter += 1;
+                out.extend_from_slice(format!("{:>6}\t", self.counter).as_bytes());
+            }
+
+            // GNU `-E` shows a CR right before the newline as `^M` (`x^M$`).
+            let (body, cr_end) = match body.strip_suffix(b"\r") {
+                Some(rest) if self.ends && has_newline && !self.nonprinting => (rest, true),
+                _ => (body, false),
+            };
+            if self.nonprinting || self.tabs {
+                for &b in body {
+                    emit_byte(&mut out, b, self.tabs, self.nonprinting);
+                }
+            } else {
+                out.extend_from_slice(body);
+            }
+
+            if cr_end {
+                out.extend_from_slice(b"^M");
+            }
+            if self.ends && has_newline {
+                out.push(b'$');
+            }
+            if has_newline {
+                out.push(b'\n');
+            }
         }
-        if show_ends && has_newline {
-            out.push(b'$');
-        }
-        if has_newline {
-            out.push(b'\n');
-        }
+        out
     }
-    out
 }
 
 /// GNU cat -v style byte rendering.

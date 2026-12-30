@@ -268,7 +268,7 @@ class AuroraDSQLClient(BaseClient):
         self, **kwargs: Unpack[UpdateClusterInputTypeDef]
     ) -> UpdateClusterOutputTypeDef:
         """
-        The <i>UpdateCluster</i> API allows you to modify both single-Region and
+        With the <i>UpdateCluster</i> API, you can modify both single-Region and
         multi-Region cluster configurations.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/dsql/client/update_cluster.html)

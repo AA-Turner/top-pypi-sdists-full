@@ -1,6 +1,6 @@
 [project]
 name = "logot"
-version = "1.8.0"
+version = "1.8.1"
 description = "Test whether your code is logging correctly 🪵"
 authors = [{ name = "Dave Hall", email = "dave@etianen.com" }]
 license = "MIT"
@@ -42,11 +42,11 @@ packages = [{ include = "logot" }]
 python = "^3.11"
 
 [tool.poetry.group.dev.dependencies]
-coverage = "^7.17.0"
+coverage = "^7.18.0"
 furo = { version = "*", python = "^3.13" }
-hypothesis = "^6.170.14"
+hypothesis = "^6.179.0"
 mypy = "^2.4.1"
-ruff = "^0.17.3"
+ruff = "^0.17.4"
 sphinx = { version = "9.2.0", python = "^3.13" }
 sphinx-autobuild = { version = "*", python = "^3.13" }
 

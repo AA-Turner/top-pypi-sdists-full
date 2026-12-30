@@ -69,7 +69,8 @@ from shipmill.domain.gate import (
 )
 from shipmill.domain.gate.merge_verdict import GateError
 from shipmill.domain.gate.precheck import KeptRead, kept_reads
-from shipmill.domain.gate.watch_facts import Issue, Known, Run, WatchRefused
+from shipmill.domain.gate.start_record import parse_start
+from shipmill.domain.gate.watch_facts import Issue, Known, Run, Tag, WatchRefused
 from shipmill.domain.gate.watch_feedback import Feedback
 from shipmill.domain.gate.watch_landing import Comments, HoldStates, Queue, Unreviewed, Window, none_unreviewed
 from shipmill.domain.gate.watch_operate import Current, Deployment, Status
@@ -87,7 +88,7 @@ from shipmill.domain.gate.watch_row import (
     made,
 )
 from shipmill.domain.gate.watch_snapshot import SNAPSHOT_FRESH, SNAPSHOT_KEYS, Snapshot, snapshot_row
-from shipmill.domain.gate.watch_tiers import TIERS, BaseReading, Due
+from shipmill.domain.gate.watch_tiers import TIERS, BaseReading, Due, LandedReads, LandSteps
 from shipmill.domain.gate.watch_waits import Subject
 from shipmill.domain.grammar import RepoName
 from shipmill.domain.items import item_rules, item_text
@@ -101,6 +102,7 @@ from shipmill.domain.measures import drift
 from shipmill.domain.reference import ItemRef
 from shipmill.domain.release.release_marks import incident as incident_pair
 from shipmill.domain.release.release_marks import proposal as proposal_pair
+from shipmill.domain.release.version import Version
 from shipmill.forge import gh_call, permission, watch_reads
 from shipmill.forge.gate_files import added_specs
 from shipmill.forge.gate_gh import EXECUTE, Execute
@@ -118,7 +120,7 @@ from shipmill.host.thread_output import Pool, captured
 from shipmill.ops import gate_review as review_rules
 from shipmill.policy import role_table
 from shipmill.policy.autonomy import AGENT_STAGES, Autonomy, EnvironmentName, Hold, Stage, StageKind
-from shipmill.policy.environments import Environment
+from shipmill.policy.environments import Environment, deployed_from
 from shipmill.policy.release import Mode
 from shipmill.policy.settings import Settings
 from shipmill.policy.table import CONFIG_PATH, raw
@@ -441,6 +443,26 @@ def bot_workflow(root: Path, config: Config | None) -> tuple[str, bool] | None:
     return watch_checkout.called_bot(root, config.path, lambda: config.settings.mode is Mode.OFF)
 
 
+# The lines the plan prints under its error line: its fix, who's next, what it wrote (#3889)
+PLAN_TOLD = ("shipmill: fix: ", "shipmill: next: ", "shipmill: written: ")
+
+
+def planner_error(stderr: str) -> str | None:
+    """The planner's own error from a failed plan's stderr, or None when the failure isn't its own:
+    its last `shipmill: ` line, followed by nothing but its fix, next and written lines, so uvx's
+    output after it is no planner error. A fix under it follows it, `<error>; fix: <fix>`, its
+    lines joined by `; ` (#3889)"""
+    lines = [line.strip() for line in stderr.splitlines() if line.strip()]
+    tail = 0
+    while tail < len(lines) and lines[len(lines) - 1 - tail].startswith(PLAN_TOLD):
+        tail += 1
+    if tail == len(lines) or not lines[-1 - tail].startswith("shipmill: "):
+        return None
+    fix = [line.removeprefix(PLAN_TOLD[0]) for line in lines[len(lines) - tail :] if line.startswith(PLAN_TOLD[0])]
+    error = lines[-1 - tail]
+    return f"{error}; fix: {'; '.join(fix)}" if fix else error
+
+
 def planned_release(w: Watch, branch: str, execute: Spawn = spawn) -> Due | None:
     """What the shipmill planner would release now on the landing branch, or None. The plan's
     own failure (its `shipmill: ` error line) raises PlanFailed (#276); a failed worktree add
@@ -462,9 +484,9 @@ def planned_release(w: Watch, branch: str, execute: Spawn = spawn) -> Due | None
     if version is not None:
         raise PypiWait(version)
     if proc.returncode != 0:
-        lines = [line.strip() for line in proc.stderr.splitlines() if line.strip()]
-        if lines and lines[-1].startswith("shipmill: "):  # the planner's own error, not uvx's
-            raise PlanFailed(lines[-1])
+        error = planner_error(proc.stderr)
+        if error is not None:
+            raise PlanFailed(error)
     out = checked(shipmill, proc)
     try:
         decision = json.loads(out)
@@ -522,9 +544,13 @@ def base_red_rows(
     return [] if row is None else [row]
 
 
-def published_rows(w: Watch, limit: int) -> list[WatchRow]:
-    """Whether each of the newest version tags, limit of them, is on PyPI"""
-    tags = version_tags(w.root)[:limit]
+def published_rows(
+    w: Watch, limit: int, tags: Sequence[Tag] | None = None, runs_on: Callable[[str], list[Run]] | None = None
+) -> list[WatchRow]:
+    """Whether each of the newest version tags, limit of them, is on PyPI; tags, the checkout's version tags
+    when read already, and runs_on, the runs on a tag, a NOT_PUBLISHED row's read"""
+    tags = (version_tags(w.root) if tags is None else tags)[:limit]
+    runs_on = runs_on or tag_runs(w.repo)
     package = watch_checkout.package_name(w.root)
     project = None if package is None or not tags else watch_reads.pypi_json(package)
     registered = package if project is not None else None
@@ -538,10 +564,51 @@ def published_rows(w: Watch, limit: int) -> list[WatchRow]:
             w.grace,
             first,
             repo=w.repo,
-            runs_on=lambda name: fetch_tag_runs(w.repo, name),
+            runs_on=runs_on,
         )
         for tag in tags
     ]
+
+
+def tag_runs(repo: str) -> Callable[[str], list[Run]]:
+    """The runs on a tag, each tag's read once however many rows ask for it: a NOT_PUBLISHED row's fix and a
+    landed release run's (#2393) share it"""
+    return functools.cache(lambda name: fetch_tag_runs(repo, name))
+
+
+def land_steps(settings: Settings | None, tag: str) -> LandSteps | None:
+    """What land publishes for tag, from the rules of the lanes the policy enables that cut it and their
+    [environments] deploys (#2393); a stable version's stable lane and hotfix, when both are enabled, give
+    each workflow and deploy once, in their order"""
+    if settings is None:
+        return None
+    lanes = [lane for lane in watch_tiers.tag_lanes(tag) if lane in settings.lanes]
+    if not lanes:
+        return None
+    rules = [settings.lanes[lane] for lane in lanes]
+    version = Version.of_tag(tag)
+    title = settings.release_title.format(name=settings.name, version=version)
+    release = (title, not version.is_stable) if any(rule.github_release for rule in rules) else None
+    dispatch = tuple(dict.fromkeys(name for rule in rules for name in rule.dispatch))
+    after = tuple(dict.fromkeys(name for rule in rules for name in rule.after_publish))
+    envs = (env for lane in lanes for env in deployed_from(settings.environments, lane))
+    deploys = tuple(dict.fromkeys((env.name, env.workflow) for env in envs))
+    return LandSteps(settings.branch, release, dispatch, after, deploys)
+
+
+def landed_reads(
+    w: Watch, tags: Sequence[Tag], published: Sequence[WatchRow], runs_on: Callable[[str], list[Run]]
+) -> LandedReads:
+    """What a failed release run whose version tag landed takes its fix from (#2393): the version tags and
+    publish rows read already, and its jobs and the tag's GitHub release, read only for such a run"""
+    return LandedReads(
+        tags,
+        {row.subject: row for row in published},
+        lambda number: watch_reads.fetch_jobs(answer, checked, w.repo, number),
+        lambda tag: watch_reads.release_exists(answer, checked, w.repo, tag),
+        runs_on,
+        lambda tag: land_steps(w.settings, tag),
+    )
 
 
 # -- class of service (spec 070) ------------------------------------------------------------------
@@ -735,15 +802,14 @@ def direction_state(w: Watch, branch: str, execute: Spawn = spawn, read: watch_r
 def triage_mode_row(config: Config, declined: int | None = None, held: bool = False) -> WatchRow:
     """The agent stages' effective levels under the hold (held), each with its source as
     `shipmill autonomy` reads it (spec 040), then the config's other [agents] keys as the
-    config sets them, less the prompt, whose words are not the levels, and the deprecated prs,
-    which decides nothing; declined is the direction issue whose close declined the direction
-    (spec 034), said last"""
+    config sets them, less the prompt, whose words are not the levels; declined is the direction
+    issue whose close declined the direction (spec 034), said last"""
     if config.agents is None:
         return made("TRIAGE_MODE", "[agents]", "no [agents]: no gate session runs for this repo")
     levels = config.settings.autonomy.levels(hold_of(held))
     said = [", ".join(f"{s.stage} {s.effective} ({s.source})" for s in levels if s.stage in set(AGENT_STAGES))]
     keys = {k: json.dumps(v) if isinstance(v, str | bool) else str(v) for k, v in config.agents.items()}
-    said += [f"{k} = {keys[k]}" for k in sorted(keys) if k not in ("prompt", "prs")]
+    said += [f"{k} = {keys[k]}" for k in sorted(keys) if k != "prompt"]
     said += [] if declined is None else [f"no direction: declined in #{declined}"]
     return made("TRIAGE_MODE", "[agents]", "; ".join(said))
 
@@ -973,7 +1039,7 @@ def spec_rows(
     lists no build issue, and that no open issue follows: none links its file in its body, and
     none reads BLOCKED or UNBLOCKED on the pull request that added it. The pull request is read
     (one git log and one gh read) only for a spec the first two leave, so a repo whose
-    approved specs are split reads nothing of GitHub here. A spec reads as `script specs check` reads it"""
+    approved specs are split reads nothing of GitHub here. A spec reads as `spec check` reads it"""
     environ = gh_call.environ()
     linked = watch_issues.linked_specs(issues)
     rows: list[WatchRow] = []
@@ -1406,10 +1472,15 @@ def report_read(w: Watch, pool: ThreadPoolExecutor) -> list[WatchRow]:
     fetch_landing(w.root, branch, asked.fetched)
     taken = pool.submit(intake_read, w, True)
 
-    rows = [*watch_operate.settings_rows(repo, view["deleteBranchOnMerge"]), *release_rows(w, branch)]
+    # the releases before the bot, listed after it: a failed release run whose tag landed takes its fix
+    # from them (#2393)
+    tags, runs_on = version_tags(w.root), tag_runs(repo)
+    published = published_rows(w, asked.releases, tags, runs_on)
+    landed = landed_reads(w, tags, published, runs_on)
+    rows = [*watch_operate.settings_rows(repo, view["deleteBranchOnMerge"]), *release_rows(w, branch, landed)]
     # spec 079: the default branch's head, with [autonomy] revert; tier 2 reads it for the gate
     rows += base_red_rows(repo, default, asked.bot_login, w.revert_level)
-    rows += published_rows(w, asked.releases)
+    rows += published
     land: Autonomy | None = None  # the effective [autonomy] land level, None without [agents]
     upgrades: Upgrades | None = None
     if w.config is not None:
@@ -1451,9 +1522,9 @@ def app_table(config: Config) -> dict[str, str] | None:
     return {k: json.dumps(v) if isinstance(v, str | bool) else str(v) for k, v in config.agents.items()}
 
 
-def release_rows(w: Watch, branch: str) -> list[WatchRow]:
+def release_rows(w: Watch, branch: str, landed: LandedReads | None = None) -> list[WatchRow]:
     """The release workflow's rows: what the plan says is due, its runs, its work branches and the lanes'
-    milestones"""
+    milestones; landed, what a failed run whose tag landed takes its fix from (#2393)"""
     if w.config is None:
         return [made("BOT_NONE", w.repo, 'no release policy: releases by "tag X"')]
     bot = bot_workflow(w.root, w.config)
@@ -1463,7 +1534,7 @@ def release_rows(w: Watch, branch: str) -> list[WatchRow]:
     due, rows = bot_plan(w, branch, workflow) if shipmill else (None, [])
     # the branches before the runs: a run that ends between the two reads deleted its branch
     branches = work_branches(w.root) if shipmill else {}
-    rows += watch_tiers.bot_rows(fetch_runs(w.repo, workflow), due, w.now, w.grace, workflow, w.repo)
+    rows += watch_tiers.bot_rows(fetch_runs(w.repo, workflow), due, w.now, w.grace, workflow, w.repo, landed)
     # an older run can still own the branch behind newer finished ones, so the owners
     # are asked by status; only with a branch, so a normal pass makes no extra call
     owners = watch_reads.fetch_unfinished(output, w.repo, workflow) if branches else []
@@ -1553,17 +1624,22 @@ def lane_rows(w: Watch, read: ReadBase = read_base) -> list[WatchRow]:
     default = default_branch(w.repo, w.known)
     asks = w.known is None or w.known.base_read
     rows = base_red_rows(w.repo, default, w.asked.bot_login, w.revert_level, read) if asks else []
+    # the newest tag's publish before the bot, listed after it: a failed release run whose tag landed takes
+    # its fix from it (#2393)
+    fetch_landing(w.root, w.landing_branch(default), w.asked.fetched)
+    tags, runs_on = version_tags(w.root), tag_runs(w.repo)
+    published = published_rows(w, 1, tags, runs_on)
     bot = bot_workflow(w.root, w.config)
     if bot is not None:
         workflow, shipmill = bot
         branches = work_branches(w.root) if shipmill else {}
         runs = known_runs(w.known, workflow, w.repo)
-        found = watch_tiers.bot_rows(runs, None, w.now, w.grace, workflow, w.repo)
+        landed = landed_reads(w, tags, published, runs_on)
+        found = watch_tiers.bot_rows(runs, None, w.now, w.grace, workflow, w.repo, landed)
         rows += [r for r in found if r.state == "BOT_FAILED"]
         owners = watch_reads.fetch_unfinished(output, w.repo, workflow) if branches else []
         rows += watch_tiers.work_branch_rows(branches, owners, workflow, w.repo)
-    fetch_landing(w.root, w.landing_branch(default), w.asked.fetched)
-    return rows + [r for r in published_rows(w, 1) if r.state == "NOT_PUBLISHED"]
+    return rows + [r for r in published if r.state == "NOT_PUBLISHED"]
 
 
 def landing_rows(w: Watch, unreviewed: Unreviewed | None = None) -> list[WatchRow]:
@@ -1829,6 +1905,55 @@ def snapshot_of(data: object) -> tuple[str, dt.datetime, list[str], tuple[KeptRe
     return at, moment, flags, kept, tuple(tiers), rows
 
 
+@dataclass(frozen=True, slots=True)
+class KeptRow(WatchRow):
+    """#3818: a row read back from the gate's snapshot, which prints its line as the snapshot holds it (the
+    gate writes its keys sorted, nested ones too), where a row the watch made prints its `json()`"""
+
+    kept: Mapping[str, Any] = field(default_factory=dict, compare=False, repr=False)
+
+    def __getitem__(self, key: str) -> object:
+        return self.kept[key]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self.kept)
+
+    def __len__(self) -> int:
+        return len(self.kept)
+
+
+def snapshot_watch_row(data: Mapping[str, Any]) -> KeptRow:
+    """#3818: a snapshot row, its shape checked (snapshot_row), as a row whose `json()` holds the line's keys
+    and values and which prints the line as it is held; ValueError for a line no row holds so, which refuses
+    the snapshot into a read of its own. It carries no field of what its detail says: no line holds them"""
+    heads, impact = data.get("heads", {}), data.get("impact", [])
+    if not isinstance(heads, dict) or not isinstance(impact, list):
+        raise ValueError(f"a row's heads must be an object and its impact a list: {str(data)[:200]}")
+    pairs = [p for p in impact if isinstance(p, list) and len(p) == 2 and all(type(n) is int for n in p)]
+    if len(pairs) != len(impact) or not all(isinstance(n, str) and n.isdigit() for n in heads):
+        raise ValueError(f"a row's heads are keyed by number and its impact is number pairs: {str(data)[:200]}")
+    try:
+        start = parse_start(data["start"]) if "start" in data else ()
+    except ShipmillError as exc:
+        raise ValueError(str(exc)) from None
+    row = KeptRow(
+        str(data["state"]),
+        str(data["subject"]),
+        str(data["detail"]),
+        data["agent"] is True,
+        tuple((int(n), str(sha)) for n, sha in heads.items()),
+        None if data["fix"] is None else str(data["fix"]),
+        data.get("expedite") is True,
+        tuple((n, held) for n, held in pairs),
+        start,
+        "impact" in data,
+        kept=data,
+    )
+    if json.dumps(row.json(), sort_keys=True) != json.dumps(dict(data), sort_keys=True):
+        raise ValueError(f"a row prints otherwise than the snapshot holds it: {str(data)[:200]}")
+    return row
+
+
 def fresh_snapshot(
     path: Path,
     repo: str,
@@ -1849,6 +1974,8 @@ def fresh_snapshot(
     try:
         at, moment, theirs, kept, tiers, listed = snapshot_of(json.loads(text))
         rows = tuple(snapshot_row(r) for r in listed)
+        for row in rows:
+            snapshot_watch_row(row)  # #3818: each prints as the snapshot holds it, or none is used
     except ValueError as exc:  # json.JSONDecodeError and a bad time are ones
         return f"{path} is not the snapshot the gate writes: {exc}"
     if now - moment >= SNAPSHOT_FRESH:
@@ -1872,17 +1999,18 @@ def fresh_snapshot(
 
 @dataclass(frozen=True, slots=True)
 class Watched(ops.Result):
-    """Whether a row needs action, the rows, incidents and holds first, each with the keys its state has,
-    and what the read has to say beside them"""
+    """Whether a row needs action, the rows, incidents and holds first, and what the read has to say beside
+    them. Each row is the watch's own (#3818), with the fields of what its detail says for a reader in this
+    process, and prints as its `json()` line, with the keys its state has"""
 
     repo: str
     action: bool
-    rows: tuple[Mapping[str, object], ...]
+    rows: tuple[WatchRow, ...]
     notes: tuple[str, ...]
 
 
 def watched(repo: str, rows: Sequence[WatchRow], notes: Sequence[str] = ()) -> Watched:
-    return Watched(NAME, repo, any(r.action for r in rows), tuple(r.json() for r in rows), tuple(notes))
+    return Watched(NAME, repo, any(r.action for r in rows), tuple(rows), tuple(notes))
 
 
 def now_arg(text: str) -> dt.datetime:
@@ -2098,7 +2226,8 @@ def read(
         transport = gh_transport(str(top))
         fresh = fresh_snapshot(asked.snapshot.absolute(), asked.repo, asked.flags(), now, transport)
         if isinstance(fresh, Snapshot):
-            return Watched(NAME, asked.repo, fresh.action, fresh.ordered(), (fresh.line(),))
+            rows = tuple(snapshot_watch_row(r) for r in fresh.ordered())
+            return Watched(NAME, asked.repo, fresh.action, rows, (fresh.line(),))
         notes.append(f"snapshot not used: {fresh}")
     known = None if asked.known is None else read_known(asked.known)
     w = Watch(asked, top, now, config, known, home, notes)

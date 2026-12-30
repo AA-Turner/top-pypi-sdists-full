@@ -10,6 +10,7 @@ from collections.abc import Callable, Sequence
 
 import numpy as np
 
+from trackers.core.ocsort.utils import _motion_displacement
 from trackers.utils.base_tracklet import BaseTracklet
 from trackers.utils.cmc import CMC, _warp_kalman_states
 from trackers.utils.converters import (
@@ -246,6 +247,7 @@ class OCSORTTracklet(BaseTracklet):
         self.previous_to_last_observation: np.ndarray | None = None
         self.observations: dict[int, np.ndarray] = {}
         self.velocity: np.ndarray | None = None
+        self._last_grace_match_frame: int | None = None
 
         # ORU: saved state for freeze/unfreeze
         self._frozen_state: dict | None = None
@@ -378,10 +380,9 @@ class OCSORTTracklet(BaseTracklet):
         Returns:
             Normalized direction vector [dy, dx].
         """
-        cx1, cy1 = (bbox1[0] + bbox1[2]) / 2.0, (bbox1[1] + bbox1[3]) / 2.0
-        cx2, cy2 = (bbox2[0] + bbox2[2]) / 2.0, (bbox2[1] + bbox2[3]) / 2.0
-        speed = np.array([cy2 - cy1, cx2 - cx1])
-        norm = np.sqrt((cy2 - cy1) ** 2 + (cx2 - cx1) ** 2) + 1e-6
+        dx, dy = _motion_displacement(bbox1, bbox2)
+        speed = np.array([dy, dx])
+        norm = np.sqrt(dy**2 + dx**2) + 1e-6
         return speed / norm
 
     def update(self, bbox: np.ndarray, timing: PredictTiming = FIXED_RATE_TIMING) -> None:
@@ -422,6 +423,14 @@ class OCSORTTracklet(BaseTracklet):
         for key in [k for k in self.observations if k < cutoff]:
             del self.observations[key]
 
+    def mark_missed(self) -> None:
+        """End the consecutive-match streak after a frame in which no detection matched.
+
+        The tracker calls this right after association. ``predict()`` cannot detect the miss, because a duplicate
+        timestamp skips it.
+        """
+        self.number_of_successful_consecutive_updates = 0
+
     def predict(self, timing: PredictTiming = FIXED_RATE_TIMING) -> np.ndarray:
         """Predict next bounding box position.
 
@@ -443,9 +452,6 @@ class OCSORTTracklet(BaseTracklet):
             self._observed = False
 
         self.state_estimator.predict(timing.frame_step, timing.frame_rate)
-
-        if self.time_since_update > 0:
-            self.number_of_successful_consecutive_updates = 0
 
         self._advance_miss_clocks(timing)
         return self.state_estimator.state_to_bbox()
@@ -555,27 +561,29 @@ class OCSORTTracklet(BaseTracklet):
     ) -> int:
         """Resolve the tracker ID for the current tracklet state.
 
-        Assigns a new unique ID if the tracklet is mature but hasn't been
-        assigned one yet. Returns -1 for immature tracklets.
+        Assigns a unique ID when the tracklet reaches maturity or matches during
+        startup grace. A tracklet confirmed during grace keeps reporting its ID
+        while the match streak continues. After a miss, the new streak must
+        qualify for confirmation again.
 
         Args:
             minimum_consecutive_frames: Frames required for track maturity.
             frame_count: Current frame number in tracking process.
             allocate_tracker_id: Zero-argument callable returning a unique int ID;
-                called at most once per tracklet, when it first becomes mature.
+                called at most once per tracklet, when it first qualifies.
 
         Returns:
             Integer tracker ID, or -1 for immature tracks.
         """
+        within_startup_grace = frame_count <= minimum_consecutive_frames
+        # Grace carries over only from a match in the previous frame, so a miss ends it.
+        continues_grace = self._last_grace_match_frame == frame_count - 1
+        can_use_grace = self.time_since_update == 0 and (within_startup_grace or continues_grace)
         is_mature = self.number_of_successful_consecutive_updates >= minimum_consecutive_frames
-        if frame_count <= minimum_consecutive_frames:
-            if self.time_since_update == 0:
-                if self.tracker_id == -1:
-                    self.tracker_id = allocate_tracker_id()
-                return self.tracker_id
-        else:
-            if is_mature:
-                if self.tracker_id == -1:
-                    self.tracker_id = allocate_tracker_id()
-                return self.tracker_id
-        return -1
+        if not can_use_grace and (within_startup_grace or not is_mature):
+            return -1
+        if self.tracker_id == -1:
+            self.tracker_id = allocate_tracker_id()
+        if can_use_grace:
+            self._last_grace_match_frame = frame_count
+        return self.tracker_id

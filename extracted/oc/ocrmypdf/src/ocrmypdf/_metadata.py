@@ -8,6 +8,7 @@ from __future__ import annotations
 import datetime as dt
 import logging
 import warnings
+from codecs import BOM_UTF16_BE, BOM_UTF16_LE
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -154,9 +155,17 @@ def repair_docinfo_nuls(pdf):
             raise TypeError("DocumentInfo is not a dictionary")
         for k, v in pdf.docinfo.items():
             raw = pikepdf.as_bytes(v)
-            if raw is not None and b'\x00' in raw:
+            if raw is None or b'\x00' not in raw:
+                continue
+            if raw.startswith((BOM_UTF16_BE, BOM_UTF16_LE)):
+                # Most characters of UTF-16 text contain a NUL byte
+                text = str(v)
+                if '\x00' not in text:
+                    continue
+                pdf.docinfo[k] = text.replace('\x00', '')
+            else:
                 pdf.docinfo[k] = raw.replace(b'\x00', b'')
-                modified = True
+            modified = True
     except (TypeError, UnicodeDecodeError):
         # TypeError: DocumentInfo is not a dictionary, or its items are
         # unexpected types.
@@ -303,7 +312,7 @@ def _fix_metadata(meta_original: PdfMetadata, meta_pdf: PdfMetadata):
         del meta_pdf['dc:title']
 
 
-def _unset_empty_metadata(meta: PdfMetadata, options):
+def _unset_empty_metadata(meta: PdfMetadata, options, input_subject: str):
     """Unset metadata fields that were explicitly set to empty strings.
 
     If the user explicitly specified an empty string for any of the
@@ -320,11 +329,15 @@ def _unset_empty_metadata(meta: PdfMetadata, options):
             del meta['pdf:Author']  # PDF
     if options.subject == '':
         if 'dc:description' in meta:
-            del meta['dc:description']  # PDF/A
+            del meta['dc:description']  # PDF/A and PDF
+        # dc:subject holds keywords, but some files repeat the subject there
+        if meta.get('dc:subject') == {input_subject}:
+            del meta['dc:subject']
+    if options.keywords == '':
         if 'dc:subject' in meta:
-            del meta['dc:subject']  # PDF
-    if options.keywords == '' and 'pdf:Keywords' in meta:
-        del meta['pdf:Keywords']  # PDF/A and PDF
+            del meta['dc:subject']  # XMP keyword list, despite the name
+        if 'pdf:Keywords' in meta:
+            del meta['pdf:Keywords']  # PDF/A and PDF
 
 
 def _set_language(pdf: Pdf, languages: list[str]):
@@ -406,8 +419,8 @@ def metadata_fixup(
             )
             _fix_metadata(meta_original, meta_pdf)
             keys_before_unset = set(meta_original.keys())
-            _unset_empty_metadata(meta_original, options)
-            _unset_empty_metadata(meta_pdf, options)
+            _unset_empty_metadata(meta_original, options, docinfo['/Subject'])
+            _unset_empty_metadata(meta_pdf, options, docinfo['/Subject'])
             unset_keys = keys_before_unset - set(meta_original.keys())
 
         _set_language(pdf, options.languages)

@@ -11,10 +11,13 @@ from typing import Any, TYPE_CHECKING, TypeAlias
 import dns.resolver
 
 from mcstatus import JavaServer, LegacyServer
+from mcstatus._utils.general import escape_ansi
 from mcstatus.responses import JavaStatusResponse
 from mcstatus.server import BedrockServer, BedrockTransport
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from mcstatus.motd import Motd
 
 SupportedServers: TypeAlias = JavaServer | LegacyServer | BedrockServer
@@ -45,7 +48,7 @@ def _kind(serv: SupportedServers) -> str:
         return "Java"
     if isinstance(serv, LegacyServer):
         return "Java (pre-1.7)"
-    if isinstance(serv, BedrockServer):  # pyright: ignore[reportUnnecessaryIsInstance] # be explicit
+    if isinstance(serv, BedrockServer):
         return "Bedrock"
     raise ValueError(f"unsupported server for kind: {serv}")
 
@@ -58,7 +61,7 @@ def _ping_with_fallback(server: SupportedServers) -> float:
     # try faster ping packet first, falling back to status with a warning.
     try:
         return server.ping(tries=1)
-    except Exception as e:  # ruff: ignore[blind-except]
+    except Exception as e:  # ruff: ignore[catch-exception-or-base-exception]
         ping_exc = e
 
     latency = server.status().latency
@@ -87,9 +90,9 @@ def status_cmd(server: SupportedServers) -> int:
     else:
         player_sample = ""
 
-    print(f"version: {_kind(server)} {response.version.name} (protocol {response.version.protocol})")
+    print(escape_ansi(f"version: {_kind(server)} {response.version.name} (protocol {response.version.protocol})"))
     print(f"motd:{_motd(response.motd)}")
-    print(f"players: {response.players.online}/{response.players.max}{player_sample}")
+    print(escape_ansi(f"players: {response.players.online}/{response.players.max}{player_sample}"))
     print(f"ping: {response.latency:.2f} ms")
     return 0
 
@@ -100,13 +103,13 @@ def json_cmd(server: SupportedServers) -> int:
     status_res = query_res = exn = None
     try:
         status_res = server.status(tries=1)
-    except Exception as e:  # ruff: ignore[blind-except]
+    except Exception as e:  # ruff: ignore[catch-exception-or-base-exception]
         exn = exn or e
 
     try:
         if isinstance(server, JavaServer):
             query_res = server.query(tries=1)
-    except Exception as e:  # ruff: ignore[blind-except]
+    except Exception as e:  # ruff: ignore[catch-exception-or-base-exception]
         exn = exn or e
 
     # construct 'data' dict outside try/except to ensure data processing errors
@@ -136,11 +139,11 @@ def query_cmd(server: SupportedServers) -> int:
         print(QUERY_FAIL_WARNING, file=sys.stderr)
         return 1
 
-    print(f"host: {response.raw['hostip']}:{response.raw['hostport']}")
-    print(f"software: {_kind(server)} {response.software.version} {response.software.brand}")
+    print(escape_ansi(f"host: {response.raw['hostip']}:{response.raw['hostport']}"))
+    print(escape_ansi(f"software: {_kind(server)} {response.software.version} {response.software.brand}"))
     print(f"motd:{_motd(response.motd)}")
-    print(f"plugins: {response.software.plugins}")
-    print(f"players: {response.players.online}/{response.players.max} {response.players.list}")
+    print(escape_ansi(f"plugins: {response.software.plugins}"))
+    print(escape_ansi(f"players: {response.players.online}/{response.players.max} {response.players.list}"))
     return 0
 
 
@@ -195,7 +198,8 @@ def main(argv: list[str] = sys.argv[1:]) -> int:
 
     try:
         server = lookup(args.address)
-        return args.func(server)
+        func: Callable[[SupportedServers], int] = args.func
+        return func(server)
     except (socket.gaierror, dns.resolver.NoNameservers, ConnectionError, TimeoutError, ExceptionGroup) as e:
         # catch and hide traceback for expected user-facing errors
         print(f"Error: {e!r}", file=sys.stderr)

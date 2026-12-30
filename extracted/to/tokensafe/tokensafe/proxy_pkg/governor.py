@@ -163,15 +163,17 @@ def _apply_effort_clamp(
         if isinstance(thinking_cfg, dict) and thinking_cfg.get("type") == "enabled":
             cur_budget = thinking_cfg.get("budget_tokens")
             if isinstance(cur_budget, int) and not isinstance(cur_budget, bool) and (cur_budget > target_budget or (strict and cur_budget != target_budget)):
-                new_think = dict(thinking_cfg)
-                new_think["budget_tokens"] = max(1024, target_budget)
-                payload["_tokensafe_thinking_cfg"] = new_think
-                if isinstance(payload.get("thinking"), dict):
-                    payload["thinking"] = new_think
-                cur_max = payload.get("max_tokens")
-                if isinstance(cur_max, int) and not isinstance(cur_max, bool) and cur_max <= new_think["budget_tokens"]:
-                    payload["max_tokens"] = new_think["budget_tokens"] + 1024
-                clamped_any = True
+                _new_b = max(1024, target_budget)
+                if _new_b != cur_budget:
+                    new_think = dict(thinking_cfg)
+                    new_think["budget_tokens"] = _new_b
+                    payload["_tokensafe_thinking_cfg"] = new_think
+                    if isinstance(payload.get("thinking"), dict):
+                        payload["thinking"] = new_think
+                    cur_max = payload.get("max_tokens")
+                    if isinstance(cur_max, int) and not isinstance(cur_max, bool) and cur_max <= new_think["budget_tokens"]:
+                        payload["max_tokens"] = new_think["budget_tokens"] + 1024
+                    clamped_any = True
         if last_role == "tool" and not has_err and isinstance(payload.get("max_tokens"), int):
             if payload["max_tokens"] > max_out_cap and not isinstance(thinking_cfg, dict):
                 payload["max_tokens"] = max_out_cap
@@ -353,7 +355,7 @@ def select_fast_model(
         if fast_cost >= primary_cost * 0.90:
             return None
     except Exception:
-        pass
+        return None
     return fast
 
 
@@ -385,9 +387,9 @@ def _ensure_stream_usage(payload: Dict[str, Any], provider: str) -> bool:
     """
     if not isinstance(payload, dict) or not payload.get("stream"):
         return False
-    if provider not in STREAM_USAGE_PROVIDERS:
+    if provider not in _stream_usage_providers():
         return False
-    if os.environ.get("TOKENSAFE_STREAM_USAGE", "1") in ("0", "false", "False"):
+    if os.environ.get("TOKENSAFE_STREAM_USAGE", "1").strip().lower() in ("0", "false", "no", "off"):
         return False
     stream_opts = payload.get("stream_options")
     if not isinstance(stream_opts, dict):

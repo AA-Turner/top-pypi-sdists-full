@@ -395,12 +395,15 @@ class LossFunctionConfig(_FacadeCoordinator):
             self._f.print_error("_smoke_validate_custom_loss", error_msg)
             return
 
-    def _keep_custom_loss(self) -> bool:
-        """Whether the plan has a custom loss, which then stays."""
-        if self._f.loss_function.get(TYPE) != CUSTOM:
+    def _keep_custom_loss(self, given: dict[str, Any]) -> bool:
+        """Whether the plan has a custom loss that ``given`` leaves in place: only
+        the task's own default does, so a loss a person changed is never ignored."""
+        default, _ = _resolve_loss_policy(self._f.framework, self._f.category)
+        asked = (given.get(TYPE), str(given.get(VALUE)).lower())
+        if self._f.loss_function.get(TYPE) != CUSTOM or asked != (STANDARD, default):
             return False
         say(
-            "The training keeps your loss.py. To use another loss, take "
+            f"The training keeps your custom loss. To use {default}, take "
             "keep_custom=True out of loss_function().",
             level=logging.INFO,
         )
@@ -420,7 +423,7 @@ class LossFunctionConfig(_FacadeCoordinator):
             )
             return
         loss_function = cast("dict[str, Any]", loss_function)
-        if keep_custom and self._keep_custom_loss():
+        if keep_custom and self._keep_custom_loss(loss_function):
             return
         try:
             # Allowlist comes from the single source of truth (#129) — the same

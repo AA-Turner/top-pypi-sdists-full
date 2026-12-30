@@ -122,10 +122,44 @@ class _dll_value:
         self.f.value = value
 
 
+class _dll_logical(_dll_value):
+    # Fortran logicals are 4 bytes (setting one byte with c_bool does not make the -1 used for .true. by Intel false)
+    __slots__ = []
+
+    def __get__(self, instance, owner):
+        return self.f.value != 0
+
+    def __set__(self, instance, value):
+        self.f.value = int(bool(value))
+
+
 def import_property(tp, module, func):
     name = _NAME_MANGLERS[compiler](module.lower(), func.lower(), kind="data")
-    f = tp.in_dll(camblib, name)
-    return _dll_value(f)
+    if tp is c_bool:
+        return _dll_logical(c_int.in_dll(camblib, name))
+    return _dll_value(tp.in_dll(camblib, name))
+
+
+def _check_cpu():
+    # The PyPI wheels for Linux and Windows on x86-64 use AVX2 and FMA. Without this check, running on a CPU (or virtual
+    # machine) that does not have them ends Python with an illegal instruction error.
+    try:
+        if not import_property(c_bool, "config", "requires_avx2").f.value:
+            return
+    except ValueError:
+        return  # library built from an older version, see check_fortran_version
+    try:
+        from numpy._core._multiarray_umath import __cpu_features__ as features
+    except ImportError:
+        from numpy.core._multiarray_umath import __cpu_features__ as features
+    if not (features.get("AVX2", True) and features.get("FMA3", True)):
+        raise ImportError(
+            "This CAMB binary needs a CPU with AVX2 and FMA. To use CAMB on this machine compile it from source, using "
+            '"pip install --force-reinstall --no-deps --no-binary camb camb" (needs gfortran), or install from conda-forge.'
+        )
+
+
+_check_cpu()
 
 
 def lib_import(module_name, class_name, func_name, restype=None):
@@ -203,25 +237,40 @@ class FortranAllocatable(Structure):
     pass
 
 
-_reuse_pointer = ctypes.c_void_p()
-_reuse_typed_id = f_pointer()
-
-
 # member corresponding to class(...), allocatable :: member in fortran
 class _AllocatableObject(FortranAllocatable):
     _fields_ = (("allocatable", f_pointer),)
 
     def get_allocatable(self):
-        _get_allocatable(byref(self), byref(_reuse_typed_id), byref(_reuse_pointer))
-        if _reuse_pointer:
-            return ctypes.cast(_reuse_pointer, POINTER(F2003Class._class_pointers[tuple(_reuse_typed_id)])).contents
+        # local ctypes scratch variables: the Fortran call releases the GIL, so shared ones are not thread safe
+        pointer = ctypes.c_void_p()
+        typed_id = f_pointer()
+        _get_allocatable(byref(self), byref(typed_id), byref(pointer))
+        if pointer:
+            obj = ctypes.cast(pointer, POINTER(F2003Class._class_pointers[tuple(typed_id)])).contents
+            # obj is a view of memory owned by the parent object: keep the parent alive while the view is in use
+            obj._parent_ref = self
+            return obj
         else:
             return None
 
     def set_allocatable(self, instance, name):
         if instance and not isinstance(instance, self._baseclass):
             raise TypeError(f"{name} expects an object that is an instance of {self._baseclass.__name__}")
-        _set_allocatable(byref(self), byref(instance.fortran_self) if instance else None)
+        if instance:
+            instance = _owned_instance(instance)  # must stay referenced until the call returns
+            _set_allocatable(byref(self), byref(instance.fortran_self))
+        else:
+            _set_allocatable(byref(self), None)
+
+
+def _owned_instance(instance):
+    # Fortran frees the old value of an allocatable before copying in the new one. If instance is a view of memory
+    # owned by another object (e.g. pars.InitPower, or an element of pars.SourceWindows), it may be (part of) the
+    # value being replaced, so assign from an independent copy instead.
+    if getattr(instance, "_key", None) is None:
+        return instance.copy()
+    return instance
 
 
 _class_cache: dict[type, type] = {}
@@ -246,9 +295,12 @@ class _AllocatableArray(FortranAllocatable):  # member corresponding to allocata
     _fields_ = (("allocatable", ctypes.c_void_p * (_f_allocatable_array_size // ctypes.sizeof(ctypes.c_void_p))),)
 
     def get_allocatable(self):
-        size = self._get_allocatable_1D_array(byref(self), byref(_reuse_pointer))
+        pointer = ctypes.c_void_p()
+        size = self._get_allocatable_1D_array(byref(self), byref(pointer))
         if size:
-            return ctypes.cast(_reuse_pointer, POINTER(self._ctype * size)).contents
+            arr = ctypes.cast(pointer, POINTER(self._ctype * size)).contents
+            arr._parent_ref = self  # keep the owning object alive while the view is in use
+            return arr
         else:
             return np.empty(0, dtype=self._dtype)
 
@@ -305,9 +357,12 @@ class _AllocatableObjectArray(FortranAllocatable):
     )
 
     def get_allocatable(self):
-        size = self._get_allocatable_object_1D_array(byref(self), byref(_reuse_pointer))
+        pointer = ctypes.c_void_p()
+        size = self._get_allocatable_object_1D_array(byref(self), byref(pointer))
         if size:
-            return ctypes.cast(_reuse_pointer, POINTER(_make_array_class(self._baseclass, size))).contents
+            arr = ctypes.cast(pointer, POINTER(_make_array_class(self._baseclass, size))).contents
+            arr._parent_ref = self  # keep the owning object alive while the view is in use
+            return arr
         else:
             return []
 
@@ -315,10 +370,12 @@ class _AllocatableObjectArray(FortranAllocatable):
         if array is None:
             array = []
         pointers = (f_pointer * len(array))()
+        instances = []  # keep any copies alive until the Fortran assignment is done
         for i, instance in enumerate(array):
             if not isinstance(instance, self._baseclass):
                 raise TypeError(f"{name} expects an object that is an instance of {self._baseclass.__name__}")
-            pointers[i] = instance.fortran_self
+            instances.append(_owned_instance(instance))
+            pointers[i] = instances[-1].fortran_self
 
         self._set_allocatable_object_1D_array(byref(self), byref(pointers), byref(c_int(len(array))))
 
@@ -365,7 +422,7 @@ def fortran_array(c_pointer, shape, dtype: type = np.float64, order="F", own_dat
     arr_size = np.prod(shape[:]) * np.dtype(dtype).itemsize
     buf_from_mem = ctypes.pythonapi.PyMemoryView_FromMemory
     buf_from_mem.restype = ctypes.py_object
-    buf_from_mem.argtypes = (ctypes.c_void_p, ctypes.c_int, ctypes.c_int)
+    buf_from_mem.argtypes = (ctypes.c_void_p, ctypes.c_ssize_t, ctypes.c_int)
     buffer = buf_from_mem(c_pointer, arr_size, 0x100)
     arr: np.ndarray = np.ndarray(tuple(shape[:]), dtype, buffer, order=order)
     if own_data and not arr.flags.owndata:
@@ -375,11 +432,11 @@ def fortran_array(c_pointer, shape, dtype: type = np.float64, order="F", own_dat
 
 
 class CAMBError(Exception):
-    pass
+    """Error in a calculation, or parameters that a model does not support."""
 
 
 class CAMBValueError(ValueError):
-    pass
+    """Invalid value of an argument or parameter."""
 
 
 class CAMBUnknownArgumentError(ValueError):
@@ -716,7 +773,10 @@ class CAMB_Structure(Structure, metaclass=CAMBStructureMeta):
 
     def __getstate__(self) -> dict:
         state = {}
+        exclude = getattr(self, "_pickle_exclude", ())
         for field_name, _ in self.get_all_fields():
+            if field_name in exclude:
+                continue
             obj = getattr(self, field_name)
             if isinstance(obj, (ctypes.Array, np.ndarray, _ArrayOfAllocatable)):
                 state[field_name] = list(obj[: len(obj)])
@@ -749,8 +809,9 @@ class F2003Class(CAMB_Structure):
     # of class _methods_ from Fortran.
     #
     # Note that assigning to allocatable fields makes a deep copy of the object so the object always owns all memory
-    # belonging to its fields. Accessing an allocatable field makes a new class pointer object on the fly. It can
-    # become undefined if the allocatable field is reassigned.
+    # belonging to its fields. Accessing an allocatable field makes a new class pointer object on the fly, which
+    # is a view of the owner's memory: it keeps the owner alive, but becomes undefined if the allocatable field is
+    # reassigned.
 
     # Classes are referenced by their Fortran null pointer object. _class_pointers is a dictionary relating these
     # f_pointer objects to Python classes. Elements are added for each class by the @fortran_class decorator.
@@ -891,8 +952,9 @@ def fortran_class(cls, optional=False):
                 f"Class {cls.__name__} cannot find fortran {cls._fortran_class_name_}_SelfPointer method in module {class_module}."
             )
 
-    _get_id(byref(cls._fortran_selfpointer_function), byref(_reuse_typed_id))
-    F2003Class._class_pointers[tuple(_reuse_typed_id)] = cls
+    typed_id = f_pointer()
+    _get_id(byref(cls._fortran_selfpointer_function), byref(typed_id))
+    F2003Class._class_pointers[tuple(typed_id)] = cls
     F2003Class._class_names[cls.__name__] = cls
     return cls
 

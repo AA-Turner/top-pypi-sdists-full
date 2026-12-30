@@ -149,7 +149,8 @@ def adoption_account(
     writes need; else (None, why, the context). The one check behind `probe outbox adopt` and
     `rescue_stranded`."""
     from ....settings.hosted import is_same_service
-    from ....settings.settings import DEFAULT_BASE_URL, Settings, load_context
+    from ....settings.key_home import get_saved_pair
+    from ....settings.settings import Settings, load_context
 
     account = None
     contexts: dict = {}
@@ -172,13 +173,13 @@ def adoption_account(
             stored = load_context(name)
         except Exception:  # noqa: BLE001 -- an unreadable config stores nothing
             stored = {}
-        if not stored.get("token"):
+        base, token, _ = get_saved_pair(stored)
+        if not token:
             return None, NotAdoptable.NO_LOGIN, name
-        base = (stored.get("base_url") or DEFAULT_BASE_URL).rstrip("/")
         if any(pinned and not is_same_service(pinned, base) for pinned in contexts[name]):
             return None, NotAdoptable.OTHER_SERVER, name
         try:
-            now_as = _identity_of(Settings(base_url=base, token=stored["token"]))
+            now_as = _identity_of(Settings(base_url=base, token=token))
         except Exception:  # noqa: BLE001 -- cannot confirm: never guess
             return None, NotAdoptable.UNCONFIRMED, name
         if now_as != account:

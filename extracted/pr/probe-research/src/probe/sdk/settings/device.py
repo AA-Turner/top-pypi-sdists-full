@@ -28,6 +28,7 @@ from pathlib import Path
 
 import httpx
 
+from ...foundation.machine_slot import can_send_key
 from ...foundation.tls.tls import ssl_context
 
 _START_PATH = "/auth/device/code"
@@ -299,6 +300,9 @@ def device_authorize(
         if expected_team:
             body["expected_team"] = expected_team
         from .machine_key import LimitedKey
+
+        if not can_send_key(bearer, base_url):
+            bearer = None  # another server's key binds nothing here, and must not reach it
 
         def post_start():
             if bearer:

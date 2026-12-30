@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 # Python internals
-from typing import Any, Awaitable, cast, overload
+from collections.abc import Awaitable
+from typing import Any, cast, overload
 
 # Current package
 from dlthub_sdk._glue.base import Namespace

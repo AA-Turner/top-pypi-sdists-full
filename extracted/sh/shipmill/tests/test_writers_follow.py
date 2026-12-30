@@ -15,8 +15,8 @@ import pytest
 
 from shipmill import commands, ops
 from shipmill.commands import frame
-from shipmill.commands.decide_classify import Reads
 from shipmill.commands.gh import Place
+from shipmill.commands.zone_classify import Reads
 from shipmill.domain.items.item import ItemFacts
 from shipmill.domain.items.kind import Kind
 from shipmill.domain.reference import ItemRef
@@ -42,6 +42,10 @@ NOT_ON_ITEMS = {
     "here, and what a sweep files follows by `test_s173_command.py`'s test for S-158-23",
     "marker_render": "prints a pair, and writes nothing",
     "readings_show": "reads",
+    **dict.fromkeys(
+        ("product_add", "review_add__rule", "adr_add", "script_ids_reserve", "spec_new"),
+        "creates a number's ref, which is no row's fact (spec 177)",
+    ),
     "state_setup": "creates labels and turns on a setting of the repository, which no item's row shows",
 }
 """The commands that hold a part a write needs, and write on no item or are held by another test"""

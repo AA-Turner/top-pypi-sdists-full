@@ -9,6 +9,7 @@ import time
 from typing import Any
 from ..settings import settings as config_module
 from ..settings.hosted import is_same_service
+from ..settings.key_home import get_saved_server
 from ...foundation.safe_warn import safe_warn as _diagnostics
 from ..session_marker import SIGN_IN_HINT
 from ..delivery.outbox.drain.credentials import (
@@ -125,7 +126,7 @@ class CredentialsMixin:
                 stored = config_module.load_context(context_name)
             except Exception:  # noqa: BLE001
                 return False
-            base = (stored.get(config_module.BASE_URL_KEY) or config_module.DEFAULT_BASE_URL).rstrip("/")
+            base = get_saved_server(stored)
             return is_same_service(base, here)
         # Another process of the job, after the re-login: this machine
         # recorded the token as its stored login for this server
@@ -148,7 +149,7 @@ class CredentialsMixin:
         if not (token or ingest):
             return False
         if same_server:
-            base = (stored.get(config_module.BASE_URL_KEY) or config_module.DEFAULT_BASE_URL).rstrip("/")
+            base = get_saved_server(stored)
             if not is_same_service(base, self.settings.base_url):
                 return False
         return (not token or token == stored.get("token")) and (
@@ -375,7 +376,7 @@ class CredentialsMixin:
                 stored = config_module.load_context(name)
             except Exception as exc:  # noqa: BLE001 -- an unreadable config is "nothing new"
                 return None, f"the stored login could not be read ({_failure_kind(exc)})"
-            base = (stored.get(config_module.BASE_URL_KEY) or config_module.DEFAULT_BASE_URL).rstrip("/")
+            base = get_saved_server(stored)
             if not is_same_service(base, self.settings.base_url):
                 return None, f"the stored login is for {base}, not {self.settings.base_url}"
             token = stored.get("token") or None
@@ -437,12 +438,15 @@ class CredentialsMixin:
         them (an empty list included). Raises what the request raised."""
         import copy
 
+        from ..settings.read_only_seat import record_role
+
         probe_transport = copy.copy(self.transport)
         probe_transport.settings = copy.copy(self.settings)
         probe_transport.settings.token = token
         probe_transport.max_retries = 0
         response = probe_transport.request("GET", "/v1/me", idempotent=True, timeout=5.0)
         who = response.json() if response.content else {}
+        record_role(token, self.settings.base_url, who)
         if seen is not None and isinstance(who.get("scopes"), list):
             seen["scopes"] = [str(s) for s in who["scopes"]]
         if who.get("customer_id") and who.get("user_id"):

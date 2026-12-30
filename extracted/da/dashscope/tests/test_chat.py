@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import json
+import weakref
 
 import httpx
 import pytest
@@ -1678,3 +1679,91 @@ def test_async_stream_cumulative_matches_sync(merge, server_cumulative):
     )
     assert async_stream.cumulative == sync.cumulative
     assert async_stream.cumulative == (merge or server_cumulative)
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+@pytest.mark.asyncio
+async def test_openai_intent_detection_preserves_tagged_text(asynchronous):
+    text = '<tool_call>{"name":"classify","arguments":{"kind":"technical"}}</tool_call>'
+    messages = [
+        {
+            "role": "system",
+            "content": "Classify as billing or technical. Response in INTENT_MODE.",
+        },
+        {"role": "user", "content": "My upload failed."},
+    ]
+
+    def handler(request):
+        assert request.url.path == OPENAI_PATH
+        body = json.loads(request.content)
+        assert body["model"] == "tongyi-intent-detect-v3"
+        assert body["messages"] == messages
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {"message": {"role": "assistant", "content": text}},
+                ],
+            },
+        )
+
+    if asynchronous:
+        async with _make_async_client(handler, protocol="openai") as client:
+            result = await client.chat.completions.create(
+                model="tongyi-intent-detect-v3",
+                messages=messages,
+            )
+    else:
+        with _make_client(handler, protocol="openai") as client:
+            result = client.chat.completions.create(
+                model="tongyi-intent-detect-v3",
+                messages=messages,
+            )
+    assert result.choices[0].message.content == text
+    assert not result.choices[0].message.tool_calls
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("asynchronous", [False, True])
+async def test_final_message_releases_superseded_snapshots(asynchronous):
+    from dashscope.resources.chat.completions import (
+        AsyncChatStream,
+        ChatStream,
+    )
+    from dashscope.transport.sse import AsyncStream, Stream
+    from dashscope.types.completions import ChatCompletionChunk
+
+    first = None
+
+    def parse(body):
+        nonlocal first
+        chunk = ChatCompletionChunk.model_validate(body)
+        if first is None:
+            first = weakref.ref(chunk.choices[0])
+        if chunk.usage:
+            # The first choice has been replaced several times already.
+            assert first() is None
+        return chunk
+
+    events = [
+        {"choices": [{"index": 0, "delta": {"content": "x" * size}}]}
+        for size in range(1, 9)
+    ]
+    events.append({"choices": [], "usage": {"total_tokens": 9}})
+    response = httpx.Response(
+        200,
+        text=_sse(events),
+        headers={"content-type": "text/event-stream"},
+    )
+    if asynchronous:
+        final = await AsyncChatStream(
+            AsyncStream(response, parse),
+            server_cumulative=True,
+        ).get_final_message()
+    else:
+        final = ChatStream(
+            Stream(response, parse),
+            server_cumulative=True,
+        ).get_final_message()
+    assert final.output_text == "xxxxxxxx"
+    assert final.usage.total_tokens == 9

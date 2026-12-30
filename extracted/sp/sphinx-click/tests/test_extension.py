@@ -57,7 +57,7 @@ def command_module(request, monkeypatch):
 
 @pytest.fixture
 def build(make_app, rootdir, command_module):
-    def build(command='cli', options=''):
+    def build(command='cli', options='', **confoverrides):
         srcdir = rootdir / 'maxdepth'
         (srcdir / 'index.rst').write_text(
             'Depth example\n=============\n\n'
@@ -65,7 +65,7 @@ def build(make_app, rootdir, command_module):
             '   :prog: tool\n' + options,
             encoding='utf-8',
         )
-        app = make_app('xml', srcdir=srcdir)
+        app = make_app('xml', srcdir=srcdir, confoverrides=confoverrides)
         app.build()
         content = pickle.loads((app.doctreedir / 'index.doctree').read_bytes())
         return app, content
@@ -141,6 +141,37 @@ def test_basics(make_app, rootdir):
     assert isinstance(section[7], sphinx_nodes.index)
     assert isinstance(section[8], sphinx_nodes.desc)
     assert section[8].astext() == 'world\n\nGreet the world.'
+
+
+def test_myst_click(make_app, rootdir, command_module):
+    # A literal fence in the command help must not end the generated content.
+    command_module.admin.help = 'Example::\n\n  ```\n\nMore text.'
+    srcdir = rootdir / 'maxdepth'
+    (srcdir / 'index.md').write_text(
+        '# Commands\n\n'
+        '```{click} maxdepth_commands:admin\n'
+        ':prog: tool\n'
+        ':nested: full\n'
+        ':commands: create\n'
+        '```\n\n'
+        'See {option}`tool create --name`.\n',
+        encoding='utf-8',
+    )
+    app = make_app(
+        'xml',
+        srcdir=srcdir,
+        confoverrides={'extensions': ['sphinx_click', 'myst_parser']},
+    )
+    app.build()
+    assert not app._warning.getvalue()
+    content = pickle.loads((app.doctreedir / 'index.doctree').read_bytes())
+    assert [node.astext() for node in content.findall(nodes.rubric)] == [
+        'Usage',
+        'Usage',
+        'Options',
+    ]
+    assert '```' in [node.astext() for node in content.findall(nodes.literal_block)]
+    assert '--name <name>' in content.astext()
 
 
 def test_commands(make_app, rootdir):
@@ -552,3 +583,37 @@ def test_nested_complete_leaf(build, command_module):
     assert _command_summaries(content) == []
     assert len(list(content.findall(nodes.literal_block))) == 1
     assert 'Create documentation.' in content.astext()
+
+
+@pytest.mark.parametrize('show', [None, True, False])
+def test_show_argument_labels(build, command_module, show):
+    """Leave out the argument labels, but keep the arguments and their help."""
+    backend = ext._get_click_module(command_module.cli)
+    source = backend.Argument(['source'])
+    source.help = 'File to read.'
+    command_module.copy = backend.Command(
+        'copy',
+        params=[
+            source,
+            backend.Argument(['target']),
+            backend.Argument(['extra'], required=False, nargs=-1),
+        ],
+    )
+    confoverrides = {}
+    if show is not None:
+        confoverrides['sphinx_click_show_argument_labels'] = show
+    app, content = build('copy', **confoverrides)
+    assert not app._warning.getvalue()
+
+    descriptions = {
+        node[0].astext(): node[1].astext()
+        for node in content.findall(sphinx_nodes.desc)
+    }
+    if show is False:
+        assert descriptions == {'SOURCE': 'File to read.', 'TARGET': '', 'EXTRA': ''}
+    else:
+        assert descriptions == {
+            'SOURCE': 'Required argument\n\nFile to read.',
+            'TARGET': 'Required argument',
+            'EXTRA': 'Optional argument(s)',
+        }

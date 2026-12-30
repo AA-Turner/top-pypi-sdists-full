@@ -37,6 +37,7 @@
 //! repeated walks re-fetch), and cached listings are bounded by entry count,
 //! not bytes.
 
+use crate::shared_sort::SharedSort as _;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{Error as IoError, ErrorKind};
 use std::path::{Path, PathBuf};
@@ -548,7 +549,7 @@ impl<P: LazyProvider> LazyFs<P> {
             )));
         }
         // One timestamp per listing so mtimes stay stable across stats.
-        let listed_at = SystemTime::now();
+        let listed_at = SystemTime::now(); // host-state-ok: made by the host
         let mut seen = HashSet::new();
         let mut entries = Vec::with_capacity(listed.len());
         for e in listed {
@@ -590,7 +591,7 @@ impl<P: LazyProvider> LazyFs<P> {
                 },
             });
         }
-        entries.sort_by(|a, b| a.name.cmp(&b.name));
+        entries.shared_sort_by(|a, b| a.name.cmp(&b.name));
         Ok(entries)
     }
 

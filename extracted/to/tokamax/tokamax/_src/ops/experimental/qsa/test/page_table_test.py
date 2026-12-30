@@ -186,6 +186,95 @@ class ConfigTest(parameterized.TestCase):
     with self.assertRaisesRegex(NotImplementedError, "HEAD_ALONG_SUBLANE"):
       _config(kv_layout=rpa_configs.KVLayout.SEQ_ALONG_LANE)
 
+  def test_grouped_prefill_defaults_and_properties(self):
+    cfg = _config()
+    self.assertEqual(cfg.prefill_group_size, 16)
+    self.assertEqual(
+        cfg.effective_prefill_block_sizes,
+        rpa_configs.BlockSizes(bq_sz=16, bq_c_sz=8, bkv_sz=512, batch_size=2),
+    )
+    self.assertEqual(cfg.effective_max_union_blocks, 8320)
+    self.assertEqual(cfg.effective_prefill_chunk_groups, 62)
+
+    cr1 = _config(compress_ratio=1)
+    self.assertEqual(cr1.effective_prefill_block_sizes.bkv_sz, 128)
+    self.assertEqual(cr1.effective_prefill_chunk_groups, 62)
+
+    verify = _config(prefill_group_size=4)
+    self.assertEqual(verify.effective_prefill_block_sizes.bq_sz, 4)
+    self.assertEqual(verify.effective_prefill_block_sizes.bq_c_sz, 4)
+    self.assertEqual(verify.effective_max_union_blocks, 2176)
+
+    ungrouped = _config(prefill_group_size=1)
+    self.assertEqual(
+        ungrouped.effective_prefill_block_sizes,
+        rpa_configs.BlockSizes(bq_sz=16, bq_c_sz=16, bkv_sz=128, batch_size=1),
+    )
+
+  @parameterized.named_parameters(
+      ("group_size_zero", dict(prefill_group_size=0), "prefill_group_size > 0"),
+      ("group_size_gt_32", dict(prefill_group_size=33), "group_size <= 32"),
+      (
+          "max_union_below_span",
+          dict(prefill_group_size=16, compress_ratio=4, max_union_blocks=4),
+          "max_union_blocks",
+      ),
+      (
+          "prefill_chunk_groups_zero",
+          dict(prefill_chunk_groups=0),
+          "prefill_chunk_groups > 0",
+      ),
+      (
+          "ungrouped_max_union_blocks_zero",
+          dict(prefill_group_size=1, max_union_blocks=0),
+          "max_union_blocks > 0",
+      ),
+      (
+          "ungrouped_prefill_chunk_groups_zero",
+          dict(prefill_group_size=1, prefill_chunk_groups=0),
+          "prefill_chunk_groups > 0",
+      ),
+      (
+          "prefill_chunk_groups_overflow",
+          dict(prefill_chunk_groups=63),
+          "prefill schedule steps",
+      ),
+      (
+          "prefill_bkv_exceeds_bitmask_lanes",
+          dict(
+              compress_ratio=1,
+              prefill_block_sizes=_blocks(bkv_sz=256, bq_sz=16, bq_c_sz=8),
+          ),
+          "page_bitmask",
+      ),
+      (
+          "single_group_exceeds_schedule",
+          dict(
+              prefill_group_size=16,
+              topk_blocks=512,
+              compress_ratio=4,
+              prefill_chunk_groups=1,
+              prefill_block_sizes=_blocks(
+                  bkv_sz=8, batch_size=2, bq_sz=16, bq_c_sz=8
+              ),
+          ),
+          r"single grouped prefill row needs 2080 schedule steps",
+      ),
+  )
+  def test_rejects_invalid_grouped_config(self, kwargs, regex):
+    with self.assertRaisesRegex(ValueError, regex):
+      _config(**kwargs)
+
+  def test_rejects_group_union_vreg_overflow(self):
+    with self.assertRaisesRegex(NotImplementedError, "group_union_pallas_tc"):
+      _config(prefill_group_size=16, topk_blocks=2048, chunk_size=128)
+    self.assertEqual(
+        _config(
+            prefill_group_size=1, topk_blocks=2048, chunk_size=128
+        ).prefill_group_size,
+        1,
+    )
+
   @parameterized.named_parameters(
       ("bf16", (1, 2, 256), jnp.bfloat16, 1),
       ("fp8", (1, 4, 128), _FP8, 2),
@@ -671,35 +760,11 @@ class VirtualPageTableTest(parameterized.TestCase):
       tail = length % 4
       if tail:
         self.assertEqual(
-            pages[row, 512], _virtual_page(tables[row], length // 4, 4)
+            pages[row, 512], _virtual_page(tables[row], length // 4, 4)  # pyrefly: ignore[bad-argument-type]  # NumPy 2.6.0
         )
         np.testing.assert_array_equal(pages[row, 513:], 0)
       else:
         np.testing.assert_array_equal(pages[row, 512:], 0)
-
-  def test_sparse_rows_exclude_suffix_padding(self):
-    # Row 0 selected only blocks 9 and 8 (suffix `-1` padding): it attends
-    # them and its tail block 10, never block 0. Row 1 is a full selection.
-    config = _config(topk_blocks=4)
-    lengths = np.array([42, 41], np.int32)  # complete = 10, tails 2 and 1.
-    blocks = np.array([[9, 8, -1, -1], [3, 1, 7, 5]], np.int32)
-    tables = _random_tables(2, pages_per_seq=4, seed=6)
-    pages, kv_lens = virtual_pages.build_virtual_page_table(
-        jnp.asarray(blocks),
-        jnp.asarray(lengths),
-        jnp.asarray(tables),
-        config=config,
-        page_size=_PAGE_SIZE,
-    )
-    np.testing.assert_array_equal(kv_lens, [2 * 4 + 2, 4 * 4 + 1])
-    pages = np.asarray(pages)
-    vp = lambda row, b: _virtual_page(tables[row], b, 4)
-    np.testing.assert_array_equal(pages[0, :3], [vp(0, 9), vp(0, 8), vp(0, 10)])
-    np.testing.assert_array_equal(pages[0, 3:], 0)
-    np.testing.assert_array_equal(
-        pages[1, :5], [vp(1, b) for b in (3, 1, 7, 5, 10)]
-    )
-    np.testing.assert_array_equal(pages[1, 5:], 0)
 
   def test_padding_rows_are_empty(self):
     config = _config(topk_blocks=8)
@@ -849,7 +914,7 @@ class VirtualPageTableTest(parameterized.TestCase):
         compress_ratio=4,
     )
     expected = [
-        [_virtual_page(tables[r], b, 4) for b in blocks[r]] for r in range(3)
+        [_virtual_page(tables[r], b, 4) for b in blocks[r]] for r in range(3)  # pyrefly: ignore[bad-argument-type]  # NumPy 2.6.0
     ]
     np.testing.assert_array_equal(got, expected)
 
@@ -868,7 +933,7 @@ class VirtualPageTableTest(parameterized.TestCase):
     tables = rng.integers(0, 2**31 - 1, size=(num_rows, 64)).astype(np.int32)
     logical = rng.integers(0, 64, size=(num_rows, 8)).astype(np.int32)
     # pylint: disable-next=protected-access  # Unit under test.
-    got = virtual_pages._lookup_pages(
+    got = virtual_pages._xla_lookup_pages(
         jnp.asarray(tables), jnp.asarray(logical), max_elements=max_elements
     )
     np.testing.assert_array_equal(
@@ -932,9 +997,9 @@ class VirtualPageTableTest(parameterized.TestCase):
     config = _config(topk_blocks=8)
     tables = _random_tables(2, pages_per_seq=4, seed=7)
     # Row 0 has a negative causal length (treated as padding). Row 1 is
-    # sparse (10 complete blocks > 8) with 7 non-negative selections, so it
-    # attends a 7-block prefix; the stray `-1` inside that prefix reads
-    # block 0's page instead of out-of-bounds memory.
+    # sparse (10 complete blocks > 8), so all `topk_blocks` entries are
+    # attended (clamping the `-1` entry to block 0) with the tail block at
+    # column 8 (`kv_len = 8 * 4 + 2`).
     blocks = np.array([[0] * 8, [5, -1, 2, 9, 0, 7, 1, 3]], np.int32)
     pages, kv_lens = virtual_pages.build_virtual_page_table(
         jnp.asarray(blocks),
@@ -943,13 +1008,310 @@ class VirtualPageTableTest(parameterized.TestCase):
         config=config,
         page_size=_PAGE_SIZE,
     )
-    np.testing.assert_array_equal(kv_lens, [0, 7 * 4 + 2])
+    np.testing.assert_array_equal(kv_lens, [0, 8 * 4 + 2])
     pages = np.asarray(pages)
     np.testing.assert_array_equal(pages[0], 0)
-    expected = [_virtual_page(tables[1], max(b, 0), 4) for b in blocks[1, :7]]
+    expected = [_virtual_page(tables[1], max(b, 0), 4) for b in blocks[1]]  # pyrefly: ignore[bad-argument-type]  # NumPy 2.6.0
     expected.append(_virtual_page(tables[1], 10, 4))
-    np.testing.assert_array_equal(pages[1, :8], expected)
-    np.testing.assert_array_equal(pages[1, 8:], 0)
+    np.testing.assert_array_equal(pages[1, :9], expected)
+    np.testing.assert_array_equal(pages[1, 9:], 0)
+
+  def test_kv_lens_depends_only_on_query_lengths(self):
+    config = _config(topk_blocks=4)
+    lengths = jnp.array([-3, 0, 5, 16, 17, 42], jnp.int32)
+    tables = jnp.asarray(_random_tables(len(lengths), pages_per_seq=4, seed=8))
+    sample_blocks = jnp.zeros((len(lengths), 4), jnp.int32)
+
+    closed = jax.make_jaxpr(
+        lambda blocks, query_lengths, req_tables: (
+            virtual_pages.build_virtual_page_table(
+                blocks,
+                query_lengths,
+                req_tables,
+                config=config,
+                page_size=_PAGE_SIZE,
+            )[1]
+        )
+    )(sample_blocks, lengths, tables)
+    blocks_var, lengths_var, tables_var = closed.jaxpr.invars
+    needed = {id(v) for v in closed.jaxpr.outvars}
+    for eqn in reversed(closed.jaxpr.eqns):
+      if any(id(v) in needed for v in eqn.outvars):
+        needed.update(id(v) for v in eqn.invars)
+    self.assertIn(id(lengths_var), needed)
+    self.assertNotIn(id(blocks_var), needed)
+    self.assertNotIn(id(tables_var), needed)
+
+    expected_kv_lens = [0, 0, 5, 16, 4 * 4 + 1, 4 * 4 + 2]
+    for blocks in (
+        -jnp.ones_like(sample_blocks),
+        jnp.broadcast_to(jnp.array([9, 8, -1, -1], jnp.int32), (6, 4)),
+        jnp.broadcast_to(jnp.array([3, 1, 7, 5], jnp.int32), (6, 4)),
+    ):
+      _, kv_lens = virtual_pages.build_virtual_page_table(
+          blocks, lengths, tables, config=config, page_size=_PAGE_SIZE
+      )
+      np.testing.assert_array_equal(kv_lens, expected_kv_lens)
+
+  @parameterized.named_parameters(
+      # max_elements=65536, pages_per_seq=64 -> col_chunk=512 (2 full + 128).
+      (
+          "small_rows_multi_col_remainder",
+          2,
+          1152,
+          [((2, 64), (2, 512)), ((2, 64), (2, 128))],
+      ),
+      # num_rows=13 > min_rows (8) -> col_chunk=128 (2 full + 64) &
+      # nested row chunking (8 + 5 rows).
+      (
+          "col_and_row_chunked_remainder",
+          13,
+          320,
+          [((8, 64), (8, 128)), ((5, 64), (5, 128)), ((13, 64), (13, 64))],
+      ),
+      # Exact multiple of col_chunk=128 and row chunk=8 (no remainder).
+      ("col_and_row_chunked_exact", 16, 256, [((8, 64), (8, 128))]),
+  )
+  def test_lookup_pages_chunks_wide_columns(
+      self, num_rows, cols, expected_shapes
+  ):
+    rng = np.random.default_rng(11)
+    tables = rng.integers(0, 2**31 - 1, size=(num_rows, 64), dtype=np.int32)
+    logical = rng.integers(0, 64, size=(num_rows, cols), dtype=np.int32)
+    with mock.patch.object(
+        virtual_pages,
+        "_one_hot_lookup",
+        autospec=True,
+        # pylint: disable-next=protected-access  # Spy on MXU path.
+        wraps=virtual_pages._one_hot_lookup,
+    ) as one_hot:
+      # pylint: disable-next=protected-access  # Unit under test.
+      got = virtual_pages._xla_lookup_pages(
+          jnp.asarray(tables),
+          jnp.asarray(logical),
+          max_elements=8 * 128 * 64,
+      )
+    call_shapes = [
+        (call.args[0].shape, call.args[1].shape)
+        for call in one_hot.call_args_list
+    ]
+    self.assertEqual(call_shapes, expected_shapes)
+    want = np.take_along_axis(tables, logical, axis=1)
+    np.testing.assert_array_equal(np.asarray(got), want)
+
+  @parameterized.named_parameters(
+      ("empty_rows", 0, 16, 8),
+      ("empty_cols", 4, 16, 0),
+      ("tiny_unaligned", 1, 16, 5),
+      ("single_chunk_exact", 8, 128, 128),
+      ("chunk_boundary_unaligned", 7, 129, 130),
+      ("single_col_tile_exact", 8, 256, 512),
+      ("single_col_tile_with_rem", 16, 256, 640),
+      ("multi_col_tile_with_rem", 13, 300, 1152),
+      ("wide_grouped_256k", 16, 2048, 8320),
+      ("row_tile_16_small", 5, 256, 130, 16),
+      ("row_tile_16_unaligned", 17, 300, 640, 16),
+  )
+  def test_pallas_lookup_pages_matches_numpy(
+      self, num_rows, pages_per_seq, cols, row_tile=8
+  ):
+    rng = np.random.default_rng(100 + num_rows * 13 + pages_per_seq + cols)
+    # Full int32 range (including > 2**24) verifies exact 32-bit VMEM gather.
+    tables = rng.integers(
+        0, 2**31 - 1, size=(num_rows, pages_per_seq), dtype=np.int32
+    )
+    logical = rng.integers(
+        0, pages_per_seq, size=(num_rows, cols), dtype=np.int32
+    )
+    if num_rows > 0 and cols > 0:
+      # Explicitly exercise chunk boundaries 0, 127, 128, 255, and tail.
+      boundary = [
+          idx
+          for idx in (0, 127, 128, 255, 256, pages_per_seq - 1)
+          if idx < pages_per_seq
+      ]
+      for i, idx in enumerate(boundary[:cols]):
+        logical[0, i] = idx
+    # pylint: disable-next=protected-access  # Unit under test.
+    lookup_fn = jax.jit(
+        virtual_pages._pallas_lookup_pages,
+        static_argnames=("row_tile", "interpret"),
+    )
+    got = lookup_fn(
+        jnp.asarray(tables),
+        jnp.asarray(logical),
+        row_tile=row_tile,
+        interpret=(jax.default_backend() != "tpu"),
+    )
+    want = np.take_along_axis(tables, logical, axis=1)
+    np.testing.assert_array_equal(np.asarray(got), want)
+
+  def test_lookup_pages_matches_numpy(self):
+    rng = np.random.default_rng(202)
+    tables = rng.integers(0, 2**31 - 1, size=(13, 300), dtype=np.int32)
+    logical = rng.integers(0, 300, size=(13, 640), dtype=np.int32)
+    # pylint: disable-next=protected-access  # Unit under test.
+    got = jax.jit(virtual_pages._lookup_pages)(
+        jnp.asarray(tables), jnp.asarray(logical)
+    )
+    want = np.take_along_axis(tables, logical, axis=1)
+    np.testing.assert_array_equal(np.asarray(got), want)
+
+  @parameterized.named_parameters(
+      ("tpu7x", "TPU7x", 8),
+      ("tpu8t", "TPU8t", 16),
+  )
+  def test_lookup_pages_dispatches_to_pallas_on_tpu(
+      self, device_kind, expected_row_tile
+  ):
+    tables_sds = jax.ShapeDtypeStruct((5, 256), jnp.int32)
+    logical_sds = jax.ShapeDtypeStruct((5, 640), jnp.int32)
+    tpu_mesh = jax.sharding.AbstractMesh(
+        (),
+        (),
+        abstract_device=jax.sharding.AbstractDevice(device_kind, 1, "tpu"),
+    )
+    with jax.sharding.use_abstract_mesh(tpu_mesh):
+      # pylint: disable-next=protected-access  # Unit under test.
+      hlo_text = (
+          jax.jit(virtual_pages._lookup_pages)
+          .trace(tables_sds, logical_sds)
+          .lower(lowering_platforms=("tpu",))
+          .as_text()
+      )
+    self.assertIn("tpu_custom_call", hlo_text)
+    self.assertIn("qsa_lookup_pages", hlo_text)
+    self.assertIn(f"tensor<{expected_row_tile}x256xi32>", hlo_text)
+
+  def test_lookup_pages_falls_back_to_xla_on_cpu(self):
+    tables_sds = jax.ShapeDtypeStruct((16, 256), jnp.int32)
+    logical_sds = jax.ShapeDtypeStruct((16, 640), jnp.int32)
+    cpu_mesh = jax.sharding.AbstractMesh(
+        (), (), abstract_device=jax.sharding.AbstractDevice("cpu", 1, "cpu")
+    )
+    with jax.sharding.use_abstract_mesh(cpu_mesh):
+      # pylint: disable-next=protected-access  # Unit under test.
+      cpu_jaxpr = jax.make_jaxpr(virtual_pages._lookup_pages)(
+          tables_sds, logical_sds
+      )
+    prims = [eqn.primitive.name for eqn in cpu_jaxpr.jaxpr.eqns]
+    self.assertNotIn("pallas_call", prims)
+
+  @parameterized.named_parameters(
+      ("non_empty_int16", 9, 130, 200),
+      ("empty_rows_int16", 0, 16, 8),
+  )
+  def test_pallas_lookup_pages_casts_tables_to_int32(
+      self, num_rows, pages_per_seq, cols
+  ):
+    rng = np.random.default_rng(303 + num_rows)
+    tables = rng.integers(
+        0, 1000, size=(num_rows, pages_per_seq), dtype=np.int16
+    )
+    logical = rng.integers(
+        0, pages_per_seq, size=(num_rows, cols), dtype=np.int32
+    )
+    # pylint: disable-next=protected-access  # Unit under test.
+    got = virtual_pages._pallas_lookup_pages(
+        jnp.asarray(tables),
+        jnp.asarray(logical),
+        interpret=(jax.default_backend() != "tpu"),
+    )
+    self.assertEqual(got.dtype, jnp.int32)
+    want = np.take_along_axis(tables, logical, axis=1).astype(np.int32)
+    np.testing.assert_array_equal(np.asarray(got), want)
+
+  @parameterized.named_parameters(
+      ("tables_1d", (16,), (16, 8), "2D"),
+      ("logical_1d", (16, 128), (16,), "2D"),
+      ("row_mismatch", (16, 128), (8, 128), "matching row counts"),
+      ("zero_pages_per_seq", (4, 0), (4, 8), "pages_per_seq > 0"),
+  )
+  def test_pallas_lookup_pages_rejects_invalid_shapes(
+      self, tables_shape, logical_shape, regex
+  ):
+    with self.assertRaisesRegex(ValueError, regex):
+      # pylint: disable-next=protected-access  # Unit under test.
+      virtual_pages._pallas_lookup_pages(
+          jnp.zeros(tables_shape, jnp.int32),
+          jnp.zeros(logical_shape, jnp.int32),
+          interpret=True,
+      )
+
+
+class GroupMetadataTest(parameterized.TestCase):
+
+  @parameterized.parameters(
+      (4096, 2, 16, 257),
+      (64, 1, 16, 4),
+      (32, 2, 16, 3),
+      (34, 2, 16, 4),
+      (16, 16, 16, 16),
+      (8, 32, 16, 8),
+      (1024, 2, 16, 65),
+  )
+  def test_max_num_groups(self, num_tokens, max_num_seqs, group_size, want):
+    self.assertEqual(
+        batch_lib.max_num_groups(num_tokens, max_num_seqs, group_size), want
+    )
+
+  @parameterized.parameters((0, 2, 16), (8, 0, 16), (8, 2, 0))
+  def test_max_num_groups_rejects_non_positive(
+      self, num_tokens, max_num_seqs, group_size
+  ):
+    with self.assertRaisesRegex(ValueError, "positive"):
+      batch_lib.max_num_groups(num_tokens, max_num_seqs, group_size)
+
+  def test_mixed_decode_and_prefill_with_inactive_and_padding(self):
+    # Two decode requests, one empty request, two prefill requests (40 and an
+    # exact-multiple 32), plus one inactive slot and trailing token padding.
+    qsl = jnp.array([0, 1, 2, 2, 42, 74, 0], jnp.int32)
+    seq_lens = jnp.array([101, 3000, 50, 40, 2064, 0], jnp.int32)
+    groups = batch_lib.group_metadata(
+        qsl, seq_lens, num_tokens=80, num_seqs=5, group_size=16
+    )
+    self.assertFalse(bool(groups.all_decode))
+    self.assertEqual(int(groups.num_active), 7)
+    np.testing.assert_array_equal(groups.req_ids[:7], [0, 1, 3, 3, 3, 4, 4])
+    np.testing.assert_array_equal(groups.req_ids[7:], 0)
+    np.testing.assert_array_equal(groups.q_lens[:7], [1, 1, 16, 16, 8, 16, 16])
+    np.testing.assert_array_equal(
+        groups.first_positions[:7], [100, 2999, 0, 16, 32, 2032, 2048]
+    )
+    np.testing.assert_array_equal(
+        groups.cu_q_lens[:8], [0, 1, 2, 18, 34, 42, 58, 74]
+    )
+    np.testing.assert_array_equal(groups.q_lens[7:], 0)
+    np.testing.assert_array_equal(groups.first_positions[7:], -1)
+    np.testing.assert_array_equal(groups.cu_q_lens[8:], 74)
+
+  def test_pure_decode_empty_and_clamped_batches(self):
+    # Inactive slot 3 looks like a 7-token prefill; `active_req` must ignore it.
+    qsl = jnp.array([0, 1, 2, 3, 10], jnp.int32)
+    seq_lens = jnp.array([10, 20, 30, 0], jnp.int32)
+    dec = batch_lib.group_metadata(
+        qsl, seq_lens, num_tokens=8, num_seqs=3, group_size=16
+    )
+    self.assertTrue(bool(dec.all_decode))
+    self.assertEqual(int(dec.num_active), 3)
+
+    empty = batch_lib.group_metadata(
+        qsl, seq_lens, num_tokens=8, num_seqs=0, group_size=16
+    )
+    self.assertTrue(bool(empty.all_decode))
+    self.assertEqual(int(empty.num_active), 0)
+    np.testing.assert_array_equal(empty.cu_q_lens, 0)
+
+    # Overflowing `query_start_loc` keeps `first_positions` aligned with
+    # `token_metadata` instead of shifting by the clipped-off token count.
+    clamped = batch_lib.group_metadata(
+        jnp.array([0, 10], jnp.int32),
+        jnp.array([10], jnp.int32),
+        num_tokens=4,
+        group_size=16,
+    )
+    self.assertEqual(int(clamped.q_lens[0]), 4)
+    self.assertEqual(int(clamped.first_positions[0]), 0)
 
 
 if __name__ == "__main__":

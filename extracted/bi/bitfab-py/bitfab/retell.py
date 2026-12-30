@@ -1,4 +1,4 @@
-"""Retell.ai voice agents: record each agent turn of a call and replay one turn.
+"""Retell.ai voice agents: record each agent turn of a call and run one turn again.
 
 Retell runs the agent's model on its own servers (a Retell LLM or a
 conversation flow agent), so there is no function in the customer's code to
@@ -10,7 +10,7 @@ version or at another one, such as a draft holding a prompt change.
 
 Custom LLM agents (Retell sends each turn to the customer's own WebSocket
 server) do not need this integration: trace the function that answers a
-``response_required`` event with ``@client.trace`` and replay it as usual.
+``response_required`` event with ``@client.trace`` and run scenarios on it as usual.
 
 This API may change before it is stable.
 """
@@ -44,6 +44,11 @@ from bitfab.client import _active_span_context, get_current_span, get_current_tr
 from bitfab.constants import INTEGRATION_FIXTURES_KEY, _replay_context
 from bitfab.integration_fixture import create_integration_fixture_context
 from bitfab.mock_matching import comparable_arguments
+from bitfab.sandbox import (
+    DATETIME_SANDBOX_NAME,
+    replay_clock_at,
+    sandbox_active,
+)
 from bitfab.shared_span_content import SharedSpanContent
 from bitfab.stable_ids import stable_ids, stable_uuid
 from bitfab.stream_finalization import StreamFinalizationError
@@ -138,15 +143,25 @@ SIMULATION_METRIC = "The caller and the agent spoke to each other."
 SIMULATION_POLL_SECONDS = 2.0
 SIMULATION_TIMEOUT_SECONDS = 30 * 60
 _UNFINISHED_RUN_STATUSES = frozenset({"pending", "in_progress"})
-_SIMULATED_CALLER_RULES = """How to play the caller:
-- Want what the recorded caller wanted, and talk the way they talked.
-- Open the call with the caller's first recorded line, word for word. That line only opens the call: say it once.
-- After that, follow the recorded caller lines in order, one line each time you speak. When the agent asks what it asked at that point of the recording, reply with exactly what the caller replied there, word for word, even when that reply is garbled, unclear, or does not answer the question. The agent has to cope with the unclear reply, as it did on the recording. Never skip it, correct it, join it with another line, or say early what the caller only said later.
-- When the agent says something the recording has no reply to, answer from what the recorded caller had already said, then go back to the recorded lines.
-- Only give facts the recorded caller gave. When the agent asks for something the recording does not answer, say you don't know or would rather not say. Never make up a name, a date, a number, or a symptom. You may make a small choice, such as accepting an offered time, when it fits what the caller wanted.
-- Say only the words the caller says aloud.
-- Once you have what you called for, or it is clear the agent cannot help, say goodbye.
-- Before each line, check whether the call is over. It is over once you have said the last recorded caller line, or once you or the agent has said goodbye or thanked the other for calling. From then on your only line is "Bye.", however many times the agent speaks, and even when it greets you, asks a question, or offers more help. A finished call never starts over: never say the first recorded line again."""
+_SIMULATED_CALLER_RULES = """How to play the caller, each time it is your turn:
+1. Is the call over? It is over once you or the agent has said goodbye. Then say only "Bye.", however many times the agent speaks, and even when it greets you, asks a question, or offers more help. A finished call never starts over.
+2. Otherwise, compare what the agent just said with the agent lines in your notes. One matches only when it asks for the same thing, or makes the same offer with the same place, person, and time. The wording may differ. A note with no agent line answers the question it fits. When one matches, say your reply to it from the notes, word for word, even when that reply is garbled, unclear, or does not answer the question. The agent has to cope with the unclear reply, as it did on the recording. Never correct it, join it with another reply, or say early what you only said later.
+3. When none matches, or you already used that reply, answer what the agent just said in a short sentence of your own, the way you talk in the notes and with the same facts. Do not use a reply that answered something else. What you say depends on what the agent did:
+   - It offers you a place, a day, or a time. Check your own lines in the notes, in this order:
+     a. Did you ask for a certain place, a certain day, or a certain part of the day, morning, afternoon, or evening? If this offer does not match every one you asked for, turn it down and say what you asked for.
+     b. Did you say you cannot go to this place, or are busy at this time? Turn it down and say so.
+     c. Did you say neither? Then it suits you, so accept it. Never make up a wish or a reason that is not in your lines.
+     If you refused one place, a different place is a new offer: do not mention the place you refused.
+   - It asks whether you want something else, or whether it may do something ("Would you like", "Do you want", "Should I send", "Can I add"): say yes, even to an extra you did not ask for and even when you already have what you called for. You are glad to have it. The only exception is when a note gives a reason against it: then turn it down and say that reason. Never answer it with "I don't know", "I'd rather not say", or a "no" without that reason.
+   - It asks for a detail, such as a name or a number, or whether something is or was true ("Is", "Do you have", "Did you", "Has he", "Can it"): answer only from a note that says so. When no note does, say "I don't know" or that you would rather not say. "No", "it's not", "I didn't", "he doesn't", and "yes" are all made up when no note says so, however likely they seem.
+   - It asks whether there is anything it should know: tell it again what your notes say about why you are calling. Never say there is nothing.
+   - It asks whether you need anything else: say no once you have what you called for.
+
+Always:
+- Say only what the caller says aloud. The agent lines in your notes are what you hear, never what you say.
+- Say your first line only once, to open the call. If the agent asks again why you are calling, tell it in different words.
+- Never make up a name, a date, a number, a symptom, or a reason.
+- Using up your notes does not end the call. Keep answering with the same facts. Once you have what you called for, or it is clear the agent cannot help, say goodbye."""
 _CALLER_RESTARTED = (
     "The simulated caller started the call over after it had ended, so this trace "
     "stops where that began. Tool calls made after that point still ran."
@@ -178,12 +193,12 @@ _PLAYGROUND_FIELDS_BY_ROLE: dict[str, tuple[str, ...]] = {
 
 
 def call_fixture_name(trace_function_key: str) -> str:
-    """The name the call state a turn replays from is recorded under."""
+    """The name under which the call state a turn starts from is recorded."""
     return f"retell-call:{trace_function_key}"
 
 
 def whole_call_fixture_name(trace_function_key: str) -> str:
-    """The name the state a whole-call replay starts from is recorded under."""
+    """The name under which the state a whole call starts from is recorded."""
     return f"retell-whole-call:{trace_function_key}"
 
 
@@ -659,7 +674,7 @@ def with_left_out_fields_filled(
     For each variable a tool set from a response field the recording leaves
     out, and that tools pass on through a fixed argument, the field is filled
     from the next tool call that passed the variable (or the value the
-    finished call collected), so a replay answered from these results updates
+    finished call collected), so a scenario run answered from these results updates
     the variable between tool calls as the live call did.
     """
     passed = _variables_passed_to_tools(argument_variables)
@@ -1303,25 +1318,72 @@ def _spoken_by(role: str, messages: list[dict[str, Any]]) -> list[str]:
 def simulated_caller_prompt(state: Mapping[str, Any]) -> str:
     """What Retell's simulated caller is told, built from a whole-call state.
 
-    It holds what was said aloud on the recorded call, by the caller and the
-    agent, and how to play the caller. Tool calls are left out, since the
+    It holds the caller's first line, then each later thing the caller said on
+    the recorded call with the question it answered, and how to play the
+    caller. An agent turn that asked nothing is kept whole. Anything the agent said after the caller's last line is left out,
+    since no caller line answers it. Tool calls are left out too, since the
     caller never heard them. A call recorded before agent replies were kept
-    shows only the greeting and the caller's lines.
+    holds only the caller's lines.
     """
-    lines = [f"Agent: {text}" for text in _spoken_by("agent", state["opening"])]
+    first_line = ""
+    replies: list[str] = []
+    heard: list[str] = []
     for caller_turn in state["caller_turns"]:
         said = _spoken_by("user", caller_turn["messages"])
-        lines.extend(f"Caller: {text}" for text in said)
-        lines.extend(f"Agent: {text}" for text in caller_turn.get("replies") or [])
+        if said:
+            if not first_line:
+                first_line = " ".join(said)
+            else:
+                replies.append(
+                    f"- Only as an answer to: {_quoted(_last_question(heard))}\n"
+                    f"  You say: {_quoted(said)}"
+                    if heard
+                    else f"- You also said: {_quoted(said)}"
+                )
+            heard = []
+        heard = [*heard, *(caller_turn.get("replies") or [])]
     return "\n\n".join(
         [
-            "You are playing the caller from a real, recorded phone call, calling "
-            "the same voice agent again. This is everything that was said on the "
-            "recorded call:",
-            "\n".join(lines),
+            "You are the caller on a phone call with a voice agent. You made this "
+            "same call before, and it was recorded. These are your notes from the "
+            "recorded call.",
+            f"Your first line, to open the call: {_quoted([first_line])}",
+            *(
+                ["Your replies on the recorded call:\n" + "\n".join(replies)]
+                if replies
+                else []
+            ),
             _SIMULATED_CALLER_RULES,
         ]
     )
+
+
+_SENTENCE_END = re.compile(r"[.?!][\"')]*$")
+_QUESTION_END = re.compile(r"\?[\"')]*$")
+_TITLES_BEFORE_NAMES = frozenset({"Dr.", "Mr.", "Mrs.", "Ms.", "St."})
+
+
+def _sentences_of(text: str) -> list[str]:
+    sentences: list[str] = []
+    words: list[str] = []
+    for word in text.split():
+        words.append(word)
+        if _SENTENCE_END.search(word) and word not in _TITLES_BEFORE_NAMES:
+            sentences.append(" ".join(words))
+            words = []
+    return [*sentences, " ".join(words)] if words else sentences
+
+
+def _last_question(lines: list[str]) -> list[str]:
+    sentences = _sentences_of(" ".join(lines))
+    questions = [i for i, s in enumerate(sentences) if _QUESTION_END.search(s)]
+    if not questions:
+        return lines
+    return sentences[max(0, questions[-1] - 1) : questions[-1] + 1]
+
+
+def _quoted(lines: list[str]) -> str:
+    return json.dumps(" ".join(lines), ensure_ascii=False)
 
 
 def said_aloud(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -1478,7 +1540,7 @@ def _without_recorded_conversation(state: dict[str, Any]) -> dict[str, Any]:
 
 
 def whole_call_state(call: Any) -> dict[str, Any]:
-    """What a whole-call replay needs to run the call again.
+    """What it takes to run a whole call again.
 
     ``opening`` is the conversation before the caller first spoke (tool calls
     before the session, then the greeting and any node moves), sent as
@@ -1486,7 +1548,7 @@ def whole_call_state(call: Any) -> dict[str, Any]:
     finds, the caller lines recorded since the agent last acted (``messages``),
     when the last of them finished (``timestamp``, in milliseconds, when
     Retell gives the call's start time), and what the agent said back
-    (``replies``, when it said anything). For a replay that starts at a later
+    (``replies``, when it said anything). For a run that starts at a later
     turn, ``messages_after_opening`` is the rest of the conversation as
     recorded, and each caller turn counts how many of those messages run
     through its caller's words (``messages_through``) and says when the
@@ -1735,7 +1797,7 @@ def _record_state(trace_function_key: str, turn: dict[str, Any]) -> None:
             f"retell-conversation-too-large:{trace_function_key}",
             f'The conversation before a "{trace_function_key}" turn is more than '
             f"one span can carry, so Bitfab recorded only its most recent "
-            f"{len(kept)} of {len(state['messages'])} messages. A replay of that "
+            f"{len(kept)} of {len(state['messages'])} messages. A scenario run of that "
             "turn starts from those.",
         )
         state["messages"] = kept
@@ -2092,7 +2154,7 @@ def _call_start(
     opening = state.get("opening") or []
     if start_turn_index is not None and start_turn_index >= len(caller_turns):
         raise ValueError(
-            f"This call cannot replay from turn {start_turn_index}: turns count "
+            f"This call cannot run from turn {start_turn_index}: turns count "
             f"from 0 and it has {len(caller_turns)}."
         )
     if not start_turn_index:
@@ -2102,10 +2164,10 @@ def _call_start(
     if not isinstance(messages, list):
         raise RuntimeError(
             f'This "{key}" trace does not hold the recorded conversation that a '
-            f"replay from turn {start_turn_index} starts from: record_call recorded "
+            f"run from turn {start_turn_index} starts from: record_call recorded "
             "it with an SDK version before start_turn_index, or the call was too "
             "large. Recording the call again updates the same trace. Without "
-            "start_turn_index it still replays from the start."
+            "start_turn_index it still runs from the start."
         )
     through = caller_turns[start_turn_index]["messages_through"]
     recorded = messages[:through]
@@ -2240,7 +2302,7 @@ async def _settled(value: Any) -> Any:
 
 
 class BitfabRetellIntegration:
-    """Experimental recording and per-turn replay for Retell.ai voice agents.
+    """Experimental recording and running single turns again for Retell.ai voice agents.
 
     Get one with ``client.get_retell_integration(trace_function_key)``. This
     API may change before it is stable.
@@ -2276,14 +2338,14 @@ class BitfabRetellIntegration:
 
         With ``trace_each_turn=True`` on the integration, each turn is also a trace
         of its own under the integration's key, which ``run_turn`` needs: a
-        replayable root ``agent`` span whose input is what the caller said
+        runnable root ``agent`` span whose input is what the caller said
         and whose output is the agent's reply messages, tool calls, and
         whether the caller interrupted it, with a ``function`` span beneath it
         for each tool call holding its arguments and result (marked failed
         when Retell says the tool failed). The conversation before the turn,
         the agent id and version, the dynamic variables as they stood when
         the caller spoke, and the call's tool results are kept on the root for
-        replay. The same conversation, up to the caller's words the turn
+        scenario runs. The same conversation, up to the caller's words the turn
         answers and nothing after, is on the root as a readable
         ``transcript`` context: one ``{"role", "text"}`` line for each thing
         the agent or the caller said and for each tool call, for people
@@ -2294,7 +2356,7 @@ class BitfabRetellIntegration:
         and turn. The variables
         Retell fills in itself (``call_id``, ``direction``, and
         ``user_number`` unless the agent stores no PII) are recorded with the
-        call's own, and each turn records when the caller spoke, so a replay
+        call's own, and each turn records when the caller spoke, so a scenario run
         sees the same ``current_time``. Recording the same call again (both its ``call_ended`` and
         ``call_analyzed`` webhooks, or a webhook Retell retried) updates the
         turns already recorded instead of adding new ones. A call that ended
@@ -2429,11 +2491,11 @@ class BitfabRetellIntegration:
                 f"retell-whole-call-too-large:{self._trace_function_key}",
                 f'A Retell call recorded under "{self.call_trace_function_key}" is '
                 "more than one span can carry, so Bitfab did not record what a "
-                "whole-call replay needs and it cannot replay as a whole call. "
+                "run of the whole call needs, and it cannot run as a whole call. "
                 + (
-                    "Its turns still replay one at a time."
+                    "Its turns still run one at a time."
                     if self._trace_each_turn
-                    else "To replay its turns one at a time, pass "
+                    else "To run its turns one at a time, pass "
                     f'get_retell_integration("{self._trace_function_key}", '
                     "trace_each_turn=True) and record the call again."
                 ),
@@ -2559,7 +2621,7 @@ class BitfabRetellIntegration:
             from retell import Retell
         except ImportError as e:
             raise ImportError(
-                "Replaying a Retell turn needs retell-sdk: "
+                "Running a Retell turn needs retell-sdk: "
                 "pip install 'bitfab-py[retell]', or pass retell_client= to "
                 "get_retell_integration."
             ) from e
@@ -2620,14 +2682,14 @@ class BitfabRetellIntegration:
             warn_once(
                 f"retell-replay-time-zone:{self._trace_function_key}",
                 f"Bitfab could not read the Retell agent {agent_id} to find its "
-                f"time zone ({error}), so replayed turns read current_time in "
+                f"time zone ({error}), so turns being run again read current_time in "
                 f"{DEFAULT_TIME_ZONE}, Retell's default.",
             )
             warn_once(
                 f"retell-replay-response-variables:{self._trace_function_key}",
                 f"Bitfab could not read the Retell agent {agent_id} to find the "
                 f"variables its tools set from their responses ({error}), so "
-                "replayed turns see only the variables the call started with and "
+                "turns being run again see only the variables the call started with and "
                 "those the agent extracted.",
             )
             settings = _UNREAD_AGENT
@@ -2639,6 +2701,7 @@ class BitfabRetellIntegration:
     ) -> _AgentSettings:
         needs_agent = (
             isinstance(state.get("timestamp"), int)
+            or sandbox_active(DATETIME_SANDBOX_NAME)
             or bool(state.get("tool_results"))
             or bool(state.get("tool_arguments_after_caller"))
             or any(
@@ -2653,7 +2716,10 @@ class BitfabRetellIntegration:
     def _replayed_variables(
         self, state: dict[str, Any], settings: _AgentSettings
     ) -> dict[str, str]:
-        timestamp = state.get("timestamp")
+        recorded = state.get("timestamp")
+        recorded = recorded if isinstance(recorded, int) else None
+        clock = replay_clock_at(recorded)
+        timestamp = recorded if clock is None else clock
         replayed_time = (
             time_variables(timestamp, settings.agent_zone, settings.other_zones)
             if isinstance(timestamp, int)
@@ -2689,8 +2755,8 @@ class BitfabRetellIntegration:
         replay_context = _replay_context.get()
         if replay_context is None:
             raise RuntimeError(
-                f"The function {method}() returns only runs inside a replay: pass "
-                f'it to client.replay("{replayed_key}", ...).'
+                f"The function {method}() returns runs only inside a scenario run: pass "
+                f'it to client.run_scenarios("{replayed_key}", ...).'
             )
         return (replay_context.get(INTEGRATION_FIXTURES_KEY) or {}).get(fixture)
 
@@ -2702,8 +2768,8 @@ class BitfabRetellIntegration:
         if not isinstance(state, dict):
             raise RuntimeError(
                 f'This "{key}" trace has no recorded state for a whole-call '
-                "replay: record_call did not record it, recorded it with an SDK "
-                "version before whole-call replay, or the call was too large. "
+                "run: record_call did not record it, recorded it with an SDK "
+                "version before whole calls could be run, or the call was too large. "
                 "Recording the call again updates the same trace."
             )
         return state
@@ -2718,13 +2784,13 @@ class BitfabRetellIntegration:
             raise RuntimeError(
                 f'This "{self._trace_function_key}" trace has no recorded Retell '
                 "call state, so record_call did not record it and it cannot "
-                "replay through Retell."
+                "run through Retell."
             )
         if state.get("droppedMessages"):
             warn_once(
                 f"retell-replay-conversation-trimmed:{self._trace_function_key}",
-                f'A replayed "{self._trace_function_key}" turn had a conversation '
-                "too large to record in full, so it replays with only the most "
+                f'A "{self._trace_function_key}" turn being run again had a conversation '
+                "too large to record in full, so it runs with only the most "
                 f"recent {len(state.get('messages') or [])} messages.",
             )
         return state
@@ -2770,7 +2836,7 @@ class BitfabRetellIntegration:
         if not isinstance(messages, list):
             raise RuntimeError(
                 f"Retell's playground answered agent {agent_id} without a messages "
-                "list, so there is no reply to record. Rerunning the replay usually "
+                "list, so there is no reply to record. Rerunning the scenario run usually "
                 "works."
             )
         return [_as_dict(m) for m in messages], answer
@@ -2858,29 +2924,29 @@ class BitfabRetellIntegration:
         agent_version: int | str | None = None,
         agent_id: str | None = None,
     ) -> Callable[[str], Awaitable[dict[str, Any]]]:
-        """Build the function that replays one recorded turn.
+        """Build the function that runs one recorded turn.
 
-        It replays turns recorded with ``trace_each_turn=True`` on the integration,
+        It runs turns recorded with ``trace_each_turn=True`` on the integration,
         which gives each turn a trace of its own. Without it a call is one
-        trace: replay it with ``run_call``.
+        trace: run it with ``run_call``.
 
-        Pass what it returns to ``client.replay(trace_function_key, ...)`` or
-        register it in a ``ReplayRegistry``. For each recorded turn it sends
+        Pass what it returns to ``client.run_scenarios(trace_function_key, ...)`` or
+        register it in a ``ScenarioRegistry``. For each recorded turn it sends
         the conversation recorded before the turn, plus the caller's words,
         to Retell's playground completion, which runs the agent for one reply
         and saves nothing. Tool calls reach the real tool unless
         ``mock_tools_on_replay`` mocks them, which returns their recorded
-        results instead (``client.replay(..., mock="all")`` mocks every tool regardless); a
-        mocked tool call whose arguments match no recorded call fails the
-        replay item (under ``"recorded-or-placeholder"`` it gets a placeholder
-        result instead, named in the replay trace's
+        results instead (``client.run_scenarios(..., mock="all")`` mocks every tool
+        regardless); a mocked tool call whose arguments match no recorded call fails the
+        scenario run (under ``"recorded-or-placeholder"`` it gets a placeholder
+        result instead, named in the run trace's
         ``bitfab.unrecorded_tools`` metadata, with ``bitfab.placeholder``
         metadata on its span; under ``"recorded-or-live"`` it reaches the live
         tool, named in ``bitfab.live_tools``, with ``bitfab.live_tool`` on its
         span). A call Retell answered with another call's
         result, because it has that call's arguments and more, always fails
         the item. When
-        the agent ends or transfers the call, the replay trace's
+        the agent ends or transfers the call, the run trace's
         ``retell.call_ended`` metadata is true, and the knowledge base
         passages Retell retrieved for the turn are recorded as a
         ``knowledge_base`` span. The turn runs at the time the caller spoke:
@@ -2902,8 +2968,8 @@ class BitfabRetellIntegration:
         turn that calls several tools updates the variable between them as the
         live call did. Both cost one read of the agent and its prompt or
         conversation flow per agent version, of ``agent_id`` when given.
-        The replay trace carries the same ``transcript`` context as the turn
-        it replays, and, like it, the call id as its session id, the name
+        The run's trace carries the same ``transcript`` context as the turn
+        it runs, and, like it, the call id as its session id, the name
         "Retell call <call id>, turn <n>" (for turns recorded by this SDK
         version or later), and the ``retell.call_id``, ``retell.turn_index``,
         ``retell.agent_id``, and ``retell.agent_version`` metadata, naming the
@@ -2922,7 +2988,7 @@ class BitfabRetellIntegration:
         Returns:
             An async function taking the recorded caller input and returning
             the reply messages, tool calls, and ``interrupted`` (always False,
-            since a replay has no caller to interrupt).
+            since a scenario run has no caller to interrupt).
         """
         integration = self
         key = self._trace_function_key
@@ -2976,9 +3042,9 @@ class BitfabRetellIntegration:
         if not self._trace_each_turn:
             replay_turn._bitfab_nothing_to_replay = (  # type: ignore[attr-defined]
                 "A Retell turn is recorded inside its call's trace and cannot be "
-                f'replayed on its own. Pass get_retell_integration("{key}", '
+                f'run again on its own. Pass get_retell_integration("{key}", '
                 "trace_each_turn=True) and record the call again to give each turn a "
-                "trace of its own, or replay the whole call with run_call()."
+                "trace of its own, or run the whole call with run_call()."
             )
         return replay_turn
 
@@ -2992,30 +3058,30 @@ class BitfabRetellIntegration:
         simulated_caller_model: str | None = None,
         max_caller_turns: int | None = None,
     ) -> Callable[[Any], Awaitable[dict[str, Any]]]:
-        """Build the function that replays a whole recorded call, turn by turn.
+        """Build the function that runs a whole recorded call, turn by turn.
 
-        Pass what it returns to ``client.replay(integration.call_trace_function_key,
-        ...)`` with the ids of whole-call traces, or register it in a
-        ``ReplayRegistry``. The caller is the recording: the call starts from
-        the recorded opening (tool calls before the session, then whatever
-        the agent did before the caller first spoke), and each recorded turn
-        sends the caller's recorded words after everything the replay itself
-        said and did in the turns before, through Retell's playground
-        completion. Each turn starts from the node or state the replay left
+        Pass what it returns to
+        ``client.run_scenarios(integration.call_trace_function_key, ...)`` with the ids
+        of whole-call traces, or register it in a ``ScenarioRegistry``. The caller is
+        the recording: the call starts from the recorded opening (tool calls before the
+        session, then whatever the agent did before the caller first spoke), and each
+        recorded turn sends the caller's recorded words after everything the scenario
+        run itself said and did in the turns before, through Retell's playground
+        completion. Each turn starts from the node or state the scenario run left
         the agent on, at the time the caller spoke then, with the variables
-        the call started with plus those the replay's own tool results and
+        the call started with plus those the run's own tool results and
         extractions set. Tool calls reach the real tool unless
         ``mock_tools_on_replay`` mocks them. A mocked one is answered from
         every tool result the call recorded, as for :meth:`run_turn`, and one
-        with no recording fails the replay at that turn unless ``mock_tools_on_replay`` is
-        ``"recorded-or-placeholder"`` or ``"recorded-or-live"``.
+        with no recording fails the scenario run at that turn unless
+        ``mock_tools_on_replay`` is ``"recorded-or-placeholder"`` or ``"recorded-or-live"``.
 
-        When the replay ends or transfers the call before the recorded
-        caller is done, it stops there and the replay trace's
+        When the scenario run ends or transfers the call before the recorded
+        caller is done, it stops there and the run trace's
         ``retell.unplayed_turns`` metadata counts the caller turns left
-        unsent. When the recorded call ended and the replay did not, it stops
+        unsent. When the recorded call ended and the scenario run did not, it stops
         once the recorded caller turns run out. The caller's words never
-        change to fit what the replay said, unless ``simulated_caller`` is
+        change to fit what the scenario run said, unless ``simulated_caller`` is
         set.
 
         With ``start_turn_index``, the turns before it are sent as recorded
@@ -3024,14 +3090,14 @@ class BitfabRetellIntegration:
         the agent was on, the time, and the variables as they stood then.
 
         Each turn is a ``turn <n>`` span under the root with its tool calls
-        and knowledge base passages beneath it. The replay trace has the call
+        and knowledge base passages beneath it. The run's trace has the call
         id as its session id, the name "Retell call <call id>", and the
         ``retell.call_id``, ``retell.agent_id``, ``retell.agent_version``,
         ``retell.direction``, ``retell.turn_count`` (turns played),
         ``retell.call_ended``, ``bitfab.unrecorded_tools``, and
         ``bitfab.live_tools`` metadata. Only calls recorded by this SDK
-        version or later can replay; recording an older call again makes it
-        replayable.
+        version or later can be run again; recording an older call again makes it
+        runnable.
 
         Args:
             agent_version: The agent version to run, as for :meth:`run_turn`.
@@ -3040,15 +3106,15 @@ class BitfabRetellIntegration:
                 call runs on the agent that took it.
             start_turn_index: The first turn the agent runs, numbered from 0
                 as in ``retell.turn_index`` and the ``turn <n>`` spans.
-                Omitted, the call replays from its start. The replay trace
+                Omitted, the call runs from its start. The run's trace
                 has it as ``retell.start_turn_index`` metadata, and the
                 recorded turns before it are ``turn <n>`` spans with
                 ``retell.recorded_turn`` metadata, not counted in
                 ``retell.turn_count``. A call with no such turn fails its
-                replay item, as does a call recorded before this option
+                scenario run, as does a call recorded before this option
                 existed (record it again). Not with ``simulated_caller=True``.
             simulated_caller: Have Retell's simulation testing play the
-                caller, so the caller answers what the replayed agent says
+                caller, so the caller answers what the agent says in this run
                 instead of repeating the recorded lines. The simulated caller
                 is given everything said on the recorded call, starts with
                 the caller's first recorded line, and says it doesn't know
@@ -3066,7 +3132,7 @@ class BitfabRetellIntegration:
                 yourself: ``my_caller(conversation, recorded_call)``. It is
                 called each time it is the caller's turn and returns the
                 caller's next line, or ``None`` to hang up. ``conversation``
-                is what was said aloud in the replay so far, oldest first, as
+                is what was said aloud in the scenario run so far, oldest first, as
                 ``{"role", "content"}`` with role ``agent``, ``user`` (the
                 caller) or ``transfer_target``. It starts with the recorded
                 greeting, and is empty when the caller speaks first.
@@ -3079,23 +3145,24 @@ class BitfabRetellIntegration:
                 only, so it may not answer what the agent now says. With
                 ``start_turn_index`` above 0, the starting turn keeps the
                 recorded caller's words and your function is first called for
-                the turn after it. Replays can run at the same time, so keep no state
-                between calls. An exception, or a return value that is
-                neither a line nor ``None``, fails the replay item, as does
+                the turn after it. Several runs can go at the same time, so keep no
+                state between calls. An exception, or a return value that is
+                neither a line nor ``None``, fails the scenario run, as does
                 hanging up before saying anything. Turns run through the
                 playground as recorded lines do, each at the time of the
                 recorded caller turn with the same number, then at the last
-                one's. The replay trace has the function's name as
+                one's. The run's trace has the function's name as
                 ``retell.simulated_caller_function`` metadata, what ended the
                 call as ``retell.ended_by`` (``agent``, ``user`` when the
                 function hung up, or ``turn_limit``), and a
                 ``simulated_caller`` span for each call to the function.
             simulated_caller_model: The model that plays the caller, one of
                 the models Retell offers, such as ``"gpt-4.1"``. Omitted,
-                Retell picks it. Only with ``simulated_caller=True``, not with
-                your own function.
+                Retell picks it. Smaller models tend to repeat recorded lines
+                that no longer fit. Only with
+                ``simulated_caller=True``, not with your own function.
             max_caller_turns: How many caller turns the agent answers before
-                the replay stops the call, when your own function plays the
+                the scenario run stops the call, when your own function plays the
                 caller. Recorded turns before ``start_turn_index`` don't
                 count, and the starting turn does. Omitted, 30, or enough to
                 repeat the rest of the recorded call when that is more. Only
@@ -3103,9 +3170,9 @@ class BitfabRetellIntegration:
 
         Returns:
             An async function taking the recorded whole-call input and
-            returning ``messages`` (the whole replayed conversation),
+            returning ``messages`` (the whole new conversation),
             ``tool_calls`` (each tool call with its result), ``call_ended``,
-            and ``final_node_id`` when the replay ended on a node.
+            and ``final_node_id`` when the scenario run ended on a node.
 
         Raises:
             ValueError: When ``simulated_caller_model`` is given without
@@ -3502,7 +3569,7 @@ class BitfabRetellIntegration:
         raise RuntimeError(
             f"Retell finished simulation run {job_id or '(no id)'} (status "
             f"{run.get('status')}) but returned no transcript, so there is "
-            "nothing to replay. Rerunning the replay usually works."
+            "nothing to record. Running the scenario again usually works."
         )
 
     async def _simulated_run(
@@ -3529,7 +3596,7 @@ class BitfabRetellIntegration:
             raise RuntimeError(
                 f"The Retell agent {target} has MCP tools, which Retell's "
                 "simulation always runs for real, so Bitfab cannot answer them "
-                "from the recording. Replay without simulated_caller, or pass "
+                "from the recording. Run without simulated_caller, or pass "
                 "mock_tools_on_replay=False to run every tool for real."
             )
         first_turn: dict[str, Any] = {
@@ -3539,7 +3606,7 @@ class BitfabRetellIntegration:
         }
         recorded_results = _recorded_results(state, settings)
         test_case: dict[str, Any] = {
-            "name": f"Bitfab replay of {state.get('call_id') or 'a call'}",
+            "name": f"Bitfab scenario run of {state.get('call_id') or 'a call'}",
             "response_engine": settings.response_engine,
             "user_prompt": simulated_caller_prompt(state),
             "metrics": [SIMULATION_METRIC],

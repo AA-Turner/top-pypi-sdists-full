@@ -1,0 +1,29 @@
+name: Flywheel test story evidence gate wrapper
+
+# Managed by Flywheel; do not edit by hand.
+
+on:
+  workflow_call:
+    inputs:
+      stories_dir:
+        description: "Repo-relative stories root"
+        required: false
+        type: string
+        default: "docs/stories"
+
+jobs:
+  version-guard:
+    uses: ./.github/workflows/flywheel-version-guard.yml
+    with:
+      wrapper_file: .github/workflows/flywheel-test-story-evidence-gate.yml
+
+  test-story-evidence-gate:
+    needs: version-guard
+    permissions:
+      checks: read
+      contents: read
+    uses: invoice-cloud/Flywheel/.github/workflows/test-story-evidence-gate.yml@v1.4.0
+    with:
+      stories_dir: ${{ inputs.stories_dir }}
+      install_from_local: false
+      flywheel_version: "1.4.0"

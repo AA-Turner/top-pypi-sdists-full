@@ -1,5 +1,6 @@
 """Basic unit tests for the parser module."""
 
+import fnmatch
 import unittest
 import datetime as dt
 import pytest
@@ -504,6 +505,15 @@ class TestParserFixedPoint:
             ("{foo:16f}", "             .12", 0.12),
             # Exponential format
             ("{foo:7.2e}", "-1.23e4", -1.23e4),
+            # General format, where the precision is significant digits
+            ("{foo:.2g}", "1.2", 1.2),
+            ("{foo:.2g}", "1", 1.0),
+            ("{foo:.2g}", "1.2e+03", 1200.0),
+            ("{foo:.2g}", "1e-05", 1e-05),
+            ("{foo:#.3g}", "1.00", 1.0),
+            ("{foo:8.2g}", "     1.2", 1.2),
+            ("{foo:5g}", "    1", 1.0),
+            ("{foo:08.2g}", "-00001.2", -1.2),
         ],
     )
     def test_match(self, allow_partial_compose, fmt, string, expected):
@@ -530,6 +540,7 @@ class TestParserFixedPoint:
             ("{foo:5.2f}", "1.23"),
             ("{foo:5.2f}", ".23"),
             ("{foo:10.2e}", "1.23e4"),
+            ("{foo:5.2g}", "1.2"),
             # Invalid
             ("{foo:5.2f}", "12_34"),
             ("{foo:5.2f}", "aBcD"),
@@ -704,3 +715,39 @@ def test_parse_literal_percent_in_datetime(fmt, string):
 def test_globify_literal_percent_in_datetime(fmt, keyvals, expected):
     """Check that a "%%" in a datetime spec globs as a literal percent."""
     assert globify(fmt, keyvals) == expected
+
+
+@pytest.mark.parametrize(
+    ("fmt", "value", "expected"),
+    [
+        ("{x:.2f}", 1.25, "*"),
+        ("{x:5.2f}", 123.45, "?????*"),
+        ("{x:.3e}", 1.5, "*"),
+        ("{x:.2F}", 1.25, "*"),
+        ("{x:8.2G}", 1.25, "????????*"),
+    ],
+)
+def test_globify_fixed_point_matches_composed_string(fmt, value, expected):
+    """Check that the glob of a float field matches what compose writes."""
+    pattern = globify(fmt)
+    assert pattern == expected
+    assert fnmatch.fnmatch(compose(fmt, {"x": value}), pattern)
+
+
+@pytest.mark.parametrize(
+    ("fmt", "string", "expected"),
+    [
+        ("{x:.2F}", "1.25", 1.25),
+        ("{x:8.2F}", "    1.25", 1.25),
+        ("{x:F}", "1.500000", 1.5),
+        ("{x:G}", "1.5", 1.5),
+        ("{x:G}", "1E+20", 1e20),
+        ("{x:.2G}", "1.2", 1.2),
+        ("{x:.2G}", "1.2E+03", 1200.0),
+        ("{x:8.2G}", "     1.2", 1.2),
+        ("{x:.2E}", "1.25E+00", 1.25),
+    ],
+)
+def test_parse_uppercase_fixed_point(fmt, string, expected):
+    """Check that uppercase float types parse to floats like their lowercase forms."""
+    assert parse(fmt, string) == {"x": expected}

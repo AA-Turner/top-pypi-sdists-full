@@ -7,9 +7,10 @@ record.
 from __future__ import annotations
 
 # Python internals
+from collections.abc import Awaitable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, Awaitable, Final, Mapping, Sequence, overload
+from typing import TYPE_CHECKING, Any, Final, overload
 
 # Current package
 from dlthub_sdk._glue.base import Namespace

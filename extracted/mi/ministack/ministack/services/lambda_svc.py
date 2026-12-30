@@ -1848,6 +1848,7 @@ def _vpc_config_with_id(request_config: dict | None) -> dict:
     # An unknown or mixed-VPC subnet set must not claim a VPC. AWS validates
     # these inputs; MiniStack currently accepts them, so leave VpcId empty.
     config["VpcId"] = vpc_ids.pop() if all_found and len(vpc_ids) == 1 else ""
+    config.setdefault("Ipv6AllowedForDualStack", False)
     return config
 
 
@@ -4041,66 +4042,6 @@ def invoke_async_with_retry(func: dict, event: dict, request_id: str | None = No
     threading.Thread(target=ctx_snapshot.run, args=(_run,), daemon=True).start()
 
 
-def _match_esm_filter(record: dict, pattern: dict) -> bool:
-    """Recursive match of a pattern dict against a record, mirroring AWS's
-    EventBridge-style content-filter semantics used by Lambda ESM FilterCriteria.
-    Pattern leaves are always lists of allowed values. Nested dicts recurse."""
-    if not isinstance(pattern, dict):
-        return False
-    for key, pat in pattern.items():
-        rec_val = record.get(key)
-        if isinstance(pat, dict):
-            if not isinstance(rec_val, dict) or not _match_esm_filter(rec_val, pat):
-                return False
-        elif isinstance(pat, list):
-            # Each entry can be a scalar equality check or a content-filter dict
-            # (e.g. {"exists": True}, {"prefix": "foo"}, {"anything-but": [...]}).
-            matched_any = False
-            for p in pat:
-                if isinstance(p, dict):
-                    if "exists" in p:
-                        if p["exists"] and key in record:
-                            matched_any = True; break
-                        if not p["exists"] and key not in record:
-                            matched_any = True; break
-                    elif "prefix" in p:
-                        if isinstance(rec_val, str) and rec_val.startswith(p["prefix"]):
-                            matched_any = True; break
-                    elif "suffix" in p:
-                        if isinstance(rec_val, str) and rec_val.endswith(p["suffix"]):
-                            matched_any = True; break
-                    elif "anything-but" in p:
-                        banned = p["anything-but"]
-                        if not isinstance(banned, list):
-                            banned = [banned]
-                        if rec_val not in banned:
-                            matched_any = True; break
-                    elif "numeric" in p:
-                        ops = p["numeric"]
-                        try:
-                            v = float(rec_val)
-                            ok = True
-                            for i in range(0, len(ops), 2):
-                                op, cmp_val = ops[i], float(ops[i + 1])
-                                if op == "=" and v != cmp_val: ok = False
-                                elif op == ">" and not v > cmp_val: ok = False
-                                elif op == ">=" and not v >= cmp_val: ok = False
-                                elif op == "<" and not v < cmp_val: ok = False
-                                elif op == "<=" and not v <= cmp_val: ok = False
-                            if ok:
-                                matched_any = True; break
-                        except (TypeError, ValueError):
-                            pass
-                elif p == rec_val:
-                    matched_any = True; break
-            if not matched_any:
-                return False
-        else:
-            if rec_val != pat:
-                return False
-    return True
-
-
 def _kinesis_record_for_match(rec: dict) -> dict:
     """The record a Kinesis filter pattern is matched against. AWS filters on
     the metadata fields (``partitionKey``, ``sequenceNumber``, ...) next to the
@@ -4117,25 +4058,25 @@ def _kinesis_record_for_match(rec: dict) -> dict:
     return flat
 
 
+def _filter_criteria_error(data: dict):
+    """AWS refuses a filter EventBridge would refuse (eu-north-1 capture)."""
+    from ministack.services import eventbridge as _eb
+
+    for f in (data.get("FilterCriteria") or {}).get("Filters") or []:
+        if isinstance(f, dict) and _eb._event_pattern_error(f.get("Pattern")):
+            return error_response_json("InvalidParameterValueException", "Invalid filter pattern definition.", 400)
+    return None
+
+
 def _apply_filter_criteria(records: list[dict], esm: dict) -> list[dict]:
-    """Apply an ESM's FilterCriteria.Filters (OR across patterns) to a batch
-    of records, returning only those matching at least one filter. If no
-    FilterCriteria configured, pass through unchanged — matches AWS behaviour.
-    Filter patterns are JSON strings matched against each record's body JSON."""
-    fc = esm.get("FilterCriteria") or {}
-    filters = fc.get("Filters") or []
-    if not filters:
-        return records
-    compiled: list[dict] = []
-    for f in filters:
-        pat = f.get("Pattern") if isinstance(f, dict) else None
-        if not pat:
-            continue
-        try:
-            compiled.append(json.loads(pat))
-        except (json.JSONDecodeError, TypeError):
-            continue
-    if not compiled:
+    """Return the records that match at least one of the ESM's filters, or all
+    of them without filters. Lambda filters use the EventBridge pattern syntax
+    (AWS Lambda developer guide, "Filter rule syntax")."""
+    from ministack.services import eventbridge as _eb
+
+    filters = (esm.get("FilterCriteria") or {}).get("Filters") or []
+    patterns = [f["Pattern"] for f in filters if isinstance(f, dict) and f.get("Pattern")]
+    if not patterns:
         return records
     kept = []
     for rec in records:
@@ -4148,7 +4089,7 @@ def _apply_filter_criteria(records: list[dict], esm: dict) -> list[dict]:
                 rec_for_match["body"] = json.loads(body)
             except json.JSONDecodeError:
                 pass
-        if any(_match_esm_filter(rec_for_match, pat) for pat in compiled):
+        if any(_eb.matches_document(pattern, rec_for_match) for pattern in patterns):
             kept.append(rec)
     return kept
 
@@ -8042,7 +7983,8 @@ def _logging_config(name: str, sent) -> dict:
 
 
 def _fn_config_out(config: dict) -> dict:
-    return to_output_shape("lambda", "FunctionConfiguration", config)
+    # A copy: the state-transition thread pops keys from the live config.
+    return to_output_shape("lambda", "FunctionConfiguration", dict(config))
 
 
 def _esm_response(esm: dict, state: str | None = None, modified_now: bool = False) -> dict:
@@ -8190,7 +8132,8 @@ def _sqs_visibility_error(source_arn, func_name, qualifier):
 
 
 def _create_esm(data: dict):
-    err = _validate_esm_batch_size(data) or _validate_scaling_config(data, data.get("EventSourceArn", ""))
+    err = (_validate_esm_batch_size(data) or _validate_scaling_config(data, data.get("EventSourceArn", ""))
+           or _filter_criteria_error(data))
     if err:
         return err
     # As captured on AWS: an SQS mapping over 10 records needs a batching window.
@@ -8331,7 +8274,7 @@ def _update_esm(esm_id: str, data: dict):
             f"Event source mapping not found: {esm_id}",
             404,
         )
-    err = (_validate_scaling_config(data, esm.get("EventSourceArn", ""))
+    err = (_validate_scaling_config(data, esm.get("EventSourceArn", "")) or _filter_criteria_error(data)
            or _sqs_visibility_error(esm.get("EventSourceArn"), esm["FunctionName"], esm.get("Qualifier")))
     if err:
         return err

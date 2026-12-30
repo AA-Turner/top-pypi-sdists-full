@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tracebloc"
-version = "7.2.1"
+version = "7.2.4"
 description = "Build AI with anyone. On data that can't move. SDK for the tracebloc collaborative AI workspace."
 license = "MIT"
 license-files = ["license.txt"]
@@ -133,7 +133,7 @@ training = [
     "timm==1.0.26",
     "pycox==0.3.0",
     "pytorch-forecasting==1.6.1",
-    "transformers==5.22.2",
+    "transformers==5.25.0",
     "peft==0.19.1",
     "torchao==0.17.0",
     "scikit-learn==1.9.1",

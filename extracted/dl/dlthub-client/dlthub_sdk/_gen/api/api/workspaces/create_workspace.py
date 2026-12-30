@@ -1,8 +1,10 @@
+# Python internals
 from http import HTTPStatus
 from typing import Any
 from urllib.parse import quote
 from uuid import UUID
 
+# Other libraries
 import httpx
 
 from ... import errors
@@ -102,9 +104,8 @@ def sync_detailed(
     `description` (`description` may be `null`). Answers 409 until the organization's region is
     set with `set_region_organization`.
 
-    Answers 409 when a trial organization already has its one workspace besides playgrounds.
-
-    Requires the organization member or owner role.
+    Answers 409 when a trial or pay-as-you-go organization already has its one workspace besides
+    playgrounds.
 
     Args:
         organization_id (UUID):
@@ -141,9 +142,8 @@ def sync(
     `description` (`description` may be `null`). Answers 409 until the organization's region is
     set with `set_region_organization`.
 
-    Answers 409 when a trial organization already has its one workspace besides playgrounds.
-
-    Requires the organization member or owner role.
+    Answers 409 when a trial or pay-as-you-go organization already has its one workspace besides
+    playgrounds.
 
     Args:
         organization_id (UUID):
@@ -175,9 +175,8 @@ async def asyncio_detailed(
     `description` (`description` may be `null`). Answers 409 until the organization's region is
     set with `set_region_organization`.
 
-    Answers 409 when a trial organization already has its one workspace besides playgrounds.
-
-    Requires the organization member or owner role.
+    Answers 409 when a trial or pay-as-you-go organization already has its one workspace besides
+    playgrounds.
 
     Args:
         organization_id (UUID):
@@ -212,9 +211,8 @@ async def asyncio(
     `description` (`description` may be `null`). Answers 409 until the organization's region is
     set with `set_region_organization`.
 
-    Answers 409 when a trial organization already has its one workspace besides playgrounds.
-
-    Requires the organization member or owner role.
+    Answers 409 when a trial or pay-as-you-go organization already has its one workspace besides
+    playgrounds.
 
     Args:
         organization_id (UUID):

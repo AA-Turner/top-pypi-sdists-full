@@ -15,7 +15,8 @@
 //! - Paths are normalized lexically and clamped at `/`; `..` cannot escape the
 //!   VFS root (which is itself the whole sandbox).
 
-use crate::time_compat::{SystemTime, UNIX_EPOCH};
+use crate::shared_sort::SharedSort as _;
+use crate::time_compat::{SandboxClock, SystemTime, UNIX_EPOCH};
 use std::borrow::Cow;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -127,6 +128,18 @@ struct OpenFile {
     append: bool,
     dirty: bool,
     modified: SystemTime,
+    /// A large file opened only for reading: read as the guest asks, and
+    /// `data` stays empty.
+    parts: Option<Box<dyn crate::fs::FileReader>>,
+}
+
+impl OpenFile {
+    fn len(&self) -> u64 {
+        match &self.parts {
+            Some(parts) => parts.size(),
+            None => self.data.len() as u64,
+        }
+    }
 }
 
 struct OpenDir {
@@ -155,6 +168,7 @@ pub(crate) struct GuestConfig {
     pub(crate) stdlib: &'static [u8],
     pub(crate) deadline: crate::time_compat::Instant,
     pub(crate) http: super::http::HttpState,
+    pub(crate) clock: SandboxClock,
 }
 
 /// Everything one `python3` call's wasm instance can reach.
@@ -170,6 +184,8 @@ pub(crate) struct GuestState {
     stdlib_path: &'static Path,
     stdlib: &'static [u8],
     started: crate::time_compat::Instant,
+    /// `CLOCK_REALTIME` and the times on files (TM-INF-018).
+    clock: SandboxClock,
     deadline: crate::time_compat::Instant,
     /// Bytes held in open file buffers, bounded by `max_file_size` each and
     /// `buffer_cap` in total.
@@ -180,6 +196,8 @@ pub(crate) struct GuestState {
     pub(crate) flush_error: Option<Errno>,
     /// HTTP bridge state (`bashkit.http_request`).
     pub(crate) http: super::http::HttpState,
+    /// The zone of the last `tzset`; none is UTC.
+    pub(crate) zone: Option<crate::builtins::date::GuestZone>,
 }
 
 /// Exit requested through `proc_exit`.
@@ -234,6 +252,7 @@ impl GuestState {
             stdlib_path: Path::new(config.stdlib_path),
             stdlib: config.stdlib,
             started: crate::time_compat::Instant::now(),
+            clock: config.clock,
             deadline: config.deadline,
             buffered: 0,
             // Open-file buffers share the guest memory budget: a script can
@@ -242,6 +261,7 @@ impl GuestState {
             max_file_size,
             flush_error: None,
             http: config.http,
+            zone: None,
         }
     }
 
@@ -394,6 +414,7 @@ fn map_fs_error(e: &crate::Error) -> Errno {
             ErrorKind::AlreadyExists => return EEXIST,
             ErrorKind::PermissionDenied => return EACCES,
             ErrorKind::InvalidInput => return EINVAL,
+            ErrorKind::FileTooLarge => return EFBIG,
             _ => {}
         }
     }
@@ -646,7 +667,7 @@ pub(crate) fn add_to_linker(linker: &mut Linker<GuestState>) -> wasmtime::Result
         "clock_time_get",
         |mut c: Caller<'_, GuestState>, id: i32, _precision: i64, out: i32| {
             let now = match id as u32 {
-                CLOCK_REALTIME => nanos(SystemTime::now()),
+                CLOCK_REALTIME => nanos(c.data().clock.wall().system_now()),
                 // Anchor CLOCK_MONOTONIC and CPU clocks per invocation so
                 // cross-tenant host uptime cannot be observed across sandboxes.
                 _ => u64::try_from(c.data().started.elapsed().as_nanos()).unwrap_or(u64::MAX),
@@ -808,7 +829,7 @@ pub(crate) fn add_to_linker(linker: &mut Linker<GuestState>) -> wasmtime::Result
                     let stat = match c.data().fd(fd as u32)? {
                         Fd::File(f) => Stat {
                             filetype: FILETYPE_REGULAR_FILE,
-                            size: f.data.len() as u64,
+                            size: f.len(),
                             mtime: nanos(f.modified),
                             ino: inode(&f.path),
                         },
@@ -880,23 +901,27 @@ pub(crate) fn add_to_linker(linker: &mut Linker<GuestState>) -> wasmtime::Result
     )?;
 
     // fd: data
-    linker.func_wrap(
+    linker.func_wrap_async(
         MODULE,
         "fd_read",
-        |mut c: Caller<'_, GuestState>, fd: i32, iovs: i32, n: i32, nread: i32| {
-            ret(fd_read(&mut c, fd as u32, iovs, n, None)
-                .and_then(|k| write_u32(&mut c, nread, k as u32)))
+        |mut c: Caller<'_, GuestState>, (fd, iovs, n, nread): (i32, i32, i32, i32)| {
+            Box::new(async move {
+                let r = fd_read(&mut c, fd as u32, iovs, n, None).await;
+                ret(r.and_then(|k| write_u32(&mut c, nread, k as u32)))
+            })
         },
     )?;
-    linker.func_wrap(
+    linker.func_wrap_async(
         MODULE,
         "fd_pread",
-        |mut c: Caller<'_, GuestState>, fd: i32, iovs: i32, n: i32, offset: i64, nread: i32| {
-            let r = u64::try_from(offset)
-                .map_err(|_| EINVAL)
-                .and_then(|off| fd_read(&mut c, fd as u32, iovs, n, Some(off)))
-                .and_then(|k| write_u32(&mut c, nread, k as u32));
-            ret(r)
+        |mut c: Caller<'_, GuestState>, (fd, iovs, n, offset, nread): (i32, i32, i32, i64, i32)| {
+            Box::new(async move {
+                let r = match u64::try_from(offset) {
+                    Ok(offset) => fd_read(&mut c, fd as u32, iovs, n, Some(offset)).await,
+                    Err(_) => Err(EINVAL),
+                };
+                ret(r.and_then(|k| write_u32(&mut c, nread, k as u32)))
+            })
         },
     )?;
     linker.func_wrap(
@@ -931,7 +956,7 @@ pub(crate) fn add_to_linker(linker: &mut Linker<GuestState>) -> wasmtime::Result
                 let base: i128 = match whence {
                     0 => 0,
                     1 => i128::from(file.pos),
-                    2 => file.data.len() as i128,
+                    2 => i128::from(file.len()),
                     _ => return Err(EINVAL),
                 };
                 let next = base + i128::from(offset);
@@ -1059,7 +1084,7 @@ pub(crate) fn add_to_linker(linker: &mut Linker<GuestState>) -> wasmtime::Result
                         return Err(EROFS);
                     }
                     let when = if fst & FSTFLAGS_MTIM_NOW != 0 {
-                        Some(SystemTime::now())
+                        Some(c.data().clock.file_time())
                     } else if fst & FSTFLAGS_MTIM != 0 {
                         Some(UNIX_EPOCH + Duration::from_nanos(mtim as u64))
                     } else {
@@ -1254,7 +1279,7 @@ fn write_string_table(
     write_bytes(c, buf, &blob)
 }
 
-fn fd_read(
+async fn fd_read(
     c: &mut Caller<'_, GuestState>,
     fd: u32,
     iovs: i32,
@@ -1263,6 +1288,23 @@ fn fd_read(
 ) -> Result<usize, Errno> {
     let iovs = read_iovs(c, iovs, n)?;
     let want = total_len(&iovs);
+    if let Fd::File(f) = c.data_mut().fd_mut(fd)?
+        && f.read
+        && let Some(mut parts) = f.parts.take()
+    {
+        let pos = offset.unwrap_or(f.pos);
+        let read = parts.read_at(pos, want).await;
+        if let Ok(Fd::File(f)) = c.data_mut().fd_mut(fd) {
+            f.parts = Some(parts);
+            if offset.is_none()
+                && let Ok(chunk) = &read
+            {
+                f.pos = pos + chunk.len() as u64;
+            }
+        }
+        let chunk = read.map_err(|e| map_fs_error(&e))?;
+        return scatter(c, &iovs, &chunk);
+    }
     let chunk: Vec<u8> = {
         let state = c.data_mut();
         match state.fd_mut(fd)? {
@@ -1338,6 +1380,7 @@ fn fd_write(
         .filter(|&end| end <= max)
         .ok_or(EFBIG)?;
     state.reserve(end.saturating_sub(current_len))?;
+    let now = state.clock.file_time();
     let Fd::File(f) = state.fd_mut(fd)? else {
         return Err(EBADF);
     };
@@ -1353,7 +1396,7 @@ fn fd_write(
         dest = next;
     }
     f.dirty = true;
-    f.modified = SystemTime::now();
+    f.modified = now;
     if offset.is_none() {
         f.pos = end as u64;
     }
@@ -1444,7 +1487,7 @@ async fn fd_readdir(
                     inode(state.stdlib_path),
                 ));
             }
-            names.sort_by(|a, b| a.0.cmp(&b.0));
+            names.shared_sort_by(|a, b| a.0.cmp(&b.0));
             list.extend(names);
             if let Ok(Fd::Dir(d)) = c.data_mut().fd_mut(fd) {
                 d.entries = Some(list.clone());
@@ -1509,6 +1552,7 @@ async fn path_open(
             append: false,
             dirty: false,
             modified: UNIX_EPOCH,
+            parts: None,
         })));
     }
 
@@ -1534,7 +1578,13 @@ async fn path_open(
             if creat && excl {
                 return Err(EEXIST);
             }
-            let data = if trunc {
+            // What fails here fails again below, with the right error.
+            let parts = if write || trunc {
+                None
+            } else {
+                fs.open_reader(&path).await.ok().flatten()
+            };
+            let data = if trunc || parts.is_some() {
                 Vec::new()
             } else {
                 let bytes = fs.read_file(&path).await.map_err(|e| map_fs_error(&e))?;
@@ -1550,6 +1600,7 @@ async fn path_open(
                 append,
                 dirty: trunc && m.size > 0,
                 modified: m.modified,
+                parts,
             })))
         }
         Err(e) => {
@@ -1576,6 +1627,7 @@ async fn path_open(
             fs.write_file(&path, b"")
                 .await
                 .map_err(|e| map_fs_error(&e))?;
+            let modified = c.data().clock.file_time();
             c.data_mut().alloc_fd(Fd::File(Box::new(OpenFile {
                 path,
                 data: Cow::Owned(Vec::new()),
@@ -1584,7 +1636,8 @@ async fn path_open(
                 write,
                 append,
                 dirty: false,
-                modified: SystemTime::now(),
+                modified,
+                parts: None,
             })))
         }
     }
@@ -1615,7 +1668,7 @@ async fn poll_oneoff(
                 let flags = u16::from_le_bytes(sub[40..42].try_into().map_err(|_| EINVAL)?);
                 let wait = if flags & SUBCLOCKFLAGS_ABSTIME != 0 {
                     let now = if clock == CLOCK_REALTIME {
-                        nanos(SystemTime::now())
+                        nanos(c.data().clock.wall().system_now())
                     } else {
                         u64::try_from(c.data().started.elapsed().as_nanos()).unwrap_or(u64::MAX)
                     };
@@ -1632,9 +1685,7 @@ async fn poll_oneoff(
                 let fd = u32::from_le_bytes(sub[16..20].try_into().map_err(|_| EINVAL)?);
                 let (error, nbytes) = match c.data().fd(fd) {
                     Ok(Fd::Stdin) => (SUCCESS, (c.data().stdin.len() - c.data().stdin_pos) as u64),
-                    Ok(Fd::File(f)) => {
-                        (SUCCESS, f.data.len().saturating_sub(f.pos as usize) as u64)
-                    }
+                    Ok(Fd::File(f)) => (SUCCESS, f.len().saturating_sub(f.pos)),
                     Ok(_) => (SUCCESS, 0),
                     Err(e) => (e, 0),
                 };

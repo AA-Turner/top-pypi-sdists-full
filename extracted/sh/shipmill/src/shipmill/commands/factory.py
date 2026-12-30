@@ -145,7 +145,7 @@ def host_section(repo: str, top: Path, section: str, now: dt.datetime, host: Hos
     section counts every keyed install on the host in PLUGIN_SHADOWING, as status's read of it
     counts the repo's alone (#764)"""
     asked = WatchAsked(repo, host=section, host_wide=section == "shipmill")
-    return tuple(WatchRow.of(row) for row in host.watch(asked, top, now, None).rows)
+    return host.watch(asked, top, now, None).rows
 
 
 def reads_of(
@@ -278,11 +278,9 @@ def checks(
             gate_cli, cli_error = None, first_line(exc)
         found = shipmill_check(rows, cli, gate_cli, cli_error, repo, command)
         # S-039-4, #764: the host-wide PLUGIN_SHADOWING row, which a repo's report narrows to
-        # its own folders, is shown here once, a problem with plugin-clean's fix
+        # its own folders, is shown here once, a problem with plugin-clean's fix (#3818: its finding)
         keyed = tuple(
-            Detail("plugin keyed", r.detail.partition("; ")[0], row_fix(repo, r))
-            for r in rows
-            if r.state == "PLUGIN_SHADOWING"
+            Detail("plugin keyed", r.finding, row_fix(repo, r)) for r in rows if r.state == "PLUGIN_SHADOWING"
         )
         if not keyed:
             return found

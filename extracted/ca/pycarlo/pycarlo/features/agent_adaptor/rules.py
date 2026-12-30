@@ -47,6 +47,8 @@ _HELPER_OWNED = frozenset(
         c.USER_ROLE,
         c.WORKFLOW,
         c.REQUEST_TYPE,
+        c.TURN_USER_INPUT,
+        c.TURN_REPLY,
     }
 )
 _HELPER_OWNED_PREFIXES = (

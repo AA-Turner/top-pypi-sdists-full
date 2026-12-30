@@ -22,7 +22,7 @@ import inspect
 import logging
 from collections.abc import Awaitable, Callable, Iterable, Iterator
 from datetime import UTC, date, datetime, timedelta
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import (
@@ -58,6 +58,10 @@ SERIES_METADATA_KEY = "cayu_series"
 #: finds a series' occurrences. Metadata, not a label: a task's labels are the labels it
 #: runs as, which decide what it may read and who may see it.
 SERIES_ID_METADATA_KEY = "cayu_series_id"
+#: ``error["code"]`` on a cancelled occurrence skipped because a worker first picked it up late.
+SERIES_SKIPPED_CODE = "series_skipped"
+#: ``error["code"]`` on a cancelled occurrence whose series was paused or deleted.
+SERIES_PAUSED_CODE = "series_paused"
 # How far a cron search looks before deciding an expression never matches again.
 _CRON_SEARCH_DAYS = 366 * 8
 # How many cancelled future occurrences publication steps over before giving up.
@@ -122,7 +126,25 @@ class _Cron:
             return in_month or in_week
         return in_month and in_week
 
-    def times(self, day: date, zone: ZoneInfo, *, reverse: bool) -> Iterator[datetime]:
+    def times(
+        self,
+        day: date,
+        zone: ZoneInfo,
+        *,
+        reverse: bool,
+        skipped_times: Literal["drop", "shift"] = "drop",
+    ) -> Iterator[datetime]:
+        if skipped_times == "shift":
+            moments: set[datetime] = set()
+            for hour in self.hours:
+                for minute in self.minutes:
+                    local = datetime(day.year, day.month, day.day, hour, minute, tzinfo=zone)
+                    moment = local.astimezone(UTC)
+                    # A shifted time that would land on the next local date stays omitted.
+                    if moment.astimezone(zone).date() == day:
+                        moments.add(moment)
+            yield from sorted(moments, reverse=reverse)
+            return
         hours = reversed(self.hours) if reverse else self.hours
         for hour in hours:
             for minute in reversed(self.minutes) if reverse else self.minutes:
@@ -139,10 +161,14 @@ class TaskRecurrence(BaseModel):
     ``cron`` takes the five standard fields (minute, hour, day of month, month, day of
     week) with ``*``, lists, ranges, steps and three-letter names, such as
     ``"0 9 * * MON"`` (Mondays at 9:00) or ``"0 6 1 * *"`` (the 1st of each month at
-    6:00). Times are read in ``timezone``; a local time that a daylight-saving change
-    skips doesn't occur that day, and one it repeats occurs once. ``every_seconds``
-    recurs at ``start_at`` and every interval after it. No occurrence is before
-    ``start_at``.
+    6:00). Times are read in ``timezone``. ``skipped_times`` says what happens to a
+    local time that a spring clock change skips: ``"drop"`` (the default) omits it that
+    day, and ``"shift"`` moves it forward by the size of the gap (so 02:30 runs at
+    03:30 on a one-hour jump, deduplicated against times the rule already matches, and
+    omitted if moving it would land on the next local date). A local time that an
+    autumn clock change repeats occurs once, at its first passing. ``every_seconds``
+    recurs at ``start_at`` and every interval after it, and refuses
+    ``skipped_times="shift"``. No occurrence is before ``start_at``.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
@@ -151,6 +177,10 @@ class TaskRecurrence(BaseModel):
     every_seconds: StrictInt | None = Field(default=None, ge=60)
     timezone: str = "UTC"
     start_at: datetime
+    # Left out of stored JSON when at its default, so existing series keep their shape.
+    skipped_times: Literal["drop", "shift"] = Field(
+        default="drop", exclude_if=lambda value: value == "drop"
+    )
 
     @field_validator("start_at")
     @classmethod
@@ -170,6 +200,8 @@ class TaskRecurrence(BaseModel):
     def validate_one_rule(self) -> TaskRecurrence:
         if (self.cron is None) == (self.every_seconds is None):
             raise ValueError("Set exactly one of cron and every_seconds.")
+        if self.every_seconds is not None and self.skipped_times != "drop":
+            raise ValueError("skipped_times applies only to cron recurrences.")
         if self.cron is not None:
             _Cron(self.cron)
         return self
@@ -212,7 +244,9 @@ def _cron_search(
     step = timedelta(days=-1 if reverse else 1)
     for _ in range(_CRON_SEARCH_DAYS):
         if cron.matches_date(day):
-            for moment in cron.times(day, zone, reverse=reverse):
+            for moment in cron.times(
+                day, zone, reverse=reverse, skipped_times=recurrence.skipped_times
+            ):
                 if (inclusive and moment == edge) or (moment < edge if reverse else moment > edge):
                     return moment
         day += step
@@ -344,6 +378,61 @@ def _first_attempt_id(task: Task, occurrence: tuple[str, datetime]) -> str:
     return recorded if type(recorded) is str else occurrence_task_id(*occurrence)
 
 
+def _covered_occurrence(
+    series: TaskSeries, occurrence_at: datetime, admitted_at: datetime
+) -> datetime:
+    """The occurrence time a run of ``occurrence_at`` first admitted at ``admitted_at`` stands for."""
+
+    own = normalize_utc_datetime(occurrence_at, "occurrence_at")
+    if series.misfire_policy is TaskMisfirePolicy.FIRE_ONCE:
+        latest = last_occurrence(series.recurrence, admitted_at)
+        if latest is not None and latest > own:
+            return latest
+    return own
+
+
+async def _first_admitted_at(
+    task_store: TaskStore, task: Task, occurrence: tuple[str, datetime]
+) -> datetime | None:
+    """When the store first admitted ``task``'s occurrence, or ``None`` if unadmitted."""
+
+    first_id = _first_attempt_id(task, occurrence)
+    if task.id == first_id and task.schedule is not None and task.schedule.admitted_at is not None:
+        return task.schedule.admitted_at
+    first = await task_store.load_task(first_id)
+    return None if first is None or first.schedule is None else first.schedule.admitted_at
+
+
+async def occurrence_stands_for(
+    task_store: TaskStore, series: TaskSeries, task: Task
+) -> datetime | None:
+    """The scheduled occurrence time ``task`` stands for, or ``None`` for a non-series task.
+
+    Under ``FIRE_ONCE`` a late occurrence stands for every occurrence due by the time a
+    worker first picked it up, so this returns the latest occurrence of ``series`` at or
+    before the first admission of ``task``'s occurrence, or the occurrence's own time when
+    none is later. Under ``SKIP`` it returns the occurrence's own time.
+
+    Reads the stored first admission and never the clock, so a restart or a retry gets the
+    same value for the same series definition. If the timetable changed in between, the
+    answer follows the definition given. Raises ``ValueError`` when ``task`` belongs to
+    another series or its occurrence was never admitted.
+    """
+
+    occurrence = task_occurrence(task)
+    if occurrence is None:
+        return None
+    series_id, occurrence_at = occurrence
+    if series_id != series.series_id:
+        raise ValueError(
+            f"Task {task.id!r} belongs to series {series_id!r}, not {series.series_id!r}."
+        )
+    admitted = await _first_admitted_at(task_store, task, occurrence)
+    if admitted is None:
+        raise ValueError(f"Occurrence {task.id!r} was never admitted.")
+    return _covered_occurrence(series, occurrence_at, admitted)
+
+
 def planned_occurrence(
     series: TaskSeries,
     *,
@@ -366,13 +455,10 @@ def planned_occurrence(
 
     recurrence = series.recurrence
     covered = None
-    if (
-        after is not None
-        and ran_at is not None
-        and series.misfire_policy is TaskMisfirePolicy.FIRE_ONCE
-    ):
-        latest = last_occurrence(recurrence, ran_at)
-        covered = latest if latest is not None and latest > after else None
+    if after is not None and ran_at is not None:
+        stands_for = _covered_occurrence(series, after, ran_at)
+        if stands_for > after:
+            covered = stands_for
     due = next_occurrence(
         recurrence,
         recurrence.start_at - timedelta(microseconds=1) if after is None else covered or after,
@@ -443,7 +529,11 @@ def _cron_count(recurrence: TaskRecurrence, first: datetime, end: datetime) -> i
                 count += per_day
             else:
                 count += sum(
-                    1 for moment in cron.times(day, zone, reverse=False) if first <= moment < end
+                    1
+                    for moment in cron.times(
+                        day, zone, reverse=False, skipped_times=recurrence.skipped_times
+                    )
+                    if first <= moment < end
                 )
         day += timedelta(days=1)
     return count
@@ -599,16 +689,21 @@ async def _publish_occurrence(
 
 
 class TaskSeriesReconciliation(BaseModel):
-    """What :func:`reconcile_task_series` left stored, and the ids it retired."""
+    """What :func:`reconcile_task_series` left stored, retired, and withdrew."""
 
     model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
 
     series: tuple[TaskSeriesState, ...]
     retired: tuple[str, ...]
+    withdrawn: tuple[str, ...] = ()
 
 
 async def reconcile_task_series(
-    task_store: TaskStore, wanted: Iterable[TaskSeries], *, prefix: str
+    task_store: TaskStore,
+    wanted: Iterable[TaskSeries],
+    *,
+    prefix: str,
+    withdraw_due: bool = False,
 ) -> TaskSeriesReconciliation:
     """Make the stored series whose ids start with ``prefix`` exactly ``wanted``.
 
@@ -617,9 +712,14 @@ async def reconcile_task_series(
     occurrence that isn't due yet is replaced by the first occurrence of the new
     definition after now (``TaskStore.save_task_series(requeue=True)``); one that
     changed nothing writes nothing. A stored series that isn't wanted any more is
-    retired: deleted, with its queued occurrence cancelled. An occurrence that is due,
-    claimed or running always finishes as it is. A series someone paused stays
-    paused: leave a series out of ``wanted`` to turn it off from configuration.
+    retired: deleted, with its queued occurrence cancelled. By default, an occurrence
+    that is due, claimed or running finishes as it is. With ``withdraw_due=True``, a
+    due occurrence no worker ever claimed is also cancelled when its time isn't on the
+    new timetable or its series is retired; a due one whose time the new timetable
+    still has stays even when only the task template changed, and one that was
+    claimed, given back by a worker or put on hold stays as it is. ``withdrawn`` lists
+    every occurrence task id this call cancelled, due or not. A series someone paused
+    stays paused: leave a series out of ``wanted`` to turn it off from configuration.
 
     It is one transaction (``TaskStore.reconcile_task_series``), so a process lost
     halfway changes nothing. Several processes may call it at once: calls for one
@@ -635,7 +735,9 @@ async def reconcile_task_series(
         raise ValueError("wanted has two series with one series_id.")
     if not all(series_id.startswith(prefix) for series_id in ids):
         raise ValueError(f"Every wanted series_id must start with the prefix {prefix!r}.")
-    return await task_store.reconcile_task_series(series, prefix=prefix)
+    if not withdraw_due:
+        return await task_store.reconcile_task_series(series, prefix=prefix)
+    return await task_store.reconcile_task_series(series, prefix=prefix, withdraw_due=True)
 
 
 SeriesLookup = Callable[[Task], TaskSeries | None | Awaitable[TaskSeries | None]]
@@ -734,29 +836,44 @@ def series_task_handler(
     one it published under the old definition is cancelled only if nothing has started
     it and the new timetable doesn't run its time; one already due runs.
     Either way, an occurrence of a paused or deleted series
-    (``series_for`` returns ``None``) is completed with ``{"series_paused": true}``
+    (``series_for`` returns ``None``) is cancelled with
+    ``error={"code": SERIES_PAUSED_CODE, "message": ...}`` and no result
     without running ``handler``, and one first admitted more than
-    ``misfire_grace_seconds`` late in a ``SKIP`` series with ``{"series_skipped":
-    true}``, on every attempt; one admitted on time runs, however late a restart or
-    retry of it starts. An occurrence of a series with a ``retry_policy`` is settled
-    with a succeeded ``TaskRetryAttemptReport`` carrying that result, and ``handler``
-    returns its own report as for any retry-series task. Tasks that aren't series
+    ``misfire_grace_seconds`` late in a ``SKIP`` series is cancelled with
+    ``error={"code": SERIES_SKIPPED_CODE, "message": ...}``, on every attempt;
+    one admitted on time runs, however late a restart or retry of it starts. An
+    occurrence of a series with a ``retry_policy`` is settled with a cancelled
+    ``TaskRetryAttemptReport`` carrying that error, and ``handler`` returns its
+    own report as for any retry-series task. Tasks that aren't series
     occurrences go to ``handler`` unchanged.
     """
 
+    from cayu.tasks._cancellation import _task_cancellation_terminalization_request
+    from cayu.tasks._terminalization import _terminalize_claimed_task
     from cayu.tasks.retry import TaskRetryAttemptDisposition, TaskRetryAttemptReport
-    from cayu.tasks.worker import complete_managed_task
 
-    async def settle(task: Task, worker_id: str, outcome: str) -> Any:
-        result = {outcome: True}
-        if task.retry_series is None:
-            await complete_managed_task(task_store, task, worker_id, result)
-            return None
-        return TaskRetryAttemptReport(
-            idempotency_key=f"{outcome}:{task.id}",
-            disposition=TaskRetryAttemptDisposition.SUCCEEDED,
-            result=result,
+    async def settle(task: Task, worker_id: str, code: str, message: str) -> Any:
+        error = {"code": code, "message": message}
+        if task.retry_series is not None:
+            return TaskRetryAttemptReport(
+                idempotency_key=f"{code}:{task.id}",
+                disposition=TaskRetryAttemptDisposition.CANCELLED,
+                error=error,
+            )
+        requested = await task_store.request_claimed_task_cancellation(
+            task.id,
+            worker_id,
+            claim_generation=task.claim_generation,
+            error=error,
         )
+        cancellation = _task_cancellation_terminalization_request(
+            requested,
+            worker_id=worker_id,
+            claim_generation=task.claim_generation,
+        )
+        if cancellation is not None:
+            await _terminalize_claimed_task(task_store, cancellation)
+        return None
 
     async def run(app: CayuApp, task: Task, worker_id: str) -> Any:
         occurrence = task_occurrence(task)
@@ -770,15 +887,18 @@ def series_task_handler(
             if inspect.isawaitable(found):
                 found = await found
         if found is None:
-            return await settle(task, worker_id, "series_paused")
+            return await settle(
+                task,
+                worker_id,
+                SERIES_PAUSED_CODE,
+                "The task series was paused or deleted before this occurrence ran.",
+            )
         if not isinstance(found, TaskSeries):
             raise TypeError("series_for must return a TaskSeries or None.")
         series = found
         # When the store first admitted this occurrence: a durable fact every attempt
         # and restart of it reads the same, unlike the time each one happens to run.
-        first_id = _first_attempt_id(task, occurrence)
-        first = task if task.id == first_id else await task_store.load_task(first_id)
-        admitted = None if first is None or first.schedule is None else first.schedule.admitted_at
+        admitted = await _first_admitted_at(task_store, task, occurrence)
         if admitted is None:
             admitted = datetime.now(UTC)
         # A series the task store keeps gets its next occurrence from the transaction that
@@ -791,7 +911,12 @@ def series_task_handler(
             )
         late = (admitted - occurrence[1]).total_seconds() > series.misfire_grace_seconds
         if late and series.misfire_policy is TaskMisfirePolicy.SKIP:
-            return await settle(task, worker_id, "series_skipped")
+            return await settle(
+                task,
+                worker_id,
+                SERIES_SKIPPED_CODE,
+                "This occurrence was first picked up after the series misfire grace period.",
+            )
         try:
             return await handler(app, task, worker_id)
         finally:
@@ -806,12 +931,15 @@ def series_task_handler(
 __all__ = [
     "SERIES_ID_METADATA_KEY",
     "SERIES_METADATA_KEY",
+    "SERIES_PAUSED_CODE",
+    "SERIES_SKIPPED_CODE",
     "TaskRecurrence",
     "TaskSeries",
     "TaskSeriesReconciliation",
     "TaskSeriesState",
     "last_occurrence",
     "next_occurrence",
+    "occurrence_stands_for",
     "occurrence_task_id",
     "publish_next_occurrence",
     "reconcile_task_series",
